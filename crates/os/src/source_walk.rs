@@ -51,8 +51,10 @@ pub enum WalkError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadText {
     Text(String),
-    /// Larger than the limit, or not UTF-8.
+    /// Not UTF-8.
     Skipped,
+    /// Larger than the limit.
+    TooLarge,
     /// A link, a folder or nothing any more.
     Gone,
 }
@@ -253,22 +255,79 @@ fn below(root: &Path, relative: &str, folder: bool) -> io::Result<Option<PathBuf
     Ok(Some(path))
 }
 
+/// The plain file below `root`, opened, and its path as on disk; a swapped-in link is refused.
+fn open_below(root: &Path, relative: &str) -> io::Result<Option<(fs::File, PathBuf)>> {
+    let Some(path) = below(root, relative, false)? else {
+        return Ok(None);
+    };
+    let Some(file) = open_plain(&path)? else {
+        return Ok(None);
+    };
+    let Some(root) = canonical(root)? else {
+        return Ok(None);
+    };
+    let real = real_path(&file)?;
+    Ok(under(&root, &real).map(|rest| (file, rest.to_path_buf())))
+}
+
+/// The canonical form of `path`; none when it is gone.
+fn canonical(path: &Path) -> io::Result<Option<PathBuf>> {
+    match fs::canonicalize(path) {
+        Ok(path) => Ok(Some(path)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// What follows `root` in `real`; none when `real` is the root or lies elsewhere.
+fn under<'a>(root: &Path, real: &'a Path) -> Option<&'a Path> {
+    real.strip_prefix(root)
+        .ok()
+        .filter(|rest| rest.components().next().is_some())
+}
+
+/// The path an open file really has, links resolved.
+fn real_path(file: &fs::File) -> io::Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        crate::windows::final_path(file)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut path = PathBuf::new();
+        nix::fcntl::fcntl(file, nix::fcntl::FcntlArg::F_GETPATH(&mut path))
+            .map_err(io::Error::from)?;
+        Ok(path)
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        let _ = file;
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
 /// The file at `relative` below `root` as text; the root and its folders must be no links.
 pub fn read_markdown(root: &Path, relative: &str, max_bytes: u64) -> io::Result<ReadText> {
-    match below(root, relative, false)? {
-        Some(path) => read_file(&path, max_bytes),
-        None => Ok(ReadText::Gone),
+    match open_below(root, relative)? {
+        // another letter case than asked for is another document
+        Some((file, rest)) if rest == Path::new(relative) => read_open(file, max_bytes),
+        _ => Ok(ReadText::Gone),
     }
 }
 
 /// The first `max_bytes` of the file at `relative` below `root`, cut at a character boundary.
 pub fn read_markdown_head(root: &Path, relative: &str, max_bytes: usize) -> io::Result<ReadText> {
-    let Some(path) = below(root, relative, false)? else {
+    let Some((file, rest)) = open_below(root, relative)? else {
         return Ok(ReadText::Gone);
     };
-    let Some(file) = open_plain(&path)? else {
+    if rest != Path::new(relative) {
         return Ok(ReadText::Gone);
-    };
+    }
     let mut bytes = Vec::new();
     file.take(max_bytes as u64).read_to_end(&mut bytes)?;
     Ok(match String::from_utf8(bytes) {
@@ -307,31 +366,25 @@ fn folder_file(name: String, meta: &fs::Metadata) -> FolderFile {
     }
 }
 
-/// The plain file at `relative` below `root`; none for a link, a folder or nothing.
+/// The plain file below `root`, named as on disk (case may differ); none for a link or nothing.
 pub fn plain_file(root: &Path, relative: &str) -> io::Result<Option<FolderFile>> {
-    let Some(path) = below(root, relative, false)? else {
+    let Some((file, rest)) = open_below(root, relative)? else {
         return Ok(None);
     };
-    let meta = match fs::symlink_metadata(&path) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    if !meta.is_file() || meta.file_type().is_symlink() {
-        return Ok(None);
-    }
-    let name = path
+    let name = rest
         .file_name()
         .and_then(|name| name.to_str())
         .map(str::to_owned);
+    let meta = file.metadata()?;
     Ok(name.map(|name| folder_file(name, &meta)))
 }
 
-/// The plain files directly in `folder` below `root`; none when it is no real folder.
+/// The plain files in `folder` below `root` that `keep` accepts; only `max_entries` are looked at.
 pub fn plain_files(
     root: &Path,
     folder: &str,
     max_entries: usize,
+    keep: impl Fn(&str) -> bool,
 ) -> io::Result<Option<FolderFiles>> {
     let Some(path) = below(root, folder, true)? else {
         return Ok(None);
@@ -351,12 +404,19 @@ pub fn plain_files(
         let (Ok(kind), Ok(name)) = (entry.file_type(), entry.file_name().into_string()) else {
             continue;
         };
-        if !kind.is_file() || kind.is_symlink() {
+        if !kind.is_file() || kind.is_symlink() || !keep(&name) {
             continue;
         }
         if let Ok(meta) = entry.metadata() {
             listed.files.push(folder_file(name, &meta));
         }
+    }
+    // a link swapped in after the folder checks would lead the listing out of the root
+    let (Some(root), Some(real)) = (canonical(root)?, canonical(&path)?) else {
+        return Ok(None);
+    };
+    if !real.starts_with(&root) {
+        return Ok(None);
     }
     listed
         .files
@@ -464,14 +524,18 @@ fn open_plain(path: &Path) -> io::Result<Option<fs::File>> {
 
 /// The file `path` itself as text; a link in its last part is never followed.
 pub fn read_file(path: &Path, max_bytes: u64) -> io::Result<ReadText> {
-    let Some(file) = open_plain(path)? else {
-        return Ok(ReadText::Gone);
-    };
+    match open_plain(path)? {
+        Some(file) => read_open(file, max_bytes),
+        None => Ok(ReadText::Gone),
+    }
+}
+
+fn read_open(file: fs::File, max_bytes: u64) -> io::Result<ReadText> {
     let mut bytes = Vec::new();
     file.take(max_bytes.saturating_add(1))
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > max_bytes {
-        return Ok(ReadText::Skipped);
+        return Ok(ReadText::TooLarge);
     }
     Ok(String::from_utf8(bytes).map_or(ReadText::Skipped, ReadText::Text))
 }
@@ -562,7 +626,7 @@ mod tests {
         );
         assert_eq!(
             read_markdown(dir.path(), "big.md", 10).unwrap(),
-            ReadText::Skipped
+            ReadText::TooLarge
         );
     }
 
@@ -943,7 +1007,9 @@ mod tests {
         touch(dir.path(), "docs/b.md", "bb");
         touch(dir.path(), "docs/a.md", "a");
         touch(dir.path(), "docs/sub/c.md", "c");
-        let listed = plain_files(dir.path(), "docs", 100).unwrap().unwrap();
+        let listed = plain_files(dir.path(), "docs", 100, |_| true)
+            .unwrap()
+            .unwrap();
         let names: Vec<&str> = listed.files.iter().map(|file| file.name.as_str()).collect();
         assert_eq!(names, ["a.md", "b.md"]);
         assert_eq!(listed.files[1].size, 2);
@@ -958,10 +1024,22 @@ mod tests {
         touch(outside.path(), "x/secret.md", "s");
         touch(dir.path(), "plain.md", "p");
         make_dir_link(outside.path(), &dir.path().join("linked"));
-        assert_eq!(plain_files(dir.path(), "nothing", 100).unwrap(), None);
-        assert_eq!(plain_files(dir.path(), "linked/x", 100).unwrap(), None);
-        assert_eq!(plain_files(dir.path(), "linked", 100).unwrap(), None);
-        assert_eq!(plain_files(dir.path(), "plain.md", 100).unwrap(), None);
+        assert_eq!(
+            plain_files(dir.path(), "nothing", 100, |_| true).unwrap(),
+            None
+        );
+        assert_eq!(
+            plain_files(dir.path(), "linked/x", 100, |_| true).unwrap(),
+            None
+        );
+        assert_eq!(
+            plain_files(dir.path(), "linked", 100, |_| true).unwrap(),
+            None
+        );
+        assert_eq!(
+            plain_files(dir.path(), "plain.md", 100, |_| true).unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -970,10 +1048,84 @@ mod tests {
         for name in ["a.md", "b.md", "c.md"] {
             touch(dir.path(), name, "x");
         }
-        let listed = plain_files(dir.path(), "", 2).unwrap().unwrap();
+        let listed = plain_files(dir.path(), "", 2, |_| true).unwrap().unwrap();
         assert_eq!(listed.files.len(), 2);
         assert!(listed.truncated);
-        assert!(!plain_files(dir.path(), "", 3).unwrap().unwrap().truncated);
+        assert!(
+            !plain_files(dir.path(), "", 3, |_| true)
+                .unwrap()
+                .unwrap()
+                .truncated
+        );
+    }
+
+    #[test]
+    fn a_listing_leaves_out_the_names_the_caller_does_not_keep() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.md", "b.txt", "c.MD"] {
+            touch(dir.path(), name, "x");
+        }
+        let keep = |name: &str| name.to_ascii_lowercase().ends_with(".md");
+        let listed = plain_files(dir.path(), "", 100, keep).unwrap().unwrap();
+        let names: Vec<&str> = listed.files.iter().map(|file| file.name.as_str()).collect();
+        assert_eq!(names, ["a.md", "c.MD"]);
+    }
+
+    #[test]
+    fn a_path_is_below_a_root_only_when_it_continues_it() {
+        let root = Path::new("/work/repo");
+        assert_eq!(
+            under(root, Path::new("/work/repo/docs/a.md")),
+            Some(Path::new("docs/a.md"))
+        );
+        assert_eq!(under(root, Path::new("/work/repo")), None);
+        assert_eq!(under(root, Path::new("/work/repo2/a.md")), None);
+        assert_eq!(under(root, Path::new("/elsewhere/repo/a.md")), None);
+    }
+
+    #[test]
+    fn an_open_file_tells_the_path_it_really_has() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "docs/a.md", "a");
+        let file = open_plain(&dir.path().join("docs/a.md")).unwrap().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let real = real_path(&file).unwrap();
+        assert_eq!(under(&root, &real), Some(Path::new("docs/a.md")));
+    }
+
+    #[test]
+    fn a_file_reached_through_a_link_swapped_in_after_the_check_lies_outside() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        touch(outside.path(), "secret.md", "s");
+        make_dir_link(outside.path(), &dir.path().join("docs"));
+        // what a swap after the folder check would open: the link is followed in the middle
+        let file = open_plain(&dir.path().join("docs/secret.md"))
+            .unwrap()
+            .unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        assert_eq!(under(&root, &real_path(&file).unwrap()), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_asked_for_in_another_letter_case_is_named_as_on_disk_and_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "docs/a.md", "a");
+        let found = plain_file(dir.path(), "docs/A.md").unwrap().unwrap();
+        assert_eq!(found.name, "a.md");
+        assert_eq!(
+            read_markdown(dir.path(), "docs/A.md", 100).unwrap(),
+            ReadText::Gone
+        );
+        assert_eq!(
+            read_markdown_head(dir.path(), "docs/A.md", 100).unwrap(),
+            ReadText::Gone
+        );
+        assert_eq!(
+            read_markdown(dir.path(), "docs/a.md", 100).unwrap(),
+            ReadText::Text(String::from("a"))
+        );
     }
 
     #[test]

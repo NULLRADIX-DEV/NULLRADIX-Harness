@@ -20,6 +20,8 @@ pub const SEARCH_QUERY_MIN: usize = 2;
 pub const SEARCH_QUERY_MAX: usize = 200;
 /// Hits a search returns at most.
 pub const SEARCH_HITS_MAX: usize = 100;
+/// Bytes of documents one search reads at most; a search that stops there is truncated.
+pub const SEARCH_BYTES_MAX: u64 = 64 * 1024 * 1024;
 
 #[must_use]
 pub fn doc_not_found() -> AppError {
@@ -218,11 +220,12 @@ impl DocsService {
         board: Id<Board>,
         path: &str,
     ) -> Result<DocFile, AppError> {
-        let (root, _) = self.ready(project, board).await?;
+        let (root, name) = self.ready(project, board).await?;
         let path = DocPath::parse(path).map_err(|_| doc_not_found())?;
         match self.files.read(&root, &path).await? {
             DocRead::Text { text, modified_at } => Ok(doc_file(path, &text, modified_at)),
             DocRead::TooLarge => Err(doc_too_large()),
+            DocRead::RootMissing => Err(checkout_missing(&name)),
             DocRead::Gone => Err(doc_not_found()),
         }
     }
@@ -245,36 +248,43 @@ impl DocsService {
         }
         let mut entries = listing.entries;
         entries.sort_by(|left, right| left.path.as_str().cmp(right.path.as_str()));
+        let (paths, mut truncated) = within_budget(&entries, SEARCH_BYTES_MAX);
         let mut items = Vec::new();
-        for entry in entries {
-            if entry.size > DOC_BYTES_MAX as u64 {
-                continue;
-            }
-            let DocRead::Text { text, .. } = self.files.read(&root, &entry.path).await? else {
-                continue;
-            };
+        for (path, text) in self.files.read_many(&root, paths).await? {
             for (index, line) in normalized(&text).split('\n').enumerate() {
                 let Some(excerpt) = needle.excerpt(line) else {
                     continue;
                 };
                 if items.len() == SEARCH_HITS_MAX {
-                    return Ok(DocSearch {
-                        items,
-                        truncated: true,
-                    });
+                    truncated = true;
+                    return Ok(DocSearch { items, truncated });
                 }
                 items.push(DocHit {
-                    path: entry.path.as_str().to_owned(),
+                    path: path.as_str().to_owned(),
                     line: index + 1,
                     excerpt,
                 });
             }
         }
-        Ok(DocSearch {
-            items,
-            truncated: false,
-        })
+        Ok(DocSearch { items, truncated })
     }
+}
+
+/// The documents a search reads, in order, while their sizes fit the budget; whether it stopped.
+fn within_budget(entries: &[DocEntry], budget: u64) -> (Vec<DocPath>, bool) {
+    let mut left = budget;
+    let mut paths = Vec::new();
+    for entry in entries {
+        if entry.size > DOC_BYTES_MAX as u64 {
+            continue;
+        }
+        if entry.size > left {
+            return (paths, true);
+        }
+        left -= entry.size;
+        paths.push(entry.path.clone());
+    }
+    (paths, false)
 }
 
 fn doc_file(path: DocPath, text: &str, modified_at: Timestamp) -> DocFile {
@@ -286,5 +296,47 @@ fn doc_file(path: DocPath, text: &str, modified_at: Timestamp) -> DocFile {
         path,
         content,
         modified_at,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(name: &str, size: u64) -> DocEntry {
+        DocEntry {
+            path: DocPath::parse(&format!("docs/adr/{name}.md")).unwrap(),
+            size,
+            modified_at: Timestamp::from_millis(0),
+            head: String::new(),
+        }
+    }
+
+    fn names(paths: &[DocPath]) -> Vec<&str> {
+        paths.iter().map(DocPath::file_name).collect()
+    }
+
+    #[test]
+    fn a_search_reads_documents_until_the_budget_is_spent() {
+        let entries = [
+            entry("a", 40),
+            entry("b", 40),
+            entry("c", 20),
+            entry("d", 1),
+        ];
+        let (paths, stopped) = within_budget(&entries, 101);
+        assert_eq!(names(&paths), ["a.md", "b.md", "c.md", "d.md"]);
+        assert!(!stopped);
+        let (paths, stopped) = within_budget(&entries, 100);
+        assert_eq!(names(&paths), ["a.md", "b.md", "c.md"]);
+        assert!(stopped);
+    }
+
+    #[test]
+    fn a_search_leaves_out_a_document_over_the_size_limit_without_spending_on_it() {
+        let big = DOC_BYTES_MAX as u64 + 1;
+        let (paths, stopped) = within_budget(&[entry("a", big), entry("b", 5)], 5);
+        assert_eq!(names(&paths), ["b.md"]);
+        assert!(!stopped);
     }
 }

@@ -7676,6 +7676,7 @@
             }
           },
           "422": {
+            "description": "`path-invalid` for an id that is no UUID",
             "content": {
               "application/json": {
                 "schema": {
@@ -7754,7 +7755,7 @@
             }
           },
           "422": {
-            "description": "`board-repository-missing`, `checkout-missing`, `doc-too-large`, `query-invalid`",
+            "description": "`board-repository-missing`, `checkout-missing`, `doc-too-large`, `query-invalid`, `path-invalid` for an id that is no UUID",
             "content": {
               "application/json": {
                 "schema": {
@@ -7833,7 +7834,7 @@
             }
           },
           "422": {
-            "description": "`board-repository-missing`, `checkout-missing`, `doc-query-invalid` with the field `q`, `query-invalid`",
+            "description": "`board-repository-missing`, `checkout-missing`, `doc-query-invalid` with the field `q`, `query-invalid`, `path-invalid` for an id that is no UUID",
             "content": {
               "application/json": {
                 "schema": {

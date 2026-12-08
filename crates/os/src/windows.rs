@@ -730,6 +730,29 @@ fn read_summary(
     })
 }
 
+/// The path an open file really has, links resolved, as `\?\C:\...`.
+pub(crate) fn final_path(file: &File) -> io::Result<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetFinalPathNameByHandleW, VOLUME_NAME_DOS};
+
+    let handle = file.as_raw_handle();
+    let mut buffer = vec![0u16; 1024];
+    loop {
+        let size = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
+        // SAFETY: the handle is open for the life of `file`; the buffer holds `size` units.
+        let written = unsafe {
+            GetFinalPathNameByHandleW(handle, buffer.as_mut_ptr(), size, VOLUME_NAME_DOS)
+        };
+        match written as usize {
+            0 => return Err(io::Error::last_os_error()),
+            needed if needed >= buffer.len() => buffer.resize(needed + 1, 0),
+            length => {
+                return Ok(OsString::from_wide(&buffer[..length]).into());
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Read;

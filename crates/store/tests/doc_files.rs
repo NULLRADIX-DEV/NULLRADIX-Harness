@@ -227,7 +227,57 @@ async fn a_root_that_is_gone_a_file_or_a_link_is_missing() {
             .unwrap();
         assert_eq!(listing.state, ListingState::Missing, "{name}");
         assert_eq!(listing.entries, Vec::new());
+        let read = DocFiles::read(
+            &store,
+            &format!("{}/{name}", root(&dir)),
+            &doc("docs/adr/a.md"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(read, DocRead::RootMissing, "{name}");
     }
+}
+
+#[tokio::test]
+async fn many_documents_are_read_in_one_go_and_the_unreadable_are_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    put(&dir, "docs/adr/a.md", "# A");
+    put(&dir, "docs/adr/c.md", "# C");
+    std::fs::write(dir.path().join("docs/adr/b.md"), [0xff, b'b']).unwrap();
+    let paths = ["a", "b", "c", "none"].map(|name| doc(&format!("docs/adr/{name}.md")));
+    let texts = DocFiles::read_many(&store().await, &root(&dir), paths.to_vec())
+        .await
+        .unwrap();
+    let texts: Vec<(&str, &str)> = texts
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    assert_eq!(texts, [("docs/adr/a.md", "# A"), ("docs/adr/c.md", "# C")]);
+}
+
+#[tokio::test]
+async fn names_that_are_no_markdown_are_not_listed_whatever_they_are() {
+    let dir = tempfile::tempdir().unwrap();
+    put(&dir, "docs/adr/a.md", "# A");
+    put(&dir, "docs/adr/notes.txt", "n");
+    put(&dir, "docs/adr/md", "n");
+    let listing = DocFiles::list(&store().await, &root(&dir)).await.unwrap();
+    let paths: Vec<&str> = listing.entries.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(paths, ["docs/adr/a.md"]);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_document_asked_for_in_another_letter_case_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    put(&dir, "docs/adr/a.md", "# A");
+    let store = store().await;
+    assert_eq!(
+        DocFiles::read(&store, &root(&dir), &doc("docs/adr/A.md"))
+            .await
+            .unwrap(),
+        DocRead::Gone
+    );
 }
 
 #[tokio::test]

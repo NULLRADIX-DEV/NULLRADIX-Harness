@@ -25,6 +25,8 @@ const MAX_EVENT_STREAMS: usize = 32;
 pub(crate) const RUN_PAGES: usize = 4;
 /// Searches in run output at once; each may read files for seconds, so they keep to themselves.
 pub(crate) const LOG_SEARCHES: usize = 2;
+/// Searches in the documents of boards at once; each may read up to 64 MiB.
+pub(crate) const DOC_SEARCHES: usize = 2;
 
 /// Time and count limits of the HTTP edge.
 #[derive(Debug, Clone)]
@@ -38,6 +40,7 @@ pub struct Limits {
     streams: Arc<Semaphore>,
     pages: Arc<Semaphore>,
     log_searches: Arc<Semaphore>,
+    doc_searches: Arc<Semaphore>,
     /// Requests waiting for a page.
     waiting: Arc<AtomicUsize>,
 }
@@ -74,6 +77,7 @@ impl Limits {
             streams: Arc::new(Semaphore::new(max_event_streams)),
             pages: Arc::new(Semaphore::new(RUN_PAGES)),
             log_searches: Arc::new(Semaphore::new(LOG_SEARCHES)),
+            doc_searches: Arc::new(Semaphore::new(DOC_SEARCHES)),
             waiting: Arc::default(),
         }
     }
@@ -96,6 +100,14 @@ impl Limits {
     /// Waits for the right to search the output of runs, apart from the pages of run output.
     pub(crate) async fn log_search(&self) -> Result<OwnedSemaphorePermit, AppError> {
         Arc::clone(&self.log_searches)
+            .acquire_owned()
+            .await
+            .map_err(AppError::internal)
+    }
+
+    /// Waits for the right to search the documents of a board.
+    pub(crate) async fn doc_search(&self) -> Result<OwnedSemaphorePermit, AppError> {
+        Arc::clone(&self.doc_searches)
             .acquire_owned()
             .await
             .map_err(AppError::internal)

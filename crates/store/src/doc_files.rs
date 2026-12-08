@@ -21,7 +21,7 @@ const FOLDERS: [&str; 4] = [
 /// The one document at the root.
 const GLOSSARY: &str = "GLOSSARY.md";
 
-/// Entries looked at in one folder.
+/// Entries looked at in one folder, in system order; a bigger folder is cut regardless of age.
 const FOLDER_ENTRIES_MAX: usize = 20_000;
 
 fn modified(file: &FolderFile) -> Timestamp {
@@ -31,6 +31,12 @@ fn modified(file: &FolderFile) -> Timestamp {
         .and_then(|age| i64::try_from(age.as_millis()).ok())
         .unwrap_or_default();
     Timestamp::from_millis(millis)
+}
+
+/// A name that can be a document; the rest of the rules are those of `DocPath`.
+fn is_markdown(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() > 3 && bytes[bytes.len() - 3..].eq_ignore_ascii_case(b".md")
 }
 
 fn failed(error: std::io::Error) -> AppError {
@@ -59,7 +65,8 @@ fn listed(root: &Path) -> Result<DocListing, AppError> {
     let mut truncated = false;
     for folder in FOLDERS {
         let Some(listing) =
-            nullradix_os::plain_files(root, folder, FOLDER_ENTRIES_MAX).map_err(failed)?
+            nullradix_os::plain_files(root, folder, FOLDER_ENTRIES_MAX, is_markdown)
+                .map_err(failed)?
         else {
             continue;
         };
@@ -99,7 +106,7 @@ fn listed(root: &Path) -> Result<DocListing, AppError> {
                 path,
             }),
             // vanished meanwhile, or no text: not a document
-            ReadText::Gone | ReadText::Skipped => {}
+            ReadText::Gone | ReadText::Skipped | ReadText::TooLarge => {}
         }
     }
     Ok(DocListing {
@@ -110,10 +117,17 @@ fn listed(root: &Path) -> Result<DocListing, AppError> {
 }
 
 fn read(root: &Path, path: &DocPath) -> Result<DocRead, AppError> {
+    if !root_is_folder(root)? {
+        return Ok(DocRead::RootMissing);
+    }
     // the time first: a change after it only makes the reader look again
     let Some(file) = nullradix_os::plain_file(root, path.as_str()).map_err(failed)? else {
         return Ok(DocRead::Gone);
     };
+    // on a folder that ignores letter case, another case is another document
+    if file.name != path.file_name() {
+        return Ok(DocRead::Gone);
+    }
     if file.size > DOC_BYTES_MAX as u64 {
         return Ok(DocRead::TooLarge);
     }
@@ -123,9 +137,21 @@ fn read(root: &Path, path: &DocPath) -> Result<DocRead, AppError> {
             .map_err(failed)?
         {
             ReadText::Text(text) => DocRead::Text { text, modified_at },
+            ReadText::TooLarge => DocRead::TooLarge,
             ReadText::Skipped | ReadText::Gone => DocRead::Gone,
         },
     )
+}
+
+/// The text of each document that reads as text, one after the other.
+fn read_many(root: &Path, paths: &[DocPath]) -> Result<Vec<(DocPath, String)>, AppError> {
+    let mut texts = Vec::with_capacity(paths.len());
+    for path in paths {
+        if let DocRead::Text { text, .. } = read(root, path)? {
+            texts.push((path.clone(), text));
+        }
+    }
+    Ok(texts)
 }
 
 #[async_trait]
@@ -140,6 +166,17 @@ impl DocFiles for Store {
     async fn read(&self, root: &str, path: &DocPath) -> Result<DocRead, AppError> {
         let (root, path) = (root.to_owned(), path.clone());
         tokio::task::spawn_blocking(move || read(Path::new(&root), &path))
+            .await
+            .map_err(AppError::internal)?
+    }
+
+    async fn read_many(
+        &self,
+        root: &str,
+        paths: Vec<DocPath>,
+    ) -> Result<Vec<(DocPath, String)>, AppError> {
+        let root = root.to_owned();
+        tokio::task::spawn_blocking(move || read_many(Path::new(&root), &paths))
             .await
             .map_err(AppError::internal)?
     }

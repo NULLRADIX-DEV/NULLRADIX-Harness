@@ -254,7 +254,7 @@ pub(crate) struct DocSearchQuery {
         (status = 200, description = "Empty with a `source.state` naming the cause when the board has no checkout here", body = DocListDto),
         (status = 401, body = Problem),
         (status = 404, description = "`project-not-found`, `board-not-found`", body = Problem),
-        (status = 422, body = Problem),
+        (status = 422, description = "`path-invalid` for an id that is no UUID", body = Problem),
     )
 )]
 pub(crate) async fn list_docs(
@@ -277,7 +277,7 @@ pub(crate) async fn list_docs(
         (status = 200, body = DocFileDto),
         (status = 401, body = Problem),
         (status = 404, description = "`project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of the board or is gone", body = Problem),
-        (status = 422, description = "`board-repository-missing`, `checkout-missing`, `doc-too-large`, `query-invalid`", body = Problem),
+        (status = 422, description = "`board-repository-missing`, `checkout-missing`, `doc-too-large`, `query-invalid`, `path-invalid` for an id that is no UUID", body = Problem),
     )
 )]
 pub(crate) async fn read_doc(
@@ -305,7 +305,7 @@ pub(crate) async fn read_doc(
         (status = 200, body = DocSearchDto),
         (status = 401, body = Problem),
         (status = 404, description = "`project-not-found`, `board-not-found`", body = Problem),
-        (status = 422, description = "`board-repository-missing`, `checkout-missing`, `doc-query-invalid` with the field `q`, `query-invalid`", body = Problem),
+        (status = 422, description = "`board-repository-missing`, `checkout-missing`, `doc-query-invalid` with the field `q`, `query-invalid`, `path-invalid` for an id that is no UUID", body = Problem),
     )
 )]
 pub(crate) async fn search_docs(
@@ -313,6 +313,7 @@ pub(crate) async fn search_docs(
     ApiPath(path): ApiPath<DocsPath>,
     ApiQuery(query): ApiQuery<DocSearchQuery>,
 ) -> Result<Json<DocSearchDto>, ApiError> {
+    let _search = state.limits.doc_search().await?;
     let found = state
         .docs
         .search(

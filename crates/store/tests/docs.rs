@@ -38,6 +38,15 @@ impl DocFiles for Mapped {
         self.roots.lock().unwrap().push(root.to_owned());
         DocFiles::read(self.inner.as_ref(), &self.real, path).await
     }
+
+    async fn read_many(
+        &self,
+        root: &str,
+        paths: Vec<DocPath>,
+    ) -> Result<Vec<(DocPath, String)>, AppError> {
+        self.roots.lock().unwrap().push(root.to_owned());
+        DocFiles::read_many(self.inner.as_ref(), &self.real, paths).await
+    }
 }
 
 struct Fixture {
@@ -213,7 +222,7 @@ async fn a_checkout_whose_folder_is_gone_is_told_apart() {
     );
     assert_eq!(
         code(docs.read(fx.project, board, "docs/adr/a.md").await),
-        (ErrorKind::NotFound, "doc-not-found")
+        (ErrorKind::Invalid, "checkout-missing")
     );
 }
 

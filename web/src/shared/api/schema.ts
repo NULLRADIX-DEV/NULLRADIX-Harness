@@ -13102,6 +13102,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `path-invalid` for an id that is no UUID */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -13154,7 +13155,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `board-repository-missing`, `checkout-missing`, `doc-too-large`, `query-invalid` */
+            /** @description `board-repository-missing`, `checkout-missing`, `doc-too-large`, `query-invalid`, `path-invalid` for an id that is no UUID */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -13207,7 +13208,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `board-repository-missing`, `checkout-missing`, `doc-query-invalid` with the field `q`, `query-invalid` */
+            /** @description `board-repository-missing`, `checkout-missing`, `doc-query-invalid` with the field `q`, `query-invalid`, `path-invalid` for an id that is no UUID */
             422: {
                 headers: {
                     [name: string]: unknown;

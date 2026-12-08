@@ -306,7 +306,7 @@ fn listed(path: &Path, rules: Option<FolderRules>) -> Result<FileListing, Source
                 }
                 problem => Err(problem),
             },
-            Ok(ReadText::Skipped) => Ok(FileListing {
+            Ok(ReadText::Skipped | ReadText::TooLarge) => Ok(FileListing {
                 files: Vec::new(),
                 skipped: vec![file_name(path)],
                 unnamed: 0,
@@ -382,7 +382,7 @@ impl SourceFiles for Store {
         Ok(match read {
             Ok(ReadText::Text(text)) => FileText::Text(text),
             // a file that cannot be opened right now is skipped, not fatal for the sync
-            Ok(ReadText::Skipped) | Err(_) => FileText::Skipped,
+            Ok(ReadText::Skipped | ReadText::TooLarge) | Err(_) => FileText::Skipped,
             Ok(ReadText::Gone) => FileText::Gone,
         })
     }

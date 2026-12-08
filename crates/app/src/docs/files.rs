@@ -39,6 +39,8 @@ pub enum DocRead {
     },
     /// Over the size limit.
     TooLarge,
+    /// The folder of the checkout is gone, no folder or a link.
+    RootMissing,
     /// A link, a folder, no text or nothing any more.
     Gone,
 }
@@ -49,4 +51,10 @@ pub trait DocFiles: Send + Sync {
     async fn list(&self, root: &str) -> Result<DocListing, AppError>;
     /// The text of one document below `root`.
     async fn read(&self, root: &str, path: &DocPath) -> Result<DocRead, AppError>;
+    /// The text of each document that can be read, in one go; the others are left out.
+    async fn read_many(
+        &self,
+        root: &str,
+        paths: Vec<DocPath>,
+    ) -> Result<Vec<(DocPath, String)>, AppError>;
 }
