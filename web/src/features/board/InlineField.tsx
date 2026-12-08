@@ -1,4 +1,4 @@
-import { useId, type KeyboardEvent } from 'react';
+import { useId, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Combobox } from '../../shared/ui/Combobox';
 import type { Choices } from '../knownValues/queries';
 import type { TicketChange } from '../tickets/queries';
@@ -23,6 +23,8 @@ export function InlineField({
   choices,
   separator,
   change,
+  after,
+  paused = false,
 }: {
   label: string;
   value: string;
@@ -38,6 +40,10 @@ export function InlineField({
   separator?: string;
   // The change that saves `text` as the value of this field.
   change: (text: string) => TicketChange;
+  // Content after the input, given the draft; focus moving to it does not save the draft.
+  after?: (draft: string) => ReactNode;
+  // Leaving the field saves nothing, e.g. while a dialog opened from `after` is up.
+  paused?: boolean;
 }) {
   const { draft, setDraft, behind, reset, keep } = useDraft(value, normalize);
   const labelId = useId();
@@ -54,7 +60,9 @@ export function InlineField({
     else void actions.save(change(draft));
   }
 
-  function onBlur() {
+  function onBlur(event: FocusEvent<HTMLElement>) {
+    const next = event.relatedTarget;
+    if (paused || (next instanceof Node && event.currentTarget.contains(next))) return;
     if (!actions.busy) commit();
   }
 
@@ -65,7 +73,11 @@ export function InlineField({
   }
 
   return (
-    <label className={wide ? 'field wide' : 'field'} data-inline-dirty={dirty ? '' : undefined}>
+    <label
+      className={wide ? 'field wide' : 'field'}
+      data-inline-dirty={dirty ? '' : undefined}
+      onBlur={onBlur}
+    >
       <span id={labelId}>{label}</span>
       {choices === undefined ? (
         <input
@@ -77,7 +89,6 @@ export function InlineField({
           onChange={(event) => {
             setDraft(event.target.value);
           }}
-          onBlur={onBlur}
           onKeyDown={onKeyDown}
         />
       ) : (
@@ -91,10 +102,10 @@ export function InlineField({
           readOnly={readOnly}
           title={hint}
           onChange={setDraft}
-          onBlur={onBlur}
           onKeyDown={onKeyDown}
         />
       )}
+      {after?.(draft)}
     </label>
   );
 }
