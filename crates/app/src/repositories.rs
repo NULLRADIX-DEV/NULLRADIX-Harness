@@ -143,6 +143,19 @@ fn invalid(error: &RepositoryError) -> AppError {
 /// Branch names a checkout lists at most, its local and remote ones together.
 pub const MAX_BRANCHES: usize = 1000;
 
+/// What creating a local branch in a checkout came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BranchCreation {
+    /// Made just now; `from` is `origin/<name>`, the checked-out branch or a short hash.
+    Created { from: String },
+    /// A local branch of this name was there already.
+    Existed,
+    /// A branch differing from the name only in case exists, `origin/<name>` on the origin.
+    CaseClash { existing: String },
+    /// There is nothing to branch from: no commit and no remote branch of that name.
+    NoCommit,
+}
+
 pub struct RunnerService {
     runners: Arc<dyn RunnerRepository>,
     checkouts: Arc<dyn CheckoutRepository>,
@@ -369,6 +382,15 @@ impl RunnerService {
         root: &str,
     ) -> Result<Vec<String>, AppError> {
         self.port(runner).await?.branches(root).await
+    }
+
+    pub(crate) async fn create_branch(
+        &self,
+        runner: Id<Runner>,
+        root: &str,
+        name: &str,
+    ) -> Result<BranchCreation, AppError> {
+        self.port(runner).await?.create_branch(root, name).await
     }
 
     /// The repository checked out at `path` on `runner`, recorded on first sight.

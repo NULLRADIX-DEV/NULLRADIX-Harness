@@ -42,7 +42,7 @@ use nullradix_app::dispatcher_prompts::DispatcherPromptService;
 use nullradix_app::notifier::{Notice, NoticeKind, Notifier};
 use nullradix_app::projects::ProjectService;
 use nullradix_app::questions::{NewQuestion, QuestionService};
-use nullradix_app::repositories::{Located, RunnerService, not_a_git_project};
+use nullradix_app::repositories::{BranchCreation, Located, RunnerService, not_a_git_project};
 use nullradix_app::review::{
     BranchChanges, BranchFile, ChangedFile, FilePatch, ReviewParts, ReviewRequest, ReviewService,
     review_file_unknown,
@@ -318,6 +318,10 @@ impl RunnerPort for Machine {
     async fn branches(&self, _root: &str) -> Result<Vec<String>, AppError> {
         Ok(Vec::new())
     }
+
+    async fn create_branch(&self, _root: &str, _name: &str) -> Result<BranchCreation, AppError> {
+        Err(AppError::unavailable("runner-failed", "creates no branch"))
+    }
 }
 
 #[async_trait]
@@ -557,6 +561,8 @@ struct ScriptedGit {
     earlier: Mutex<Option<MergedEarlier>>,
     integrated: std::sync::atomic::AtomicBool,
     created: Mutex<Option<String>>,
+    /// The next `ensure_target` fails with this error.
+    target_error: Mutex<Option<AppError>>,
     deletion: Mutex<Option<BranchDeletion>>,
     requests: Mutex<Vec<MergeRequest>>,
     deleted: Mutex<Vec<DeleteBranch>>,
@@ -586,6 +592,9 @@ struct ScriptedGit {
 #[async_trait]
 impl MergeGit for ScriptedGit {
     async fn ensure_target(&self, _root: &str, _target: &str) -> Result<Option<String>, AppError> {
+        if let Some(error) = self.target_error.lock().unwrap().take() {
+            return Err(error);
+        }
         Ok(self.created.lock().unwrap().take())
     }
 
@@ -6286,6 +6295,56 @@ async fn the_ticket_target_and_the_squash_strategy_reach_the_merge() {
         f.jobs_of(&key).await[0].job.record().strategy,
         nullradix_domain::MergeStrategy::Squash
     );
+}
+
+#[tokio::test]
+async fn a_target_git_cannot_make_blocks_the_merge_and_nothing_is_merged() {
+    let refusals = [
+        (
+            nullradix_app::boards::branch_case_clash("release/1"),
+            "branch release/1 exists already in another case",
+        ),
+        (
+            nullradix_app::worktrees::no_commit(),
+            "create a first commit, a worktree cannot exist without one",
+        ),
+    ];
+    for (error, text) in refusals {
+        let f = fixture().await;
+        f.enable().await;
+        let key = f.ready("Targeted", &["auto"]).await;
+        f.tickets
+            .update(
+                &key,
+                &TicketPatch {
+                    target_branch: Some(Some(String::from("Release/1"))),
+                    ..TicketPatch::default()
+                },
+                &f.person,
+                f.record(&key).await.version,
+                FORCE,
+            )
+            .await
+            .unwrap();
+        f.dispatcher.pass.run().await;
+        f.agent_changes(&key, "done", None).await;
+        f.finish_run(&key).await;
+        *f.git.target_error.lock().unwrap() = Some(error);
+        let report = f.dispatcher.pass.run().await;
+        assert!(report.merged.is_empty(), "{report:?}");
+        assert!(report.errors.is_empty(), "{report:?}");
+        let record = f.record(&key).await;
+        assert_eq!(record.status, TicketStatus::Blocked);
+        let reason = format!("Merge: target branch Release/1 is not usable: {text}");
+        assert_eq!(record.blocked_reason.as_deref(), Some(reason.as_str()));
+        assert!(f.git.requests.lock().unwrap().is_empty());
+        let again = f.dispatcher.pass.run().await;
+        assert!(
+            again.merged.is_empty() && again.errors.is_empty(),
+            "{again:?}"
+        );
+        assert!(f.git.requests.lock().unwrap().is_empty());
+    }
 }
 
 #[tokio::test]
