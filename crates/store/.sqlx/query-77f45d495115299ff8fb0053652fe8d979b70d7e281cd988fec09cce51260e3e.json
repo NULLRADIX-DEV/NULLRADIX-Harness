@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO budgets (id, project_id, account_id, period, limit_cents, limit_tokens,\n                 released_until, created_at, updated_at, version)\n             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "77f45d495115299ff8fb0053652fe8d979b70d7e281cd988fec09cce51260e3e"
+}

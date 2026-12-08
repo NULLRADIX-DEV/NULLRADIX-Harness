@@ -1,0 +1,1143 @@
+//! Budgets: spending limits per local day or month, shown with how far the spend has come.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use nullradix_domain::{
+    Account, BUDGETS_MAX, Budget, BudgetLimits, BudgetPeriod, BudgetProblem, BudgetScope,
+    BudgetStanding, Id, LimitChange, PeriodBounds, Project, Spend, Timestamp, Version,
+    local_day_of, period_days, standing,
+};
+
+use crate::accounts::AccountRepository;
+use crate::dispatch::local_time::{LocalTime, local_day_start};
+use crate::projects::ProjectRepository;
+use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
+
+/// How an insert ended.
+#[derive(Debug)]
+pub enum BudgetInsert {
+    Inserted(Change),
+    /// A budget of the same scope and period exists.
+    Duplicate,
+    /// The most budgets are stored already.
+    TooMany,
+}
+
+/// How a version-guarded write ended.
+#[derive(Debug)]
+pub enum BudgetWrite {
+    Written(Change),
+    /// The stored budget has another version.
+    Stale,
+    Missing,
+}
+
+#[async_trait]
+pub trait BudgetRepository: Send + Sync {
+    async fn list(&self) -> Result<Vec<Budget>, AppError>;
+    async fn get(&self, id: Id<Budget>) -> Result<Option<Budget>, AppError>;
+    /// Stores `budget` unless its scope and period are taken or `max` budgets exist.
+    async fn insert(&self, budget: &Budget, max: usize) -> Result<BudgetInsert, AppError>;
+    /// Stores `next` if the stored row still has version `expected`.
+    async fn update(&self, next: &Budget, expected: Version) -> Result<BudgetWrite, AppError>;
+    async fn delete(
+        &self,
+        id: Id<Budget>,
+        expected: Version,
+        at: Timestamp,
+    ) -> Result<BudgetWrite, AppError>;
+}
+
+/// What runs cost, read from the run records.
+#[async_trait]
+pub trait BudgetSpend: Send + Sync {
+    /// The runs of `scope` created from `from` up to, but not including, `until`.
+    async fn spend(
+        &self,
+        scope: BudgetScope,
+        from: Timestamp,
+        until: Timestamp,
+    ) -> Result<Spend, AppError>;
+}
+
+#[must_use]
+pub fn budget_not_found(id: Id<Budget>) -> AppError {
+    AppError::not_found("budget-not-found", format!("budget {id} does not exist"))
+}
+
+#[must_use]
+pub fn budget_needs_person() -> AppError {
+    AppError::forbidden(
+        "budget-needs-person",
+        "budgets stay with the person: change them in the app or in a terminal outside the run",
+    )
+}
+
+fn duplicate(scope: BudgetScope, period: BudgetPeriod) -> AppError {
+    AppError::conflict(
+        "budget-duplicate",
+        format!(
+            "there is already a {} budget for {}",
+            period.as_str(),
+            match scope {
+                BudgetScope::All => "all runs",
+                BudgetScope::Project(_) => "this project",
+                BudgetScope::Account(_) => "this account",
+            }
+        ),
+    )
+}
+
+fn too_many() -> AppError {
+    AppError::conflict(
+        "budget-too-many",
+        format!("at most {BUDGETS_MAX} budgets are kept, delete one first"),
+    )
+}
+
+fn invalid(problems: &[BudgetProblem]) -> AppError {
+    let message = problems
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ");
+    AppError::invalid("budget-invalid", message).with_fields(
+        problems
+            .iter()
+            .map(|problem| FieldProblem {
+                field: problem.field.to_owned(),
+                message: problem.message.clone(),
+            })
+            .collect(),
+    )
+}
+
+fn field(field: &'static str, message: &str) -> BudgetProblem {
+    BudgetProblem {
+        field,
+        message: message.to_owned(),
+    }
+}
+
+/// What a request to create a budget says; text as it came in.
+#[derive(Debug, Clone, Copy)]
+pub struct NewBudget<'a> {
+    pub scope: &'a str,
+    pub project_id: Option<Id<Project>>,
+    pub account_id: Option<Id<Account>>,
+    pub period: &'a str,
+    pub limit_usd: Option<f64>,
+    pub limit_tokens: Option<i64>,
+}
+
+/// What a request to change a budget says.
+#[derive(Debug, Clone, Copy)]
+pub struct BudgetChanges {
+    pub limit_usd: LimitChange<f64>,
+    pub limit_tokens: LimitChange<i64>,
+}
+
+/// Key and name of the project a budget counts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectRef {
+    pub key: String,
+    pub name: String,
+}
+
+/// A budget with the names of its scope and its standing in the current period.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BudgetView {
+    pub budget: Budget,
+    pub project: Option<ProjectRef>,
+    pub account_name: Option<String>,
+    pub period: PeriodBounds,
+    pub spend: Spend,
+    pub standing: BudgetStanding,
+}
+
+/// What the service needs to read and write.
+pub struct BudgetPorts {
+    pub repository: Arc<dyn BudgetRepository>,
+    pub spend: Arc<dyn BudgetSpend>,
+    pub projects: Arc<dyn ProjectRepository>,
+    pub accounts: Arc<dyn AccountRepository>,
+    pub local: Arc<dyn LocalTime>,
+}
+
+pub struct BudgetService {
+    ports: BudgetPorts,
+    clock: Arc<dyn Clock>,
+    ids: Arc<dyn IdGenerator>,
+    signal: ChangeSignal,
+}
+
+impl std::fmt::Debug for BudgetService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BudgetService").finish_non_exhaustive()
+    }
+}
+
+/// Where a view sorts: all runs, projects by key, accounts by position, day before month.
+type SortKey = (u8, String, i64, BudgetPeriod, Id<Budget>);
+
+impl BudgetService {
+    #[must_use]
+    pub fn new(
+        ports: BudgetPorts,
+        clock: Arc<dyn Clock>,
+        ids: Arc<dyn IdGenerator>,
+        signal: ChangeSignal,
+    ) -> Self {
+        Self {
+            ports,
+            clock,
+            ids,
+            signal,
+        }
+    }
+
+    /// All budgets with their standing, in display order.
+    pub async fn list(&self) -> Result<Vec<BudgetView>, AppError> {
+        let budgets = self.ports.repository.list().await?;
+        self.present(budgets).await
+    }
+
+    pub async fn get(&self, id: Id<Budget>) -> Result<BudgetView, AppError> {
+        let budget = self
+            .ports
+            .repository
+            .get(id)
+            .await?
+            .ok_or_else(|| budget_not_found(id))?;
+        self.present_one(budget).await
+    }
+
+    pub async fn create(&self, request: &NewBudget<'_>) -> Result<BudgetView, AppError> {
+        let mut problems = Vec::new();
+        let scope = BudgetScope::parse(request.scope, request.project_id, request.account_id)
+            .map_err(|found| problems.extend(found))
+            .ok();
+        let period = BudgetPeriod::parse(request.period);
+        if period.is_none() {
+            problems.push(field("period", "must be day or month"));
+        }
+        let limits = BudgetLimits::parse(request.limit_usd, request.limit_tokens)
+            .map_err(|found| problems.extend(found))
+            .ok();
+        if let Some(missing) = self.missing_target(scope).await? {
+            problems.push(missing);
+        }
+        let (Some(scope), Some(period), Some(limits), true) =
+            (scope, period, limits, problems.is_empty())
+        else {
+            return Err(invalid(&problems));
+        };
+        let budget = Budget::create(
+            self.ids.as_ref().next(),
+            scope,
+            period,
+            limits,
+            self.clock.now(),
+        );
+        match self.ports.repository.insert(&budget, BUDGETS_MAX).await? {
+            BudgetInsert::Inserted(change) => self.signal.notify(&change),
+            BudgetInsert::Duplicate => return Err(duplicate(scope, period)),
+            BudgetInsert::TooMany => return Err(too_many()),
+        }
+        self.present_one(budget).await
+    }
+
+    /// Changes the limits; what is left out stays.
+    pub async fn update(
+        &self,
+        id: Id<Budget>,
+        changes: &BudgetChanges,
+        expected: Version,
+    ) -> Result<BudgetView, AppError> {
+        let current = self
+            .ports
+            .repository
+            .get(id)
+            .await?
+            .ok_or_else(|| budget_not_found(id))?;
+        if current.record().version != expected {
+            return Err(AppError::version_conflict("budget", id));
+        }
+        let limits = current
+            .record()
+            .limits
+            .changed(changes.limit_usd, changes.limit_tokens)
+            .map_err(|problems| invalid(&problems))?;
+        let Some(next) = current.limits_changed(limits, self.clock.now()) else {
+            return self.present_one(current).await;
+        };
+        match self.ports.repository.update(&next, expected).await? {
+            BudgetWrite::Written(change) => self.signal.notify(&change),
+            BudgetWrite::Stale => return Err(AppError::version_conflict("budget", id)),
+            BudgetWrite::Missing => return Err(budget_not_found(id)),
+        }
+        self.present_one(next).await
+    }
+
+    pub async fn delete(&self, id: Id<Budget>, expected: Version) -> Result<(), AppError> {
+        match self
+            .ports
+            .repository
+            .delete(id, expected, self.clock.now())
+            .await?
+        {
+            BudgetWrite::Written(change) => {
+                self.signal.notify(&change);
+                Ok(())
+            }
+            BudgetWrite::Stale => Err(AppError::version_conflict("budget", id)),
+            BudgetWrite::Missing => Err(budget_not_found(id)),
+        }
+    }
+
+    /// The first moment of the local day or month holding `now` and of the one after it.
+    async fn period_bounds(&self, period: BudgetPeriod, now: Timestamp) -> PeriodBounds {
+        let local = self.ports.local.as_ref();
+        let offset = local.offset_minutes(now).await;
+        let (first, after) = period_days(period, local_day_of(now, offset));
+        PeriodBounds {
+            starts_at: local_day_start(local, first, offset).await,
+            ends_at: local_day_start(local, after, offset).await,
+        }
+    }
+
+    /// The field problem of a project or account the scope names but nobody has.
+    async fn missing_target(
+        &self,
+        scope: Option<BudgetScope>,
+    ) -> Result<Option<BudgetProblem>, AppError> {
+        Ok(match scope {
+            Some(BudgetScope::Project(id)) => self
+                .ports
+                .projects
+                .get(id)
+                .await?
+                .is_none()
+                .then(|| field("projectId", "there is no such project")),
+            Some(BudgetScope::Account(id)) => self
+                .ports
+                .accounts
+                .get(id)
+                .await?
+                .is_none()
+                .then(|| field("accountId", "there is no such account")),
+            _ => None,
+        })
+    }
+
+    async fn present_one(&self, budget: Budget) -> Result<BudgetView, AppError> {
+        let id = budget.record().id;
+        self.present(vec![budget])
+            .await?
+            .pop()
+            .ok_or_else(|| budget_not_found(id))
+    }
+
+    /// The projects the budgets name; none are read when no budget names one.
+    async fn projects_of(
+        &self,
+        budgets: &[Budget],
+    ) -> Result<HashMap<Id<Project>, Project>, AppError> {
+        if !budgets
+            .iter()
+            .any(|budget| matches!(budget.record().scope, BudgetScope::Project(_)))
+        {
+            return Ok(HashMap::new());
+        }
+        Ok(self
+            .ports
+            .projects
+            .list()
+            .await?
+            .into_iter()
+            .map(|project| (project.id(), project))
+            .collect())
+    }
+
+    /// The accounts the budgets name; none are read when no budget names one.
+    async fn accounts_of(
+        &self,
+        budgets: &[Budget],
+    ) -> Result<HashMap<Id<Account>, Account>, AppError> {
+        if !budgets
+            .iter()
+            .any(|budget| matches!(budget.record().scope, BudgetScope::Account(_)))
+        {
+            return Ok(HashMap::new());
+        }
+        Ok(self
+            .ports
+            .accounts
+            .list()
+            .await?
+            .into_iter()
+            .map(|account| (account.id(), account))
+            .collect())
+    }
+
+    /// The budgets with names and standing; one a project or account was removed from is left out.
+    async fn present(&self, budgets: Vec<Budget>) -> Result<Vec<BudgetView>, AppError> {
+        let now = self.clock.now();
+        let wants = |wanted: BudgetPeriod| {
+            budgets
+                .iter()
+                .any(|budget| budget.record().period == wanted)
+        };
+        let day = if wants(BudgetPeriod::Day) {
+            Some(self.period_bounds(BudgetPeriod::Day, now).await)
+        } else {
+            None
+        };
+        let month = if wants(BudgetPeriod::Month) {
+            Some(self.period_bounds(BudgetPeriod::Month, now).await)
+        } else {
+            None
+        };
+        let projects = self.projects_of(&budgets).await?;
+        let accounts = self.accounts_of(&budgets).await?;
+        let mut views: Vec<(SortKey, BudgetView)> = Vec::with_capacity(budgets.len());
+        for budget in budgets {
+            let record = budget.record();
+            let Some(period) = (match record.period {
+                BudgetPeriod::Day => day,
+                BudgetPeriod::Month => month,
+            }) else {
+                continue;
+            };
+            let (order, text, position, project, account_name) = match record.scope {
+                BudgetScope::All => (0, String::new(), 0, None, None),
+                BudgetScope::Project(id) => {
+                    let Some(project) = projects.get(&id) else {
+                        continue;
+                    };
+                    let key = project.key().to_string();
+                    let named = ProjectRef {
+                        key: key.clone(),
+                        name: project.name().as_str().to_owned(),
+                    };
+                    (1, key, 0, Some(named), None)
+                }
+                BudgetScope::Account(id) => {
+                    let Some(account) = accounts.get(&id) else {
+                        continue;
+                    };
+                    (
+                        2,
+                        String::new(),
+                        account.position(),
+                        None,
+                        Some(account.name().as_str().to_owned()),
+                    )
+                }
+            };
+            let spend = self
+                .ports
+                .spend
+                .spend(record.scope, period.starts_at, period.ends_at)
+                .await?;
+            let key = (order, text, position, record.period, record.id);
+            let standing = standing(&budget, spend, now);
+            views.push((
+                key,
+                BudgetView {
+                    budget,
+                    project,
+                    account_name,
+                    period,
+                    spend,
+                    standing,
+                },
+            ));
+        }
+        views.sort_by(|(first, _), (second, _)| first.cmp(second));
+        Ok(views.into_iter().map(|(_, view)| view).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    use nullradix_domain::{
+        AccountName, AccountSlug, BudgetState, ConfigDir, ProjectKey, ProjectName,
+    };
+    use parking_lot::Mutex;
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::{ChangeOp, Entity, UuidV7Generator};
+
+    struct ManualClock(AtomicI64);
+
+    impl Clock for ManualClock {
+        fn now(&self) -> Timestamp {
+            Timestamp::from_millis(self.0.load(Ordering::SeqCst))
+        }
+    }
+
+    fn at(text: &str) -> Timestamp {
+        Timestamp::parse_rfc3339(text).unwrap()
+    }
+
+    #[derive(Default)]
+    struct Memory {
+        rows: Mutex<BTreeMap<Uuid, Budget>>,
+        feed: Mutex<Vec<ChangeOp>>,
+    }
+
+    impl Memory {
+        fn record(&self, op: ChangeOp, id: Id<Budget>) -> Change {
+            let mut feed = self.feed.lock();
+            feed.push(op);
+            Change {
+                seq: i64::try_from(feed.len()).unwrap(),
+                entity: Entity::Budget,
+                entity_id: id.as_uuid(),
+                op,
+                at: Timestamp::from_millis(0),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl BudgetRepository for Memory {
+        async fn list(&self) -> Result<Vec<Budget>, AppError> {
+            Ok(self.rows.lock().values().cloned().collect())
+        }
+
+        async fn get(&self, id: Id<Budget>) -> Result<Option<Budget>, AppError> {
+            Ok(self.rows.lock().get(&id.as_uuid()).cloned())
+        }
+
+        async fn insert(&self, budget: &Budget, max: usize) -> Result<BudgetInsert, AppError> {
+            let mut rows = self.rows.lock();
+            let record = budget.record();
+            if rows.values().any(|row| {
+                row.record().scope == record.scope && row.record().period == record.period
+            }) {
+                return Ok(BudgetInsert::Duplicate);
+            }
+            if rows.len() >= max {
+                return Ok(BudgetInsert::TooMany);
+            }
+            rows.insert(record.id.as_uuid(), budget.clone());
+            drop(rows);
+            Ok(BudgetInsert::Inserted(
+                self.record(ChangeOp::Insert, record.id),
+            ))
+        }
+
+        async fn update(&self, next: &Budget, expected: Version) -> Result<BudgetWrite, AppError> {
+            let id = next.record().id;
+            let mut rows = self.rows.lock();
+            match rows.get(&id.as_uuid()).map(|row| row.record().version) {
+                None => Ok(BudgetWrite::Missing),
+                Some(version) if version != expected => Ok(BudgetWrite::Stale),
+                Some(_) => {
+                    rows.insert(id.as_uuid(), next.clone());
+                    drop(rows);
+                    Ok(BudgetWrite::Written(self.record(ChangeOp::Update, id)))
+                }
+            }
+        }
+
+        async fn delete(
+            &self,
+            id: Id<Budget>,
+            expected: Version,
+            _at: Timestamp,
+        ) -> Result<BudgetWrite, AppError> {
+            let mut rows = self.rows.lock();
+            match rows.get(&id.as_uuid()).map(|row| row.record().version) {
+                None => Ok(BudgetWrite::Missing),
+                Some(version) if version != expected => Ok(BudgetWrite::Stale),
+                Some(_) => {
+                    rows.remove(&id.as_uuid());
+                    drop(rows);
+                    Ok(BudgetWrite::Written(self.record(ChangeOp::Delete, id)))
+                }
+            }
+        }
+    }
+
+    /// Answers one spend and remembers what it was asked.
+    #[derive(Default)]
+    struct Spends {
+        asked: Mutex<Vec<(BudgetScope, Timestamp, Timestamp)>>,
+    }
+
+    #[async_trait]
+    impl BudgetSpend for Spends {
+        async fn spend(
+            &self,
+            scope: BudgetScope,
+            from: Timestamp,
+            until: Timestamp,
+        ) -> Result<Spend, AppError> {
+            self.asked.lock().push((scope, from, until));
+            Ok(Spend {
+                cost_usd: 8.0,
+                tokens: 10,
+            })
+        }
+    }
+
+    struct Projects(Vec<Project>);
+
+    #[async_trait]
+    impl ProjectRepository for Projects {
+        async fn insert(&self, _project: &Project) -> Result<Change, AppError> {
+            unreachable!()
+        }
+
+        async fn list(&self) -> Result<Vec<Project>, AppError> {
+            Ok(self.0.clone())
+        }
+
+        async fn get(&self, id: Id<Project>) -> Result<Option<Project>, AppError> {
+            Ok(self.0.iter().find(|project| project.id() == id).cloned())
+        }
+
+        async fn update(&self, _project: &Project, _expected: Version) -> Result<Change, AppError> {
+            unreachable!()
+        }
+
+        async fn delete(
+            &self,
+            _id: Id<Project>,
+            _expected: Version,
+            _at: Timestamp,
+        ) -> Result<Change, AppError> {
+            unreachable!()
+        }
+    }
+
+    struct Accounts(Vec<Account>);
+
+    #[async_trait]
+    impl AccountRepository for Accounts {
+        async fn insert(&self, _account: &Account) -> Result<Change, AppError> {
+            unreachable!()
+        }
+
+        async fn list(&self) -> Result<Vec<Account>, AppError> {
+            Ok(self.0.clone())
+        }
+
+        async fn get(&self, id: Id<Account>) -> Result<Option<Account>, AppError> {
+            Ok(self.0.iter().find(|account| account.id() == id).cloned())
+        }
+
+        async fn update(&self, _account: &Account, _expected: Version) -> Result<Change, AppError> {
+            unreachable!()
+        }
+
+        async fn delete(
+            &self,
+            _id: Id<Account>,
+            _expected: Version,
+            _at: Timestamp,
+        ) -> Result<Change, AppError> {
+            unreachable!()
+        }
+    }
+
+    /// Local time with one offset change: `before` until `switch`, `after` from then on.
+    struct Switching {
+        switch: Timestamp,
+        before: i32,
+        after: i32,
+    }
+
+    #[async_trait]
+    impl LocalTime for Switching {
+        async fn offset_minutes(&self, moment: Timestamp) -> i32 {
+            if moment < self.switch {
+                self.before
+            } else {
+                self.after
+            }
+        }
+    }
+
+    fn project(number: u128, key: &str, name: &str) -> Project {
+        Project::new(
+            Id::from_uuid(Uuid::from_u128(number)),
+            ProjectKey::parse(key).unwrap(),
+            ProjectName::parse(name).unwrap(),
+            Timestamp::from_millis(1),
+        )
+    }
+
+    fn account(number: u128, name: &str, position: i64) -> Account {
+        Account::new(
+            Id::from_uuid(Uuid::from_u128(number)),
+            AccountSlug::parse(&name.to_lowercase()).unwrap(),
+            AccountName::parse(name).unwrap(),
+            ConfigDir::parse("/accounts/x").unwrap(),
+            position,
+            Timestamp::from_millis(1),
+        )
+    }
+
+    struct Fixture {
+        service: BudgetService,
+        memory: Arc<Memory>,
+        spends: Arc<Spends>,
+        arc: Id<Project>,
+        beta: Id<Project>,
+        max: Id<Account>,
+        work: Id<Account>,
+    }
+
+    fn fixture_in(local: Arc<dyn LocalTime>, now: &str) -> Fixture {
+        let memory = Arc::new(Memory::default());
+        let spends = Arc::new(Spends::default());
+        let projects = vec![project(10, "BET", "Beta"), project(11, "ARC", "Arches")];
+        let accounts = vec![account(20, "Max", 1), account(21, "Work", 2)];
+        let (beta, arc) = (projects[0].id(), projects[1].id());
+        let (max, work) = (accounts[0].id(), accounts[1].id());
+        let service = BudgetService::new(
+            BudgetPorts {
+                repository: memory.clone(),
+                spend: spends.clone(),
+                projects: Arc::new(Projects(projects)),
+                accounts: Arc::new(Accounts(accounts)),
+                local,
+            },
+            Arc::new(ManualClock(AtomicI64::new(at(now).as_millis()))),
+            Arc::new(UuidV7Generator),
+            ChangeSignal::new(),
+        );
+        Fixture {
+            service,
+            memory,
+            spends,
+            arc,
+            beta,
+            max,
+            work,
+        }
+    }
+
+    fn fixture() -> Fixture {
+        fixture_in(
+            Arc::new(crate::dispatch::local_time::UtcTime),
+            "2026-12-08T12:00:00Z",
+        )
+    }
+
+    fn day_usd(usd: f64) -> NewBudget<'static> {
+        NewBudget {
+            scope: "all",
+            project_id: None,
+            account_id: None,
+            period: "day",
+            limit_usd: Some(usd),
+            limit_tokens: None,
+        }
+    }
+
+    fn fields(error: &AppError) -> Vec<&str> {
+        error
+            .fields()
+            .iter()
+            .map(|problem| problem.field.as_str())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_budget_is_created_with_its_standing() {
+        let fixture = fixture();
+        let view = fixture.service.create(&day_usd(10.0)).await.unwrap();
+        assert_eq!(view.budget.record().limits.cents(), Some(1000));
+        assert_eq!(view.budget.record().version, Version::INITIAL);
+        assert_eq!(
+            view.spend,
+            Spend {
+                cost_usd: 8.0,
+                tokens: 10
+            }
+        );
+        assert_eq!(
+            (view.standing.percent, view.standing.state),
+            (80, BudgetState::Warning)
+        );
+        assert_eq!(view.period.starts_at, at("2026-12-08T00:00:00Z"));
+        assert_eq!(view.period.ends_at, at("2026-12-09T00:00:00Z"));
+        assert_eq!(*fixture.memory.feed.lock(), [ChangeOp::Insert]);
+        // the spend was read for exactly the period
+        assert_eq!(
+            *fixture.spends.asked.lock(),
+            [(BudgetScope::All, view.period.starts_at, view.period.ends_at)]
+        );
+    }
+
+    #[tokio::test]
+    async fn budgets_are_listed_all_then_projects_then_accounts_day_before_month() {
+        let fixture = fixture();
+        let specs = [
+            ("account", None, Some(fixture.work), "month"),
+            ("project", Some(fixture.beta), None, "day"),
+            ("account", None, Some(fixture.max), "day"),
+            ("all", None, None, "month"),
+            ("all", None, None, "day"),
+            ("account", None, Some(fixture.max), "month"),
+            ("project", Some(fixture.arc), None, "month"),
+        ];
+        for (scope, project_id, account_id, period) in specs {
+            let request = NewBudget {
+                scope,
+                project_id,
+                account_id,
+                period,
+                ..day_usd(10.0)
+            };
+            fixture.service.create(&request).await.unwrap();
+        }
+        let listed: Vec<(String, &str)> = fixture
+            .service
+            .list()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|view| {
+                let record = view.budget.record();
+                let who = view
+                    .project
+                    .map(|project| project.key)
+                    .or(view.account_name)
+                    .unwrap_or_default();
+                (
+                    format!("{}:{who}", record.scope.as_str()),
+                    record.period.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("all:", "day"),
+                ("all:", "month"),
+                ("project:ARC", "month"),
+                ("project:BET", "day"),
+                ("account:Max", "day"),
+                ("account:Max", "month"),
+                ("account:Work", "month"),
+            ]
+            .map(|(who, period)| (who.to_owned(), period))
+        );
+    }
+
+    #[tokio::test]
+    async fn bad_input_names_every_field_and_stores_nothing() {
+        let fixture = fixture();
+        let unknown_project = Id::from_uuid(Uuid::from_u128(99));
+        let unknown_account = Id::from_uuid(Uuid::from_u128(98));
+        let cases: [(NewBudget<'_>, &[&str]); 8] = [
+            (day_usd(0.001), &["limitUsd"]),
+            (
+                NewBudget {
+                    limit_usd: None,
+                    ..day_usd(1.0)
+                },
+                &["limitUsd"],
+            ),
+            (
+                NewBudget {
+                    project_id: Some(fixture.arc),
+                    ..day_usd(1.0)
+                },
+                &["projectId"],
+            ),
+            (
+                NewBudget {
+                    scope: "project",
+                    project_id: Some(unknown_project),
+                    ..day_usd(1.0)
+                },
+                &["projectId"],
+            ),
+            (
+                NewBudget {
+                    scope: "account",
+                    account_id: Some(unknown_account),
+                    ..day_usd(1.0)
+                },
+                &["accountId"],
+            ),
+            (
+                NewBudget {
+                    scope: "team",
+                    period: "week",
+                    limit_tokens: Some(0),
+                    ..day_usd(1.0)
+                },
+                &["scope", "period", "limitTokens"],
+            ),
+            (
+                NewBudget {
+                    period: "",
+                    ..day_usd(1.0)
+                },
+                &["period"],
+            ),
+            (
+                NewBudget {
+                    limit_tokens: Some(1_000_000_000_001),
+                    ..day_usd(1.0)
+                },
+                &["limitTokens"],
+            ),
+        ];
+        for (request, expected) in cases {
+            let error = fixture.service.create(&request).await.unwrap_err();
+            assert_eq!(error.code(), "budget-invalid", "{request:?}");
+            assert_eq!(fields(&error), expected, "{request:?}");
+        }
+        assert!(fixture.memory.rows.lock().is_empty());
+        assert!(fixture.memory.feed.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_scope_and_period_exist_once_and_at_most_100_budgets_are_kept() {
+        let fixture = fixture();
+        fixture.service.create(&day_usd(1.0)).await.unwrap();
+        let error = fixture.service.create(&day_usd(2.0)).await.unwrap_err();
+        assert_eq!(error.code(), "budget-duplicate");
+        let month = NewBudget {
+            period: "month",
+            ..day_usd(2.0)
+        };
+        fixture.service.create(&month).await.unwrap();
+        // fill up with rows of other scopes straight in the store
+        for number in 0..u128::try_from(BUDGETS_MAX - 2).unwrap() {
+            let budget = Budget::create(
+                Id::from_uuid(Uuid::from_u128(1000 + number)),
+                BudgetScope::Account(Id::from_uuid(Uuid::from_u128(5000 + number))),
+                BudgetPeriod::Day,
+                BudgetLimits::parse(Some(1.0), None).unwrap(),
+                Timestamp::from_millis(1),
+            );
+            fixture
+                .memory
+                .rows
+                .lock()
+                .insert(budget.record().id.as_uuid(), budget);
+        }
+        assert_eq!(fixture.memory.rows.lock().len(), BUDGETS_MAX);
+        let error = fixture
+            .service
+            .create(&NewBudget {
+                scope: "project",
+                project_id: Some(fixture.arc),
+                ..day_usd(1.0)
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "budget-too-many");
+        assert_eq!(fixture.memory.rows.lock().len(), BUDGETS_MAX);
+    }
+
+    #[tokio::test]
+    async fn an_update_changes_limits_under_the_current_version_only() {
+        let fixture = fixture();
+        let created = fixture
+            .service
+            .create(&NewBudget {
+                limit_tokens: Some(500),
+                ..day_usd(10.0)
+            })
+            .await
+            .unwrap();
+        let id = created.budget.record().id;
+        let keep = BudgetChanges {
+            limit_usd: LimitChange::Keep,
+            limit_tokens: LimitChange::Keep,
+        };
+        let cleared = fixture
+            .service
+            .update(
+                id,
+                &BudgetChanges {
+                    limit_tokens: LimitChange::Clear,
+                    ..keep
+                },
+                Version::INITIAL,
+            )
+            .await
+            .unwrap();
+        let limits = cleared.budget.record().limits;
+        assert_eq!((limits.cents(), limits.tokens()), (Some(1000), None));
+        assert_eq!(cleared.budget.record().version, Version::from_stored(2));
+        // nothing differs: no version bump, no change
+        let same = fixture
+            .service
+            .update(id, &keep, Version::from_stored(2))
+            .await
+            .unwrap();
+        assert_eq!(same.budget.record().version, Version::from_stored(2));
+        assert_eq!(
+            *fixture.memory.feed.lock(),
+            [ChangeOp::Insert, ChangeOp::Update]
+        );
+        let stale = fixture
+            .service
+            .update(id, &keep, Version::INITIAL)
+            .await
+            .unwrap_err();
+        assert_eq!(stale.code(), "version-conflict");
+        let both = fixture
+            .service
+            .update(
+                id,
+                &BudgetChanges {
+                    limit_usd: LimitChange::Clear,
+                    limit_tokens: LimitChange::Keep,
+                },
+                Version::from_stored(2),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (both.code(), fields(&both)),
+            ("budget-invalid", vec!["limitUsd"])
+        );
+        let gone = fixture
+            .service
+            .update(Id::from_uuid(Uuid::from_u128(7)), &keep, Version::INITIAL)
+            .await
+            .unwrap_err();
+        assert_eq!(gone.code(), "budget-not-found");
+    }
+
+    #[tokio::test]
+    async fn a_delete_needs_the_current_version() {
+        let fixture = fixture();
+        let id = fixture
+            .service
+            .create(&day_usd(1.0))
+            .await
+            .unwrap()
+            .budget
+            .record()
+            .id;
+        let stale = fixture
+            .service
+            .delete(id, Version::from_stored(2))
+            .await
+            .unwrap_err();
+        assert_eq!(stale.code(), "version-conflict");
+        fixture.service.delete(id, Version::INITIAL).await.unwrap();
+        let again = fixture
+            .service
+            .delete(id, Version::INITIAL)
+            .await
+            .unwrap_err();
+        assert_eq!(again.code(), "budget-not-found");
+        assert_eq!(
+            fixture.service.get(id).await.unwrap_err().code(),
+            "budget-not-found"
+        );
+        assert_eq!(fixture.service.list().await.unwrap().len(), 0);
+        assert_eq!(
+            *fixture.memory.feed.lock(),
+            [ChangeOp::Insert, ChangeOp::Delete]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_budget_of_a_removed_project_is_left_out() {
+        let fixture = fixture();
+        let gone = Budget::create(
+            Id::from_uuid(Uuid::from_u128(1)),
+            BudgetScope::Project(Id::from_uuid(Uuid::from_u128(404))),
+            BudgetPeriod::Day,
+            BudgetLimits::parse(Some(1.0), None).unwrap(),
+            Timestamp::from_millis(1),
+        );
+        fixture
+            .memory
+            .rows
+            .lock()
+            .insert(gone.record().id.as_uuid(), gone.clone());
+        assert_eq!(fixture.service.list().await.unwrap().len(), 0);
+        let error = fixture.service.get(gone.record().id).await.unwrap_err();
+        assert_eq!(error.code(), "budget-not-found");
+    }
+
+    fn berlin() -> Arc<Switching> {
+        // UTC+1 until the last Sunday of March 01:00 UTC, UTC+2 after
+        Arc::new(Switching {
+            switch: at("2026-03-29T01:00:00Z"),
+            before: 60,
+            after: 120,
+        })
+    }
+
+    #[tokio::test]
+    async fn a_day_with_a_clock_change_is_23_hours_long() {
+        let fixture = fixture_in(berlin(), "2026-03-29T10:00:00Z");
+        let bounds = fixture
+            .service
+            .period_bounds(BudgetPeriod::Day, at("2026-03-29T10:00:00Z"))
+            .await;
+        // local midnight of the 29th is 23:00 UTC of the 28th, the next one 22:00 UTC of the 29th
+        assert_eq!(bounds.starts_at, at("2026-03-28T23:00:00Z"));
+        assert_eq!(bounds.ends_at, at("2026-03-29T22:00:00Z"));
+        let before = fixture
+            .service
+            .period_bounds(BudgetPeriod::Day, at("2026-03-28T10:00:00Z"))
+            .await;
+        assert_eq!(before.starts_at, at("2026-03-27T23:00:00Z"));
+        assert_eq!(before.ends_at, at("2026-03-28T23:00:00Z"));
+    }
+
+    #[tokio::test]
+    async fn a_month_follows_the_clock_at_both_of_its_ends() {
+        let fixture = fixture_in(berlin(), "2026-03-15T10:00:00Z");
+        let march = fixture
+            .service
+            .period_bounds(BudgetPeriod::Month, at("2026-03-15T10:00:00Z"))
+            .await;
+        // March starts at UTC+1 and ends at UTC+2
+        assert_eq!(march.starts_at, at("2026-02-28T23:00:00Z"));
+        assert_eq!(march.ends_at, at("2026-03-31T22:00:00Z"));
+    }
+
+    #[tokio::test]
+    async fn december_ends_in_the_next_year() {
+        let fixture = fixture();
+        let december = fixture
+            .service
+            .period_bounds(BudgetPeriod::Month, at("2026-12-31T23:30:00Z"))
+            .await;
+        assert_eq!(december.starts_at, at("2026-12-01T00:00:00Z"));
+        assert_eq!(december.ends_at, at("2027-01-01T00:00:00Z"));
+    }
+
+    #[tokio::test]
+    async fn a_day_that_starts_in_a_clock_jump_starts_when_the_jump_ends() {
+        // UTC-4 until 04:00 UTC, then UTC-3: the jump skips local midnight of September 6th
+        let jump = Arc::new(Switching {
+            switch: at("2026-09-06T04:00:00Z"),
+            before: -240,
+            after: -180,
+        });
+        let fixture = fixture_in(jump, "2026-09-06T12:00:00Z");
+        let day = fixture
+            .service
+            .period_bounds(BudgetPeriod::Day, at("2026-09-06T12:00:00Z"))
+            .await;
+        assert_eq!(day.starts_at, at("2026-09-06T04:00:00Z"));
+        assert_eq!(day.ends_at, at("2026-09-07T03:00:00Z"));
+    }
+}

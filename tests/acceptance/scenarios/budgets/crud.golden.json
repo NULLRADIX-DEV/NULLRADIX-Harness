@@ -1,0 +1,674 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "the default account",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/accounts"
+    },
+    "response": {
+      "json": {
+        "items": {
+          "0": {
+            "id": "<ID-2>"
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "no budgets yet",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/budgets"
+    },
+    "response": {
+      "json": {
+        "items": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a day budget over all runs",
+    "request": {
+      "body": {
+        "limitTokens": 2000000,
+        "limitUsd": 10.5,
+        "period": "day",
+        "scope": "all"
+      },
+      "method": "POST",
+      "path": "/api/v1/budgets"
+    },
+    "response": {
+      "json": {
+        "accountId": null,
+        "accountName": null,
+        "createdAt": "<TIME>",
+        "id": "<ID-3>",
+        "limitTokens": 2000000,
+        "limitUsd": 10.5,
+        "period": "day",
+        "projectId": null,
+        "projectKey": null,
+        "projectName": null,
+        "releasedUntil": null,
+        "scope": "all",
+        "standing": {
+          "percent": 0,
+          "periodEndsAt": "<TIME>",
+          "periodStartsAt": "<TIME>",
+          "spentTokens": 0,
+          "spentUsd": 0.0,
+          "state": "ok"
+        },
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/budgets/<ID-3>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a month budget of one project",
+    "request": {
+      "body": {
+        "limitTokens": 90000000,
+        "limitUsd": 250,
+        "period": "month",
+        "projectId": "<ID-1>",
+        "scope": "project"
+      },
+      "method": "POST",
+      "path": "/api/v1/budgets"
+    },
+    "response": {
+      "json": {
+        "accountId": null,
+        "accountName": null,
+        "createdAt": "<TIME>",
+        "id": "<ID-4>",
+        "limitTokens": 90000000,
+        "limitUsd": 250.0,
+        "period": "month",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "projectName": "Arches",
+        "releasedUntil": null,
+        "scope": "project",
+        "standing": {
+          "percent": 0,
+          "periodEndsAt": "<TIME>",
+          "periodStartsAt": "<TIME>",
+          "spentTokens": 0,
+          "spentUsd": 0.0,
+          "state": "ok"
+        },
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/budgets/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a day budget of one account",
+    "request": {
+      "body": {
+        "accountId": "<ID-2>",
+        "limitUsd": 0.01,
+        "period": "day",
+        "scope": "account"
+      },
+      "method": "POST",
+      "path": "/api/v1/budgets"
+    },
+    "response": {
+      "json": {
+        "accountId": "<ID-2>",
+        "accountName": "Default",
+        "createdAt": "<TIME>",
+        "id": "<ID-5>",
+        "limitTokens": null,
+        "limitUsd": 0.01,
+        "period": "day",
+        "projectId": null,
+        "projectKey": null,
+        "projectName": null,
+        "releasedUntil": null,
+        "scope": "account",
+        "standing": {
+          "percent": 0,
+          "periodEndsAt": "<TIME>",
+          "periodStartsAt": "<TIME>",
+          "spentTokens": 0,
+          "spentUsd": 0.0,
+          "state": "ok"
+        },
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/budgets/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "name": "the same scope and period twice",
+    "request": {
+      "body": {
+        "limitUsd": 3,
+        "period": "day",
+        "scope": "all"
+      },
+      "method": "POST",
+      "path": "/api/v1/budgets"
+    },
+    "response": {
+      "json": {
+        "code": "budget-duplicate",
+        "detail": "there is already a day budget for all runs",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:budget-duplicate"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "a limit below one cent",
+    "request": {
+      "body": {
+        "limitUsd": 0.001,
+        "period": "month",
+        "scope": "all"
+      },
+      "method": "POST",
+      "path": "/api/v1/budgets"
+    },
+    "response": {
+      "json": {
+        "code": "budget-invalid",
+        "detail": "limitUsd: must be from 0.01 to 100000",
+        "errors": [
+          {
+            "field": "limitUsd",
+            "message": "must be from 0.01 to 100000"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:budget-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "no limit at all",
+    "request": {
+      "body": {
+        "limitTokens": null,
+        "limitUsd": null,
+        "period": "month",
+        "scope": "all"
+      },
+      "method": "POST",
+      "path": "/api/v1/budgets"
+    },
+    "response": {
+      "json": {
+        "code": "budget-invalid",
+        "detail": "limitUsd: set a dollar or a token limit",
+        "errors": [
+          {
+            "field": "limitUsd",
+            "message": "set a dollar or a token limit"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:budget-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a project that does not exist",
+    "request": {
+      "body": {
+        "limitUsd": 5,
+        "period": "month",
+        "projectId": "<ID-6>",
+        "scope": "project"
+      },
+      "method": "POST",
+      "path": "/api/v1/budgets"
+    },
+    "response": {
+      "json": {
+        "code": "budget-invalid",
+        "detail": "projectId: there is no such project",
+        "errors": [
+          {
+            "field": "projectId",
+            "message": "there is no such project"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:budget-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a project with the scope all",
+    "request": {
+      "body": {
+        "limitUsd": 5,
+        "period": "month",
+        "projectId": "<ID-1>",
+        "scope": "all"
+      },
+      "method": "POST",
+      "path": "/api/v1/budgets"
+    },
+    "response": {
+      "json": {
+        "code": "budget-invalid",
+        "detail": "projectId: is only allowed for the scope project",
+        "errors": [
+          {
+            "field": "projectId",
+            "message": "is only allowed for the scope project"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:budget-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "the list keeps its order",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/budgets"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "accountId": null,
+            "accountName": null,
+            "createdAt": "<TIME>",
+            "id": "<ID-3>",
+            "limitTokens": 2000000,
+            "limitUsd": 10.5,
+            "period": "day",
+            "projectId": null,
+            "projectKey": null,
+            "projectName": null,
+            "releasedUntil": null,
+            "scope": "all",
+            "standing": {
+              "percent": 0,
+              "periodEndsAt": "<TIME>",
+              "periodStartsAt": "<TIME>",
+              "spentTokens": 0,
+              "spentUsd": 0.0,
+              "state": "ok"
+            },
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "accountId": null,
+            "accountName": null,
+            "createdAt": "<TIME>",
+            "id": "<ID-4>",
+            "limitTokens": 90000000,
+            "limitUsd": 250.0,
+            "period": "month",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "projectName": "Arches",
+            "releasedUntil": null,
+            "scope": "project",
+            "standing": {
+              "percent": 0,
+              "periodEndsAt": "<TIME>",
+              "periodStartsAt": "<TIME>",
+              "spentTokens": 0,
+              "spentUsd": 0.0,
+              "state": "ok"
+            },
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "accountId": "<ID-2>",
+            "accountName": "Default",
+            "createdAt": "<TIME>",
+            "id": "<ID-5>",
+            "limitTokens": null,
+            "limitUsd": 0.01,
+            "period": "day",
+            "projectId": null,
+            "projectKey": null,
+            "projectName": null,
+            "releasedUntil": null,
+            "scope": "account",
+            "standing": {
+              "percent": 0,
+              "periodEndsAt": "<TIME>",
+              "periodStartsAt": "<TIME>",
+              "spentTokens": 0,
+              "spentUsd": 0.0,
+              "state": "ok"
+            },
+            "updatedAt": "<TIME>",
+            "version": 1
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "one budget by id",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/budgets/<ID-4>"
+    },
+    "response": {
+      "json": {
+        "accountId": null,
+        "accountName": null,
+        "createdAt": "<TIME>",
+        "id": "<ID-4>",
+        "limitTokens": 90000000,
+        "limitUsd": 250.0,
+        "period": "month",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "projectName": "Arches",
+        "releasedUntil": null,
+        "scope": "project",
+        "standing": {
+          "percent": 0,
+          "periodEndsAt": "<TIME>",
+          "periodStartsAt": "<TIME>",
+          "spentTokens": 0,
+          "spentUsd": 0.0,
+          "state": "ok"
+        },
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "clear the token limit",
+    "request": {
+      "body": {
+        "limitTokens": null,
+        "version": 1
+      },
+      "method": "PATCH",
+      "path": "/api/v1/budgets/<ID-3>"
+    },
+    "response": {
+      "json": {
+        "accountId": null,
+        "accountName": null,
+        "createdAt": "<TIME>",
+        "id": "<ID-3>",
+        "limitTokens": null,
+        "limitUsd": 10.5,
+        "period": "day",
+        "projectId": null,
+        "projectKey": null,
+        "projectName": null,
+        "releasedUntil": null,
+        "scope": "all",
+        "standing": {
+          "percent": 0,
+          "periodEndsAt": "<TIME>",
+          "periodStartsAt": "<TIME>",
+          "spentTokens": 0,
+          "spentUsd": 0.0,
+          "state": "ok"
+        },
+        "updatedAt": "<TIME>",
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "clearing both limits",
+    "request": {
+      "body": {
+        "limitTokens": null,
+        "limitUsd": null,
+        "version": 1
+      },
+      "method": "PATCH",
+      "path": "/api/v1/budgets/<ID-4>"
+    },
+    "response": {
+      "json": {
+        "code": "budget-invalid",
+        "detail": "limitUsd: set a dollar or a token limit",
+        "errors": [
+          {
+            "field": "limitUsd",
+            "message": "set a dollar or a token limit"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:budget-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a stale version",
+    "request": {
+      "body": {
+        "limitUsd": 20,
+        "version": 1
+      },
+      "method": "PATCH",
+      "path": "/api/v1/budgets/<ID-3>"
+    },
+    "response": {
+      "json": {
+        "code": "version-conflict",
+        "detail": "budget <ID-3> was changed by someone else, reload and try again",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:version-conflict"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "delete with a stale version",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/budgets/<ID-3>?version=1"
+    },
+    "response": {
+      "json": {
+        "code": "version-conflict",
+        "detail": "budget <ID-3> was changed by someone else, reload and try again",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:version-conflict"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "a run may not create a budget",
+    "request": {
+      "body": {
+        "limitUsd": 5,
+        "period": "month",
+        "scope": "all"
+      },
+      "headers": {
+        "X-Nullradix-Run": "run-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/budgets"
+    },
+    "response": {
+      "json": {
+        "code": "budget-needs-person",
+        "detail": "budgets stay with the person: change them in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:budget-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a run may not delete a budget",
+    "request": {
+      "headers": {
+        "X-Nullradix-Run": "run-1"
+      },
+      "method": "DELETE",
+      "path": "/api/v1/budgets/<ID-3>?version=2"
+    },
+    "response": {
+      "json": {
+        "code": "budget-needs-person",
+        "detail": "budgets stay with the person: change them in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:budget-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "delete with the right version",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/budgets/<ID-3>?version=2"
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "the budget is gone",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/budgets/<ID-3>"
+    },
+    "response": {
+      "json": {
+        "code": "budget-not-found",
+        "detail": "budget <ID-3> does not exist",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:budget-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "the others stay",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/budgets"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "accountId": null,
+            "accountName": null,
+            "createdAt": "<TIME>",
+            "id": "<ID-4>",
+            "limitTokens": 90000000,
+            "limitUsd": 250.0,
+            "period": "month",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "projectName": "Arches",
+            "releasedUntil": null,
+            "scope": "project",
+            "standing": {
+              "percent": 0,
+              "periodEndsAt": "<TIME>",
+              "periodStartsAt": "<TIME>",
+              "spentTokens": 0,
+              "spentUsd": 0.0,
+              "state": "ok"
+            },
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "accountId": "<ID-2>",
+            "accountName": "Default",
+            "createdAt": "<TIME>",
+            "id": "<ID-5>",
+            "limitTokens": null,
+            "limitUsd": 0.01,
+            "period": "day",
+            "projectId": null,
+            "projectKey": null,
+            "projectName": null,
+            "releasedUntil": null,
+            "scope": "account",
+            "standing": {
+              "percent": 0,
+              "periodEndsAt": "<TIME>",
+              "periodStartsAt": "<TIME>",
+              "spentTokens": 0,
+              "spentUsd": 0.0,
+              "state": "ok"
+            },
+            "updatedAt": "<TIME>",
+            "version": 1
+          }
+        ]
+      },
+      "status": 200
+    }
+  }
+]
