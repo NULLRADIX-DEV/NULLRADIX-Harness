@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { ApiProblemError, isVersionConflict } from '../../shared/api/errors';
-import { problemMessage } from '../../shared/api/problemMessage';
 import { runLimited } from '../../shared/lib/runLimited';
 import { useToast, type ToastOptions } from '../../shared/ui/Toast';
 import { boardKeys } from '../boards/queries';
@@ -19,28 +18,28 @@ const CONCURRENCY = 4;
 
 let listening = false;
 
-// Sends a delete once; the answer is the reason it was refused, or null when the ticket is gone.
-function send(item: Pending, keepalive: boolean): Promise<string | null> {
-  item.sent ??= attempt(item, keepalive);
+// Sends a delete once, with keepalive so a send in flight outlives the page; null means deleted.
+function send(item: Pending): Promise<string | null> {
+  item.sent ??= attempt(item);
   return item.sent;
 }
 
-async function attempt({ key, version }: DeleteItem, keepalive: boolean): Promise<string | null> {
+async function attempt({ key, version }: DeleteItem): Promise<string | null> {
   try {
-    await deleteTicketNow(key, version, keepalive ? { keepalive } : undefined);
+    await deleteTicketNow(key, version, { keepalive: true });
     return null;
   } catch (error) {
     // already gone counts as deleted
     if (error instanceof ApiProblemError && error.status === 404) return null;
     if (isVersionConflict(error)) return `${key} changed meanwhile and was not deleted.`;
-    const reason = problemMessage(error, {}, 'the daemon could not delete it');
-    return `${key} was not deleted: ${reason ?? 'the daemon could not delete it'}`;
+    const detailed = error instanceof ApiProblemError && error.status < 500 && error.status !== 401;
+    return `${key} was not deleted: ${detailed ? error.detail : 'the daemon could not delete it'}`;
   }
 }
 
-// The page closing cannot wait for the toast: the deletes go out now and outlive the page.
+// The page closing cannot wait for the toast; a killed page or a quit Tauri shell never fires this.
 function sendAllOnClose() {
-  for (const item of pending.values()) void send(item, true);
+  for (const item of pending.values()) void send(item);
 }
 
 function listen() {
@@ -67,6 +66,12 @@ export function useBoardCards(boardId: string, enabled = true) {
   return useQuery({ ...cardsQuery(boardId), enabled, select });
 }
 
+interface Result {
+  item: Pending;
+  // why the ticket was not deleted, or null when it is gone
+  reason: string | null;
+}
+
 // Hides the tickets behind a toast with Undo; the delete goes out when the toast ends without it.
 export function useScheduleDelete() {
   const queryClient = useQueryClient();
@@ -78,40 +83,67 @@ export function useScheduleDelete() {
       for (const item of mine) pending.set(item.key, item);
       publish();
 
-      const release = (keys: readonly string[]) => {
-        for (const key of keys) pending.delete(key);
+      const release = () => {
+        for (const item of mine) pending.delete(item.key);
         publish();
       };
 
-      const commit = async () => {
-        const refused: string[] = [];
-        const failedKeys: string[] = [];
-        await runLimited(mine, CONCURRENCY, async (item) => {
-          const reason = await send(item, false);
-          if (reason !== null) {
-            refused.push(reason);
-            failedKeys.push(item.key);
-          }
-        });
-        for (const reason of refused) toast({ message: reason, tone: 'danger' });
+      // Lists of boards off screen are not refetched; they must not bring a deleted card back.
+      const forget = (keys: readonly string[]) => {
+        queryClient.setQueriesData<TicketCard[]>({ queryKey: ticketKeys.lists() }, (cards) =>
+          cards?.filter((card) => !keys.includes(card.key)),
+        );
+      };
+
+      // A deleted ticket stays hidden until the lists dropped it, a refused one returns.
+      const settle = async (results: readonly Result[], undone: boolean) => {
+        const gone = results.filter((r) => r.reason === null).map((r) => r.item.key);
+        const refused = results.flatMap((r) =>
+          r.reason === null ? [] : [{ ...r, reason: r.reason }],
+        );
+        forget(gone);
+        if (undone) for (const key of gone) toast({ message: `${key} was already deleted` });
+        else for (const r of refused) toast({ message: r.reason, tone: 'danger' });
         try {
-          await refetch(queryClient, failedKeys);
+          await refetch(
+            queryClient,
+            refused.map((r) => r.item.key),
+          );
         } finally {
-          // a deleted ticket stays hidden until the refetch drops it, a refused one returns
-          release(mine.map((item) => item.key));
+          release();
         }
       };
 
-      const undo = () => {
-        const sent = mine.some((item) => item.sent !== null);
-        release(mine.map((item) => item.key));
-        // a delete that already left with the page cannot be taken back: show what is left
-        if (sent) void refetch(queryClient, []);
+      const commit = async () => {
+        const results = await runLimited(mine, CONCURRENCY, async (item) => ({
+          item,
+          reason: await send(item),
+        }));
+        await settle(results, false);
+      };
+
+      // A delete that already left with the page cannot be taken back; its answer decides.
+      const undo = async () => {
+        const left = mine.filter((item) => item.sent !== null);
+        if (left.length === 0) {
+          release();
+          return;
+        }
+        const results = await Promise.all(
+          left.map(async (item) => ({ item, reason: await send(item) })),
+        );
+        await settle(results, true);
       };
 
       const options: ToastOptions = {
         message,
-        action: { label: 'Undo', onAction: undo },
+        action: {
+          label: 'Undo',
+          onAction: () => {
+            void undo();
+          },
+        },
+        focusAction: true,
         onLeave: () => {
           void commit();
         },

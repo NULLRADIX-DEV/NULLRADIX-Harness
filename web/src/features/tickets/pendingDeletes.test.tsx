@@ -1,9 +1,11 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { boardServer, entry, ticket } from '../../test/boardServer';
 import { problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
+import { pending } from './pendingStore';
+import { ticketKeys, type TicketCard } from './queries';
 
 const KEY = 'ARC-0001';
 const SECOND = 'ARC-0002';
@@ -16,11 +18,12 @@ function server() {
   });
 }
 
-async function deleteFromPanel(key: string) {
+async function deleteFromPanel(key: string, version?: number) {
   const backlog = await screen.findByRole('region', { name: 'Backlog' });
   await userEvent.click(await within(backlog).findByRole('button', { name: new RegExp(key) }));
   const panel = within(await screen.findByRole('dialog', { name: `Ticket ${key}` }));
   await panel.findByRole('textbox', { name: 'Title' });
+  if (version !== undefined) await panel.findByText(new RegExp(`Version ${String(version)}`));
   await userEvent.click(panel.getByRole('button', { name: 'Delete ticket' }));
   const confirm = within(panel.getByRole('alertdialog', { name: `Delete ${key}` }));
   await userEvent.click(confirm.getByRole('button', { name: 'Delete' }));
@@ -62,6 +65,9 @@ describe('a deferred ticket delete', () => {
     expect(await backlog().findByText(TITLE)).toBeInTheDocument();
     expect(screen.queryByText(`${KEY} deleted`)).not.toBeInTheDocument();
     expect(api.requests(`DELETE ${BASE}`)).toHaveLength(0);
+    window.dispatchEvent(new Event('pagehide'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(api.requests(`DELETE ${BASE}`)).toHaveLength(0);
   });
 
   it('sends one delete with the version of the card when the toast is closed', async () => {
@@ -92,6 +98,17 @@ describe('a deferred ticket delete', () => {
     );
     expect(await backlog().findByText(TITLE)).toBeInTheDocument();
     expect(fake.entries.has(KEY)).toBe(true);
+
+    await deleteFromPanel(KEY, 2);
+    await userEvent.click(toastOf(`${KEY} deleted`).getByRole('button', { name: 'Dismiss' }));
+
+    await waitFor(() => {
+      expect(fake.api.requests(`DELETE ${BASE}`)).toHaveLength(2);
+    });
+    expect(new URL(fake.api.requests(`DELETE ${BASE}`)[1]?.url ?? '').search).toBe('?version=2');
+    await waitFor(() => {
+      expect(fake.entries.has(KEY)).toBe(false);
+    });
   });
 
   it('names the reason of any other refusal and shows the card again', async () => {
@@ -160,5 +177,75 @@ describe('a deferred ticket delete', () => {
     expect(api.requests(`DELETE ${BASE}`)).toHaveLength(0);
     expect(backlog().queryByText(TITLE)).not.toBeInTheDocument();
     expect(toastOf(`${KEY} deleted`).getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+  });
+
+  it('says the ticket was already deleted when Undo comes after the page closed', async () => {
+    const { api } = server();
+    renderApp('/board');
+    await deleteFromPanel(KEY);
+    window.dispatchEvent(new Event('pagehide'));
+    await waitFor(() => {
+      expect(api.requests(`DELETE ${BASE}`)).toHaveLength(1);
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+
+    expect(await screen.findByText(`${KEY} was already deleted`)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(pending.size).toBe(0);
+    });
+    expect(backlog().queryByText(TITLE)).not.toBeInTheDocument();
+    expect(backlog().getByText('Serve the API')).toBeInTheDocument();
+  });
+
+  it('keeps a deleted card out of a list that was off screen when the toast ended', async () => {
+    const { api } = server();
+    const { router, queryClient } = renderApp('/board');
+    await deleteFromPanel(KEY);
+    await act(() => router.navigate('/search'));
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: 'Backlog' })).not.toBeInTheDocument();
+    });
+    await userEvent.click(toastOf(`${KEY} deleted`).getByRole('button', { name: 'Dismiss' }));
+
+    await waitFor(() => {
+      expect(api.requests(`DELETE ${BASE}`)).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(pending.size).toBe(0);
+    });
+    const lists = queryClient
+      .getQueriesData<TicketCard[]>({ queryKey: ticketKeys.lists() })
+      .flatMap(([, cards]) => (cards === undefined ? [] : [cards]));
+    expect(lists).toHaveLength(1);
+    expect(lists[0]?.map((card) => card.key)).toEqual([SECOND]);
+  });
+
+  it('opens no panel for a ticket waiting to be deleted, by history or by link', async () => {
+    server();
+    const { router } = renderApp('/board');
+    await deleteFromPanel(KEY);
+    expect(router.state.location.search).not.toContain('ticket=');
+
+    await act(() => router.navigate(-1));
+    expect(router.state.location.search).not.toContain('ticket=');
+    await act(() => router.navigate(`/board?ticket=${KEY}`));
+
+    expect(await backlog().findByText('Serve the API')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: `Ticket ${KEY}` })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+  });
+
+  it('puts the focus on Undo so the keyboard can take the delete back', async () => {
+    const { api } = server();
+    renderApp('/board');
+    await deleteFromPanel(KEY);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Undo' })).toHaveFocus();
+    });
+    await userEvent.keyboard('{Enter}');
+
+    expect(await backlog().findByText(TITLE)).toBeInTheDocument();
+    expect(api.requests(`DELETE ${BASE}`)).toHaveLength(0);
   });
 });

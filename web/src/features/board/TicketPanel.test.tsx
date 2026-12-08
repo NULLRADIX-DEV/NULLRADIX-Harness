@@ -828,35 +828,13 @@ describe('TicketPanel', () => {
     expect(await panel.findByRole('checkbox', { name: 'Step 2: Renamed' })).not.toBeChecked();
   });
 
-  it('deletes the ticket after confirmation once the toast is closed', async () => {
-    const { api } = server();
-    renderApp('/board');
-    const panel = await openTicket();
-    await userEvent.click(panel.getByRole('button', { name: 'Delete ticket' }));
-    const confirm = within(panel.getByRole('alertdialog', { name: `Delete ${KEY}` }));
-    expect(confirm.getByText(`Delete ${KEY}?`)).toBeInTheDocument();
-    await userEvent.click(confirm.getByRole('button', { name: 'Delete' }));
-
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog', { name: `Ticket ${KEY}` })).not.toBeInTheDocument();
-    });
-    const backlog = screen.getByRole('region', { name: 'Backlog' });
-    await waitFor(() => {
-      expect(within(backlog).queryByText('Show the board')).not.toBeInTheDocument();
-    });
-    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    await waitFor(() => {
-      expect(api.requests(`DELETE ${BASE}`)).toHaveLength(1);
-    });
-    expect(new URL(api.requests(`DELETE ${BASE}`)[0]?.url ?? '').search).toBe('?version=1');
-  });
-
   it('tells that the ticket is deleted in a toast with an undo', async () => {
     server();
     renderApp('/board');
     const panel = await openTicket();
     await userEvent.click(panel.getByRole('button', { name: 'Delete ticket' }));
     const confirm = within(panel.getByRole('alertdialog', { name: `Delete ${KEY}` }));
+    expect(confirm.getByText(`Delete ${KEY}?`)).toBeInTheDocument();
     await userEvent.click(confirm.getByRole('button', { name: 'Delete' }));
 
     expect(await screen.findByText(`${KEY} deleted`)).toBeInTheDocument();

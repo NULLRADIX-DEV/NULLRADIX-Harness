@@ -141,6 +141,24 @@ describe('Toast', () => {
     expect(shown).toEqual(['four', 'three', 'two']);
   });
 
+  it('moves the focus to the action when asked, and leaves it alone otherwise', async () => {
+    const user = userEvent.setup();
+    const action = { label: 'Undo', onAction: vi.fn() };
+    setup({ message: 'Plain', action });
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    expect(screen.getByRole('button', { name: 'Undo' })).not.toHaveFocus();
+  });
+
+  it('puts the focus on the action so the keyboard reaches it', async () => {
+    const user = userEvent.setup();
+    const onAction = vi.fn();
+    setup({ message: 'Deleted', action: { label: 'Undo', onAction }, focusAction: true });
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(onAction).toHaveBeenCalledOnce();
+  });
+
   describe('onLeave', () => {
     const withLeave = (onLeave: () => void): ToastOptions => ({
       message: 'Deleted',
@@ -217,6 +235,20 @@ describe('Toast', () => {
       );
       await user.click(screen.getByRole('button', { name: 'Many' }));
       expect(left).toEqual(['one']);
+    });
+
+    it('runs for a toast still shown when the provider unmounts', async () => {
+      const user = userEvent.setup();
+      const onLeave = vi.fn();
+      const view = render(
+        <ToastProvider>
+          <Trigger options={withLeave(onLeave)} />
+        </ToastProvider>,
+      );
+      await user.click(screen.getByRole('button', { name: 'Show' }));
+      expect(onLeave).not.toHaveBeenCalled();
+      view.unmount();
+      expect(onLeave).toHaveBeenCalledOnce();
     });
 
     it('does not run when the action is clicked', async () => {

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { useLocation, useSearchParams } from 'react-router';
 import { boardsQuery } from '../boards/queries';
 import { useBoardCards } from '../tickets/pendingDeletes';
+import { usePendingDeleteKeys } from '../tickets/pendingStore';
 import { DispatcherIndicator } from '../dispatcher/DispatcherIndicator';
 import { DependencyGraphDialog } from '../dependencies/DependencyGraphDialog';
 import { DispatcherOverview } from '../dispatcher/DispatcherOverview';
@@ -108,7 +109,10 @@ export function BoardPage() {
   const [graphing, setGraphing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const board = boards.data ? pickBoard(boards.data, choice) : undefined;
-  const openKey = searchParams.get(TICKET_PARAM);
+  // a ticket waiting to be deleted has no panel, however the address came to name it
+  const hidden = usePendingDeleteKeys();
+  const requested = searchParams.get(TICKET_PARAM);
+  const openKey = requested !== null && hidden.has(requested) ? null : requested;
   const filter = useMemo(() => readFilter(searchParams), [searchParams]);
   const setFilter = useCallback(
     (next: BoardFilter) => {
@@ -201,13 +205,16 @@ export function BoardPage() {
     });
   }
 
-  function closeTicket() {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.delete(TICKET_PARAM);
-      next.delete(COMMENT_PARAM);
-      return next;
-    });
+  function closeTicket(replace = false) {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete(TICKET_PARAM);
+        next.delete(COMMENT_PARAM);
+        return next;
+      },
+      { replace },
+    );
   }
 
   function choose(id: string) {
@@ -400,7 +407,12 @@ export function BoardPage() {
           ticketKey={openKey}
           commentId={searchParams.get(COMMENT_PARAM)}
           neighbours={neighbours}
-          onClose={closeTicket}
+          onClose={() => {
+            closeTicket();
+          }}
+          onRemoved={() => {
+            closeTicket(true);
+          }}
           onOpen={openTicket}
         />
       )}

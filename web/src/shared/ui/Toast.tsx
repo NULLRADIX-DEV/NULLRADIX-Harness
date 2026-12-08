@@ -23,6 +23,8 @@ export interface ToastOptions {
   duration?: number;
   // Runs once when the toast goes away without its action: expiry, close, Escape or displaced.
   onLeave?: () => void;
+  // The focus moves to the action when the toast appears, so the keyboard reaches it in time.
+  focusAction?: boolean;
 }
 
 interface ToastItem extends ToastOptions {
@@ -63,6 +65,11 @@ function ToastCard({
   const [paused, setPaused] = useState(false);
   const sticky = tone === 'danger';
   const expire = useEffectEvent(onClose);
+  const card = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (item.focusAction) card.current?.querySelector<HTMLElement>('.toast-action')?.focus();
+  }, [item.focusAction]);
 
   useEffect(() => {
     if (sticky || paused) return;
@@ -74,6 +81,7 @@ function ToastCard({
 
   return (
     <div
+      ref={card}
       className="toast"
       data-tone={tone}
       role={tone === 'danger' ? 'alert' : 'status'}
@@ -128,6 +136,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setItems(shown.current);
     for (const displaced of all.slice(0, all.length - shown.current.length)) displaced.onLeave?.();
   }, []);
+  // Toasts still shown when the app goes away end like those that expire.
+  useEffect(
+    () => () => {
+      const left = shown.current;
+      shown.current = [];
+      for (const item of left) item.onLeave?.();
+    },
+    [],
+  );
   const remove = useCallback((id: number, acted: boolean) => {
     const gone = shown.current.find((item) => item.id === id);
     if (gone === undefined) return;
