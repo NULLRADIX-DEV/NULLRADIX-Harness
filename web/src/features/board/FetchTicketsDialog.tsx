@@ -7,7 +7,7 @@ import { Dialog } from '../../shared/ui/Dialog';
 import { FormError } from '../../shared/ui/FormError';
 import { Select } from '../../shared/ui/Select';
 import type { Board } from '../boards/queries';
-import { COLUMN_LABELS, COLUMNS, PRIORITY_LABELS } from '../tickets/labels';
+import { byColumn, COLUMN_LABELS, PRIORITY_LABELS, PRIORITY_TONE } from '../tickets/labels';
 import { cardsQuery, useImportTickets, type Column, type TicketCard } from '../tickets/queries';
 import { fetchTicketsProblem } from './boardMessages';
 import { fetchSources } from './fetchSources';
@@ -37,10 +37,9 @@ interface Group {
 
 // The cards of a board by column in board order; columns without a card are left out.
 function groupsOf(cards: readonly TicketCard[]): Group[] {
-  return COLUMNS.map((column) => ({
-    column,
-    cards: cards.filter((card) => card.column === column),
-  })).filter((group) => group.cards.length > 0);
+  return Array.from(byColumn(cards), ([column, inColumn]) => ({ column, cards: inColumn })).filter(
+    (group) => group.cards.length > 0,
+  );
 }
 
 function ColumnGroup({
@@ -60,13 +59,20 @@ function ColumnGroup({
 }) {
   const label = COLUMN_LABELS[group.column];
   const keys = group.cards.map((card) => card.key);
+  const listId = useId();
   return (
     <section className="fetch-column">
       <div className="fetch-column-head">
-        <Button variant="ghost" className="fetch-fold" aria-expanded={open} onClick={onFold}>
-          <span className="fetch-caret" aria-hidden="true" />
+        <button
+          type="button"
+          className="btn ghost fetch-fold"
+          aria-expanded={open}
+          aria-controls={listId}
+          onClick={onFold}
+        >
+          <span className="fold-caret" aria-hidden="true" />
           {label} ({group.cards.length})
-        </Button>
+        </button>
         <Button
           variant="ghost"
           className="small"
@@ -91,7 +97,7 @@ function ColumnGroup({
         </Button>
       </div>
       {open && (
-        <ul className="fetch-list" aria-label={label}>
+        <ul id={listId} className="fetch-list" aria-label={label}>
           {group.cards.map((card) => (
             <li key={card.key}>
               <label className="option-row">
@@ -108,7 +114,11 @@ function ColumnGroup({
                 <span className="fetch-title">{card.title}</span>
                 {typeof card.assignee === 'string' && <Badge size="sm">@{card.assignee}</Badge>}
                 {card.priority !== 'normal' && (
-                  <Badge size="sm" className={`prio-${card.priority}`}>
+                  <Badge
+                    size="sm"
+                    tone={PRIORITY_TONE[card.priority]}
+                    className={`prio-${card.priority}`}
+                  >
                     {PRIORITY_LABELS[card.priority]}
                   </Badge>
                 )}
@@ -136,6 +146,8 @@ export function FetchTicketsDialog({
   const sources = fetchSources(board, boards);
   const [chosen, setChosen] = useState<string | null>(null);
   const source = sources.find((entry) => entry.id === chosen) ?? sources[0];
+  // the board that was chosen is gone: another one takes its place
+  const gone = chosen !== null && source !== undefined && source.id !== chosen;
   const sourceId = source?.id ?? null;
   const [choice, setChoice] = useState(() => fresh(sourceId));
   // another source, chosen or fallen back to, starts the choice over
@@ -143,7 +155,7 @@ export function FetchTicketsDialog({
   const cards = useQuery({ ...cardsQuery(sourceId ?? ''), enabled: sourceId !== null });
   const imports = useImportTickets();
   const titleId = useId();
-  const sourceLabel = useId();
+  const tooManyId = useId();
   const groups = groupsOf(cards.data ?? []);
   // what is no longer on the source drops out of the choice
   const keys = groups.flatMap((group) => group.cards.map((card) => card.key));
@@ -191,7 +203,7 @@ export function FetchTicketsDialog({
   return (
     <Dialog
       labelledBy={titleId}
-      className="panel db-dialog fetch-dialog"
+      className="panel db-modal fetch-dialog"
       onSubmit={submit}
       onEscape={cancel}
       backdropDirty={ordered.length > 0}
@@ -202,16 +214,16 @@ export function FetchTicketsDialog({
         <p className="muted">No other board in this project.</p>
       ) : (
         <>
-          <div className="field">
-            <span id={sourceLabel}>Source board</span>
+          <label className="field">
+            <span>Source board</span>
             <Select
               value={source.id}
-              aria-labelledby={sourceLabel}
               disabled={busy}
               options={sources.map((entry) => ({ value: entry.id, label: entry.name }))}
               onChange={setChosen}
             />
-          </div>
+          </label>
+          {gone && <p className="muted">That board is gone; showing {source.name}.</p>}
           {cards.isPending && <p className="muted">Loading the tickets...</p>}
           {cards.isError && (
             <Alert
@@ -245,12 +257,21 @@ export function FetchTicketsDialog({
           </div>
         </>
       )}
-      {tooMany && <p className="muted">{TOO_MANY_MESSAGE}</p>}
+      {tooMany && (
+        <p id={tooManyId} className="muted">
+          {TOO_MANY_MESSAGE}
+        </p>
+      )}
       <FormError message={choice.error} />
       <div className="actions">
-        <Button type="submit" variant="primary" disabled={!ready}>
+        <button
+          type="submit"
+          className="btn primary"
+          disabled={!ready}
+          aria-describedby={tooMany ? tooManyId : undefined}
+        >
           Fetch ({ordered.length})
-        </Button>
+        </button>
         <Button type="button" disabled={busy} onClick={cancel}>
           Cancel
         </Button>

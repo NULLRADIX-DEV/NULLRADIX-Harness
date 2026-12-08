@@ -34,6 +34,13 @@ async function openDialog() {
   return within(await screen.findByRole('dialog', { name: TITLE }));
 }
 
+// The backdrop around the dialog, where a click outside lands.
+function backdropOf(): HTMLElement {
+  const backdrop = screen.getByRole('dialog', { name: TITLE }).parentElement;
+  if (backdrop === null) throw new Error('the dialog has no backdrop');
+  return backdrop;
+}
+
 function sentKeys(server: ReturnType<typeof boardAdminServer>) {
   return server.api.requests(IMPORT).map(async (request) => {
     const body = (await request.json()) as { ticketKeys: string[] };
@@ -68,14 +75,14 @@ describe('FetchTicketsDialog', () => {
     });
     await userEvent.click(screen.getByRole('menuitem', { name: TITLE }));
     const dialog = within(await screen.findByRole('dialog', { name: TITLE }));
-    expect(dialog.getByRole('combobox', { name: 'Source board' })).toHaveTextContent('Roadmap');
+    expect(dialog.getByRole('combobox', { name: /Source board/ })).toHaveTextContent('Roadmap');
   });
 
   it('offers only the other boards of the same project', async () => {
     boardAdminServer({ boards: [MAIN, ROADMAP, ELSEWHERE, PLANS] });
     renderApp('/board');
     const dialog = await openDialog();
-    await userEvent.click(dialog.getByRole('combobox', { name: 'Source board' }));
+    await userEvent.click(dialog.getByRole('combobox', { name: /Source board/ }));
     const names = (await screen.findAllByRole('option')).map((option) => option.textContent);
     expect(names).toEqual(['Roadmap', 'Plans']);
   });
@@ -118,6 +125,12 @@ describe('FetchTicketsDialog', () => {
     const row = first.closest('label');
     expect(row).toHaveTextContent('@ben');
     expect(row).toHaveTextContent('High');
+    expect(within(row as HTMLElement).getByText('High')).toHaveClass('blocked');
+    const backlog = dialog.getByRole('button', { name: 'Backlog (2)' });
+    expect(backlog).toHaveAttribute(
+      'aria-controls',
+      dialog.getByRole('list', { name: 'Backlog' }).id,
+    );
     expect(
       dialog.getByRole('checkbox', { name: 'ARC-0003 Ticket 3' }).closest('label'),
     ).not.toHaveTextContent('Normal');
@@ -232,12 +245,12 @@ describe('FetchTicketsDialog', () => {
     await userEvent.click(dialog.getByRole('button', { name: 'Fetch (1)' }));
     expect(await dialog.findByRole('alert')).toHaveTextContent('already there');
 
-    await choose(dialog.getByRole('combobox', { name: 'Source board' }), 'Plans');
+    await choose(dialog.getByRole('combobox', { name: /Source board/ }), 'Plans');
     expect(await dialog.findByRole('checkbox', { name: 'ARC-0003 Ticket 3' })).not.toBeChecked();
     expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
     expect(dialog.getByRole('button', { name: 'Fetch (0)' })).toBeDisabled();
 
-    await choose(dialog.getByRole('combobox', { name: 'Source board' }), 'Roadmap');
+    await choose(dialog.getByRole('combobox', { name: /Source board/ }), 'Roadmap');
     expect(await dialog.findByRole('checkbox', { name: 'ARC-0002 Ticket 2' })).not.toBeChecked();
     expect(dialog.getByRole('button', { name: 'Done (1)' })).toHaveAttribute(
       'aria-expanded',
@@ -253,6 +266,9 @@ describe('FetchTicketsDialog', () => {
     await userEvent.click(await dialog.findByRole('button', { name: 'Select all in Backlog' }));
     expect(dialog.getByRole('button', { name: 'Fetch (201)' })).toBeDisabled();
     expect(dialog.getByText(TOO_MANY_MESSAGE)).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Fetch (201)' })).toHaveAccessibleDescription(
+      TOO_MANY_MESSAGE,
+    );
     expect(TOO_MANY_MESSAGE).toBe('At most 200 tickets at once.');
 
     await userEvent.click(dialog.getByRole('checkbox', { name: 'ARC-0201 Ticket 201' }));
@@ -287,7 +303,7 @@ describe('FetchTicketsDialog', () => {
       const id = new URL(request.url).searchParams.get('boardId');
       return id === PLANS.id ? problem(404, 'board-not-found', 'gone') : json(200, { items: [] });
     });
-    await choose(dialog.getByRole('combobox', { name: 'Source board' }), 'Plans');
+    await choose(dialog.getByRole('combobox', { name: /Source board/ }), 'Plans');
     expect(await dialog.findByText('Could not load the tickets.')).toBeInTheDocument();
     expect(dialog.getByRole('button', { name: 'Fetch (0)' })).toBeDisabled();
   });
@@ -329,6 +345,78 @@ describe('FetchTicketsDialog', () => {
     expect(screen.getByRole('dialog', { name: TITLE })).toBeInTheDocument();
     held.open();
     expect(await screen.findByText('1 ticket fetched.')).toBeInTheDocument();
+  });
+
+  it('asks before a click on the backdrop drops ticks', async () => {
+    const server = boardAdminServer({ boards: [MAIN, ROADMAP], tickets: [on(ROADMAP, 1)] });
+    renderApp('/board');
+    await openDialog();
+    const backdrop = backdropOf();
+    await userEvent.click(backdrop);
+    expect(screen.queryByRole('dialog', { name: TITLE })).not.toBeInTheDocument();
+
+    const again = await openDialog();
+    await userEvent.click(await again.findByRole('checkbox', { name: 'ARC-0001 Ticket 1' }));
+    await userEvent.click(backdropOf());
+    expect(await screen.findByRole('alertdialog', { name: 'Discard input?' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: TITLE })).toBeInTheDocument();
+    expect(server.api.requests(IMPORT)).toHaveLength(0);
+  });
+
+  it('keeps the dialog on a click on the backdrop while sending', async () => {
+    const server = boardAdminServer({ boards: [MAIN, ROADMAP], tickets: [on(ROADMAP, 1)] });
+    const held = gate();
+    const answer = server.api.get(IMPORT);
+    server.api.set(IMPORT, async (request) => {
+      await held.opened;
+      return answer?.(request) ?? problem(404, 'not-found', IMPORT);
+    });
+    renderApp('/board');
+    const dialog = await openDialog();
+    await userEvent.click(await dialog.findByRole('checkbox', { name: 'ARC-0001 Ticket 1' }));
+    await userEvent.click(dialog.getByRole('button', { name: 'Fetch (1)' }));
+    await userEvent.click(backdropOf());
+    expect(screen.getByRole('dialog', { name: TITLE })).toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    held.open();
+    expect(await screen.findByText('1 ticket fetched.')).toBeInTheDocument();
+  });
+
+  it('closes before the lists refetch, so no empty list shows', async () => {
+    const server = boardAdminServer({ boards: [MAIN, ROADMAP], tickets: [on(ROADMAP, 1)] });
+    renderApp('/board');
+    const dialog = await openDialog();
+    await userEvent.click(await dialog.findByRole('checkbox', { name: 'ARC-0001 Ticket 1' }));
+    const held = gate();
+    const cards = server.api.get('GET /api/v1/cards');
+    server.api.set('GET /api/v1/cards', async (request) => {
+      await held.opened;
+      return cards?.(request) ?? problem(404, 'not-found', 'cards');
+    });
+    await userEvent.click(dialog.getByRole('button', { name: 'Fetch (1)' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('1 ticket fetched.')).toBeInTheDocument();
+    held.open();
+  });
+
+  it('says so when the chosen source board is gone and another takes its place', async () => {
+    boardAdminServer({ boards: [MAIN, ROADMAP, PLANS], tickets: [on(ROADMAP, 1), on(PLANS, 2)] });
+    renderApp('/board');
+    const dialog = await openDialog();
+    await choose(dialog.getByRole('combobox', { name: /Source board/ }), 'Plans');
+    expect(await dialog.findByRole('checkbox', { name: 'ARC-0002 Ticket 2' })).toBeInTheDocument();
+    expect(dialog.queryByText(/is gone/)).not.toBeInTheDocument();
+    await fetch(
+      new Request(
+        `http://localhost/api/v1/projects/${PLANS.projectId}/boards/${PLANS.id}?version=1&deleteOpenTickets=true`,
+        { method: 'DELETE' },
+      ),
+    );
+    changed('board');
+    expect(await dialog.findByText('That board is gone; showing Roadmap.')).toBeInTheDocument();
+    expect(await dialog.findByRole('checkbox', { name: 'ARC-0001 Ticket 1' })).not.toBeChecked();
   });
 
   it('closes on Cancel without sending', async () => {

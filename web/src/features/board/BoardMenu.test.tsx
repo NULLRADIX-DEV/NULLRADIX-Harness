@@ -42,7 +42,7 @@ describe('BoardMenu', () => {
     expect(onChoose).not.toHaveBeenCalled();
   });
 
-  it('keeps the fetch item off while no other board of the project holds tickets', async () => {
+  it('keeps the fetch item off while the project has no other board', async () => {
     const onChoose = vi.fn();
     render(<BoardMenu hasBoard canFetch={false} onChoose={onChoose} />);
     await userEvent.click(screen.getByRole('button', { name: 'Boards' }));

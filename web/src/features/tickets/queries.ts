@@ -212,7 +212,10 @@ export function useImportTickets() {
           body: { ticketKeys },
         }),
       ),
-    onSettled: changed,
+    // the caller closes first; the lists refetch behind it
+    onSettled: () => {
+      void changed();
+    },
   });
 }
 

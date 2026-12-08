@@ -29,7 +29,7 @@ export function BoardMenu({
   onChoose,
 }: {
   hasBoard: boolean;
-  // Another board of the project of the shown one holds tickets to fetch.
+  // The project of the shown board has another board.
   canFetch: boolean;
   onChoose: (action: BoardAction) => void;
 }) {

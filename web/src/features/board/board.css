@@ -1857,7 +1857,7 @@ button.card-prio:focus-visible {
   outline-offset: 1px;
 }
 
-.db-done-head-caret {
+.fold-caret {
   flex: none;
   width: 6px;
   height: 6px;
@@ -1868,7 +1868,7 @@ button.card-prio:focus-visible {
   transition: transform 120ms var(--ease-in-out);
 }
 
-.db-done-head-button[aria-expanded='false'] .db-done-head-caret {
+[aria-expanded='false'] > .fold-caret {
   transform: rotate(-45deg);
 }
 
@@ -1937,7 +1937,7 @@ button.card-prio:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .db-done-head-caret {
+  .fold-caret {
     transition: none;
   }
 }
@@ -2149,11 +2149,12 @@ button.badge.card-prio {
 /* Fetch tickets from another board */
 .db-board-menu .menu {
   width: max-content;
-  max-width: calc(100vw - var(--space-6));
 }
 
-.db-dialog.fetch-dialog {
-  max-width: 640px;
+.fetch-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
 }
 
 .fetch-columns {
@@ -2188,21 +2189,6 @@ button.badge.card-prio {
   margin-right: auto;
 }
 
-.fetch-caret {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin-inline: var(--space-1);
-  border-right: 2px solid currentcolor;
-  border-bottom: 2px solid currentcolor;
-  transform: rotate(45deg);
-  transition: transform var(--duration-fast) var(--ease-in-out);
-}
-
-.fetch-fold[aria-expanded='false'] .fetch-caret {
-  transform: rotate(-45deg);
-}
-
 .fetch-list {
   display: flex;
   flex-direction: column;
@@ -2220,10 +2206,4 @@ button.badge.card-prio {
 .fetch-title {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fetch-caret {
-    transition: none;
-  }
 }
