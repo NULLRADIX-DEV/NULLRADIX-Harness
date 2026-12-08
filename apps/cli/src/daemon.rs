@@ -12,6 +12,7 @@ use nullradix_app::auth::AuthService;
 use nullradix_app::autostart::{Autostart, AutostartService, NoAutostart};
 use nullradix_app::backups::{RestoreRequest, spawn_schedule};
 use nullradix_app::boards::{BoardService, local_person};
+use nullradix_app::budgets::{BudgetPorts, BudgetService};
 use nullradix_app::claude_theme::ClaudeThemeService;
 use nullradix_app::code_map::{CHECK_EVERY, CodeMapParts, CodeMapService, ExtractorVersions};
 use nullradix_app::code_query::{CodeQueryParts, CodeQueryService};
@@ -412,6 +413,18 @@ async fn serve(
             Arc::new(store.clone()),
             Arc::new(SystemClock),
             Arc::new(OsLocalTime),
+        )),
+        budgets: Arc::new(BudgetService::new(
+            BudgetPorts {
+                repository: Arc::new(store.clone()),
+                spend: Arc::new(store.clone()),
+                projects: Arc::new(store.clone()),
+                accounts: Arc::new(store.clone()),
+                local: Arc::new(OsLocalTime),
+            },
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
         )),
         dispatcher_log: deciding.log,
         suggestions: Arc::new(

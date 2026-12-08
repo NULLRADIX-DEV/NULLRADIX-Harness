@@ -4,6 +4,7 @@ mod account;
 pub mod backup;
 mod board;
 mod board_rules;
+mod budget;
 mod check;
 mod code_graph;
 mod code_map;
@@ -70,6 +71,11 @@ pub use board_rules::{
     AREA_ENTRIES_MAX, AREA_MAX, DependencyIndex, LABEL_MAX, RuleError, areas_overlap,
     changed_dependencies, display_order, normalize_areas, normalize_dependencies, normalize_labels,
     validate_dependencies,
+};
+pub use budget::{
+    BUDGET_CENTS_MAX, BUDGET_REACHED_PERCENT, BUDGET_TOKENS_MAX, BUDGET_WARNING_PERCENT,
+    BUDGETS_MAX, Budget, BudgetLimits, BudgetPeriod, BudgetProblem, BudgetRecord, BudgetScope,
+    BudgetStanding, BudgetState, LimitChange, PeriodBounds, Spend, period_days, standing,
 };
 pub use check::{
     CHECK_FEEDBACK_MAX, CHECK_OUTPUT_MAX, CheckReport, CheckResult, CheckStatus,

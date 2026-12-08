@@ -1857,21 +1857,6 @@ button.card-prio:focus-visible {
   outline-offset: 1px;
 }
 
-.db-done-head-caret {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin-inline: var(--space-1);
-  border-right: 2px solid currentcolor;
-  border-bottom: 2px solid currentcolor;
-  transform: rotate(45deg);
-  transition: transform 120ms var(--ease-in-out);
-}
-
-.db-done-head-button[aria-expanded='false'] .db-done-head-caret {
-  transform: rotate(-45deg);
-}
-
 .db-done-head-title {
   min-width: 0;
   overflow: hidden;
@@ -1934,12 +1919,6 @@ button.card-prio:focus-visible {
 .db-column-menu [role='menuitemradio'][aria-checked='true']::before,
 .db-column-menu [role='menuitemcheckbox'][aria-checked='true']::before {
   content: '\2713\a0';
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .db-done-head-caret {
-    transition: none;
-  }
 }
 
 /* Narrow screens: one column at a time, snapping into place */
@@ -2144,4 +2123,82 @@ button.badge.card-prio {
   padding: var(--space-1) var(--space-2);
   color: var(--muted);
   font-size: var(--text-xs);
+}
+
+/* Fetch tickets from another board */
+.db-board-menu .menu {
+  width: max-content;
+}
+
+.fetch-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.fetch-columns {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: min(50vh, 420px);
+  overflow-y: auto;
+}
+
+.fetch-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.fetch-column:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.fetch-column-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.fetch-fold {
+  margin-right: auto;
+}
+
+.fetch-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0 0 0 var(--space-3);
+  list-style: none;
+}
+
+.fetch-list .option-row {
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+}
+
+.fetch-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Fold caret of a head that opens and closes a list */
+.fold-caret {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline: var(--space-1);
+  border-right: 2px solid currentcolor;
+  border-bottom: 2px solid currentcolor;
+  transform: rotate(45deg);
+  transition: transform var(--duration-fast) var(--ease-in-out);
+}
+
+[aria-expanded='false'] > .fold-caret {
+  transform: rotate(-45deg);
 }
