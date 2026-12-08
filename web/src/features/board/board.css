@@ -2208,3 +2208,19 @@ button.badge.card-prio {
   display: flex;
   justify-content: flex-start;
 }
+
+/* Move a ticket to another board from its panel */
+.db-panel-move {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: auto;
+}
+
+.db-panel-side .db-panel-move > .btn {
+  width: 100%;
+}
+
+.db-panel-move + .db-panel-foot {
+  margin-top: 0;
+}
