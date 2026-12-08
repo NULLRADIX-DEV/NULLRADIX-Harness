@@ -117,4 +117,33 @@ describe('hidden columns', () => {
     renderApp('/board?q=Skip');
     expect(await screen.findByText('No tickets match these filters')).toBeInTheDocument();
   });
+
+  it('names a ticket created into a hidden column, which the board does not show', async () => {
+    const user = userEvent.setup();
+    const settings = interfaceServer({ hideInPlanning: true, saved: true });
+    const board = boardServer({ entries: [entry(ticket({ number: 1, title: 'Do it' }))] });
+    for (const [route, handler] of Object.entries(settings.routes)) board.api.set(route, handler);
+    board.api.set(
+      'POST /api/v1/projects/0190a0b0-0000-7000-8000-000000000001/boards/0190a0b0-0000-7000-8000-0000000000b1/tickets',
+      () =>
+        json(
+          201,
+          ticket({
+            number: 2,
+            title: 'Think first',
+            status: 'in-planning',
+            column: 'in-planning',
+          }),
+        ),
+    );
+    renderApp('/board');
+    const backlog = await screen.findByRole('region', { name: 'Backlog' });
+    await user.click(within(backlog).getByRole('button', { name: 'Add ticket to Backlog' }));
+    await user.type(
+      within(backlog).getByRole('textbox', { name: 'New ticket in Backlog' }),
+      'Think first{Enter}',
+    );
+    expect(await screen.findByText('ARC-0002 created - in a hidden column')).toBeInTheDocument();
+    expect(screen.queryByText('ARC-0002 created')).not.toBeInTheDocument();
+  });
 });

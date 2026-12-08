@@ -1,16 +1,18 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BOARD_ID, boardServer, cardOf, ticket } from '../../test/boardServer';
-import { layOut } from '../../test/boardLayout';
+import { BOARD_ID, board, boardServer, cardOf, ticket } from '../../test/boardServer';
+import { CARD_HEIGHT, layOut } from '../../test/boardLayout';
 import { interfaceServer, json } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import type { TicketCard } from '../tickets/queries';
 import { WINDOWED_FROM } from './BoardColumns';
+import { chooseBoardId } from './useBoardChoice';
 
 const DAY = 24 * 60 * 60 * 1000;
 // Local noon, so the day sections do not depend on the zone of the machine.
 const NOW = new Date(2026, 11, 7, 12, 0, 0).getTime();
+const OTHER_BOARD = '0190a0b0-0000-7000-8000-0000000000b2';
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -36,11 +38,16 @@ async function setup(
   cards: TicketCard[],
   seed: Parameters<typeof interfaceServer>[0] = {},
   path = '/board',
+  boards = [board()],
 ) {
-  const settings = interfaceServer({ foldedColumns: { [BOARD_ID]: [] }, saved: true, ...seed });
-  const board = boardServer({ entries: [] });
-  for (const [route, handler] of Object.entries(settings.routes)) board.api.set(route, handler);
-  board.api.set('GET /api/v1/cards', () => json(200, { items: cards }));
+  const settings = interfaceServer({
+    foldedColumns: { [BOARD_ID]: [], [OTHER_BOARD]: [] },
+    saved: true,
+    ...seed,
+  });
+  const server = boardServer({ boards, entries: [] });
+  for (const [route, handler] of Object.entries(settings.routes)) server.api.set(route, handler);
+  server.api.set('GET /api/v1/cards', () => json(200, { items: cards }));
   renderApp(path);
   const column = await screen.findByRole('region', { name: 'Done' });
   return { column, settings };
@@ -176,7 +183,7 @@ describe('done archive', () => {
     expect(titlesOf(column)).toEqual(['Done 4', 'Done 1', 'Done 2', 'Done 3']);
     expect(settings.patches).toEqual([]);
     await user.click(within(column).getByRole('button', { name: 'Done column options' }));
-    expect(screen.getByRole('menuitemcheckbox', { name: 'Show archived (2)' })).toBeChecked();
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Show archived' })).toBeChecked();
   });
 
   it('offers no archive entry when nothing is archived', async () => {
@@ -223,5 +230,146 @@ describe('done column and the board filter', () => {
     await waitFor(() => {
       expect(column.querySelector('.count')).toHaveTextContent('1 of 2');
     });
+  });
+});
+
+// A minute passes: the clock is the only thing that changes, the cards stay.
+async function pass(minutes: number, at: number) {
+  vi.setSystemTime(at);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(minutes * 60 * 1000);
+  });
+}
+
+describe('done sections follow the clock', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(NOW);
+  });
+
+  it('moves a card from Today to Last 7 days when midnight passes', async () => {
+    const { column } = await setup([done(1, 11 * 60 * 60 * 1000)]);
+    expect(head(column, 'Today (1)')).toBeInTheDocument();
+    await pass(1, new Date(2026, 11, 8, 0, 30, 0).getTime());
+    expect(head(column, 'Last 7 days (1)')).toBeInTheDocument();
+    expect(within(column).queryByRole('button', { name: /^Today/ })).not.toBeInTheDocument();
+  });
+
+  it('moves a card to the archive once the cutoff passes', async () => {
+    const { column } = await setup([done(1, 6 * DAY), done(2, 60 * 1000)], { doneArchiveDays: 7 });
+    expect(titlesOf(column)).toEqual(['Done 2', 'Done 1']);
+    expect(within(column).queryByText(/archived/)).not.toBeInTheDocument();
+    await pass(1, NOW + 2 * DAY);
+    expect(within(column).getByText('1 archived')).toBeInTheDocument();
+    expect(titlesOf(column)).toEqual(['Done 2']);
+  });
+});
+
+describe('done column details', () => {
+  it('keeps a focused section head in a windowed column while it scrolls away', async () => {
+    const cards = Array.from({ length: WINDOWED_FROM * 3 }, (_, at) =>
+      done(at + 1, (at + 1) * 1000),
+    );
+    const { column } = await setup(cards);
+    const today = head(column, `Today (${String(cards.length)})`);
+    act(() => {
+      today.focus();
+    });
+    act(() => {
+      column.scrollTop = CARD_HEIGHT * cards.length;
+      fireEvent.scroll(column);
+    });
+    await waitFor(() => {
+      expect(within(column).queryByText('Done 1')).not.toBeInTheDocument();
+    });
+    expect(today).toBeInTheDocument();
+    expect(today).toHaveFocus();
+  });
+
+  it('numbers the cards among themselves and leaves the heads out of the count', async () => {
+    const { column } = await setup([done(1, 20 * DAY), done(2, 2 * DAY), done(3, 60 * 1000)]);
+    const list = within(column).getByRole('list', { name: 'Done, 3 tickets' });
+    const positions = within(list)
+      .getAllByRole('listitem')
+      .map((item) => [item.getAttribute('aria-posinset'), item.getAttribute('aria-setsize')]);
+    // Today, its card, Last 7 days, its card; Older is folded and its card out of the page
+    expect(positions).toEqual([
+      [null, null],
+      ['1', '3'],
+      [null, null],
+      ['2', '3'],
+      [null, null],
+    ]);
+  });
+
+  it('keeps the menu inside the window when the column sits at its edge', async () => {
+    const user = userEvent.setup();
+    const { column } = await setup([done(1, 60 * 1000)]);
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      return this.tagName === 'BUTTON' && this.getAttribute('aria-label') === 'Done column options'
+        ? new DOMRect(window.innerWidth - 24, 40, 24, 24)
+        : new DOMRect();
+    });
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains('menu') ? 160 : 0;
+    });
+    await user.click(within(column).getByRole('button', { name: 'Done column options' }));
+    const menu = screen.getByRole('menu', { name: 'Done column options' });
+    expect(menu.style.left).toBe(`${String(window.innerWidth - 160 - 8)}px`);
+    expect(menu.style.top).toBe('68px');
+  });
+
+  it('drops the count from the archive entry once archived cards show', async () => {
+    const user = userEvent.setup();
+    const { column } = await setup([done(1, 60 * 1000), done(2, 30 * DAY)], {
+      doneArchiveDays: 7,
+    });
+    await user.click(within(column).getByRole('button', { name: 'Done column options' }));
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Show archived (1)' }));
+    await user.click(within(column).getByRole('button', { name: 'Done column options' }));
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Show archived' })).toBeChecked();
+  });
+
+  it('offers no archive entry while a board filter is on', async () => {
+    const user = userEvent.setup();
+    const { column } = await setup(
+      [done(1, 60 * 1000), done(2, 30 * DAY)],
+      { doneArchiveDays: 7 },
+      '/board?q=Done',
+    );
+    await waitFor(() => {
+      expect(titlesOf(column)).toEqual(['Done 1', 'Done 2']);
+    });
+    await user.click(within(column).getByRole('button', { name: 'Done column options' }));
+    expect(screen.getByRole('menu', { name: 'Done column options' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitemcheckbox')).not.toBeInTheDocument();
+  });
+
+  it('keeps the archive and the open sections to the board they were chosen on', async () => {
+    const user = userEvent.setup();
+    const other = board({ id: OTHER_BOARD, name: 'Ops' });
+    const cards = [done(1, 60 * 1000), done(2, 30 * DAY)];
+    await setup(cards, { doneArchiveDays: 7 }, '/board', [board(), other]);
+    const switchTo = async (id: string, name: string) => {
+      act(() => {
+        chooseBoardId(id);
+      });
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent(name);
+      });
+      return screen.findByRole('region', { name: 'Done' });
+    };
+    // both boards are loaded once, so the switch back shows the cards at once
+    await switchTo(OTHER_BOARD, 'Ops');
+    const first = await switchTo(BOARD_ID, board().name);
+    await user.click(within(first).getByRole('button', { name: 'Done column options' }));
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Show archived (1)' }));
+    expect(within(first).queryByText(/archived/)).not.toBeInTheDocument();
+    const second = await switchTo(OTHER_BOARD, 'Ops');
+    expect(within(second).getByText('1 archived')).toBeInTheDocument();
   });
 });

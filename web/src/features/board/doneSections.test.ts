@@ -60,6 +60,14 @@ describe('time sections', () => {
     ]);
   });
 
+  it('counts a card newer than the clock as today, as the clock is up to a minute old', () => {
+    const late = new Date(2026, 11, 7, 23, 59, 45).getTime();
+    const afterMidnight = new Date(2026, 11, 8, 0, 0, 20).getTime();
+    expect(titles([card(1, { doneAt: afterMidnight })], { now: late })).toEqual([
+      { title: 'Today', keys: [1], folded: false },
+    ]);
+  });
+
   it('leaves out empty sections and puts a card without a time into Older', () => {
     const cards = [card(1, { doneAt: null }), card(2, { doneAt: NOW - 30 * DAY })];
     expect(titles(cards)).toEqual([{ title: 'Older', keys: [2, 1], folded: false }]);

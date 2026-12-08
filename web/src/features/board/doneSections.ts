@@ -60,9 +60,9 @@ export function isArchived(card: DoneCard, archiveDays: number, now: number): bo
   return now - at > archiveDays * DAY_MS;
 }
 
-function startOfDay(now: number, daysAfter: number): number {
+function startOfDay(now: number): number {
   const day = new Date(now);
-  return new Date(day.getFullYear(), day.getMonth(), day.getDate() + daysAfter).getTime();
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
 }
 
 const TIME_SECTIONS = [
@@ -73,8 +73,7 @@ const TIME_SECTIONS = [
 
 // Cards come newest first, so each bucket keeps that order; Older starts folded.
 function timeSections<T extends DoneCard>(cards: readonly T[], now: number): DoneSection<T>[] {
-  const today = startOfDay(now, 0);
-  const tomorrow = startOfDay(now, 1);
+  const today = startOfDay(now);
   const buckets: Record<(typeof TIME_SECTIONS)[number]['key'], T[]> = {
     today: [],
     week: [],
@@ -83,7 +82,8 @@ function timeSections<T extends DoneCard>(cards: readonly T[], now: number): Don
   for (const card of cards) {
     const at = card.doneAt ?? null;
     if (at === null) buckets.older.push(card);
-    else if (at >= today && at < tomorrow) buckets.today.push(card);
+    // the clock can be up to a minute old: a card newer than it still belongs to today
+    else if (at >= today) buckets.today.push(card);
     else if (now - at < RECENT_MS) buckets.week.push(card);
     else buckets.older.push(card);
   }

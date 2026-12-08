@@ -14,6 +14,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type CSSProperties,
   type DragEvent,
   type FocusEvent,
@@ -104,6 +105,10 @@ interface DoneView {
 
 interface CardsProps {
   entries: readonly ListEntry[];
+  // the place of each card among all cards of the column, folded sections included
+  positions: ReadonlyMap<string, number>;
+  // all cards of the column, which the list label counts
+  size: number;
   // the sections of the done column, held open by a filter
   holdOpen: boolean;
   onSwitch: (section: string, folded: boolean) => void;
@@ -119,15 +124,14 @@ interface CardsProps {
   autoLabels: AutoLabels | null;
 }
 
-function itemOf(index: number, total: number) {
-  return { role: 'listitem', 'aria-posinset': index + 1, 'aria-setsize': total };
+function itemOf(position: number, total: number) {
+  return { role: 'listitem', 'aria-posinset': position, 'aria-setsize': total };
 }
 
-// A card or a section head with its list item attributes, and a ref and style when windowed.
+// A card or a section head with its list item attributes; a head is no item of the count.
 function renderEntry(
   entry: ListEntry,
   index: number,
-  total: number,
   props: CardsProps,
   host: Omit<HostAttributes, 'as'> & { 'data-index'?: number } = {},
 ) {
@@ -142,7 +146,8 @@ function renderEntry(
         onSwitch={() => {
           props.onSwitch(entry.section, entry.folded);
         }}
-        {...itemOf(index, total)}
+        role="listitem"
+        data-entry={entry.key}
         {...host}
       />
     );
@@ -160,7 +165,7 @@ function renderEntry(
       groupOf={props.groupOf}
       edit={props.edit}
       autoLabels={props.autoLabels}
-      {...itemOf(index, total)}
+      {...itemOf(props.positions.get(card.key) ?? index + 1, props.size)}
       data-key={card.key}
       {...host}
     />
@@ -195,7 +200,7 @@ function AllCards(props: CardsProps) {
   return (
     <div className="db-cards" role="list" aria-label={label}>
       <Filler />
-      {entries.map((entry, index) => renderEntry(entry, index, entries.length, props))}
+      {entries.map((entry, index) => renderEntry(entry, index, props))}
     </div>
   );
 }
@@ -268,8 +273,9 @@ function WindowedCards({
     onRestored();
   }, [anchor, head, virtualizer, onRestored]);
   function onFocus(event: FocusEvent<HTMLDivElement>) {
-    const item = (event.target as HTMLElement).closest<HTMLElement>('[data-key]');
-    setFocusKey(item?.dataset['key'] ?? null);
+    // a section head has its own attribute: data-key is for cards, which shortcuts act on
+    const item = (event.target as HTMLElement).closest<HTMLElement>('[data-key], [data-entry]');
+    setFocusKey(item?.dataset['key'] ?? item?.dataset['entry'] ?? null);
   }
   function onBlur(event: FocusEvent<HTMLDivElement>) {
     if (!list.current?.contains(event.relatedTarget)) setFocusKey(null);
@@ -292,7 +298,7 @@ function WindowedCards({
             {Array.from({ length: before }, (_, at) => (
               <Filler key={at} />
             ))}
-            {renderEntry(entry, item.index, entries.length, props, {
+            {renderEntry(entry, item.index, props, {
               ref: virtualizer.measureElement,
               'data-index': item.index,
               style: { ...SLOT, top: item.start - offset },
@@ -375,6 +381,10 @@ function BoardColumn({
     () => entries.flatMap((entry) => (entry.kind === 'card' ? [entry.key] : [])),
     [entries],
   );
+  const positions = useMemo(
+    () => new Map(cards.map((card, at) => [card.key, at + 1] as const)),
+    [cards],
+  );
   const toggleSection = useCallback((section: string, wasFolded: boolean) => {
     setToggled((before) => ({ ...before, [section]: !wasFolded }));
   }, []);
@@ -448,6 +458,8 @@ function BoardColumn({
   }
   const listProps: CardsProps = {
     entries,
+    positions,
+    size: cards.length,
     holdOpen: done?.filtering ?? false,
     onSwitch: toggleSection,
     label,
@@ -495,6 +507,7 @@ function BoardColumn({
             grouping={done.grouping}
             onGrouping={done.onGrouping}
             archivable={done.layout.archivable}
+            filtering={done.filtering}
             showArchived={done.showArchived}
             onShowArchived={done.onShowArchived}
           />
@@ -566,6 +579,51 @@ function BoardColumn({
   );
 }
 
+type ColumnProps = ComponentProps<typeof BoardColumn>;
+
+// The done column: it lays its cards out in sections by the clock, so only it renders each minute.
+function DoneColumn({
+  cards,
+  count,
+  filtering,
+  grouping,
+  archiveDays,
+  onGrouping,
+  ...column
+}: Omit<ColumnProps, 'cards' | 'total' | 'done'> & {
+  // the cards that match the board filter
+  cards: readonly Card[];
+  // all done cards, whatever the filter
+  count: number;
+  filtering: boolean;
+  grouping: DoneGrouping;
+  archiveDays: number;
+  onGrouping: (grouping: DoneGrouping) => void;
+}) {
+  // not kept, and gone with the board: the column is keyed by it
+  const [showArchived, setShowArchived] = useState(false);
+  const now = useMinuteClock();
+  const layout = useMemo(
+    () => buildDoneLayout(cards, { grouping, archiveDays, showArchived, filtering, now }),
+    [cards, grouping, archiveDays, showArchived, filtering, now],
+  );
+  const view = useMemo<DoneView>(
+    () => ({
+      layout,
+      filtering,
+      grouping,
+      onGrouping,
+      showArchived,
+      onShowArchived: setShowArchived,
+    }),
+    [layout, filtering, grouping, onGrouping, showArchived],
+  );
+  const listed = useMemo(() => layout.sections.flatMap((section) => section.cards), [layout]);
+  return (
+    <BoardColumn {...column} cards={listed} total={filtering ? count : layout.shown} done={view} />
+  );
+}
+
 // The eight columns of a board with the cards in the order the daemon returns them.
 export function BoardColumns({
   board,
@@ -612,8 +670,6 @@ export function BoardColumns({
   const updateSettings = useUpdateInterface();
   const hidden = useHiddenColumns();
   const columns = useMemo(() => shownColumns(hidden), [hidden]);
-  const [showArchived, setShowArchived] = useState(false);
-  const now = useMinuteClock();
   const [restores, restored] = useScrollRestore(board.id, status === 'success' ? boardNode : null);
   const widths = columnWidthsSetting.use();
   const template = useMemo(
@@ -690,6 +746,19 @@ export function BoardColumns({
   }
   function created(ticket: Ticket) {
     setFresh(ticket.key);
+    // a column the person left off the board shows no card, whatever the filter says
+    if (hidden.has(ticket.column)) {
+      toast({
+        message: `${ticket.key} created - in a hidden column`,
+        action: {
+          label: 'Open',
+          onAction: () => {
+            onOpen(ticket.key);
+          },
+        },
+      });
+      return;
+    }
     const matches = compileFilter(filter);
     if (matches === null || matches(ticket)) {
       toast({
@@ -775,36 +844,11 @@ export function BoardColumns({
   const shown = useMemo(() => (data ? byColumn(filterCards(data, filter)) : null), [data, filter]);
   const filtering = isFiltering(filter);
   const { doneGrouping: grouping, doneArchiveDays: archiveDays } = settings;
-  const doneLayout = useMemo(
-    () =>
-      shown
-        ? buildDoneLayout(shown.get('done') ?? [], {
-            grouping,
-            archiveDays,
-            showArchived,
-            filtering,
-            now,
-          })
-        : null,
-    [shown, grouping, archiveDays, showArchived, filtering, now],
-  );
-  const doneView = useMemo<DoneView | null>(
-    () =>
-      doneLayout && {
-        layout: doneLayout,
-        filtering,
-        grouping,
-        onGrouping: (next) => {
-          updateSettings({ doneGrouping: next });
-        },
-        showArchived,
-        onShowArchived: setShowArchived,
-      },
-    [doneLayout, filtering, grouping, showArchived, updateSettings],
-  );
-  const doneCards = useMemo(
-    () => doneLayout?.sections.flatMap((section) => section.cards) ?? [],
-    [doneLayout],
+  const setGrouping = useCallback(
+    (next: DoneGrouping) => {
+      updateSettings({ doneGrouping: next });
+    },
+    [updateSettings],
   );
   if (status === 'pending') {
     return (
@@ -857,47 +901,61 @@ export function BoardColumns({
         refocus.current = null;
       }}
     >
-      {columns.map((column) => (
-        <BoardColumn
-          key={column}
-          board={board}
-          column={column}
-          fresh={fresh}
-          onCreated={created}
-          onMore={onMore}
-          onStep={step}
-          onDrop={drop}
-          groupOf={groupOf}
-          edit={edit}
-          autoLabels={autoLabels}
-          cards={column === 'done' ? doneCards : (shown?.get(column) ?? [])}
-          total={
-            column === 'done' && !filtering
-              ? (doneLayout?.shown ?? 0)
-              : (all?.get(column)?.length ?? 0)
-          }
-          done={column === 'done' ? doneView : null}
-          folded={foldedColumns.has(column)}
-          onFold={() => {
+      {columns.map((column) => {
+        const props = {
+          board,
+          column,
+          fresh,
+          onCreated: created,
+          onMore,
+          onStep: step,
+          onDrop: drop,
+          groupOf,
+          edit,
+          autoLabels,
+          folded: foldedColumns.has(column),
+          onFold: () => {
             toggleFold(column);
-          }}
-          width={widths[column] ?? null}
-          onLive={(px) => {
+          },
+          width: widths[column] ?? null,
+          onLive: (px: number | null) => {
             container.current?.style.setProperty(
               '--db-columns-template',
               columnTemplate(withWidth(widths, column, px), columns),
             );
-          }}
-          onResize={(px) => {
+          },
+          onResize: (px: number | null) => {
             columnWidthsSetting.set(withWidth(widths, column, px));
-          }}
-          restore={restores[column] ?? null}
-          onRestored={restored}
-          openKey={openKey}
-          onOpen={onOpen}
-          work={shownWork}
-        />
-      ))}
+          },
+          restore: restores[column] ?? null,
+          onRestored: restored,
+          openKey,
+          onOpen,
+          work: shownWork,
+        };
+        // the sections open and the archive shown belong to the board
+        const key = `${board.id}:${column}`;
+        return column === 'done' ? (
+          <DoneColumn
+            key={key}
+            {...props}
+            cards={shown?.get(column) ?? []}
+            count={all?.get(column)?.length ?? 0}
+            filtering={filtering}
+            grouping={grouping}
+            archiveDays={archiveDays}
+            onGrouping={setGrouping}
+          />
+        ) : (
+          <BoardColumn
+            key={key}
+            {...props}
+            cards={shown?.get(column) ?? []}
+            total={all?.get(column)?.length ?? 0}
+            done={null}
+          />
+        );
+      })}
       <BulkBar boardId={board.id} cards={data} />
       <DragGhost />
     </div>

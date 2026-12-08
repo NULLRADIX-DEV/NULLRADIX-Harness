@@ -128,6 +128,19 @@ describe('compact card', () => {
     expect(within(card).queryByText('auth')).not.toBeInTheDocument();
   });
 
+  it('points the toggle at the labels and keeps their names in the description while folded', async () => {
+    const user = userEvent.setup();
+    const card = renderCard(BUSY);
+    const toggle = within(card).getByRole('button', { name: 'Labels (2)' });
+    const target = toggle.getAttribute('aria-controls');
+    expect(target).not.toBeNull();
+    expect(card.querySelector(`[id="${target ?? ''}"]`)).toContainElement(toggle);
+    const open = within(card).getByRole('button', { name: /ARC-0001/ });
+    expect(open).toHaveAccessibleDescription(/Labels: auth, ui/);
+    await user.click(toggle);
+    expect(open).not.toHaveAccessibleDescription(/Labels: auth, ui/);
+  });
+
   it('shows no toggle on a card without labels', () => {
     const card = renderCard({ priority: 'high' });
     expect(within(card).queryByRole('button', { name: /^Labels/ })).not.toBeInTheDocument();
@@ -162,6 +175,15 @@ describe('compact agent badge', () => {
       /Working/,
     );
     expect(card.querySelector('.running-row')).toBeNull();
+  });
+
+  it('names the account in the description, as the initials are hidden from a reader', async () => {
+    const card = renderCard({}, { work: RUN });
+    await waitFor(() => {
+      expect(within(card).getByRole('button', { name: /ARC-0001/ })).toHaveAccessibleDescription(
+        /account Max Muster/,
+      );
+    });
   });
 
   it('shows the mark without pulsing or an account for an auto ticket with no run', () => {

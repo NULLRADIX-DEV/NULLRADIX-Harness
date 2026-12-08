@@ -130,7 +130,9 @@ function CompactAgent({
       </span>
       {work && (
         <span className="visually-hidden" id={`${id}-running`}>
-          {KIND_LABELS[work.kind]}
+          {account === undefined
+            ? KIND_LABELS[work.kind]
+            : `${KIND_LABELS[work.kind]}, account ${account}`}
         </span>
       )}
       {auto && (
@@ -373,7 +375,7 @@ export function TicketCard({
           onMouseDown={onShiftDown}
           onClick={onOpenClick}
         >
-          <span className="chips card-labels">
+          <span className="chips card-labels" id={`${id}-labels`}>
             {ticket.priority !== 'normal' &&
               (edit ? (
                 <PriorityMenu
@@ -396,6 +398,7 @@ export function TicketCard({
                 type="button"
                 className="card-labels-toggle"
                 aria-expanded={labelsOpen}
+                aria-controls={`${id}-labels`}
                 onClick={(event) => {
                   event.stopPropagation();
                   setLabelsOpen((open) => !open);
@@ -403,6 +406,9 @@ export function TicketCard({
               >
                 {`Labels (${String(ticket.labels.length)})`}
               </button>
+            )}
+            {foldLabels && (
+              <span className="visually-hidden">{`Labels: ${ticket.labels.join(', ')}`}</span>
             )}
             {!foldLabels &&
               (edit ? (
