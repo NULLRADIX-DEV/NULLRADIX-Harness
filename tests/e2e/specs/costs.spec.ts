@@ -4,9 +4,12 @@ test('the palette opens the costs page and the range keeps its days in the addre
   page,
 }) => {
   await page.goto('/inbox');
-  await page.keyboard.press('Control+K');
   const palette = page.getByRole('dialog', { name: 'Search and commands' });
-  await expect(palette).toBeVisible();
+  // the shortcut only listens once the shell is up, so press again until the palette opens
+  await expect(async () => {
+    await page.keyboard.press('Control+K');
+    await expect(palette).toBeVisible({ timeout: 1000 });
+  }).toPass();
   await palette.getByRole('combobox').fill('costs');
   await page.keyboard.press('Enter');
   await expect(palette).toBeHidden();
