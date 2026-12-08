@@ -4,18 +4,25 @@ mod common;
 
 use std::sync::Arc;
 
-use nullradix_app::boards::{BoardService, BoardSummary, local_person};
+use nullradix_app::boards::{
+    BoardRepository, BoardService, BoardSummary, CreatedBranch, local_person,
+};
 use nullradix_app::projects::ProjectService;
+use nullradix_app::repositories::{CheckoutRepository, RunnerRepository, RunnerService};
 use nullradix_app::{
     ChangeFeed, ChangeOp, ChangeSignal, Clock, Entity, ErrorKind, SystemClock, UuidV7Generator,
 };
-use nullradix_domain::{Actor, ActorKind, ActorName, Id, Project, Version};
+use nullradix_domain::{
+    Actor, ActorKind, ActorName, Checkout, CheckoutPath, Id, Project, Repository, RepositoryName,
+    Runner, RunnerName, RunnerOs, Timestamp, Version,
+};
 use nullradix_store::Store;
 use tokio::sync::watch::Receiver;
 
 struct Fixture {
     boards: BoardService,
     projects: ProjectService,
+    runners: Arc<RunnerService>,
     person: Actor,
     store: Arc<Store>,
     head: Receiver<i64>,
@@ -50,12 +57,13 @@ async fn fixture() -> Fixture {
     let person = local_person(store.as_ref(), "anna", &UuidV7Generator, &SystemClock)
         .await
         .unwrap();
+    let runners = common::runners(&store, &signal).await;
     Fixture {
         boards: BoardService::new(
             store.clone(),
             store.clone(),
             store.clone(),
-            common::runners(&store, &signal).await,
+            runners.clone(),
             Arc::new(SystemClock),
             Arc::new(UuidV7Generator),
             signal.clone(),
@@ -66,6 +74,7 @@ async fn fixture() -> Fixture {
             Arc::new(UuidV7Generator),
             signal,
         ),
+        runners,
         person,
         store,
         head,
@@ -330,4 +339,161 @@ async fn projects_with_boards_cannot_be_deleted_until_the_boards_are_gone() {
         .unwrap();
     assert_eq!(fx.boards.list(None).await.unwrap(), Vec::new());
     fx.projects.delete(arc.id(), arc.version()).await.unwrap();
+}
+
+fn code<T>(result: Result<T, nullradix_app::AppError>) -> String {
+    result
+        .err()
+        .map_or_else(String::new, |error| error.code().to_owned())
+}
+
+async fn board_at(fx: &Fixture, project: Id<Project>, name: &str, folder: &str) -> BoardSummary {
+    let board = fx
+        .boards
+        .create(project, name, &fx.person)
+        .await
+        .unwrap()
+        .board;
+    fx.boards
+        .set_repository(
+            project,
+            board.id(),
+            fx.runners.local().id(),
+            folder,
+            board.version(),
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn creating_a_branch_needs_a_valid_name_and_a_checkout_and_maps_every_outcome() {
+    let mut fx = fixture().await;
+    let arc = project(&fx, "ARC").await.id();
+    let bare = fx
+        .boards
+        .create(arc, "Bare", &fx.person)
+        .await
+        .unwrap()
+        .board;
+    let main = board_at(&fx, arc, "Main", "/work/arches").await.board;
+    let empty = board_at(&fx, arc, "Empty", "/work/empty").await.board;
+    let other = project(&fx, "OTH").await.id();
+    let writes = fx.board_ops().await;
+    fx.signalled();
+
+    let created = fx
+        .boards
+        .create_branch(arc, main.id(), " release/1 ")
+        .await
+        .unwrap();
+    assert_eq!(
+        created,
+        CreatedBranch {
+            name: String::from("release/1"),
+            created: true,
+            from: Some(String::from("main")),
+        }
+    );
+    let existed = fx.boards.create_branch(arc, main.id(), "main").await;
+    assert_eq!(
+        existed.unwrap(),
+        CreatedBranch {
+            name: String::from("main"),
+            created: false,
+            from: None,
+        }
+    );
+    assert_eq!(
+        code(fx.boards.create_branch(arc, main.id(), "Release/1").await),
+        "branch-case-clash"
+    );
+    assert_eq!(
+        code(fx.boards.create_branch(arc, empty.id(), "next").await),
+        "no-commit"
+    );
+    assert_eq!(
+        code(fx.boards.create_branch(arc, main.id(), "  ").await),
+        "branch-name-empty"
+    );
+    for bad in ["a b", "ticket/x", "-x", "x..y"] {
+        assert_eq!(
+            code(fx.boards.create_branch(arc, main.id(), bad).await),
+            "target-branch-invalid",
+            "{bad}"
+        );
+    }
+    let long = "b".repeat(401);
+    assert_eq!(
+        code(fx.boards.create_branch(arc, main.id(), &long).await),
+        "value-too-long"
+    );
+    assert_eq!(
+        code(fx.boards.create_branch(arc, bare.id(), "next").await),
+        "board-repository-missing"
+    );
+    assert_eq!(
+        code(
+            fx.boards
+                .create_branch(arc, Id::from_uuid(uuid::Uuid::nil()), "next")
+                .await
+        ),
+        "board-not-found"
+    );
+    assert_eq!(
+        code(fx.boards.create_branch(other, main.id(), "next").await),
+        "board-not-found"
+    );
+    assert_eq!(
+        code(fx.boards.create_branch(unknown(), main.id(), "next").await),
+        "project-not-found"
+    );
+    // a branch is no row: nothing was written and nobody was told
+    assert_eq!(fx.board_ops().await, writes);
+    assert_eq!(fx.signalled(), None);
+}
+
+#[tokio::test]
+async fn a_repository_without_a_checkout_on_this_machine_cannot_get_a_branch() {
+    let fx = fixture().await;
+    let arc = project(&fx, "ARC").await.id();
+    let board = fx
+        .boards
+        .create(arc, "Main", &fx.person)
+        .await
+        .unwrap()
+        .board;
+    let now = Timestamp::from_millis(5);
+    let build = Runner::new(
+        Id::from_uuid(uuid::Uuid::now_v7()),
+        RunnerName::parse("build").unwrap(),
+        RunnerOs::Linux,
+        now,
+    );
+    fx.store.ensure(&build).await.unwrap();
+    let path = CheckoutPath::parse("/work/arches").unwrap();
+    let repository = Repository::new(
+        Id::from_uuid(uuid::Uuid::now_v7()),
+        RepositoryName::parse("arches").unwrap(),
+        now,
+    );
+    let checkout = Checkout::new(
+        Id::from_uuid(uuid::Uuid::now_v7()),
+        repository.id(),
+        build.id(),
+        path.clone(),
+        path,
+        now,
+    );
+    CheckoutRepository::insert(fx.store.as_ref(), &repository, &checkout)
+        .await
+        .unwrap();
+    let pointed = board.with_repository(Some(repository.id()), now).unwrap();
+    BoardRepository::update(fx.store.as_ref(), &pointed, board.version())
+        .await
+        .unwrap();
+    assert_eq!(
+        code(fx.boards.create_branch(arc, board.id(), "next").await),
+        "checkout-missing"
+    );
 }

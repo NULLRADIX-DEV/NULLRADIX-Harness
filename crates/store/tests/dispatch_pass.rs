@@ -42,7 +42,7 @@ use nullradix_app::dispatcher_prompts::DispatcherPromptService;
 use nullradix_app::notifier::{Notice, NoticeKind, Notifier};
 use nullradix_app::projects::ProjectService;
 use nullradix_app::questions::{NewQuestion, QuestionService};
-use nullradix_app::repositories::{Located, RunnerService, not_a_git_project};
+use nullradix_app::repositories::{BranchCreation, Located, RunnerService, not_a_git_project};
 use nullradix_app::review::{
     BranchChanges, BranchFile, ChangedFile, FilePatch, ReviewParts, ReviewRequest, ReviewService,
     review_file_unknown,
@@ -317,6 +317,10 @@ impl RunnerPort for Machine {
 
     async fn branches(&self, _root: &str) -> Result<Vec<String>, AppError> {
         Ok(Vec::new())
+    }
+
+    async fn create_branch(&self, _root: &str, _name: &str) -> Result<BranchCreation, AppError> {
+        Err(AppError::unavailable("runner-failed", "creates no branch"))
     }
 }
 

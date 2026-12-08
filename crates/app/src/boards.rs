@@ -5,12 +5,13 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nullradix_domain::{
     Actor, ActorKind, ActorName, Board, BoardError, BoardName, CheckoutPath, Id, Project,
-    Repository, Runner, Ticket, TicketKey, Version,
+    Repository, Runner, TargetBranch, Ticket, TicketKey, Version,
 };
 
 use crate::projects::{self, ProjectRepository};
-use crate::repositories::{RunnerService, refusal_on};
+use crate::repositories::{BranchCreation, RunnerService, refusal_on};
 use crate::tickets::{self, TicketRepository};
+use crate::worktrees::no_commit;
 use crate::{AppError, Change, ChangeSignal, Clock, IdGenerator};
 
 #[async_trait]
@@ -58,6 +59,46 @@ fn invalid(error: &BoardError) -> AppError {
 #[must_use]
 pub fn not_found(id: Id<Board>) -> AppError {
     AppError::not_found("board-not-found", format!("board {id} does not exist"))
+}
+
+/// The target branch a create-branch call made or found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreatedBranch {
+    /// The trimmed name.
+    pub name: String,
+    /// False when a local branch of that name was there already.
+    pub created: bool,
+    /// Where the new branch starts: `origin/<name>`, the checked-out branch or a short hash.
+    pub from: Option<String>,
+}
+
+#[must_use]
+pub fn branch_name_empty() -> AppError {
+    AppError::invalid("branch-name-empty", "the branch name is empty")
+}
+
+#[must_use]
+pub fn board_repository_missing(board: &str) -> AppError {
+    AppError::invalid(
+        "board-repository-missing",
+        format!("board {board} points to no repository"),
+    )
+}
+
+#[must_use]
+pub fn checkout_missing(board: &str) -> AppError {
+    AppError::invalid(
+        "checkout-missing",
+        format!("the repository of board {board} has no checkout on this machine"),
+    )
+}
+
+#[must_use]
+pub fn branch_case_clash(existing: &str) -> AppError {
+    AppError::invalid(
+        "branch-case-clash",
+        format!("branch {existing} exists already in another case"),
+    )
 }
 
 /// The error for a board missing from `project`: the project itself, or the board.
@@ -179,6 +220,49 @@ impl BoardService {
         match self.runners.root(local, repository).await? {
             Some(root) => self.runners.branches(local, &root).await,
             None => Ok(Vec::new()),
+        }
+    }
+
+    /// Makes the target branch `name` locally in the board's repository on the local runner.
+    pub async fn create_branch(
+        &self,
+        project: Id<Project>,
+        id: Id<Board>,
+        name: &str,
+    ) -> Result<CreatedBranch, AppError> {
+        let target = TargetBranch::parse(name)
+            .map_err(|error| tickets::invalid(&error))?
+            .ok_or_else(branch_name_empty)?;
+        let summary = self.get(project, id).await?;
+        let board = summary.board.name().as_str();
+        let repository = summary
+            .board
+            .repository()
+            .ok_or_else(|| board_repository_missing(board))?;
+        let local = self.runners.local().id();
+        let root = self
+            .runners
+            .root(local, repository)
+            .await?
+            .ok_or_else(|| checkout_missing(board))?;
+        let creation = self
+            .runners
+            .create_branch(local, &root, target.as_str())
+            .await?;
+        let name = target.as_str().to_owned();
+        match creation {
+            BranchCreation::Created { from } => Ok(CreatedBranch {
+                name,
+                created: true,
+                from: Some(from),
+            }),
+            BranchCreation::Existed => Ok(CreatedBranch {
+                name,
+                created: false,
+                from: None,
+            }),
+            BranchCreation::CaseClash { existing } => Err(branch_case_clash(&existing)),
+            BranchCreation::NoCommit => Err(no_commit()),
         }
     }
 

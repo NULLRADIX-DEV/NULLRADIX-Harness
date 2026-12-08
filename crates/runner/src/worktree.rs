@@ -118,8 +118,8 @@ pub(crate) async fn ensure_target(root: &Path, name: &str) -> Result<Option<Stri
     }
     let remote = format!("refs/remotes/origin/{name}");
     if has_ref(root, &remote).await? {
-        git(root, &["branch", "--no-track", name, &remote]).await?;
-        return Ok(Some(format!("origin/{name}")));
+        let made = branch_from(root, name, &remote).await?;
+        return Ok(made.then(|| format!("origin/{name}")));
     }
     let current = git(root, &["branch", "--show-current"]).await?;
     let from = if current.is_empty() {
@@ -127,8 +127,22 @@ pub(crate) async fn ensure_target(root: &Path, name: &str) -> Result<Option<Stri
     } else {
         current
     };
-    git(root, &["branch", "--no-track", name, "HEAD"]).await?;
-    Ok(Some(from))
+    let made = branch_from(root, name, "HEAD").await?;
+    Ok(made.then_some(from))
+}
+
+/// Makes the branch at `start`; false when another writer made it first.
+pub(crate) async fn branch_from(root: &Path, name: &str, start: &str) -> Result<bool, AppError> {
+    match git(root, &["branch", "--no-track", name, start]).await {
+        Ok(_) => Ok(true),
+        Err(error) => {
+            if has_ref(root, &format!("refs/heads/{name}")).await? {
+                Ok(false)
+            } else {
+                Err(error)
+            }
+        }
+    }
 }
 
 /// Sets `core.longpaths` on Windows unless it is on; true when it was set just now.
@@ -277,6 +291,17 @@ mod tests {
             .unwrap();
         assert!(!upstream.status.success());
         assert_eq!(ensure_target(&root, "release").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_branch_made_meanwhile_is_not_a_failure_but_a_bad_start_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("arches");
+        repository(&root);
+        assert!(branch_from(&root, "release", "HEAD").await.unwrap());
+        assert!(!branch_from(&root, "release", "HEAD").await.unwrap());
+        let error = branch_from(&root, "other", "nope").await.unwrap_err();
+        assert_eq!(error.code(), "git-failed");
     }
 
     #[tokio::test]
