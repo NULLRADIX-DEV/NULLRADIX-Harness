@@ -7,7 +7,7 @@ use axum::extract::{Extension, State};
 use nullradix_app::auth::{Principal, decision_needs_person};
 use nullradix_app::interface_settings::{InterfaceState, null_refused, usage_needs_person};
 use nullradix_domain::{
-    Board, Column, Density, DoneGrouping, FontScale, Id, InterfacePatch, RailHover,
+    Board, Column, Density, DoneGrouping, FontScale, Id, InterfacePatch, RailHover, SetupStep,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -120,6 +120,28 @@ impl From<RailHoverDto> for RailHover {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum SetupStepDto {
+    Account,
+    Plugin,
+    Board,
+    Repository,
+    Theme,
+}
+
+impl From<SetupStep> for SetupStepDto {
+    fn from(step: SetupStep) -> Self {
+        match step {
+            SetupStep::Account => Self::Account,
+            SetupStep::Plugin => Self::Plugin,
+            SetupStep::Board => Self::Board,
+            SetupStep::Repository => Self::Repository,
+            SetupStep::Theme => Self::Theme,
+        }
+    }
+}
+
 fn column_of(column: ColumnDto) -> Column {
     match column {
         ColumnDto::Backlog => Column::Backlog,
@@ -152,6 +174,12 @@ pub struct InterfaceSettingsDto {
     pub rail_hover: RailHoverDto,
     /// Whether the usage route may read the Claude login and ask Anthropic; not the dispatcher.
     pub claude_usage: bool,
+    /// The first start guide is hidden.
+    pub setup_dismissed: bool,
+    /// Guide steps the person skipped, each once, in the order saved.
+    pub setup_skipped: Vec<SetupStepDto>,
+    /// The plugin prompt is never shown again.
+    pub plugin_prompt_dismissed: bool,
     /// Folded columns of the boards that saved a choice; the others fold `done` and `not-needed`.
     pub folded_columns: BTreeMap<Uuid, Vec<ColumnDto>>,
     /// False while nothing was ever saved.
@@ -170,6 +198,13 @@ impl From<InterfaceState> for InterfaceSettingsDto {
             done_archive_days: settings.done_archive_days,
             rail_hover: settings.rail_hover.into(),
             claude_usage: settings.claude_usage,
+            setup_dismissed: settings.setup_dismissed,
+            setup_skipped: settings
+                .setup_skipped
+                .into_iter()
+                .map(SetupStepDto::from)
+                .collect(),
+            plugin_prompt_dismissed: settings.plugin_prompt_dismissed,
             folded_columns: settings
                 .folded_columns
                 .into_iter()
@@ -247,6 +282,28 @@ pub struct PatchInterfaceSettings {
     )]
     #[schema(value_type = Option<bool>)]
     pub claude_usage: Option<Option<bool>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<bool>)]
+    pub setup_dismissed: Option<Option<bool>>,
+    /// Replaces the whole list: each step once, at most five.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<Vec<SetupStepDto>>)]
+    pub setup_skipped: Option<Option<Vec<String>>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<bool>)]
+    pub plugin_prompt_dismissed: Option<Option<bool>>,
     /// The boards named here replace their folded columns; the others stay.
     #[serde(
         default,
@@ -294,6 +351,20 @@ impl PatchInterfaceSettings {
                 self.claude_usage.as_ref().is_some_and(Option::is_none),
             ),
             (
+                "setupDismissed",
+                self.setup_dismissed.as_ref().is_some_and(Option::is_none),
+            ),
+            (
+                "setupSkipped",
+                self.setup_skipped.as_ref().is_some_and(Option::is_none),
+            ),
+            (
+                "pluginPromptDismissed",
+                self.plugin_prompt_dismissed
+                    .as_ref()
+                    .is_some_and(Option::is_none),
+            ),
+            (
                 "foldedColumns",
                 self.folded_columns.as_ref().is_some_and(Option::is_none),
             ),
@@ -313,6 +384,9 @@ impl PatchInterfaceSettings {
             done_archive_days: self.done_archive_days.flatten(),
             rail_hover: self.rail_hover.flatten().map(Into::into),
             claude_usage: self.claude_usage.flatten(),
+            setup_dismissed: self.setup_dismissed.flatten(),
+            setup_skipped: self.setup_skipped.flatten(),
+            plugin_prompt_dismissed: self.plugin_prompt_dismissed.flatten(),
             folded_columns: self.folded_columns.flatten().map(|boards| {
                 boards
                     .into_iter()
@@ -349,7 +423,7 @@ pub(crate) async fn interface_settings(
         (status = 200, description = "The whole saved state", body = InterfaceSettingsDto),
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person` for a run or session of an agent; `claude-usage-needs-person` for a token turning the usage on", body = Problem),
-        (status = 422, description = "`settings-invalid`: a field is null, out of range or names a board that does not exist", body = Problem),
+        (status = 422, description = "`settings-invalid`: a field is null, out of range, names a board that does not exist or lists an unknown or repeated guide step", body = Problem),
     )
 )]
 pub(crate) async fn patch_interface_settings(
@@ -419,7 +493,8 @@ mod tests {
         json!({
             "density": "comfortable", "fontScale": "default", "hideNotNeeded": false,
             "hideInPlanning": false, "doneGrouping": "time", "doneArchiveDays": 0,
-            "railHover": "liquid", "claudeUsage": false, "foldedColumns": {}, "saved": false
+            "railHover": "liquid", "claudeUsage": false, "setupDismissed": false,
+            "setupSkipped": [], "pluginPromptDismissed": false, "foldedColumns": {}, "saved": false
         })
     }
 
@@ -499,12 +574,68 @@ mod tests {
             json!({ "doneArchiveDays": 366 }),
             json!({ "doneArchiveDays": -1 }),
             json!({ "doneArchiveDays": 1.5 }),
+            json!({ "setupDismissed": "yes" }),
+            json!({ "pluginPromptDismissed": 1 }),
+            json!({ "setupSkipped": "theme" }),
+            json!({ "setupSkipped": [1] }),
             json!({ "saved": true }),
         ] {
             let (status, problem) = patch(&api, &body).await;
             assert_eq!(status, 422, "{body} {problem}");
         }
         assert_eq!(get(&api).await, defaults());
+    }
+
+    #[tokio::test]
+    async fn the_setup_fields_are_saved_and_a_bad_list_names_setup_skipped() {
+        let api = test_api().await;
+        let (status, saved) = patch(
+            &api,
+            &json!({
+                "setupDismissed": true, "pluginPromptDismissed": true,
+                "setupSkipped": ["theme", "board"]
+            }),
+        )
+        .await;
+        assert_eq!(status, 200, "{saved}");
+        assert_eq!(saved["setupSkipped"], json!(["theme", "board"]));
+        assert_eq!(saved["setupDismissed"], true);
+        assert_eq!(saved["pluginPromptDismissed"], true);
+        let (_, cleared) = patch(&api, &json!({ "setupSkipped": [] })).await;
+        assert_eq!(cleared["setupSkipped"], json!([]));
+        assert_eq!(cleared["setupDismissed"], true, "the other fields stay");
+        let six = json!([
+            "account",
+            "plugin",
+            "board",
+            "repository",
+            "theme",
+            "account"
+        ]);
+        for list in [json!(["plugin", "plugin"]), six] {
+            let (status, problem) = patch(&api, &json!({ "setupSkipped": list })).await;
+            assert_eq!(
+                (status, &problem["code"]),
+                (422, &json!("settings-invalid")),
+                "{list}"
+            );
+            assert_eq!(problem["errors"][0]["field"], "setupSkipped", "{list}");
+        }
+        assert_eq!(get(&api).await["setupSkipped"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn the_setup_fields_enter_the_change_feed_as_a_setting() {
+        let api = test_api().await;
+        patch(&api, &json!({ "setupDismissed": true })).await;
+        let feed = api.changes.changes_since(0, 1000).await.unwrap();
+        assert_eq!(
+            feed.iter()
+                .filter(|change| change.entity == Entity::Setting
+                    && change.entity_id == INTERFACE_FEED_ID)
+                .count(),
+            1
+        );
     }
 
     #[tokio::test]
@@ -530,6 +661,9 @@ mod tests {
             "doneArchiveDays",
             "railHover",
             "claudeUsage",
+            "setupDismissed",
+            "setupSkipped",
+            "pluginPromptDismissed",
             "foldedColumns",
         ] {
             let (status, problem) = patch(&api, &json!({ field: null })).await;
@@ -549,14 +683,22 @@ mod tests {
     async fn a_run_or_a_session_of_an_agent_may_not_change_anything() {
         let api = test_api().await;
         let cookie = open_session(&api).await;
+        let bodies = [
+            json!({ "density": "compact" }),
+            json!({ "setupDismissed": true }),
+            json!({ "setupSkipped": ["theme"] }),
+            json!({ "pluginPromptDismissed": true }),
+        ];
         for mark in [in_run, in_session] {
-            let request = mark(as_person(Request::patch(PATH), &cookie))
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(json!({ "density": "compact" }).to_string()))
-                .unwrap();
-            let (status, _, problem) = send(&api.router, request).await;
-            assert_eq!(status, 403);
-            assert_eq!(problem["code"], "decision-needs-person");
+            for body in &bodies {
+                let request = mark(as_person(Request::patch(PATH), &cookie))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap();
+                let (status, _, problem) = send(&api.router, request).await;
+                assert_eq!(status, 403, "{body}");
+                assert_eq!(problem["code"], "decision-needs-person", "{body}");
+            }
         }
         assert_eq!(get(&api).await, defaults());
     }

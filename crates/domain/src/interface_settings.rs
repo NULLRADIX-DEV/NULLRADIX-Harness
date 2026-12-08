@@ -10,6 +10,9 @@ use crate::{Board, Column, Id};
 /// Most columns one board keeps folded; the board has eight.
 pub const FOLDED_COLUMNS_MAX: usize = 8;
 
+/// Most steps of the first start guide a person can skip; the guide has five.
+pub const SETUP_SKIPPED_MAX: usize = 5;
+
 /// Most days a done card stays before it is archived; 0 never archives.
 pub const DONE_ARCHIVE_DAYS_MAX: u32 = 365;
 
@@ -46,6 +49,17 @@ pub enum RailHover {
     Icons,
 }
 
+/// A step of the first start guide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumString, EnumIter)]
+#[strum(serialize_all = "kebab-case")]
+pub enum SetupStep {
+    Account,
+    Plugin,
+    Board,
+    Repository,
+    Theme,
+}
+
 macro_rules! as_str {
     ($($kind:ty),*) => {$(
         impl $kind {
@@ -57,12 +71,16 @@ macro_rules! as_str {
     )*};
 }
 
-as_str!(Density, FontScale, DoneGrouping, RailHover);
+as_str!(Density, FontScale, DoneGrouping, RailHover, SetupStep);
 
 /// Columns a board folds until its own choice is saved.
 pub const FOLDED_BY_DEFAULT: [Column; 2] = [Column::Done, Column::NotNeeded];
 
 /// Every interface choice, with the defaults filled in.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one switch per stored setting"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InterfaceSettings {
     pub density: Density,
@@ -73,6 +91,12 @@ pub struct InterfaceSettings {
     pub done_archive_days: u32,
     pub rail_hover: RailHover,
     pub claude_usage: bool,
+    /// The first start guide is hidden.
+    pub setup_dismissed: bool,
+    /// Guide steps the person skipped, each once, in the order given.
+    pub setup_skipped: Vec<SetupStep>,
+    /// The plugin prompt is never shown again.
+    pub plugin_prompt_dismissed: bool,
     /// Boards that saved their own folded columns; the others fold [`FOLDED_BY_DEFAULT`].
     pub folded_columns: BTreeMap<Id<Board>, Vec<Column>>,
 }
@@ -89,6 +113,10 @@ pub struct InterfacePatch {
     pub done_archive_days: Option<i64>,
     pub rail_hover: Option<RailHover>,
     pub claude_usage: Option<bool>,
+    pub setup_dismissed: Option<bool>,
+    /// Step ids as sent; replaces the whole list once each is known, unique and at most five.
+    pub setup_skipped: Option<Vec<String>>,
+    pub plugin_prompt_dismissed: Option<bool>,
     /// The boards named here replace their folded columns; the others stay.
     pub folded_columns: Option<BTreeMap<Id<Board>, Vec<Column>>>,
 }
@@ -105,6 +133,9 @@ impl InterfacePatch {
             && self.done_archive_days.is_none()
             && self.rail_hover.is_none()
             && self.claude_usage.is_none()
+            && self.setup_dismissed.is_none()
+            && self.setup_skipped.is_none()
+            && self.plugin_prompt_dismissed.is_none()
             && self.folded_columns.as_ref().is_none_or(BTreeMap::is_empty)
     }
 }
@@ -117,6 +148,32 @@ pub fn folded_fit(columns: &[Column]) -> bool {
             .iter()
             .enumerate()
             .all(|(at, column)| !columns[..at].contains(column))
+}
+
+/// The steps for the ids sent: each id known, each step once, at most [`SETUP_SKIPPED_MAX`].
+pub fn parse_setup_skipped(ids: &[String]) -> Result<Vec<SetupStep>, FieldError> {
+    let refuse = |message: String| FieldError::new("setupSkipped", message);
+    if ids.len() > SETUP_SKIPPED_MAX {
+        return Err(refuse(format!(
+            "skip at most {SETUP_SKIPPED_MAX} steps, each once"
+        )));
+    }
+    let mut steps: Vec<SetupStep> = Vec::with_capacity(ids.len());
+    for id in ids {
+        let step = id
+            .parse::<SetupStep>()
+            .map_err(|_| refuse(format!("`{}` is not a step of the guide", clip_id(id))))?;
+        if steps.contains(&step) {
+            return Err(refuse(format!("`{}` is listed twice", step.as_str())));
+        }
+        steps.push(step);
+    }
+    Ok(steps)
+}
+
+/// An id shortened for a message, so a huge value does not fill the answer.
+fn clip_id(id: &str) -> String {
+    id.chars().take(32).collect()
 }
 
 impl InterfaceSettings {
@@ -175,6 +232,18 @@ impl InterfaceSettings {
         if let Some(usage) = patch.claude_usage {
             next.claude_usage = usage;
         }
+        if let Some(dismissed) = patch.setup_dismissed {
+            next.setup_dismissed = dismissed;
+        }
+        if let Some(ids) = &patch.setup_skipped {
+            match parse_setup_skipped(ids) {
+                Ok(steps) => next.setup_skipped = steps,
+                Err(error) => errors.push(error),
+            }
+        }
+        if let Some(dismissed) = patch.plugin_prompt_dismissed {
+            next.plugin_prompt_dismissed = dismissed;
+        }
         for (board, columns) in patch.folded_columns.iter().flatten() {
             if !boards.contains(board) {
                 errors.push(FieldError::new(
@@ -221,6 +290,8 @@ mod tests {
         assert_eq!(settings.rail_hover, RailHover::Liquid);
         assert_eq!(settings.done_archive_days, 0);
         assert!(!settings.claude_usage && !settings.hide_in_planning && !settings.hide_not_needed);
+        assert!(!settings.setup_dismissed && !settings.plugin_prompt_dismissed);
+        assert_eq!(settings.setup_skipped, []);
         assert_eq!(
             settings.folded(board(1)),
             vec![Column::Done, Column::NotNeeded]
@@ -336,5 +407,80 @@ mod tests {
             .unwrap_err();
         let fields: Vec<&str> = errors.iter().map(|error| error.field.as_str()).collect();
         assert_eq!(fields, ["doneArchiveDays", "foldedColumns"]);
+    }
+
+    fn ids(steps: &[&str]) -> Vec<String> {
+        steps.iter().map(|step| (*step).to_owned()).collect()
+    }
+
+    fn skip(steps: &[&str]) -> Result<InterfaceSettings, Vec<FieldError>> {
+        let patch = InterfacePatch {
+            setup_skipped: Some(ids(steps)),
+            ..InterfacePatch::default()
+        };
+        InterfaceSettings::default().apply(&patch, &known(&[]))
+    }
+
+    #[test]
+    fn a_skipped_list_is_stored_in_the_given_order() {
+        let patch = InterfacePatch {
+            setup_skipped: Some(ids(&["theme", "account", "board"])),
+            setup_dismissed: Some(true),
+            plugin_prompt_dismissed: Some(true),
+            ..InterfacePatch::default()
+        };
+        let next = InterfaceSettings::default()
+            .apply(&patch, &known(&[]))
+            .unwrap();
+        assert_eq!(
+            next.setup_skipped,
+            [SetupStep::Theme, SetupStep::Account, SetupStep::Board]
+        );
+        assert!(next.setup_dismissed && next.plugin_prompt_dismissed);
+        let cleared = InterfacePatch {
+            setup_skipped: Some(Vec::new()),
+            ..InterfacePatch::default()
+        };
+        assert!(!cleared.is_empty());
+        let none = next.apply(&cleared, &known(&[])).unwrap();
+        assert_eq!(none.setup_skipped, []);
+        assert!(none.setup_dismissed, "the other fields stay");
+    }
+
+    #[test]
+    fn a_step_id_is_one_of_the_five_guide_steps() {
+        let all: Vec<&str> = <SetupStep as strum::IntoEnumIterator>::iter()
+            .map(SetupStep::as_str)
+            .collect();
+        assert_eq!(all, ["account", "plugin", "board", "repository", "theme"]);
+        assert_eq!(skip(&all).unwrap().setup_skipped.len(), 5);
+    }
+
+    #[test]
+    fn an_unknown_step_id_is_refused_as_a_setup_skipped_problem() {
+        for bad in ["sideways", "Account", "", "theme "] {
+            let errors = skip(&["plugin", bad]).unwrap_err();
+            assert_eq!(errors[0].field, "setupSkipped", "{bad:?}");
+            assert!(errors[0].message.contains("not a step"), "{bad:?}");
+        }
+        let long = "x".repeat(10_000);
+        let errors = skip(&[long.as_str()]).unwrap_err();
+        assert!(errors[0].message.len() < 100, "a huge id is clipped");
+    }
+
+    #[test]
+    fn a_repeated_step_is_refused() {
+        let errors = skip(&["plugin", "theme", "plugin"]).unwrap_err();
+        assert_eq!(errors[0].field, "setupSkipped");
+        assert!(errors[0].message.contains("twice"));
+    }
+
+    #[test]
+    fn more_than_five_entries_are_refused_before_anything_else_is_read() {
+        let errors = skip(&["a", "b", "c", "d", "e", "f"]).unwrap_err();
+        assert_eq!(errors[0].field, "setupSkipped");
+        assert!(errors[0].message.contains("at most 5"));
+        let huge = vec!["plugin"; 100_000];
+        assert!(skip(&huge).unwrap_err()[0].message.contains("at most 5"));
     }
 }

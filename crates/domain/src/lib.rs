@@ -171,7 +171,8 @@ pub use inbox::{
 };
 pub use interface_settings::{
     DONE_ARCHIVE_DAYS_MAX, Density, DoneGrouping, FOLDED_BY_DEFAULT, FOLDED_COLUMNS_MAX, FontScale,
-    InterfacePatch, InterfaceSettings, RailHover, folded_fit,
+    InterfacePatch, InterfaceSettings, RailHover, SETUP_SKIPPED_MAX, SetupStep, folded_fit,
+    parse_setup_skipped,
 };
 pub use memory::{
     MEMORY_BODY_MAX, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind,

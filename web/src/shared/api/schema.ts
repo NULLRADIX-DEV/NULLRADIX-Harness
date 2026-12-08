@@ -4540,9 +4540,15 @@ export interface components {
             fontScale: components["schemas"]["FontScaleDto"];
             hideInPlanning: boolean;
             hideNotNeeded: boolean;
+            /** @description The plugin prompt is never shown again. */
+            pluginPromptDismissed: boolean;
             railHover: components["schemas"]["RailHoverDto"];
             /** @description False while nothing was ever saved. */
             saved: boolean;
+            /** @description The first start guide is hidden. */
+            setupDismissed: boolean;
+            /** @description Guide steps the person skipped, each once, in the order saved. */
+            setupSkipped: components["schemas"]["SetupStepDto"][];
         };
         /** @enum {string} */
         JoinWorktreesDto: "none" | "same-spec";
@@ -5087,7 +5093,11 @@ export interface components {
             fontScale?: components["schemas"]["FontScaleDto"] | null;
             hideInPlanning?: boolean | null;
             hideNotNeeded?: boolean | null;
+            pluginPromptDismissed?: boolean | null;
             railHover?: components["schemas"]["RailHoverDto"] | null;
+            setupDismissed?: boolean | null;
+            /** @description Replaces the whole list: each step once, at most five. */
+            setupSkipped?: components["schemas"]["SetupStepDto"][] | null;
         };
         /** @description One change of a suggestion. */
         PatchOpDto: {
@@ -6134,6 +6144,8 @@ export interface components {
              */
             version?: number | null;
         };
+        /** @enum {string} */
+        SetupStepDto: "account" | "plugin" | "board" | "repository" | "theme";
         /** @description A note the similarity check found. */
         SimilarNoteDto: {
             /** Format: int64 */
@@ -15556,7 +15568,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `settings-invalid`: a field is null, out of range or names a board that does not exist */
+            /** @description `settings-invalid`: a field is null, out of range, names a board that does not exist or lists an unknown or repeated guide step */
             422: {
                 headers: {
                     [name: string]: unknown;
