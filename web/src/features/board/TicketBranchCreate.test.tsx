@@ -1,7 +1,8 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { BOARD_ID, PROJECT_ID, board, boardServer, entry, ticket } from '../../test/boardServer';
+import { FakeEventSource } from '../../test/eventSource';
 import { json, problem } from '../../test/fakeApi';
 import { BRANCHES, knownValueRoutes } from '../../test/knownValues';
 import { renderApp } from '../../test/renderApp';
@@ -226,5 +227,141 @@ describe('Create branch from the ticket panel', () => {
     expect(fake.api.requests(`POST ${BRANCH_ROUTE}`)).toHaveLength(0);
     expect(fake.api.requests(`PATCH ${BASE}`)).toHaveLength(0);
     expect(panel.getByRole('combobox', { name: 'Target branch' })).toHaveValue('release/3');
+  });
+
+  it('keeps the focus in the field when the button is pressed', async () => {
+    const fake = server();
+    creating(fake);
+    renderApp('/board');
+    const panel = await openTicket();
+    const field = panel.getByRole('combobox', { name: 'Target branch' });
+    await typeBranch(panel, 'release/3');
+    const button = await panel.findByRole('button', { name: 'Create branch' });
+    await userEvent.pointer({ keys: '[MouseLeft>]', target: button });
+
+    expect(field).toHaveFocus();
+    expect(fake.api.requests(`PATCH ${BASE}`)).toHaveLength(0);
+  });
+
+  it('shows a missing checkout in the dialog', async () => {
+    const fake = server();
+    fake.api.set(`POST ${BRANCH_ROUTE}`, () =>
+      problem(422, 'checkout-missing', 'the repository of board Main has no checkout here'),
+    );
+    renderApp('/board');
+    const panel = await openTicket();
+    await typeBranch(panel, 'release/3');
+    await userEvent.click(await panel.findByRole('button', { name: 'Create branch' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('has no checkout here');
+  });
+
+  it('saves the draft when the field is left after Cancel', async () => {
+    const fake = server();
+    creating(fake);
+    renderApp('/board');
+    const panel = await openTicket();
+    await typeBranch(panel, 'release/3');
+    await userEvent.click(await panel.findByRole('button', { name: 'Create branch' }));
+    await userEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }),
+    );
+    expect(panel.getByRole('combobox', { name: 'Target branch' })).toHaveFocus();
+    await userEvent.click(panel.getByRole('textbox', { name: 'Title' }));
+
+    await panel.findByText(/Version 2/);
+    expect(await lastBody(fake.api.requests(`PATCH ${BASE}`))).toEqual({
+      targetBranch: 'release/3',
+      version: 1,
+    });
+  });
+
+  it('hides the button once a blur saved the name', async () => {
+    const fake = server();
+    creating(fake);
+    renderApp('/board');
+    const panel = await openTicket();
+    await typeBranch(panel, 'release/3');
+    await panel.findByRole('button', { name: 'Create branch' });
+    await userEvent.click(panel.getByRole('textbox', { name: 'Title' }));
+
+    await panel.findByText(/Version 2/);
+    expect(panel.queryByRole('button', { name: 'Create branch' })).not.toBeInTheDocument();
+  });
+
+  it('offers no button while the branches load', async () => {
+    const fake = server();
+    fake.api.set(`GET ${BRANCH_ROUTE}`, () => new Promise<Response>(() => undefined));
+    renderApp('/board');
+    const panel = await openTicket();
+    await typeBranch(panel, 'release/3');
+
+    expect(panel.queryByRole('button', { name: 'Create branch' })).not.toBeInTheDocument();
+  });
+
+  it('offers no button once the ticket started under a typed name', async () => {
+    const fake = server();
+    renderApp('/board');
+    const panel = await openTicket();
+    await typeBranch(panel, 'release/3');
+    await panel.findByRole('button', { name: 'Create branch' });
+    fake.bumpElsewhere(KEY, { branch: 'ticket/ARC-0001-show-the-board' });
+    act(() => {
+      FakeEventSource.latest().emit('change', { seq: 1, entity: 'ticket' });
+    });
+
+    await panel.findByText(/Version 2/);
+    expect(panel.getByRole('combobox', { name: 'Target branch' })).toHaveValue('release/3');
+    expect(panel.queryByRole('button', { name: 'Create branch' })).not.toBeInTheDocument();
+  });
+
+  it('saves on the version the ticket has when the branch is made', async () => {
+    const fake = server();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fake.api.set(`POST ${BRANCH_ROUTE}`, async () => {
+      await gate;
+      return json(201, { name: 'release/3', created: true, from: 'main' });
+    });
+    renderApp('/board');
+    const panel = await openTicket();
+    await typeBranch(panel, 'release/3');
+    await userEvent.click(await panel.findByRole('button', { name: 'Create branch' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Create' }));
+    await waitFor(() => {
+      expect(fake.api.requests(`POST ${BRANCH_ROUTE}`)).toHaveLength(1);
+    });
+    fake.bumpElsewhere(KEY, { priority: 'high' });
+    act(() => {
+      FakeEventSource.latest().emit('change', { seq: 1, entity: 'ticket' });
+    });
+    await screen.findByText(/Version 2/);
+    release();
+
+    await waitFor(() => {
+      expect(fake.api.requests(`PATCH ${BASE}`)).toHaveLength(1);
+    });
+    expect(await lastBody(fake.api.requests(`PATCH ${BASE}`))).toEqual({
+      targetBranch: 'release/3',
+      version: 2,
+    });
+  });
+
+  it('closes the dialog when the panel shows another ticket', async () => {
+    const fake = server();
+    creating(fake);
+    const { router } = renderApp('/board');
+    const panel = await openTicket();
+    await typeBranch(panel, 'release/3');
+    await userEvent.click(await panel.findByRole('button', { name: 'Create branch' }));
+    await screen.findByRole('alertdialog');
+    await act(() => router.navigate('/board?ticket=ARC-0002'));
+
+    await screen.findByRole('dialog', { name: 'Ticket ARC-0002' });
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 });

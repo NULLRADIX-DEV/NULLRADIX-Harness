@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   PRIORITY_OPTIONS,
   STATUS_OPTIONS,
@@ -55,6 +55,11 @@ export function TicketProperties({
   const repositoryBranches = useQuery(branchesQuery(ticket.projectId, ticket.boardId));
   // the dialog belongs to the ticket it was opened on
   const [creating, setCreating] = useState<{ key: string; name: string } | null>(null);
+  // the save after a create runs on the version the ticket has by then
+  const latest = useRef(actions);
+  useEffect(() => {
+    latest.current = actions;
+  });
   const creatingName = creating?.key === ticket.key ? creating.name : null;
   const hasRepository =
     boards.data?.find((board) => board.id === ticket.boardId)?.repositoryId != null;
@@ -73,7 +78,7 @@ export function TicketProperties({
 
   function created(branch: CreatedBranch) {
     setCreating(null);
-    void actions.save({ targetBranch: branch.name });
+    void latest.current.save({ targetBranch: branch.name });
     const made =
       branch.from == null
         ? `Branch ${branch.name} created.`
