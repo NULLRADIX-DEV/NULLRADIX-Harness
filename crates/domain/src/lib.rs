@@ -22,7 +22,7 @@ mod dispatch_pass;
 mod dispatch_run;
 mod dispatch_stats;
 mod dispatcher_config;
-mod doc;
+pub mod doc;
 mod favorite;
 mod hook;
 mod id;
@@ -159,8 +159,7 @@ pub use dispatcher_config::{
 };
 pub use doc::{
     DOC_BYTES_MAX, DOC_PATH_MAX, DOC_TITLE_BYTES, DOCS_MAX, DocGroup, DocPath, DocPathError,
-    DocRangeError, DocSection, DocSource, doc_hash, enclosing_section, line_count, normalized,
-    parse_source, replace_lines, sections, source_line, title,
+    DocRangeError, DocSection, DocSource,
 };
 pub use favorite::{
     FAVORITE_NOTE_MAX, Favorite, FavoriteRecord, Resumption, favorite_note, resume_command,

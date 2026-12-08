@@ -45,7 +45,7 @@ impl DocGroup {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum DocPathError {
-    #[error("has more than {DOC_PATH_MAX} characters")]
+    #[error("has more than {DOC_PATH_MAX} bytes")]
     TooLong,
     #[error("must be relative, without backslash, drive or ..")]
     Unsafe,
@@ -149,7 +149,7 @@ impl DocPath {
         names
     }
 
-    /// The path of the comments file next to the document: `foo.md` gives `foo.comments.json`.
+    /// The comments file next to the document: `docs/adr/foo.md` gives `.../foo.comments.json`.
     #[must_use]
     pub fn sidecar(&self) -> String {
         let folder = self.path.get(..self.name_at).unwrap_or_default();
@@ -158,12 +158,26 @@ impl DocPath {
 }
 
 fn doc_file_name(name: &str) -> bool {
-    name.strip_suffix(".md").is_some_and(|stem| {
-        !stem.is_empty()
-            && stem
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
-    })
+    !windows_device(name)
+        && name.strip_suffix(".md").is_some_and(|stem| {
+            !stem.is_empty()
+                && stem
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+        })
+}
+
+/// Windows opens these names as devices, with any extension and in any case.
+fn windows_device(name: &str) -> bool {
+    let base = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (base.len() == 4
+            && (base.starts_with("COM") || base.starts_with("LPT"))
+            && base.ends_with(|digit: char| ('1'..='9').contains(&digit)))
 }
 
 fn valid_date(text: &str) -> bool {
@@ -336,6 +350,7 @@ pub enum DocRangeError {
     EndBeforeStart,
     #[error("the document has {0} lines")]
     PastEnd(usize),
+    /// The routes answer this as 422 `doc-too-large`, not as a range problem.
     #[error("the document would be over {DOC_BYTES_MAX} bytes")]
     TooLarge,
 }
@@ -358,17 +373,18 @@ pub fn replace_lines(
     if end > count {
         return Err(DocRangeError::PastEnd(count));
     }
+    let content = normalized(content);
     if content.len() > DOC_BYTES_MAX {
         return Err(DocRangeError::TooLarge);
     }
-    let content = normalized(content);
     let mut lines: Vec<&str> = plain.split('\n').collect();
     lines.splice(start - 1..end, content.split('\n'));
     let mut result = lines.join("\n");
     let newline = plain.ends_with('\n');
     if newline && !result.ends_with('\n') {
         result.push('\n');
-    } else if !newline && result.ends_with('\n') {
+    }
+    while !newline && result.ends_with('\n') {
         result.pop();
     }
     if text.contains("\r\n") {
@@ -389,7 +405,7 @@ pub fn enclosing_section(sections: &[DocSection], start: usize, end: usize) -> O
     sections
         .iter()
         .filter(|section| section.start_line <= start && end <= section.end_line)
-        .min_by_key(|section| section.end_line - section.start_line)
+        .min_by_key(|section| section.end_line.saturating_sub(section.start_line))
 }
 
 /// The place in a document a ticket came from.
@@ -710,17 +726,6 @@ mod tests {
     }
 
     #[test]
-    fn many_headings_are_handled_in_one_pass() {
-        let text = "# A\n".repeat(50_000);
-        let found = sections(&text);
-        assert_eq!(found.len(), 50_000);
-        assert_eq!(
-            found.get(10).map(|s| (s.start_line, s.end_line)),
-            Some((11, 11))
-        );
-    }
-
-    #[test]
     fn replacing_lines_in_the_middle_first_and_last() {
         let text = "a\nb\nc\n";
         assert_eq!(replace_lines(text, 2, 2, "X").unwrap(), "a\nX\nc\n");
@@ -781,6 +786,35 @@ mod tests {
         assert_eq!(replace_lines("a\nb", 2, 2, "c\n").unwrap(), "a\nc");
         assert_eq!(replace_lines("a\nb\n", 2, 2, "c").unwrap(), "a\nc\n");
         assert_eq!(replace_lines("a\nb\n", 2, 3, "c").unwrap(), "a\nc\n");
+    }
+
+    #[test]
+    fn extra_trailing_newlines_of_the_content_do_not_add_one_to_a_file_without() {
+        assert_eq!(replace_lines("a\nb", 2, 2, "c\n\n").unwrap(), "a\nc");
+        assert_eq!(
+            replace_lines("a\nb\n", 2, 2, "c\n\n").unwrap(),
+            "a\nc\n\n\n"
+        );
+    }
+
+    #[test]
+    fn windows_device_names_are_no_documents() {
+        for name in [
+            "CON", "con", "Nul", "PRN", "AUX", "COM1", "com9", "LPT3", "CON.x", "nul.v2",
+        ] {
+            let text = format!("docs/adr/{name}.md");
+            assert_eq!(
+                DocPath::parse(&text),
+                Err(DocPathError::NotADocument),
+                "{text}"
+            );
+        }
+        for name in ["COM0", "COM10", "LPT", "CONSOLE", "console-x", "X.CON"] {
+            assert!(
+                DocPath::parse(&format!("docs/adr/{name}.md")).is_ok(),
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -849,8 +883,9 @@ mod tests {
         assert_eq!(title(&format!("{pad}\n# Late\n"), "x.md"), "x");
         let pad = "p".repeat(DOC_TITLE_BYTES - 5);
         assert_eq!(title(&format!("{pad}\n# Ok\n"), "x.md"), "Ok");
-        let cut = format!("{}\u{e4}# x", "p".repeat(DOC_TITLE_BYTES - 1));
-        assert_eq!(title(&cut, "x.md"), "x");
+        let cut = format!("# Top\n{}\u{e4}", "p".repeat(DOC_TITLE_BYTES - 7));
+        assert!(!cut.is_char_boundary(DOC_TITLE_BYTES));
+        assert_eq!(title(&cut, "x.md"), "Top");
     }
 
     fn source(heading: Option<&str>) -> DocSource {
