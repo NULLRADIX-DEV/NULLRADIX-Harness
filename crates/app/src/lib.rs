@@ -54,6 +54,7 @@ pub mod theme_package;
 pub mod theme_preview;
 pub mod theme_settings;
 pub mod themes;
+pub mod ticket_templates;
 pub mod tickets;
 pub mod usage;
 pub mod worktrees;
