@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useBlocker } from 'react-router';
+import { useBlocker, useNavigate } from 'react-router';
 import { IconButton } from '../../shared/ui/IconButton';
 import {
   useCallback,
@@ -18,6 +18,7 @@ import { FormError } from '../../shared/ui/FormError';
 import { inPopover } from '../../shared/ui/popover';
 import { inSelectList } from '../../shared/ui/Select';
 import { inToast, useToast } from '../../shared/ui/Toast';
+import { boardsQuery } from '../boards/queries';
 import { LeaveDialog } from '../settings/LeaveDialog';
 import { UnsavedContext, useUnsavedChanges, type UnsavedApi } from '../settings/unsaved';
 import { ticketQuery, type Ticket, type TicketDetail, type TicketStatus } from '../tickets/queries';
@@ -26,6 +27,7 @@ import { AcceptanceDialog } from './AcceptanceDialog';
 import { isModalOpen } from '../../shared/ui/Dialog';
 import { conflictLabels, isLoaded, type TicketConflict } from './conflict';
 import { loadProblem, RESOLVE_FIRST, ticketProblem } from './messages';
+import { moveTargets, MoveTicketDialog } from './MoveTicketDialog';
 import { TicketDependencies } from './TicketDependencies';
 import { TicketPlanning } from './TicketPlanning';
 import { TicketProperties } from './TicketProperties';
@@ -156,6 +158,75 @@ function PanelHead({
         </div>
         {children}
       </div>
+    </div>
+  );
+}
+
+const SAVE_FIRST = 'Save or discard your changes first';
+
+// Moves the ticket to another board of its project, then leaves the panel, as the card is gone.
+function MoveTicket({
+  ticket,
+  actions,
+  hasDrafts,
+  onMoved,
+}: {
+  ticket: Ticket;
+  actions: TicketActions;
+  hasDrafts: boolean;
+  onMoved: () => void;
+}) {
+  const boards = useQuery(boardsQuery());
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const targets = boards.data ? moveTargets(ticket, boards.data) : [];
+  const blocked = hasDrafts || actions.busy || boards.data === undefined;
+
+  async function move(board: { id: string; name: string }) {
+    setMoving(true);
+    const moved = await actions.save({ boardId: board.id });
+    setMoving(false);
+    setOpen(false);
+    if (!moved) return;
+    toast({
+      message: `${ticket.key} moved to ${board.name}.`,
+      action: {
+        label: 'Open',
+        onAction: () => {
+          void navigate(`/open/ticket/${ticket.key}`);
+        },
+      },
+    });
+    onMoved();
+  }
+
+  return (
+    <div className="db-panel-move">
+      <Button
+        type="button"
+        disabled={blocked}
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        Move to board
+      </Button>
+      {hasDrafts && <p className="muted">{SAVE_FIRST}</p>}
+      {open && (
+        <MoveTicketDialog
+          ticket={ticket}
+          targets={targets}
+          busy={moving}
+          onMove={(board) => {
+            void move(board);
+          }}
+          onCancel={() => {
+            setOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -346,6 +417,7 @@ function TicketView({
             }
           />
           <TicketSessions ticketKey={ticket.key} />
+          <MoveTicket ticket={ticket} actions={actions} hasDrafts={hasDrafts} onMoved={onClose} />
           <DeleteTicket ticket={ticket} actions={actions} onDeleted={onDeleted} />
         </div>
       </div>
