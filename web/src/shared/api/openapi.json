@@ -7908,6 +7908,7 @@
             }
           },
           "422": {
+            "description": "`input-invalid`, `ticket-already-on-board`, `board-other-project` or `ticket-worktree-other-repository` (a started ticket stays in its repository); no ticket moves",
             "content": {
               "application/json": {
                 "schema": {
@@ -13207,6 +13208,7 @@
             }
           },
           "422": {
+            "description": "A field is refused; a board move also fails with `ticket-already-on-board`, `board-other-project` or `ticket-worktree-other-repository` (a started ticket stays in its repository)",
             "content": {
               "application/json": {
                 "schema": {
