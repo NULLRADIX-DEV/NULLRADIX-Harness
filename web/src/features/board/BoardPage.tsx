@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import { boardsQuery } from '../boards/queries';
-import { cardsQuery } from '../tickets/queries';
+import { useBoardCards } from '../tickets/pendingDeletes';
 import { DispatcherIndicator } from '../dispatcher/DispatcherIndicator';
 import { DependencyGraphDialog } from '../dependencies/DependencyGraphDialog';
 import { DispatcherOverview } from '../dispatcher/DispatcherOverview';
@@ -116,7 +116,7 @@ export function BoardPage() {
     },
     [setSearchParams],
   );
-  const cards = useQuery({ ...cardsQuery(board?.id ?? ''), enabled: board !== undefined });
+  const cards = useBoardCards(board?.id ?? '', board !== undefined);
   const visible = useMemo(
     () => (cards.data ? filterCards(cards.data, filter) : undefined),
     [cards.data, filter],

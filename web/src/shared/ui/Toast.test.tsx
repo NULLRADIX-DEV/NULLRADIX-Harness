@@ -140,4 +140,92 @@ describe('Toast', () => {
     const shown = screen.getAllByRole('status').map((node) => node.textContent);
     expect(shown).toEqual(['four', 'three', 'two']);
   });
+
+  describe('onLeave', () => {
+    const withLeave = (onLeave: () => void): ToastOptions => ({
+      message: 'Deleted',
+      action: { label: 'Undo', onAction: vi.fn() },
+      onLeave,
+    });
+
+    it('runs once when the toast expires', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const onLeave = vi.fn();
+      setup(withLeave(onLeave));
+      await user.click(screen.getByRole('button', { name: 'Show' }));
+      act(() => {
+        vi.advanceTimersByTime(7_900);
+      });
+      expect(onLeave).not.toHaveBeenCalled();
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(onLeave).toHaveBeenCalledOnce();
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(onLeave).toHaveBeenCalledOnce();
+    });
+
+    it('runs once when the close button is used', async () => {
+      const user = userEvent.setup();
+      const onLeave = vi.fn();
+      setup(withLeave(onLeave));
+      await user.click(screen.getByRole('button', { name: 'Show' }));
+      await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+      expect(onLeave).toHaveBeenCalledOnce();
+    });
+
+    it('runs once on Escape', async () => {
+      const user = userEvent.setup();
+      const onLeave = vi.fn();
+      setup(withLeave(onLeave));
+      await user.click(screen.getByRole('button', { name: 'Show' }));
+      screen.getByRole('button', { name: 'Undo' }).focus();
+      await user.keyboard('{Escape}');
+      expect(onLeave).toHaveBeenCalledOnce();
+    });
+
+    it('runs for the first toast when a fourth one displaces it', async () => {
+      const user = userEvent.setup();
+      const left: string[] = [];
+      function Many() {
+        const toast = useToast();
+        return (
+          <button
+            type="button"
+            onClick={() => {
+              for (const message of ['one', 'two', 'three', 'four']) {
+                toast({
+                  message,
+                  onLeave: () => {
+                    left.push(message);
+                  },
+                });
+              }
+            }}
+          >
+            Many
+          </button>
+        );
+      }
+      render(
+        <ToastProvider>
+          <Many />
+        </ToastProvider>,
+      );
+      await user.click(screen.getByRole('button', { name: 'Many' }));
+      expect(left).toEqual(['one']);
+    });
+
+    it('does not run when the action is clicked', async () => {
+      const user = userEvent.setup();
+      const onLeave = vi.fn();
+      setup(withLeave(onLeave));
+      await user.click(screen.getByRole('button', { name: 'Show' }));
+      await user.click(screen.getByRole('button', { name: 'Undo' }));
+      expect(onLeave).not.toHaveBeenCalled();
+    });
+  });
 });

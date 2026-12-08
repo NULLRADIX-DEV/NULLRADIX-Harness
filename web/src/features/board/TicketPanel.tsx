@@ -197,7 +197,7 @@ function DeleteTicket({
           setConfirming(false);
         }}
       >
-        <span>Delete {ticket.key} for good? This cannot be undone.</span>
+        <span>Delete {ticket.key}?</span>
         <Button
           type="button"
           variant="danger"
@@ -208,7 +208,7 @@ function DeleteTicket({
             });
           }}
         >
-          Delete for good
+          Delete
         </Button>
         <Button
           type="button"

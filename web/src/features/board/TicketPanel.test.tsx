@@ -18,7 +18,7 @@ import { knownValueRoutes, optionNames } from '../../test/knownValues';
 import { KNOWN_VALUES_PROBLEM } from '../knownValues/queries';
 import { renderApp } from '../../test/renderApp';
 import type { HistoryLine, Step, Ticket } from '../tickets/queries';
-import { CONFLICT_MESSAGE, STEP_CONFLICT_MESSAGE } from './messages';
+import { STEP_CONFLICT_MESSAGE } from './messages';
 
 const KEY = 'ARC-0001';
 const BASE = `/api/v1/tickets/${KEY}`;
@@ -828,14 +828,14 @@ describe('TicketPanel', () => {
     expect(await panel.findByRole('checkbox', { name: 'Step 2: Renamed' })).not.toBeChecked();
   });
 
-  it('deletes the ticket after confirmation', async () => {
+  it('deletes the ticket after confirmation once the toast is closed', async () => {
     const { api } = server();
     renderApp('/board');
     const panel = await openTicket();
     await userEvent.click(panel.getByRole('button', { name: 'Delete ticket' }));
     const confirm = within(panel.getByRole('alertdialog', { name: `Delete ${KEY}` }));
-    expect(confirm.getByText(/cannot be undone/)).toBeInTheDocument();
-    await userEvent.click(confirm.getByRole('button', { name: 'Delete for good' }));
+    expect(confirm.getByText(`Delete ${KEY}?`)).toBeInTheDocument();
+    await userEvent.click(confirm.getByRole('button', { name: 'Delete' }));
 
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: `Ticket ${KEY}` })).not.toBeInTheDocument();
@@ -844,20 +844,23 @@ describe('TicketPanel', () => {
     await waitFor(() => {
       expect(within(backlog).queryByText('Show the board')).not.toBeInTheDocument();
     });
-    const [request] = api.requests(`DELETE ${BASE}`);
-    expect(new URL(request?.url ?? '').search).toBe('?version=1');
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => {
+      expect(api.requests(`DELETE ${BASE}`)).toHaveLength(1);
+    });
+    expect(new URL(api.requests(`DELETE ${BASE}`)[0]?.url ?? '').search).toBe('?version=1');
   });
 
-  it('tells that the ticket is deleted in a toast without an undo', async () => {
+  it('tells that the ticket is deleted in a toast with an undo', async () => {
     server();
     renderApp('/board');
     const panel = await openTicket();
     await userEvent.click(panel.getByRole('button', { name: 'Delete ticket' }));
     const confirm = within(panel.getByRole('alertdialog', { name: `Delete ${KEY}` }));
-    await userEvent.click(confirm.getByRole('button', { name: 'Delete for good' }));
+    await userEvent.click(confirm.getByRole('button', { name: 'Delete' }));
 
     expect(await screen.findByText(`${KEY} deleted`)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
   });
 
   it('shows a toast for a status change and puts the old status back on undo', async () => {
@@ -983,25 +986,5 @@ describe('TicketPanel', () => {
     expect(await panel.findByText(/Version 2/)).toBeInTheDocument();
     expect(planning).toBeChecked();
     expect(planning).toHaveAttribute('aria-disabled', 'false');
-  });
-
-  it('retries a refused delete with the new version', async () => {
-    const fake = server();
-    renderApp('/board');
-    const panel = await openTicket();
-    fake.bumpElsewhere(KEY, { description: 'Changed elsewhere' });
-    await userEvent.click(panel.getByRole('button', { name: 'Delete ticket' }));
-    const confirm = within(panel.getByRole('alertdialog', { name: `Delete ${KEY}` }));
-    await userEvent.click(confirm.getByRole('button', { name: 'Delete for good' }));
-
-    expect(await panel.findByRole('alert')).toHaveTextContent(CONFLICT_MESSAGE);
-    expect(await panel.findByText(/Version 2/)).toBeInTheDocument();
-    await userEvent.click(confirm.getByRole('button', { name: 'Delete for good' }));
-
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog', { name: `Ticket ${KEY}` })).not.toBeInTheDocument();
-    });
-    const [, retry] = fake.api.requests(`DELETE ${BASE}`);
-    expect(new URL(retry?.url ?? '').search).toBe('?version=2');
   });
 });
