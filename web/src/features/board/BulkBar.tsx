@@ -317,7 +317,7 @@ export function BulkBar({
           }}
           onConfirm={() => {
             setDeleting(false);
-            void busyWith(bulk.deleteAll(keys));
+            bulk.deleteAll(keys);
           }}
         />
       )}

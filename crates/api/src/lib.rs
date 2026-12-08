@@ -10,6 +10,7 @@ mod budgets;
 mod claude_theme;
 mod code_map;
 mod comments;
+mod costs;
 mod customizations;
 mod daemon_stop;
 mod dependency_graph;
@@ -55,6 +56,7 @@ mod snippets;
 mod theme_catalog;
 mod theme_fetch;
 mod themes;
+mod ticket_templates;
 mod tickets;
 mod usage;
 mod web;
@@ -77,6 +79,7 @@ use nullradix_app::budgets::BudgetService;
 use nullradix_app::claude_theme::ClaudeThemeService;
 use nullradix_app::code_query::CodeQueryService;
 use nullradix_app::comments::CommentService;
+use nullradix_app::costs::CostsService;
 use nullradix_app::customizations::CustomizationService;
 use nullradix_app::dependency_graph::DependencyGraphService;
 use nullradix_app::dispatch::accounts::AccountPauses;
@@ -106,6 +109,7 @@ use nullradix_app::theme_catalog::CatalogService;
 use nullradix_app::theme_fetch::ThemeAssets;
 use nullradix_app::theme_preview::ThemePreviews;
 use nullradix_app::themes::ThemeService;
+use nullradix_app::ticket_templates::TicketTemplateService;
 use nullradix_app::tickets::TicketService;
 use nullradix_app::usage::UsageService;
 use nullradix_app::worktrees::WorktreeService;
@@ -150,6 +154,7 @@ pub use code_map::{
     RepositoryMapDto, RepositoryModulesDto, RepositoryOutlineDto, RepositorySymbolsDto,
 };
 pub use comments::{ActorKindDto, AddComment, CommentDto, CommentList, SystemMarkerDto};
+pub use costs::{CostGroupByDto, CostGroupDto, CostReportDto, CostTotalsDto};
 pub use customizations::{
     BaseStateDto, CreateCustomization, CustomizationDto, CustomizationList, EffectiveDto,
     ExtensionPointDto, FindingDto as CustomizationFindingDto, OverlayKindDto, OverlayStateDto,
@@ -269,6 +274,7 @@ pub use themes::{
     ChooseTheme, ColorSchemeDto, SaveThemeSettings, SetThemeCode, ThemeDto, ThemeListDto,
     ThemeOptionDto, ThemeSettingDto, ThemeSettingValueDto, ThemeSettingsDto,
 };
+pub use ticket_templates::{PutTicketTemplates, TicketTemplateDto, TicketTemplatesDto};
 pub use tickets::{
     AcceptTicket, AddStep, CardDto, CardList, CardTextDto, ChangeStep, ClaimPlanning, ClaimTicket,
     ColumnDto, CreateTicket, HistoryDto, ImportTickets, ImportedTickets, MoveStep, MoveTicket,
@@ -332,6 +338,7 @@ pub struct ApiState {
     pub dispatcher_prompts: Arc<DispatcherPromptService>,
     pub dispatcher: Arc<DispatcherService>,
     pub dispatch_stats: Arc<DispatchStatsService>,
+    pub costs: Arc<CostsService>,
     pub budgets: Arc<BudgetService>,
     pub dispatcher_log: Arc<nullradix_app::dispatch::log::DispatchLog>,
     pub suggestions: Arc<nullradix_app::dispatch::suggestions::SuggestionService>,
@@ -372,6 +379,7 @@ pub struct ApiState {
     pub backups: Arc<BackupService>,
     pub customizations: Arc<CustomizationService>,
     pub snippets: Arc<SnippetService>,
+    pub ticket_templates: Arc<TicketTemplateService>,
     pub memory: Arc<nullradix_app::memory::MemoryService>,
     pub memory_sources: Arc<nullradix_app::memory_sources::MemorySourceService>,
     pub code_query: Arc<CodeQueryService>,
@@ -515,6 +523,21 @@ fn search_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(search_logs::search_logs))
 }
 
+fn project_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(projects::list_projects, projects::create_project))
+        .routes(routes!(
+            projects::get_project,
+            projects::rename_project,
+            projects::delete_project
+        ))
+        .routes(routes!(
+            ticket_templates::ticket_templates,
+            ticket_templates::put_ticket_templates,
+            ticket_templates::delete_ticket_templates
+        ))
+}
+
 fn code_map_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(code_map::get_code_map))
@@ -590,6 +613,7 @@ fn dispatcher_routes() -> OpenApiRouter<ApiState> {
         ))
         .routes(routes!(dispatcher_prompts::preview_prompt))
         .routes(routes!(dispatch_stats::get_dispatch_stats))
+        .routes(routes!(costs::get_costs))
         .routes(routes!(budgets::list_budgets, budgets::create_budget))
         .routes(routes!(
             budgets::get_budget,
@@ -627,12 +651,7 @@ fn routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(auth::logout))
         .routes(routes!(auth::me))
         .routes(routes!(events::events))
-        .routes(routes!(projects::list_projects, projects::create_project))
-        .routes(routes!(
-            projects::get_project,
-            projects::rename_project,
-            projects::delete_project
-        ))
+        .merge(project_routes())
         .routes(routes!(boards::list_all_boards))
         .routes(routes!(boards::list_boards, boards::create_board))
         .routes(routes!(
@@ -1469,6 +1488,14 @@ pub(crate) mod tests {
                 Arc::new(SystemClock),
                 Arc::new(nullradix_app::dispatch::local_time::UtcTime),
             )),
+            costs: Arc::new(CostsService::new(
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                Arc::new(nullradix_app::dispatch::local_time::UtcTime),
+            )),
             budgets: Arc::new(BudgetService::new(
                 nullradix_app::budgets::BudgetPorts {
                     repository: store.clone(),
@@ -1551,6 +1578,12 @@ pub(crate) mod tests {
             catalog,
             customizations,
             snippets,
+            ticket_templates: Arc::new(TicketTemplateService::new(
+                store.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                signal.clone(),
+            )),
             memory,
             memory_sources,
             code_query,

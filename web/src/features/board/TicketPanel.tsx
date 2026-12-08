@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { useBlocker } from 'react-router';
+import { useBlocker, useNavigate } from 'react-router';
 import { IconButton } from '../../shared/ui/IconButton';
 import {
   useCallback,
   useEffect,
   useEffectEvent,
   useMemo,
+  useId,
   useRef,
   useState,
   type CSSProperties,
@@ -18,6 +19,7 @@ import { FormError } from '../../shared/ui/FormError';
 import { inPopover } from '../../shared/ui/popover';
 import { inSelectList } from '../../shared/ui/Select';
 import { inToast, useToast } from '../../shared/ui/Toast';
+import { boardsQuery, type Board } from '../boards/queries';
 import { LeaveDialog } from '../settings/LeaveDialog';
 import { UnsavedContext, useUnsavedChanges, type UnsavedApi } from '../settings/unsaved';
 import { ticketQuery, type Ticket, type TicketDetail, type TicketStatus } from '../tickets/queries';
@@ -26,6 +28,7 @@ import { AcceptanceDialog } from './AcceptanceDialog';
 import { isModalOpen } from '../../shared/ui/Dialog';
 import { conflictLabels, isLoaded, type TicketConflict } from './conflict';
 import { loadProblem, RESOLVE_FIRST, ticketProblem } from './messages';
+import { moveTargets, MoveTicketDialog } from './MoveTicketDialog';
 import { TicketDependencies } from './TicketDependencies';
 import { TicketPlanning } from './TicketPlanning';
 import { TicketProperties } from './TicketProperties';
@@ -160,6 +163,70 @@ function PanelHead({
   );
 }
 
+const SAVE_FIRST = 'Save or discard your changes first';
+
+// Moves the ticket to another board of its project, then leaves the panel, as the card is gone.
+function MoveTicket({
+  ticket,
+  boards,
+  actions,
+  hasDrafts,
+  onMoved,
+}: {
+  ticket: Ticket;
+  boards: readonly Board[] | undefined;
+  actions: TicketActions;
+  hasDrafts: boolean;
+  onMoved: (boardId: string) => void;
+}) {
+  const hint = useId();
+  const [open, setOpen] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const targets = boards ? moveTargets(ticket, boards) : [];
+  const blocked = hasDrafts || actions.busy || boards === undefined;
+
+  async function move(board: Board) {
+    setMoving(true);
+    const moved = await actions.save({ boardId: board.id });
+    setMoving(false);
+    setOpen(false);
+    if (moved) onMoved(board.id);
+  }
+
+  return (
+    <div className="db-panel-move">
+      <Button
+        type="button"
+        disabled={blocked}
+        {...(hasDrafts ? { 'aria-describedby': hint } : {})}
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        Move to board
+      </Button>
+      {hasDrafts && (
+        <p id={hint} className="muted">
+          {SAVE_FIRST}
+        </p>
+      )}
+      {open && (
+        <MoveTicketDialog
+          ticket={ticket}
+          targets={targets}
+          busy={moving}
+          onMove={(board) => {
+            void move(board);
+          }}
+          onCancel={() => {
+            setOpen(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 function DeleteTicket({
   ticket,
   actions,
@@ -229,10 +296,12 @@ function ConflictBar({
   ticket,
   actions,
   choice,
+  onMoved,
 }: {
   ticket: Ticket;
   actions: TicketActions;
   choice: TicketConflict;
+  onMoved: (boardId: string) => void;
 }) {
   const [opener] = useState(() => document.activeElement);
   // the change is not saved yet, so leaving the ticket asks first
@@ -256,7 +325,10 @@ function ConflictBar({
         }}
         onKeep={() => {
           void actions.keepMine().then((kept) => {
-            if (kept) back();
+            if (!kept) return;
+            if (choice.kind === 'save' && typeof choice.change.boardId === 'string') {
+              onMoved(choice.change.boardId);
+            } else back();
           });
         }}
       />
@@ -275,6 +347,7 @@ function TicketView({
   loadError,
   onClose,
   onDeleted,
+  onMoved,
   onOpen,
   pendingSave,
   hasDrafts,
@@ -284,18 +357,37 @@ function TicketView({
   loadError: string | null;
   onClose: () => void;
   onDeleted: () => void;
+  onMoved: () => void;
   onOpen: (key: string) => void;
   pendingSave: RefObject<Promise<boolean> | null>;
   hasDrafts: boolean;
 }) {
   const { ticket } = detail;
   const actions = useTicketActions(ticket, pendingSave);
+  const boards = useQuery(boardsQuery());
+  const toast = useToast();
+  const navigate = useNavigate();
   const [askAcceptance, setAskAcceptance] = useState(false);
   const [tab, setTab] = useState<TabKey>(commentId === null ? 'description' : 'comments');
   let saveState: SaveState = 'saved';
   if (actions.saving) saveState = 'saving';
   else if (actions.saveFailed || actions.choice !== null) saveState = 'error';
   else if (hasDrafts) saveState = 'dirty';
+
+  // The card has left this board: say where it went and leave the panel.
+  function moved(boardId: string) {
+    const name = boards.data?.find((each) => each.id === boardId)?.name ?? 'another board';
+    toast({
+      message: `${ticket.key} moved to ${name}.`,
+      action: {
+        label: 'Open',
+        onAction: () => {
+          void navigate(`/open/ticket/${ticket.key}`);
+        },
+      },
+    });
+    onMoved();
+  }
 
   function changeStatus(status: TicketStatus) {
     if (status === ticket.status) return;
@@ -320,7 +412,12 @@ function TicketView({
       <div className="db-panel-body">
         <div className="db-panel-main">
           {actions.choice !== null && (
-            <ConflictBar ticket={ticket} actions={actions} choice={actions.choice} />
+            <ConflictBar
+              ticket={ticket}
+              actions={actions}
+              choice={actions.choice}
+              onMoved={moved}
+            />
           )}
           <FormError message={loadError ?? ticketProblem(actions.failure, ticket)} />
           <TicketTabs
@@ -346,6 +443,13 @@ function TicketView({
             }
           />
           <TicketSessions ticketKey={ticket.key} />
+          <MoveTicket
+            ticket={ticket}
+            boards={boards.data}
+            actions={actions}
+            hasDrafts={hasDrafts}
+            onMoved={moved}
+          />
           <DeleteTicket ticket={ticket} actions={actions} onDeleted={onDeleted} />
         </div>
       </div>
@@ -606,6 +710,9 @@ export function TicketPanel({
               loadError={status === 'error' ? loadProblem(error) : null}
               onClose={close}
               onDeleted={() => {
+                unguarded(onRemoved ?? onClose);
+              }}
+              onMoved={() => {
                 unguarded(onRemoved ?? onClose);
               }}
               pendingSave={pendingSave}

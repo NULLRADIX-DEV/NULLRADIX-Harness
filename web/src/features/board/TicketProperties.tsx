@@ -1,3 +1,5 @@
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
 import {
   PRIORITY_OPTIONS,
   STATUS_OPTIONS,
@@ -5,11 +7,21 @@ import {
   isStatus,
   splitList,
 } from '../tickets/labels';
+import { Button } from '../../shared/ui/Button';
 import { Select } from '../../shared/ui/Select';
+import { useToast } from '../../shared/ui/Toast';
+import { boardsQuery } from '../boards/queries';
 import { isAuto, withAuto } from '../tickets/autoLabel';
-import { useBoardChoices, useBranchChoices, useTicketLabelChoices } from '../knownValues/queries';
+import {
+  branchesQuery,
+  useBoardChoices,
+  useBranchChoices,
+  useTicketLabelChoices,
+  type CreatedBranch,
+} from '../knownValues/queries';
 import type { Ticket, TicketStatus } from '../tickets/queries';
 import { AutoSwitch } from './AutoSwitch';
+import { CreateBranchDialog } from './CreateBranchDialog';
 import { InlineField } from './InlineField';
 import { TicketSpec } from './TicketSpec';
 import { useAutoLabelsState } from './useAutoLabels';
@@ -38,6 +50,45 @@ export function TicketProperties({
   const assignees = useBoardChoices(ticket.projectId, ticket.boardId, 'assignees');
   const branches = useBranchChoices(ticket.projectId, ticket.boardId);
   const { opt, failed } = useAutoLabelsState();
+  const toast = useToast();
+  const boards = useQuery(boardsQuery());
+  const repositoryBranches = useQuery(branchesQuery(ticket.projectId, ticket.boardId));
+  // the dialog belongs to the ticket it was opened on
+  const [creating, setCreating] = useState<{ key: string; name: string } | null>(null);
+  // the save after a create runs on the version the ticket has by then
+  const latest = useRef(actions);
+  useEffect(() => {
+    latest.current = actions;
+  });
+  const creatingName = creating?.key === ticket.key ? creating.name : null;
+  const hasRepository =
+    boards.data?.find((board) => board.id === ticket.boardId)?.repositoryId != null;
+
+  function canCreateBranch(draft: string): boolean {
+    const name = draft.trim();
+    return (
+      ticket.branch == null &&
+      hasRepository &&
+      name !== '' &&
+      name !== (ticket.targetBranch ?? '') &&
+      repositoryBranches.data !== undefined &&
+      !repositoryBranches.data.includes(name)
+    );
+  }
+
+  function created(branch: CreatedBranch) {
+    setCreating(null);
+    void latest.current.save({ targetBranch: branch.name });
+    const made =
+      branch.from == null
+        ? `Branch ${branch.name} created.`
+        : `Branch ${branch.name} created from ${branch.from}.`;
+    toast({
+      message: branch.created ? made : `Branch ${branch.name} exists already.`,
+      tone: 'success',
+    });
+  }
+
   return (
     <section className="db-properties-grid" aria-label="Properties">
       <div className="db-fields">
@@ -111,6 +162,27 @@ export function TicketProperties({
           choices={branches}
           hint={ticket.branch ? 'Fixed once the ticket has started' : undefined}
           change={(text) => ({ targetBranch: orNull(text) })}
+          paused={creatingName !== null}
+          after={(draft) =>
+            canCreateBranch(draft) && (
+              <span
+                className="branch-create"
+                onMouseDown={(event) => {
+                  // keeps the focus in the field; leaving it would save the unknown name
+                  event.preventDefault();
+                }}
+              >
+                <Button
+                  className="small"
+                  onClick={() => {
+                    setCreating({ key: ticket.key, name: draft.trim() });
+                  }}
+                >
+                  Create branch
+                </Button>
+              </span>
+            )
+          }
         />
         <TicketSpec ticket={ticket} actions={actions} />
         {ticket.status === 'blocked' && (
@@ -124,6 +196,17 @@ export function TicketProperties({
           />
         )}
       </div>
+      {creatingName !== null && (
+        <CreateBranchDialog
+          projectId={ticket.projectId}
+          boardId={ticket.boardId}
+          name={creatingName}
+          onClose={() => {
+            setCreating(null);
+          }}
+          onCreated={created}
+        />
+      )}
     </section>
   );
 }

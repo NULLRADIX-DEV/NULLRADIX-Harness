@@ -76,6 +76,10 @@ export function fetchTicketsProblem(error: unknown): string | null {
   return problemMessage(error, COMMON, 'Could not fetch the tickets.');
 }
 
+export function createBranchProblem(error: unknown): string | null {
+  return problemMessage(error, COMMON, 'Could not create the branch.');
+}
+
 export function ticketCount(count: number): string {
   return `${String(count)} ${count === 1 ? 'ticket' : 'tickets'}`;
 }

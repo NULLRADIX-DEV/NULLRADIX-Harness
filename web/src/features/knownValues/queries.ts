@@ -1,4 +1,4 @@
-import { queryOptions, useQuery } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type components } from '../../shared/api/client';
 import { unwrap } from '../../shared/api/errors';
 import type { ChangeRegistry } from '../../shared/live/registry';
@@ -7,6 +7,7 @@ export type BoardKnownValues = components['schemas']['BoardKnownValues'];
 export type ProjectKnownValues = components['schemas']['ProjectKnownValues'];
 export type KnownValues = components['schemas']['KnownValues'];
 export type TitledKey = components['schemas']['TitledKeyDto'];
+export type CreatedBranch = components['schemas']['CreatedBranchDto'];
 
 export const knownValueKeys = {
   all: ['known-values'] as const,
@@ -61,6 +62,29 @@ export function branchesQuery(projectId: string, boardId: string) {
           params: { path: { projectId, boardId } },
         }),
       ).items,
+  });
+}
+
+export interface CreateBranchVars {
+  projectId: string;
+  boardId: string;
+  name: string;
+}
+
+// Creates the branch locally in the board's repository; the branch list refetches before it ends.
+export function useCreateBranch() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ projectId, boardId, name }: CreateBranchVars) =>
+      unwrap(
+        await api.POST('/api/v1/projects/{projectId}/boards/{boardId}/branches', {
+          params: { path: { projectId, boardId } },
+          body: { name },
+        }),
+      ),
+    onSuccess: async (_created, { boardId }) => {
+      await queryClient.invalidateQueries({ queryKey: knownValueKeys.branchesOf(boardId) });
+    },
   });
 }
 
