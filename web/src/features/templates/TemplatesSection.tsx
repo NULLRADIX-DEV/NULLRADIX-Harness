@@ -1,9 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { isVersionConflict } from '../../shared/api/errors';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { Alert } from '../../shared/ui/Alert';
 import { Badge } from '../../shared/ui/Badge';
 import { Button } from '../../shared/ui/Button';
+import { ConflictChoice } from '../../shared/ui/ConflictChoice';
 import { EmptyState } from '../../shared/ui/EmptyState';
 import { FormError } from '../../shared/ui/FormError';
 import { IconButton } from '../../shared/ui/IconButton';
@@ -16,8 +18,8 @@ import { FormDialog } from '../settings/FormDialog';
 import '../settings/listRows.css';
 import { useSectionLabel } from '../settings/sectionContext';
 import { PRIORITY_LABELS, PRIORITY_TONE } from '../tickets/labels';
-import { ConflictNotice, isConflict } from './ConflictNotice';
 import {
+  CONFLICT_MESSAGE,
   TEMPLATE_LABEL,
   TEMPLATE_NEW,
   TEMPLATE_PROJECT,
@@ -30,10 +32,25 @@ import {
   usePutTicketTemplates,
   useRestoreTicketTemplates,
   type TicketTemplate,
+  type TicketTemplates,
 } from './queries';
 
 const BUILTIN_NOTE = 'Built-in templates; your first change saves them for this project.';
 const AT_MAX = `At most ${String(TEMPLATES_MAX)} templates per project.`;
+
+// A save that met a newer list: nothing is retried until the person loads it.
+function Conflict({ busy, onLoad }: { busy: boolean; onLoad: () => void }) {
+  return (
+    <ConflictChoice
+      label="Save conflict"
+      message={CONFLICT_MESSAGE}
+      reloadLabel="Load current"
+      busy={busy}
+      loaded
+      onReload={onLoad}
+    />
+  );
+}
 
 function RestoreDialog({
   project,
@@ -44,6 +61,8 @@ function RestoreDialog({
   version: number;
   onClose: () => void;
 }) {
+  // the version the person saw when the question opened
+  const [opened] = useState(version);
   const restore = useRestoreTicketTemplates();
   const templates = useQuery(ticketTemplatesQuery(project.id));
   return (
@@ -55,12 +74,13 @@ function RestoreDialog({
       ready
       pending={restore.isPending}
       onSubmit={() => {
-        restore.mutate({ projectId: project.id, version }, { onSuccess: onClose });
+        restore.mutate({ projectId: project.id, version: opened }, { onSuccess: onClose });
       }}
       onClose={onClose}
     >
-      {isConflict(restore.error) ? (
-        <ConflictNotice
+      {isVersionConflict(restore.error) ? (
+        <Conflict
+          busy={templates.isFetching}
           onLoad={() => {
             restore.reset();
             void templates.refetch();
@@ -78,6 +98,7 @@ function RestoreDialog({
 
 function TemplateRow({
   template,
+  index,
   first,
   last,
   busy,
@@ -86,6 +107,7 @@ function TemplateRow({
   onDelete,
 }: {
   template: TicketTemplate;
+  index: number;
   first: boolean;
   last: boolean;
   busy: boolean;
@@ -95,6 +117,8 @@ function TemplateRow({
 }) {
   const { name, labels } = template;
   const priority = template.priority ?? null;
+  const at = String(index);
+  // aria-disabled keeps the focus on the button while a save runs
   return (
     <li className="record-row">
       <div className="record-line">
@@ -117,33 +141,47 @@ function TemplateRow({
             variant="ghost"
             aria-haspopup="dialog"
             label={`Edit ${name}`}
-            disabled={busy}
-            onClick={onEdit}
+            aria-disabled={busy}
+            data-row={at}
+            data-act="edit"
+            onClick={() => {
+              if (!busy) onEdit();
+            }}
           />
           <IconButton
             icon="up"
             variant="ghost"
             label={`Move ${name} up`}
-            disabled={busy || first}
+            disabled={first}
+            aria-disabled={busy}
+            data-row={at}
+            data-act="up"
             onClick={() => {
-              onMove(-1);
+              if (!busy) onMove(-1);
             }}
           />
           <IconButton
             icon="down"
             variant="ghost"
             label={`Move ${name} down`}
-            disabled={busy || last}
+            disabled={last}
+            aria-disabled={busy}
+            data-row={at}
+            data-act="down"
             onClick={() => {
-              onMove(1);
+              if (!busy) onMove(1);
             }}
           />
           <IconButton
             icon="remove"
             variant="ghost"
             label={`Delete ${name}`}
-            disabled={busy}
-            onClick={onDelete}
+            aria-disabled={busy}
+            data-row={at}
+            data-act="remove"
+            onClick={() => {
+              if (!busy) onDelete();
+            }}
           />
         </span>
       </div>
@@ -151,13 +189,36 @@ function TemplateRow({
   );
 }
 
+type Act = 'edit' | 'up' | 'down' | 'remove';
+
 function TemplateList({ project }: { project: Project }) {
   const query = useQuery(ticketTemplatesQuery(project.id));
   const queryClient = useQueryClient();
   const toast = useToast();
   const put = usePutTicketTemplates();
-  const [editing, setEditing] = useState<TicketTemplate | null>(null);
+  const undoPut = usePutTicketTemplates();
+  const [editing, setEditing] = useState<{
+    template: TicketTemplate;
+    base: TicketTemplates;
+  } | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
+  const focusNext = useRef<{ row: number; act: Act } | null>(null);
+
+  // once the saved list is shown, the focus goes where the person works on
+  useEffect(() => {
+    const want = focusNext.current;
+    if (want === null) return;
+    focusNext.current = null;
+    const find = (act: Act) =>
+      list.current?.querySelector<HTMLElement>(
+        `[data-row="${String(want.row)}"][data-act="${act}"]`,
+      );
+    const other = want.act === 'up' ? 'down' : 'up';
+    const target = find(want.act);
+    const usable = target && !target.hasAttribute('disabled') ? target : find(other);
+    (usable ?? document.querySelector<HTMLElement>('[data-new-template]'))?.focus();
+  }, [query.data]);
 
   if (query.isPending) {
     return (
@@ -180,10 +241,18 @@ function TemplateList({ project }: { project: Project }) {
   }
   const { items, version } = query.data;
 
-  function save(next: TicketTemplate[], onSaved?: (version: number) => void) {
+  function save(
+    next: TicketTemplate[],
+    focus: { row: number; act: Act } | null,
+    onSaved?: (version: number) => void,
+  ) {
+    focusNext.current = focus;
     put.mutate(
       { projectId: project.id, version, items: next },
       {
+        onError: () => {
+          focusNext.current = null;
+        },
         ...(onSaved && {
           onSuccess: (saved) => {
             onSaved(saved.version);
@@ -193,12 +262,23 @@ function TemplateList({ project }: { project: Project }) {
     );
   }
 
-  // The list as it is then, with the version the delete answered.
-  function undo(template: TicketTemplate, index: number, answered: number) {
-    const current = queryClient.getQueryData(ticketTemplatesQuery(project.id).queryKey);
-    const next = [...(current?.items ?? [])];
-    next.splice(Math.min(index, next.length), 0, template);
-    put.mutate({ projectId: project.id, version: answered, items: next });
+  // The list as the daemon has it now, with the version the delete answered.
+  async function undo(template: TicketTemplate, index: number, answered: number) {
+    try {
+      const current = await queryClient.query({
+        ...ticketTemplatesQuery(project.id),
+        staleTime: 0,
+      });
+      const next = [...current.items];
+      next.splice(Math.min(index, next.length), 0, template);
+      await undoPut.mutateAsync({ projectId: project.id, version: answered, items: next });
+    } catch (error) {
+      const message = isVersionConflict(error)
+        ? `${CONFLICT_MESSAGE} ${template.name} was not restored.`
+        : (problemMessage(error, {}, `Could not restore ${template.name}.`) ??
+          `Could not restore ${template.name}.`);
+      toast({ message, tone: 'danger' });
+    }
   }
 
   function move(index: number, by: -1 | 1) {
@@ -206,7 +286,7 @@ function TemplateList({ project }: { project: Project }) {
     const [moved] = next.splice(index, 1);
     if (moved === undefined) return;
     next.splice(index + by, 0, moved);
-    save(next);
+    save(next, { row: index + by, act: by < 0 ? 'up' : 'down' });
   }
 
   function remove(index: number) {
@@ -214,13 +294,14 @@ function TemplateList({ project }: { project: Project }) {
     if (gone === undefined) return;
     save(
       items.filter((_, at) => at !== index),
+      { row: Math.min(index, items.length - 2), act: 'edit' },
       (answered) => {
         toast({
           message: `${gone.name} deleted`,
           action: {
             label: 'Undo',
             onAction: () => {
-              undo(gone, index, answered);
+              void undo(gone, index, answered);
             },
           },
         });
@@ -237,16 +318,18 @@ function TemplateList({ project }: { project: Project }) {
           hint="New tickets of this project start without a template."
         />
       ) : (
-        <ul className="record-list" aria-label={`Templates of ${project.key}`}>
+        <ul ref={list} className="record-list" aria-label={`Templates of ${project.key}`}>
           {items.map((template, index) => (
             <TemplateRow
-              key={template.name}
+              // the position holds across a rename, so the focus returns to the same button
+              key={index}
               template={template}
+              index={index}
               first={index === 0}
               last={index === items.length - 1}
               busy={put.isPending}
               onEdit={() => {
-                setEditing(template);
+                setEditing({ template, base: query.data });
               }}
               onMove={(by) => {
                 move(index, by);
@@ -258,8 +341,9 @@ function TemplateList({ project }: { project: Project }) {
           ))}
         </ul>
       )}
-      {isConflict(put.error) ? (
-        <ConflictNotice
+      {isVersionConflict(put.error) ? (
+        <Conflict
+          busy={query.isFetching}
           onLoad={() => {
             put.reset();
             void query.refetch();
@@ -286,7 +370,8 @@ function TemplateList({ project }: { project: Project }) {
       {editing !== null && (
         <TemplateDialog
           projectId={project.id}
-          original={editing}
+          base={editing.base}
+          original={editing.template}
           onClose={() => {
             setEditing(null);
           }}
@@ -305,17 +390,44 @@ function TemplateList({ project }: { project: Project }) {
   );
 }
 
+// The button of a new template; it stays reachable at the limit to show why it does nothing.
+function NewTemplate({ project }: { project: Project }) {
+  const templates = useQuery(ticketTemplatesQuery(project.id));
+  const [creating, setCreating] = useState<TicketTemplates | null>(null);
+  const full = (templates.data?.items.length ?? 0) >= TEMPLATES_MAX;
+  const locked = templates.data === undefined || full;
+  return (
+    <>
+      <IconButton
+        icon="add"
+        variant="primary"
+        aria-haspopup="dialog"
+        label={full ? `${TEMPLATE_NEW}. ${AT_MAX}` : TEMPLATE_NEW}
+        aria-disabled={locked}
+        data-new-template
+        onClick={() => {
+          if (!locked) setCreating(templates.data);
+        }}
+      />
+      {creating !== null && (
+        <TemplateDialog
+          projectId={project.id}
+          base={creating}
+          original={null}
+          onClose={() => {
+            setCreating(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 function Body({ projects }: { projects: Project[] }) {
   const [chosen, setChosen] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
   const ordered = [...projects].sort((a, b) => a.key.localeCompare(b.key));
   const project = ordered.find((each) => each.id === chosen) ?? ordered[0];
-  const templates = useQuery({
-    ...ticketTemplatesQuery(project?.id ?? ''),
-    enabled: project !== undefined,
-  });
   if (project === undefined) return null;
-  const full = (templates.data?.items.length ?? 0) >= TEMPLATES_MAX;
 
   return (
     <>
@@ -332,27 +444,9 @@ function Body({ projects }: { projects: Project[] }) {
             onChange={setChosen}
           />
         </label>
-        <IconButton
-          icon="add"
-          variant="primary"
-          aria-haspopup="dialog"
-          label={full ? `New template. ${AT_MAX}` : TEMPLATE_NEW}
-          disabled={templates.data === undefined || full}
-          onClick={() => {
-            setCreating(true);
-          }}
-        />
+        <NewTemplate key={project.id} project={project} />
       </div>
       <TemplateList key={project.id} project={project} />
-      {creating && (
-        <TemplateDialog
-          projectId={project.id}
-          original={null}
-          onClose={() => {
-            setCreating(false);
-          }}
-        />
-      )}
     </>
   );
 }

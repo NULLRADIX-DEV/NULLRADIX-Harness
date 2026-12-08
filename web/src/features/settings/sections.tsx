@@ -28,6 +28,7 @@ import { THEME_LABEL } from '../themes/labels';
 import { ThemesSection } from '../themes/ThemesSection';
 import { AppearanceSection } from './AppearanceSection';
 import { AutostartSection } from './AutostartSection';
+import { DOCUMENT_ICON } from './icons';
 import { InterfaceSection } from './InterfaceSection';
 import { GENERAL_LABEL, INTERFACE_LABEL, PLUGIN_LABEL, USAGE_LABEL } from './labels';
 import { PluginSection } from './PluginSection';
@@ -158,7 +159,7 @@ export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = 
     group: 'workspace',
     title: 'Ticket templates',
     hint: 'Prefilled tickets per project',
-    icon: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6',
+    icon: DOCUMENT_ICON,
     keywords: [
       TEMPLATE_LABEL,
       TEMPLATE_NEW,

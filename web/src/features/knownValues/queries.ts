@@ -174,10 +174,10 @@ export function useProjectLabelChoices(projectId: string): Choices {
     queries: own.map((board) => boardKnownValuesQuery(projectId, board.id)),
   });
   const everywhere = useQuery(knownValuesQuery());
-  const listed: Source<readonly string[]> = {
-    isError: boards.isError,
-    data: boards.data === undefined ? undefined : [],
-  };
+  // Choices stay unknown while the boards load.
+  const listed: Source<readonly string[]> = boards.isPending
+    ? { isError: false, data: undefined }
+    : { isError: boards.isError, data: [] };
   const all = choices(
     listed,
     ...known.map((board) => picked(board, 'labels')),

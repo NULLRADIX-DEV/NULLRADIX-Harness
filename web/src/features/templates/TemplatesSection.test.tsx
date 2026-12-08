@@ -5,7 +5,7 @@ import { fakeApi, json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import { choose } from '../../test/select';
 import type { Project } from '../projects/queries';
-import type { TicketTemplate } from './queries';
+import { templateKeys, type TicketTemplate } from './queries';
 
 const ARC_ID = '0190a0b0-0000-7000-8000-000000000001';
 const BEX_ID = '0190a0b0-0000-7000-8000-000000000002';
@@ -62,13 +62,28 @@ function templatesServer(initial: Saved = { items: BUILTINS, version: 0 }, proje
     },
     [`GET ${ROUTE(BEX_ID)}`]: () => json(200, { items: [FEATURE], version: 3 }),
   });
-  return { api, state: () => state };
+  return {
+    api,
+    state: () => state,
+    // another client saved: the next read and the next save see it
+    change: (items: TicketTemplate[]) => {
+      state = { items, version: state.version + 1 };
+    },
+  };
 }
 
 async function open(server = templatesServer()) {
-  renderApp('/settings#ticket-templates');
+  const { queryClient } = renderApp('/settings#ticket-templates');
   const list = await screen.findByRole('list', { name: 'Templates of ARC' });
-  return { ...server, list };
+  // what the change feed does when another client saved
+  const refetch = async () => {
+    const before = server.api.requests(`GET ${ROUTE(ARC_ID)}`).length;
+    await queryClient.invalidateQueries({ queryKey: templateKeys.all });
+    await waitFor(() => {
+      expect(server.api.requests(`GET ${ROUTE(ARC_ID)}`).length).toBeGreaterThan(before);
+    });
+  };
+  return { ...server, list, refetch };
 }
 
 async function lastPut(api: ReturnType<typeof fakeApi>, index = -1) {
@@ -84,6 +99,8 @@ function names(items: TicketTemplate[]) {
   return items.map((item) => item.name);
 }
 
+const ARC_BOARD = '0190a0b0-0000-7000-8000-0000000000a1';
+const BEX_BOARD = '0190a0b0-0000-7000-8000-0000000000b2';
 const SAVED: Saved = { items: BUILTINS, version: 1 };
 
 describe('TemplatesSection', () => {
@@ -278,7 +295,9 @@ describe('TemplatesSection', () => {
     const full = Array.from({ length: 20 }, (_, index) => template(`T${String(index)}`));
     await open(templatesServer({ items: full, version: 2 }));
     const add = screen.getByRole('button', { name: /^New template/ });
-    expect(add).toBeDisabled();
+    expect(add).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(add);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(add).toHaveAccessibleName('New template. At most 20 templates per project.');
   });
 
@@ -293,6 +312,8 @@ describe('TemplatesSection', () => {
       Array.from({ length: 21 }, (_, index) => `l${String(index)}`).join(', '),
     );
     expect(form.getByText('Use at most 20 labels.')).toBeInTheDocument();
+    expect(labels).toHaveAttribute('aria-invalid', 'true');
+    expect(labels).toHaveAccessibleDescription('Use at most 20 labels.');
     expect(form.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 
@@ -308,6 +329,181 @@ describe('TemplatesSection', () => {
     templatesServer(SAVED, []);
     renderApp('/settings#ticket-templates');
     expect(await screen.findByText('Add a project first.')).toBeInTheDocument();
+  });
+
+  it('keeps the version the form opened on and shows a conflict when the list changed', async () => {
+    const { api, change, refetch } = await open(templatesServer(SAVED));
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Feature' }));
+    const form = within(screen.getByRole('dialog', { name: 'Edit Feature' }));
+    change([template('Other'), ...BUILTINS]);
+    await refetch();
+    await userEvent.type(form.getByRole('textbox', { name: 'Description' }), '!');
+    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+
+    expect(await form.findByText('Changed meanwhile.')).toBeInTheDocument();
+    expect((await lastPut(api)).version).toBe(1);
+    expect(api.requests(`PUT ${ROUTE(ARC_ID)}`)).toHaveLength(1);
+
+    await userEvent.click(form.getByRole('button', { name: 'Load current' }));
+    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(api.requests(`PUT ${ROUTE(ARC_ID)}`)).toHaveLength(2);
+    });
+    const body = await lastPut(api);
+    expect(body.version).toBe(2);
+    expect(names(body.items)).toEqual(['Other', 'Bug', 'Feature', 'Refactor']);
+    expect(body.items[2]?.description).toBe('Feature description!');
+  });
+
+  it('says a template no longer exists instead of adding it again', async () => {
+    const { api, change, refetch } = await open(templatesServer(SAVED));
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Feature' }));
+    const form = within(screen.getByRole('dialog', { name: 'Edit Feature' }));
+    change([BUG, REFACTOR]);
+    await refetch();
+    await userEvent.type(form.getByRole('textbox', { name: 'Description' }), '!');
+    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+    await form.findByText('Changed meanwhile.');
+    await userEvent.click(form.getByRole('button', { name: 'Load current' }));
+
+    expect(await form.findByText('This template no longer exists.')).toBeInTheDocument();
+    expect(form.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(api.requests(`PUT ${ROUTE(ARC_ID)}`)).toHaveLength(1);
+  });
+
+  it('keeps a name problem at the index that was sent', async () => {
+    const { api, change } = await open(templatesServer(SAVED));
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Feature' }));
+    const form = within(screen.getByRole('dialog', { name: 'Edit Feature' }));
+    change([template('Other'), ...BUILTINS]);
+    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), '2');
+    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+    await form.findByText('Changed meanwhile.');
+    await userEvent.click(form.getByRole('button', { name: 'Load current' }));
+
+    api.set(`PUT ${ROUTE(ARC_ID)}`, () => {
+      change([template('Front'), template('Other'), ...BUILTINS]);
+      return problem(422, 'ticket-templates-invalid', 'invalid', [
+        { field: 'items[2].name', message: 'Taken here.' },
+      ]);
+    });
+    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+    expect(await form.findByText('Taken here.')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(api.requests(`GET ${ROUTE(ARC_ID)}`).length).toBeGreaterThan(2);
+    });
+    expect(form.getByText('Taken here.')).toBeInTheDocument();
+  });
+
+  it('sends the version of the restore question and shows a conflict', async () => {
+    const { api, change, refetch } = await open(
+      templatesServer({ items: [template('Docs')], version: 4 }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Restore built-in templates' }));
+    const dialog = within(screen.getByRole('alertdialog', { name: 'Restore built-in templates' }));
+    change([template('Docs'), template('More')]);
+    await refetch();
+    await userEvent.click(dialog.getByRole('button', { name: 'Restore' }));
+
+    expect(await dialog.findByText('Changed meanwhile.')).toBeInTheDocument();
+    expect(new URL(api.requests(`DELETE ${ROUTE(ARC_ID)}`)[0]?.url ?? '').search).toBe(
+      '?version=4',
+    );
+  });
+
+  it('refuses an Undo on a newer list and says so after the list is gone', async () => {
+    const { api, change } = await open(templatesServer(SAVED));
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Feature' }));
+    await screen.findByText('Feature deleted');
+    change([BUG, template('Elsewhere'), REFACTOR]);
+    const reads = api.requests(`GET ${ROUTE(ARC_ID)}`).length;
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+
+    expect(
+      await screen.findByText(/Changed meanwhile\. Feature was not restored\./),
+    ).toBeInTheDocument();
+    const puts = api.requests(`PUT ${ROUTE(ARC_ID)}`);
+    expect(puts).toHaveLength(2);
+    // the Undo reads the list again before it saves
+    const order = api.fetch.mock.calls.map(
+      ([request]) => `${request.method} ${new URL(request.url).pathname}`,
+    );
+    const secondPut = order.indexOf(
+      `PUT ${ROUTE(ARC_ID)}`,
+      order.indexOf(`PUT ${ROUTE(ARC_ID)}`) + 1,
+    );
+    expect(
+      order.slice(0, secondPut).filter((call) => call === `GET ${ROUTE(ARC_ID)}`).length,
+    ).toBeGreaterThan(reads);
+    expect(((await puts[1]?.clone().json()) as { version: number }).version).toBe(2);
+  });
+
+  it('puts the focus on the moved row and after a delete', async () => {
+    const { list } = await open(templatesServer(SAVED));
+    await userEvent.click(within(list).getByRole('button', { name: 'Move Feature up' }));
+    await waitFor(() => {
+      expect(within(list).getByRole('button', { name: 'Move Feature up' })).toBeDisabled();
+    });
+    await waitFor(() => {
+      expect(within(list).getByRole('button', { name: 'Move Feature down' })).toHaveFocus();
+    });
+    await userEvent.click(within(list).getByRole('button', { name: 'Delete Feature' }));
+    await waitFor(() => {
+      expect(within(list).getByRole('button', { name: 'Edit Bug' })).toHaveFocus();
+    });
+  });
+
+  it('counts labels once ignoring case before the limit', async () => {
+    await open(templatesServer(SAVED));
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Bug' }));
+    const form = within(screen.getByRole('dialog', { name: 'Edit Bug' }));
+    const labels = form.getByRole('combobox', { name: 'Labels' });
+    await userEvent.clear(labels);
+    const twenty = Array.from({ length: 20 }, (_, index) => `l${String(index)}`);
+    await userEvent.type(labels, [...twenty, 'L0', 'l1'].join(', '));
+    expect(form.queryByText('Use at most 20 labels.')).not.toBeInTheDocument();
+    expect(form.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
+  it('checks the trimmed length of the name', async () => {
+    await open(templatesServer(SAVED));
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Bug' }));
+    const form = within(screen.getByRole('dialog', { name: 'Edit Bug' }));
+    const name = form.getByRole('textbox', { name: 'Name' });
+    await userEvent.clear(name);
+    await userEvent.type(name, `  ${'n'.repeat(60)}  `);
+    expect(form.getByRole('button', { name: 'Save' })).toBeEnabled();
+    await userEvent.type(name, 'n');
+    expect(form.getByText('Use at most 60 characters.')).toBeInTheDocument();
+    expect(form.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('offers the labels of the project boards and the keywords, once each', async () => {
+    const { api } = templatesServer(SAVED, [ARC_ID, BEX_ID]);
+    const board = (id: string, projectId: string) => ({ id, projectId });
+    api.set('GET /api/v1/boards', () =>
+      json(200, { items: [board(ARC_BOARD, ARC_ID), board(BEX_BOARD, BEX_ID)] }),
+    );
+    const values = (labels: string[]) =>
+      json(200, { labels, assignees: [], noteLabels: [], specs: [], targetBranches: [] });
+    api.set(`GET /api/v1/projects/${ARC_ID}/boards/${ARC_BOARD}/known-values`, () =>
+      values(['arc-only', 'shared']),
+    );
+    api.set(`GET /api/v1/projects/${BEX_ID}/boards/${BEX_BOARD}/known-values`, () =>
+      values(['bex-only']),
+    );
+    api.set('GET /api/v1/known-values', () =>
+      json(200, { labelKeywords: ['shared', 'model:opus'], labels: [] }),
+    );
+    renderApp('/settings#ticket-templates');
+    await userEvent.click(await screen.findByRole('button', { name: 'New template' }));
+    const form = within(screen.getByRole('dialog', { name: 'New template' }));
+    await userEvent.click(form.getByRole('combobox', { name: 'Labels' }));
+    const options = (await screen.findAllByRole('option')).map((each) => each.textContent);
+    expect(options.filter((text) => text.startsWith('shared'))).toHaveLength(1);
+    expect(options.some((text) => text.startsWith('arc-only'))).toBe(true);
+    expect(options.some((text) => text.startsWith('model:opus'))).toBe(true);
+    expect(options.some((text) => text.startsWith('bex-only'))).toBe(false);
   });
 
   it('is found by the settings filter for bug', async () => {

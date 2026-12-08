@@ -1,3 +1,4 @@
+import { DOCUMENT_ICON } from '../settings/icons';
 import { GROUP, LABEL } from './labels';
 
 type GroupKey = keyof typeof GROUP;
@@ -88,7 +89,7 @@ export const DISPATCHER_PAGES: readonly [DispatcherPage, ...DispatcherPage[]] = 
       id: 'prompts',
       label: 'Prompts',
       hint: 'The instruction Claude gets for each kind of run.',
-      icon: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6',
+      icon: DOCUMENT_ICON,
       form: false,
     },
     ['prompts'],
