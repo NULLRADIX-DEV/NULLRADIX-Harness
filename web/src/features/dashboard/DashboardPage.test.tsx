@@ -346,6 +346,16 @@ describe('DashboardPage', () => {
     expect(query.has('to')).toBe(false);
   });
 
+  it('links the usage card to the costs of the same days', async () => {
+    server();
+    renderApp('/dashboard');
+    const usage = await screen.findByRole('region', { name: 'Usage and outcomes' });
+    expect(within(usage).getByRole('link', { name: 'Costs of these days' })).toHaveAttribute(
+      'href',
+      '/costs?from=2026-10-02&to=2026-11-26',
+    );
+  });
+
   it('keeps the to-dos and the readiness when the statistics fail', async () => {
     server({ stats: () => problem(422, 'stats-range-too-busy', 'the range is too busy') });
     renderApp('/dashboard');

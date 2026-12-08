@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT key_version, nonce, ciphertext FROM notification_secrets WHERE channel = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "key_version",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "notification_secrets",
+            "name": "key_version"
+          }
+        }
+      },
+      {
+        "name": "nonce",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "notification_secrets",
+            "name": "nonce"
+          }
+        }
+      },
+      {
+        "name": "ciphertext",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "notification_secrets",
+            "name": "ciphertext"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c1f97a406bb02d7e63b025a5ee88deab99d38df241a7e7827bc10708335ad7a6"
+}

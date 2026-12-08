@@ -209,8 +209,11 @@
         "fontScale": "default",
         "hideInPlanning": false,
         "hideNotNeeded": false,
+        "pluginPromptDismissed": false,
         "railHover": "liquid",
-        "saved": true
+        "saved": true,
+        "setupDismissed": false,
+        "setupSkipped": []
       },
       "status": 200
     }

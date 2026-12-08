@@ -60,6 +60,8 @@ pub enum StartOutcome {
     FolderBusy(String),
     /// No account is free; the ticket stays unclaimed and the text says why.
     WaitsForAccount(String),
+    /// A budget of the ticket's project is reached; the text names it.
+    BudgetReached(String),
     /// Starting failed after the ticket was claimed, and it was given back.
     Failed(String),
 }
@@ -369,6 +371,9 @@ impl TicketStarter {
                 String::from("no longer planned")
             }));
         };
+        if let Some(NotReady::BudgetReached(reason)) = &fresh.not_ready {
+            return Ok(StartOutcome::BudgetReached(reason.clone()));
+        }
         if let Some(reason) = self.not_to_start(&fresh, mode) {
             return Ok(StartOutcome::NotReady(reason));
         }

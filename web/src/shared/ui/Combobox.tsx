@@ -3,6 +3,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type SyntheticEvent,
 } from 'react';
@@ -10,6 +11,11 @@ import './combobox.css';
 
 // Options the list shows at most; typing narrows the rest down.
 export const MAX_SHOWN = 100;
+
+// Gap to the field and to the window edge, and the tallest list in pixels.
+const GAP = 4;
+const EDGE = 8;
+const MAX_HEIGHT = 240;
 
 export interface ComboboxProps {
   value: string;
@@ -121,6 +127,8 @@ export function Combobox({
   const listId = `${inputId}-list`;
   const newId = `${inputId}-new`;
   const listRef = useRef<HTMLUListElement>(null);
+  const fieldRef = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<CSSProperties>({});
   const [open, setOpen] = useState(false);
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(-1);
@@ -144,7 +152,39 @@ export function Combobox({
     if (option.offsetTop < list.scrollTop) list.scrollTop = option.offsetTop;
     const bottom = option.offsetTop + option.offsetHeight;
     if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
-  }, [current]);
+  }, [current, place]);
+
+  // The list stays inside the window: above the field when there is more room there.
+  useLayoutEffect(() => {
+    if (!expanded) return;
+    function reposition() {
+      const list = listRef.current;
+      const field = fieldRef.current;
+      if (!list || !field) return;
+      const rect = field.getBoundingClientRect();
+      const below = window.innerHeight - rect.bottom - GAP - EDGE;
+      const above = rect.top - GAP - EDGE;
+      const upward = Math.min(list.scrollHeight + 2, MAX_HEIGHT) > below && above > below;
+      const next: CSSProperties = {
+        maxHeight: Math.max(0, Math.min(MAX_HEIGHT, upward ? above : below)),
+        ...(upward ? { top: 'auto', bottom: '100%', margin: `0 0 ${String(GAP)}px` } : {}),
+      };
+      // An unchanged place keeps the state, so a page scroll does not re-scroll the list.
+      setPlace((last) =>
+        last.maxHeight === next.maxHeight && last.bottom === next.bottom ? last : next,
+      );
+    }
+    function follow(event: Event) {
+      if (event.target !== listRef.current) reposition();
+    }
+    reposition();
+    window.addEventListener('resize', reposition);
+    window.addEventListener('scroll', follow, true);
+    return () => {
+      window.removeEventListener('resize', reposition);
+      window.removeEventListener('scroll', follow, true);
+    };
+  }, [expanded, items.length]);
 
   function close() {
     setOpen(false);
@@ -202,7 +242,7 @@ export function Combobox({
 
   return (
     <div className={readOnly ? 'combobox read-only' : 'combobox'}>
-      <div className="combobox-field">
+      <div ref={fieldRef} className="combobox-field">
         <input
           {...aria}
           aria-describedby={described.length === 0 ? undefined : described.join(' ')}
@@ -248,6 +288,7 @@ export function Combobox({
           aria-label={expanded ? aria['aria-label'] : undefined}
           aria-labelledby={expanded ? aria['aria-labelledby'] : undefined}
           hidden={!expanded}
+          style={place}
           onMouseDown={(event) => {
             // keeps the focus in the field; a blur would save half a choice
             event.preventDefault();

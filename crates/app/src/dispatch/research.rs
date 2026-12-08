@@ -29,6 +29,7 @@ use super::start::TicketStarter;
 use super::state::DispatcherStateService;
 use super::tracking::{AutoRunRepository, TrackKind, Tracked};
 use crate::boards::BoardRepository;
+use crate::budgets::{BudgetHolds, BudgetService};
 use crate::comments::CommentService;
 use crate::dispatcher_config::DispatcherConfigService;
 use crate::dispatcher_prompts::DispatcherPromptService;
@@ -149,6 +150,7 @@ pub struct ResearchParts {
     pub log: Arc<DispatchLog>,
     pub clock: Arc<dyn Clock>,
     pub notifier: Arc<dyn Notifier>,
+    pub budgets: Arc<BudgetService>,
 }
 
 /// Where the research automation stands today.
@@ -293,6 +295,10 @@ impl ResearchRuns {
     ) -> Result<Run, AppError> {
         let parsed = QuestionKey::parse(key).map_err(|error| crate::questions::invalid(&error))?;
         let text = parsed.to_string();
+        let holds = self.parts.budgets.holds_now().await?;
+        if let Some(reason) = holds.refusal(parsed.project().as_str()) {
+            return Err(super::control::budget_reached(reason.to_owned()));
+        }
         if !self.starting.lock().insert(text.clone()) {
             return Err(running(&parsed));
         }
@@ -976,6 +982,8 @@ impl ResearchRuns {
                 report.errors.push(format!("{key}: {}", error.message()));
                 Ok(None)
             }
+            // a held project leaves its question for later and the others go on
+            Err(error) if error.code() == "budget-reached" => Ok(None),
             // a busy account or a pause ends the round without blaming anything
             Err(error) if matches!(error.code(), "dispatch-paused" | "dispatch-no-account") => {
                 Err(error)
@@ -991,6 +999,7 @@ impl ResearchRuns {
     async fn autopilot(
         &self,
         context: &PassContext,
+        holds: &BudgetHolds,
         report: &mut PassReport,
     ) -> Result<(), AppError> {
         let config = &context.config;
@@ -1018,6 +1027,10 @@ impl ResearchRuns {
             {
                 continue;
             }
+            // a held project leaves its question for later without asking for a start
+            if holds.refusal(record.key.project().as_str()).is_some() {
+                continue;
+            }
             let attempt = usize::try_from(count).unwrap_or(0) + 1;
             let key = record.key.to_string();
             match self
@@ -1036,6 +1049,7 @@ impl ResearchRuns {
     async fn automatic(
         &self,
         context: &PassContext,
+        holds: &BudgetHolds,
         report: &mut PassReport,
     ) -> Result<(), AppError> {
         let config = &context.config;
@@ -1067,6 +1081,10 @@ impl ResearchRuns {
                 || self.is_running(&record.key).await?
                 || self.root_for(&roots, record).await?.is_none()
             {
+                continue;
+            }
+            // a held project leaves its question for later without asking for a start
+            if holds.refusal(record.key.project().as_str()).is_some() {
                 continue;
             }
             let key = record.key.to_string();
@@ -1109,16 +1127,19 @@ impl ResearchRuns {
         // a pause or the time window holds research back as it does tickets; the switch does not
         let state = self.parts.state.get().await?;
         let minute = self.parts.local.minute_of_day(context.now).await;
+        // the switch may be off, so the hold over all runs is read here, not from the pass
+        let holds = self.parts.budgets.holds(context.now).await?;
         let held = idle_reason(
             true,
             state.paused_until(context.now),
+            holds.all.as_deref(),
             config.window.as_ref(),
             context.now,
             minute,
         );
         if matches!(
             held,
-            Some(IdleReason::Paused(_) | IdleReason::OutsideWindow { .. })
+            Some(IdleReason::Paused(_) | IdleReason::Budget(_) | IdleReason::OutsideWindow { .. })
         ) {
             return Ok(());
         }
@@ -1130,10 +1151,10 @@ impl ResearchRuns {
             return Ok(());
         }
         if config.autopilot.enabled {
-            self.autopilot(context, report).await?;
+            self.autopilot(context, &holds, report).await?;
         }
         if config.research.auto {
-            self.automatic(context, report).await?;
+            self.automatic(context, &holds, report).await?;
         }
         Ok(())
     }

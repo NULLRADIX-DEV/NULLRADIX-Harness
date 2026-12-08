@@ -2,16 +2,18 @@
 
 use std::sync::Arc;
 
-use nullradix_domain::{Account, AccountKind, Id, Version};
+use nullradix_domain::{Account, AccountKind, Id, RemoteChannel, Version};
 use parking_lot::Mutex;
 
 use super::repository::{
-    SecretRepository, SecretWrite, StoredSecret, VaultInit, VaultRecord, VaultReset,
+    ChannelSecretWrite, SecretRepository, SecretWrite, StoredSecret, VaultInit, VaultRecord,
+    VaultReset,
 };
 use super::secret_store_failed;
 use super::vault::{
-    DataKey, DataKeyProvider, KeyError, KeyVersion, MAX_PLAINTEXT_LEN, Plaintext, SecretContext,
-    SecretPurpose, VaultError, VaultId, canary_opens, open, seal, seal_canary,
+    ChannelSecretContext, DataKey, DataKeyProvider, KeyError, KeyVersion, MAX_PLAINTEXT_LEN,
+    Plaintext, SecretContext, SecretPurpose, VaultError, VaultId, canary_opens, open, open_channel,
+    seal, seal_canary, seal_channel,
 };
 use crate::{AppError, Change, Clock, ErrorKind};
 
@@ -295,6 +297,79 @@ impl SecretVault {
         expected: Version,
     ) -> Result<SecretWrite, AppError> {
         self.repository.delete_secret(next, purpose, expected).await
+    }
+
+    /// Seals and stores a channel secret with the settings row at `expected`.
+    pub async fn put_channel(
+        &self,
+        channel: RemoteChannel,
+        plaintext: &[u8],
+        expected: Option<Version>,
+    ) -> Result<ChannelSecretWrite, AppError> {
+        if plaintext.is_empty() || plaintext.len() > MAX_PLAINTEXT_LEN {
+            return Err(vault_failed(VaultError::PlaintextSize));
+        }
+        let loaded = self.key_for_sealing().await?;
+        let context = ChannelSecretContext {
+            channel,
+            key_version: loaded.key_version,
+        };
+        let sealed = seal_channel(&loaded.key, context, plaintext).map_err(vault_failed)?;
+        let stored = StoredSecret {
+            key_version: loaded.key_version,
+            sealed,
+        };
+        self.repository
+            .put_channel_secret(
+                channel,
+                &stored,
+                &loaded.vault_id,
+                expected,
+                self.clock.now(),
+            )
+            .await
+    }
+
+    /// The opened secret of a channel; none when it has none.
+    pub async fn reveal_channel(
+        &self,
+        channel: RemoteChannel,
+    ) -> Result<Option<Plaintext>, AppError> {
+        let before = self.repository.vault().await?.map(|record| record.vault_id);
+        let Some(stored) = self.repository.get_channel_secret(channel).await? else {
+            return Ok(None);
+        };
+        let loaded = self.key_for_opening().await?;
+        if before != Some(loaded.vault_id) {
+            return Err(vault_changed());
+        }
+        let context = ChannelSecretContext {
+            channel,
+            key_version: stored.key_version,
+        };
+        open_channel(&loaded.key, context, &stored.sealed)
+            .map(Some)
+            .map_err(vault_failed)
+    }
+
+    pub async fn has_channel(&self, channel: RemoteChannel) -> Result<bool, AppError> {
+        Ok(self.repository.get_channel_secret(channel).await?.is_some())
+    }
+
+    /// The channels that hold a secret.
+    pub async fn channels(&self) -> Result<Vec<RemoteChannel>, AppError> {
+        self.repository.channel_secrets().await
+    }
+
+    /// Removes the channel secret and moves the `notifications` settings row in one transaction.
+    pub async fn delete_channel(
+        &self,
+        channel: RemoteChannel,
+        expected: Option<Version>,
+    ) -> Result<ChannelSecretWrite, AppError> {
+        self.repository
+            .delete_channel_secret(channel, expected, self.clock.now())
+            .await
     }
 
     /// Whether secrets can be sealed and opened now; reads the stores, creates nothing.

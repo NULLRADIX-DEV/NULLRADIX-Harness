@@ -4,10 +4,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
-use nullradix_domain::{Account, Id, Version};
+use nullradix_domain::{Account, Id, RemoteChannel, Timestamp, Version};
 
 use super::repository::{
-    LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultInit, VaultRecord, VaultReset,
+    ChannelSecretWrite, LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultInit,
+    VaultRecord, VaultReset,
 };
 use super::service::SecretVault;
 use super::vault::{SecretPurpose, SecretStoreKeys, VaultId};
@@ -157,6 +158,41 @@ impl SecretRepository for CountingRepository {
         expected: Version,
     ) -> Result<SecretWrite, AppError> {
         self.counted().delete_secret(next, purpose, expected).await
+    }
+
+    async fn get_channel_secret(
+        &self,
+        channel: RemoteChannel,
+    ) -> Result<Option<StoredSecret>, AppError> {
+        self.counted().get_channel_secret(channel).await
+    }
+
+    async fn channel_secrets(&self) -> Result<Vec<RemoteChannel>, AppError> {
+        self.counted().channel_secrets().await
+    }
+
+    async fn put_channel_secret(
+        &self,
+        channel: RemoteChannel,
+        secret: &StoredSecret,
+        vault: &VaultId,
+        expected: Option<Version>,
+        at: Timestamp,
+    ) -> Result<ChannelSecretWrite, AppError> {
+        self.counted()
+            .put_channel_secret(channel, secret, vault, expected, at)
+            .await
+    }
+
+    async fn delete_channel_secret(
+        &self,
+        channel: RemoteChannel,
+        expected: Option<Version>,
+        at: Timestamp,
+    ) -> Result<ChannelSecretWrite, AppError> {
+        self.counted()
+            .delete_channel_secret(channel, expected, at)
+            .await
     }
 
     async fn vault(&self) -> Result<Option<VaultRecord>, AppError> {

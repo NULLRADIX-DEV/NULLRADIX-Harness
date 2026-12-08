@@ -12,14 +12,17 @@ use async_trait::async_trait;
 use nullradix_app::accounts::{AccountFolders, AccountPatch, AccountRepository, AccountService};
 use nullradix_app::auth::CommandRefusal;
 use nullradix_app::secrets::repository::{
-    LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultInit, VaultRecord, VaultReset,
+    ChannelSecretWrite, LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultInit,
+    VaultRecord, VaultReset,
 };
 use nullradix_app::secrets::service::{SecretVault, VaultStatus};
 use nullradix_app::secrets::testing::FailingSecretStore;
 use nullradix_app::secrets::vault::{SecretPurpose, SecretStoreKeys, VaultId};
 use nullradix_app::secrets::{MemorySecretStore, SecretStore, SecretValue};
 use nullradix_app::{AppError, ChangeFeed, ChangeSignal, ErrorKind, SystemClock, UuidV7Generator};
-use nullradix_domain::{Account, AccountKind, AccountSlug, ConfigDir, Id, Timestamp, Version};
+use nullradix_domain::{
+    Account, AccountKind, AccountSlug, ConfigDir, Id, RemoteChannel, Timestamp, Version,
+};
 use nullradix_store::Store;
 use tokio::sync::Notify;
 use tracing_subscriber::fmt::MakeWriter;
@@ -781,6 +784,41 @@ impl SecretRepository for HoldingPut {
         expected: Version,
     ) -> Result<SecretWrite, AppError> {
         self.inner.delete_secret(next, purpose, expected).await
+    }
+
+    async fn get_channel_secret(
+        &self,
+        channel: RemoteChannel,
+    ) -> Result<Option<StoredSecret>, AppError> {
+        self.inner.get_channel_secret(channel).await
+    }
+
+    async fn channel_secrets(&self) -> Result<Vec<RemoteChannel>, AppError> {
+        self.inner.channel_secrets().await
+    }
+
+    async fn put_channel_secret(
+        &self,
+        channel: RemoteChannel,
+        secret: &StoredSecret,
+        vault: &VaultId,
+        expected: Option<Version>,
+        at: Timestamp,
+    ) -> Result<ChannelSecretWrite, AppError> {
+        self.inner
+            .put_channel_secret(channel, secret, vault, expected, at)
+            .await
+    }
+
+    async fn delete_channel_secret(
+        &self,
+        channel: RemoteChannel,
+        expected: Option<Version>,
+        at: Timestamp,
+    ) -> Result<ChannelSecretWrite, AppError> {
+        self.inner
+            .delete_channel_secret(channel, expected, at)
+            .await
     }
 
     async fn vault(&self) -> Result<Option<VaultRecord>, AppError> {

@@ -1,13 +1,15 @@
 use async_trait::async_trait;
 use nullradix_app::secrets::repository::{
-    LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultInit, VaultRecord, VaultReset,
+    ChannelSecretWrite, LegacyToken, NOTIFICATIONS_FEED_ID, SecretRepository, SecretWrite,
+    StoredSecret, VaultInit, VaultRecord, VaultReset,
 };
 use nullradix_app::secrets::vault::{
     KeyVersion, NONCE_LEN, Sealed, SecretPurpose, VAULT_ID_LEN, VaultId,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
-use nullradix_domain::{Account, Id, Timestamp, Version};
+use nullradix_domain::{Account, Id, RemoteChannel, Timestamp, Version};
 use sqlx::SqliteConnection;
+use std::str::FromStr;
 use uuid::Uuid;
 
 use crate::error::database;
@@ -108,11 +110,57 @@ async fn is_current(
 }
 
 async fn any_secret(connection: &mut SqliteConnection) -> Result<bool, AppError> {
-    let found = sqlx::query_scalar!("SELECT 1 FROM account_secrets LIMIT 1")
-        .fetch_optional(connection)
-        .await
-        .map_err(database)?;
+    let found = sqlx::query_scalar!(
+        "SELECT 1 FROM account_secrets UNION ALL SELECT 1 FROM notification_secrets LIMIT 1"
+    )
+    .fetch_optional(connection)
+    .await
+    .map_err(database)?;
     Ok(found.is_some())
+}
+
+/// Key of the notification settings row in the settings table.
+const NOTIFICATIONS_KEY: &str = "notifications";
+
+/// Whether the `notifications` settings row stands at `expected`; none for no row.
+async fn settings_at(
+    connection: &mut SqliteConnection,
+    expected: Option<Version>,
+) -> Result<bool, AppError> {
+    let stored = sqlx::query_scalar!(
+        "SELECT version FROM settings WHERE key = ?",
+        NOTIFICATIONS_KEY
+    )
+    .fetch_optional(connection)
+    .await
+    .map_err(database)?;
+    Ok(stored.map(Version::from_stored) == expected)
+}
+
+/// Inserts the `notifications` row as `{}` or bumps its version, and records the change.
+async fn move_settings(
+    connection: &mut SqliteConnection,
+    at: Timestamp,
+) -> Result<Change, AppError> {
+    let millis = at.as_millis();
+    sqlx::query!(
+        "INSERT INTO settings (key, value, version, updated_at) VALUES (?, '{}', 1, ?)
+         ON CONFLICT (key) DO UPDATE
+             SET version = version + 1, updated_at = excluded.updated_at",
+        NOTIFICATIONS_KEY,
+        millis,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(database)?;
+    Ok(change_feed::record(
+        connection,
+        Entity::Setting,
+        NOTIFICATIONS_FEED_ID,
+        ChangeOp::Update,
+        at,
+    )
+    .await?)
 }
 
 async fn holders(connection: &mut SqliteConnection) -> Result<Vec<Uuid>, AppError> {
@@ -269,6 +317,110 @@ impl SecretRepository for Store {
         Ok(SecretWrite::Applied(change))
     }
 
+    async fn get_channel_secret(
+        &self,
+        channel: RemoteChannel,
+    ) -> Result<Option<StoredSecret>, AppError> {
+        let channel = channel.as_str();
+        let row = sqlx::query!(
+            "SELECT key_version, nonce, ciphertext FROM notification_secrets WHERE channel = ?",
+            channel,
+        )
+        .fetch_optional(&self.reader)
+        .await
+        .map_err(database)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let key_version = u32::try_from(row.key_version)
+            .ok()
+            .and_then(KeyVersion::new)
+            .ok_or_else(|| corrupt("key version"))?;
+        let nonce = <[u8; NONCE_LEN]>::try_from(row.nonce).map_err(|_| corrupt("nonce"))?;
+        Ok(Some(StoredSecret {
+            key_version,
+            sealed: Sealed::new(nonce, row.ciphertext),
+        }))
+    }
+
+    async fn channel_secrets(&self) -> Result<Vec<RemoteChannel>, AppError> {
+        let names = sqlx::query_scalar!("SELECT channel FROM notification_secrets")
+            .fetch_all(&self.reader)
+            .await
+            .map_err(database)?;
+        names
+            .iter()
+            .map(|name| RemoteChannel::from_str(name).map_err(|_| corrupt("channel").into()))
+            .collect()
+    }
+
+    async fn put_channel_secret(
+        &self,
+        channel: RemoteChannel,
+        secret: &StoredSecret,
+        vault: &VaultId,
+        expected: Option<Version>,
+        at: Timestamp,
+    ) -> Result<ChannelSecretWrite, AppError> {
+        let channel = channel.as_str();
+        let key_version = i64::from(secret.key_version.get());
+        let nonce = secret.sealed.nonce().as_slice();
+        let ciphertext = secret.sealed.ciphertext();
+        let millis = at.as_millis();
+        let mut tx = self.begin().await?;
+        if !is_current(&mut tx, vault).await? {
+            return Ok(ChannelSecretWrite::VaultChanged);
+        }
+        if !settings_at(&mut tx, expected).await? {
+            return Ok(ChannelSecretWrite::Stale);
+        }
+        sqlx::query!(
+            "INSERT INTO notification_secrets
+               (channel, key_version, nonce, ciphertext, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+             ON CONFLICT (channel) DO UPDATE SET
+               key_version = excluded.key_version, nonce = excluded.nonce,
+               ciphertext = excluded.ciphertext, updated_at = excluded.updated_at",
+            channel,
+            key_version,
+            nonce,
+            ciphertext,
+            millis,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
+        let change = move_settings(&mut tx, at).await?;
+        tx.commit().await.map_err(database)?;
+        Ok(ChannelSecretWrite::Applied(change))
+    }
+
+    async fn delete_channel_secret(
+        &self,
+        channel: RemoteChannel,
+        expected: Option<Version>,
+        at: Timestamp,
+    ) -> Result<ChannelSecretWrite, AppError> {
+        let channel = channel.as_str();
+        let mut tx = self.begin().await?;
+        if !settings_at(&mut tx, expected).await? {
+            return Ok(ChannelSecretWrite::Stale);
+        }
+        let removed = sqlx::query!(
+            "DELETE FROM notification_secrets WHERE channel = ?",
+            channel
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
+        if removed.rows_affected() == 0 {
+            return Ok(ChannelSecretWrite::Absent);
+        }
+        let change = move_settings(&mut tx, at).await?;
+        tx.commit().await.map_err(database)?;
+        Ok(ChannelSecretWrite::Applied(change))
+    }
+
     async fn vault(&self) -> Result<Option<VaultRecord>, AppError> {
         let mut connection = self.reader.acquire().await.map_err(database)?;
         read_vault(&mut connection).await
@@ -324,6 +476,13 @@ impl SecretRepository for Store {
             .execute(&mut *tx)
             .await
             .map_err(database)?;
+        let channels = sqlx::query!("DELETE FROM notification_secrets")
+            .execute(&mut *tx)
+            .await
+            .map_err(database)?;
+        if channels.rows_affected() > 0 {
+            changes.push(move_settings(&mut tx, record.created_at).await?);
+        }
         sqlx::query!("DELETE FROM secret_vault")
             .execute(&mut *tx)
             .await

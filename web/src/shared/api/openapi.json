@@ -1842,6 +1842,86 @@
         }
       }
     },
+    "/api/v1/budgets/{budgetId}/release": {
+      "post": {
+        "tags": [
+          "budgets"
+        ],
+        "operationId": "release_budget",
+        "parameters": [
+          {
+            "name": "budgetId",
+            "in": "path",
+            "description": "Budget id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseBudget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BudgetDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`budget-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`budget-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`budget-not-reached` or a stale version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cards": {
       "get": {
         "tags": [
@@ -8282,6 +8362,124 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/boards/{boardId}/ticket-drafts": {
+      "post": {
+        "tags": [
+          "tickets"
+        ],
+        "operationId": "start_ticket_draft",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartTicketDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "URL of the draft"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketDraftDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found` or `board-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`ticket-draft-running`: the board has a running draft; `dispatch-no-account`: no Claude account is free",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`ticket-draft-text-invalid` with field `text`: empty or over 32768 characters; `input-invalid`: an unknown field or a body that is not the expected JSON; `dispatch-profile-unknown`: the planning profile is gone; `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The runner could not start it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/boards/{boardId}/ticket-imports": {
       "post": {
         "tags": [
@@ -9749,7 +9947,7 @@
             }
           },
           "409": {
-            "description": "`research-running`, `dispatch-paused` (the dispatcher is paused) or `dispatch-no-account` (no Claude account is free)",
+            "description": "`research-running`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), or `dispatch-no-account` (no Claude account is free)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10073,6 +10271,7 @@
             }
           },
           "422": {
+            "description": "`run-label-invalid`, `run-label-reserved` (labels starting with `ticket-draft ` belong to ticket drafts), `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`",
             "content": {
               "application/json": {
                 "schema": {
@@ -11914,7 +12113,7 @@
             }
           },
           "422": {
-            "description": "`settings-invalid`: a field is null, out of range or names a board that does not exist",
+            "description": "`settings-invalid`: a field is null, out of range, names a board that does not exist or lists an unknown or repeated guide step",
             "content": {
               "application/json": {
                 "schema": {
@@ -13551,6 +13750,118 @@
         }
       }
     },
+    "/api/v1/ticket-drafts/{runId}": {
+      "get": {
+        "tags": [
+          "tickets"
+        ],
+        "operationId": "get_ticket_draft",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "description": "Id of the draft run.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketDraftDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`ticket-draft-not-found`: no such run, or not a draft run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "tickets"
+        ],
+        "operationId": "cancel_ticket_draft",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "description": "Id of the draft run.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The run was asked to stop"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`ticket-draft-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`run-finished`: the run has ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tickets": {
       "get": {
         "tags": [
@@ -14556,7 +14867,7 @@
             }
           },
           "409": {
-            "description": "Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (the dispatcher is paused), `dispatch-no-account` (no Claude account is free), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy` or `work-start-conflict`",
+            "description": "Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy` or `work-start-conflict`",
             "content": {
               "application/json": {
                 "schema": {
@@ -14720,7 +15031,7 @@
             }
           },
           "409": {
-            "description": "`plan-running`, `plan-claimed`, `dispatch-paused` (the dispatcher is paused) or `dispatch-no-account` (no Claude account is free)",
+            "description": "`plan-running`, `plan-claimed`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), or `dispatch-no-account` (no Claude account is free)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16041,7 +16352,7 @@
             }
           },
           "409": {
-            "description": "`dispatch-paused` (the dispatcher is paused), `dispatch-no-account` (no Claude account is free), `work-folder-busy` or `work-start-conflict`",
+            "description": "`dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), `work-folder-busy` or `work-start-conflict`",
             "content": {
               "application/json": {
                 "schema": {
@@ -20434,6 +20745,7 @@
           "idle",
           "running",
           "paused",
+          "budget",
           "outside-window"
         ]
       },
@@ -20848,6 +21160,23 @@
           "spec"
         ]
       },
+      "DraftFailureDto": {
+        "type": "object",
+        "description": "Why a draft run gave no drafts.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "`ticket-draft-run-failed` or `ticket-draft-answer-invalid`."
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
       "DropNote": {
         "type": "object",
         "properties": {
@@ -20857,6 +21186,24 @@
           }
         },
         "additionalProperties": false
+      },
+      "DroppedDraftDto": {
+        "type": "object",
+        "description": "Something of the answer that was left out or changed.",
+        "required": [
+          "index",
+          "reason"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "description": "0-based position in the answer of the model.",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
       },
       "EffectiveDto": {
         "type": "object",
@@ -21852,6 +22199,9 @@
           "doneArchiveDays",
           "railHover",
           "claudeUsage",
+          "setupDismissed",
+          "setupSkipped",
+          "pluginPromptDismissed",
           "foldedColumns",
           "saved"
         ],
@@ -21896,12 +22246,27 @@
           "hideNotNeeded": {
             "type": "boolean"
           },
+          "pluginPromptDismissed": {
+            "type": "boolean",
+            "description": "The plugin prompt is never shown again."
+          },
           "railHover": {
             "$ref": "#/components/schemas/RailHoverDto"
           },
           "saved": {
             "type": "boolean",
             "description": "False while nothing was ever saved."
+          },
+          "setupDismissed": {
+            "type": "boolean",
+            "description": "The first start guide is hidden."
+          },
+          "setupSkipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SetupStepDto"
+            },
+            "description": "Guide steps the person skipped, each once, in the order saved."
           }
         }
       },
@@ -23624,6 +23989,12 @@
               "null"
             ]
           },
+          "pluginPromptDismissed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "railHover": {
             "oneOf": [
               {
@@ -23633,6 +24004,22 @@
                 "type": "null"
               }
             ]
+          },
+          "setupDismissed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "setupSkipped": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SetupStepDto"
+            },
+            "description": "Replaces the whole list: each step once, at most five."
           }
         },
         "additionalProperties": false
@@ -24811,6 +25198,21 @@
         "properties": {
           "code": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReleaseBudget": {
+        "type": "object",
+        "description": "The version a release is based on.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Version the release is based on; a newer stored version fails with `version-conflict`."
           }
         },
         "additionalProperties": false
@@ -26913,6 +27315,16 @@
         },
         "additionalProperties": false
       },
+      "SetupStepDto": {
+        "type": "string",
+        "enum": [
+          "account",
+          "plugin",
+          "board",
+          "repository",
+          "theme"
+        ]
+      },
       "SimilarNoteDto": {
         "type": "object",
         "description": "A note the similarity check found.",
@@ -27158,6 +27570,20 @@
               "null"
             ],
             "description": "Agent session of the caller; a name then writes as a session of that name."
+          }
+        },
+        "additionalProperties": false
+      },
+      "StartTicketDraft": {
+        "type": "object",
+        "description": "The rough description to turn into tickets.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "1 to 32768 characters after trimming."
           }
         },
         "additionalProperties": false
@@ -28041,6 +28467,120 @@
             "$ref": "#/components/schemas/TicketDto"
           }
         }
+      },
+      "TicketDraftDto": {
+        "type": "object",
+        "description": "A draft run; `drafts` and `dropped` hold something only once it is `ready`.",
+        "required": [
+          "runId",
+          "projectId",
+          "boardId",
+          "state",
+          "createdAt",
+          "drafts",
+          "dropped"
+        ],
+        "properties": {
+          "boardId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix milliseconds."
+          },
+          "drafts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketDraftItemDto"
+            }
+          },
+          "dropped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DroppedDraftDto"
+            }
+          },
+          "failure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DraftFailureDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "$ref": "#/components/schemas/TicketDraftStateDto"
+          }
+        }
+      },
+      "TicketDraftItemDto": {
+        "type": "object",
+        "description": "One ticket the model suggested.",
+        "required": [
+          "title",
+          "steps",
+          "labels",
+          "dependsOn"
+        ],
+        "properties": {
+          "acceptance": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dependsOn": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "0-based positions in the draft list of the drafts this one needs first."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "TicketDraftStateDto": {
+        "type": "string",
+        "description": "How far a draft run has come.",
+        "enum": [
+          "running",
+          "ready",
+          "failed",
+          "cancelled"
+        ]
       },
       "TicketDto": {
         "type": "object",

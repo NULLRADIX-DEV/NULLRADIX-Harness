@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { TicketCost } from '../costs/TicketCost';
 import { ticketRunsQuery } from './dispatchQueries';
 import { isActive } from './queries';
 import { RunView } from './RunView';
@@ -10,10 +11,13 @@ export function TicketRuns({ ticketKey }: { ticketKey: string }) {
   if (status === 'error') return <p className="form-error">Could not load the runs.</p>;
   if (data.length === 0) return <p className="muted">No runs for this ticket yet.</p>;
   return (
-    <div className="run-cards">
-      {data.map((run, index) => (
-        <RunView key={run.id} run={run} defaultOpen={index === 0 || isActive(run.status)} />
-      ))}
-    </div>
+    <>
+      <TicketCost ticketKey={ticketKey} />
+      <div className="run-cards">
+        {data.map((run, index) => (
+          <RunView key={run.id} run={run} defaultOpen={index === 0 || isActive(run.status)} />
+        ))}
+      </div>
+    </>
   );
 }

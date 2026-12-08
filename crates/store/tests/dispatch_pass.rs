@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use nullradix_app::accounts::{AccountFolders, AccountService};
 use nullradix_app::boards::{BoardService, local_person};
+use nullradix_app::budgets::{BudgetPorts, BudgetService};
 use nullradix_app::comments::{Author, CommentService};
 use nullradix_app::commits::{
     CommitRange, CommitRequest, CommitsRead, CommitsStatus, KeptBranch, NO_BRANCH_NO_COMMIT,
@@ -928,6 +929,10 @@ struct Fixture {
     reviews: Arc<ReviewService>,
     runs: Arc<RunService>,
     prompts: Arc<DispatcherPromptService>,
+    budgets: Arc<BudgetService>,
+    runners: Arc<RunnerService>,
+    /// The second project and its board, once a test asks for them.
+    bridges: std::sync::Mutex<Option<(Id<nullradix_domain::Project>, Id<Board>)>>,
     local: Id<Runner>,
     person: Actor,
     board: Board,
@@ -1107,6 +1112,18 @@ async fn fixture() -> Fixture {
         inner: store.clone(),
         reads: AtomicUsize::new(0),
     });
+    let budgets = Arc::new(BudgetService::new(
+        BudgetPorts {
+            repository: store.clone(),
+            spend: store.clone(),
+            projects: store.clone(),
+            accounts: store.clone(),
+            local: clock.clone(),
+        },
+        clock.clone(),
+        ids.clone(),
+        signal.clone(),
+    ));
     let dispatcher = assemble(DispatcherDeps {
         config: config.clone(),
         states: store.clone(),
@@ -1122,7 +1139,7 @@ async fn fixture() -> Fixture {
         questions: questions.clone(),
         actors: store.clone(),
         boards: store.clone(),
-        runners,
+        runners: runners.clone(),
         runs: runs.clone(),
         dispatch,
         prompts: prompts.clone(),
@@ -1134,12 +1151,15 @@ async fn fixture() -> Fixture {
         titles: titles.clone(),
         merge_git: git.clone(),
         reviews: reviews.clone(),
+        budgets: budgets.clone(),
         clock: clock.clone(),
         ids,
         signal,
         local_time: clock.clone(),
         notifier: notices.clone(),
         interval: None,
+        projects: store.clone(),
+        drafts_dir: std::env::temp_dir(),
     });
     Fixture {
         notices,
@@ -1163,6 +1183,9 @@ async fn fixture() -> Fixture {
         reviews,
         runs,
         prompts,
+        budgets,
+        runners,
+        bridges: std::sync::Mutex::new(None),
         local,
         person,
         board,
@@ -1184,6 +1207,18 @@ impl Fixture {
     }
 
     async fn ready_in(&self, title: &str, labels: &[&str], spec: Option<&str>) -> String {
+        self.ready_on(self.board.project(), self.board.id(), title, labels, spec)
+            .await
+    }
+
+    async fn ready_on(
+        &self,
+        project: Id<nullradix_domain::Project>,
+        board: Id<Board>,
+        title: &str,
+        labels: &[&str],
+        spec: Option<&str>,
+    ) -> String {
         let input = NewTicket {
             title: title.to_owned(),
             acceptance: Some(String::from("It works")),
@@ -1193,13 +1228,7 @@ impl Fixture {
         };
         let key = self
             .tickets
-            .create(
-                self.board.project(),
-                self.board.id(),
-                &input,
-                &self.person,
-                FORCE,
-            )
+            .create(project, board, &input, &self.person, FORCE)
             .await
             .unwrap()
             .ticket
@@ -10746,5 +10775,339 @@ async fn a_ticket_started_again_after_its_merge_reads_its_new_branch() {
                 .target_branch
                 .map(|target| target.as_str().to_owned()),
         }
+    );
+}
+
+const OTHER_ROOT: &str = if cfg!(windows) {
+    "C:/work/bridges"
+} else {
+    "/work/bridges"
+};
+
+impl Fixture {
+    /// A planned ticket of a second project, `BRD`, on a board with its own checkout.
+    async fn ready_of_bridges(&self, title: &str) -> String {
+        let (project, board) = self.bridges_board().await;
+        self.ready_on(project, board, title, &["auto"], None).await
+    }
+
+    /// A backlog ticket of `BRD` needing planning; its board is made on first use.
+    async fn unplanned_of_bridges(&self, title: &str) -> String {
+        let (project, board) = self.bridges_board().await;
+        let input = NewTicket {
+            title: title.to_owned(),
+            labels: vec![String::from("auto")],
+            ..NewTicket::default()
+        };
+        self.tickets
+            .create(project, board, &input, &self.person, FORCE)
+            .await
+            .unwrap()
+            .ticket
+            .key()
+            .to_string()
+    }
+
+    /// The project `BRD` and its board with a checkout of its own; made once.
+    async fn bridges_board(&self) -> (Id<nullradix_domain::Project>, Id<Board>) {
+        if let Some(found) = *self.bridges.lock().unwrap() {
+            return found;
+        }
+        let signal = ChangeSignal::new();
+        let ids = Arc::new(UuidV7Generator);
+        let projects = ProjectService::new(
+            self.store.clone(),
+            self.clock.clone(),
+            ids.clone(),
+            signal.clone(),
+        );
+        let boards = BoardService::new(
+            self.store.clone(),
+            self.store.clone(),
+            self.store.clone(),
+            self.runners.clone(),
+            self.clock.clone(),
+            ids,
+            signal,
+        );
+        let project = projects.create("BRD", "Bridges").await.unwrap();
+        let created = boards
+            .create(project.id(), "Main", &self.person)
+            .await
+            .unwrap();
+        let board = boards
+            .set_repository(
+                project.id(),
+                created.board.id(),
+                self.local,
+                OTHER_ROOT,
+                Version::INITIAL,
+            )
+            .await
+            .unwrap()
+            .board;
+        self.machine
+            .folders
+            .lock()
+            .unwrap()
+            .insert(OTHER_ROOT.to_owned());
+        let found = (project.id(), board.id());
+        *self.bridges.lock().unwrap() = Some(found);
+        found
+    }
+
+    /// The runner reports the run of the ticket as ended with this cost.
+    async fn finish_costing(&self, key: &str, cost_usd: f64) {
+        let filter = RunFilter {
+            subject_key: Some(key.to_owned()),
+            ..RunFilter::default()
+        };
+        let runs = nullradix_app::runs::RunRepository::find(self.store.as_ref(), &filter, 1);
+        let run = runs.await.unwrap().remove(0);
+        let end = RunEnd {
+            exit_code: Some(0),
+            error: None,
+        };
+        let result = RunResult {
+            session_id: None,
+            usage: Some(nullradix_domain::RunUsage {
+                cost_usd: Some(cost_usd),
+                ..nullradix_domain::RunUsage::default()
+            }),
+            denied_count: None,
+            abort: None,
+            outcome: None,
+        };
+        let next = run
+            .finished_with(
+                RunOutcome::Succeeded,
+                end,
+                Some(result),
+                Timestamp::from_millis(START + 1),
+            )
+            .unwrap();
+        nullradix_app::runs::RunRepository::update(self.store.as_ref(), &next, run.version())
+            .await
+            .unwrap();
+    }
+
+    /// A ticket that is started, done and ended with a cost; the next pass settles it.
+    async fn spend(&self, title: &str, cost_usd: f64) -> String {
+        let key = self.ready(title, &["auto"]).await;
+        let report = self.dispatcher.pass.run().await;
+        assert_eq!(report.started, [key.clone()], "{report:?}");
+        self.agent_changes(&key, "done", None).await;
+        self.finish_costing(&key, cost_usd).await;
+        key
+    }
+
+    async fn budget(
+        &self,
+        scope: &str,
+        target: (Option<Id<nullradix_domain::Project>>, Option<Id<Account>>),
+        period: &str,
+        limit_usd: f64,
+    ) -> nullradix_app::budgets::BudgetView {
+        self.budgets
+            .create(&nullradix_app::budgets::NewBudget {
+                scope,
+                project_id: target.0,
+                account_id: target.1,
+                period,
+                limit_usd: Some(limit_usd),
+                limit_tokens: None,
+            })
+            .await
+            .unwrap()
+    }
+
+    async fn warnings(&self) -> Vec<String> {
+        let mut lines = self.dispatcher.log.recent(200).await.unwrap();
+        lines.retain(|line| line.level == nullradix_app::dispatch::log::LogLevel::Warn);
+        lines.into_iter().map(|line| line.message).collect()
+    }
+}
+
+#[tokio::test]
+async fn a_reached_all_runs_budget_holds_every_start_until_a_person_releases_it() {
+    let f = fixture().await;
+    f.enable().await;
+    f.configure(|config| config.wip = 3).await;
+    let budget = f.budget("all", (None, None), "day", 0.40).await;
+    let id = budget.budget.record().id;
+    f.spend("First", 0.4321).await;
+    let second = f.ready("Second", &["auto"]).await;
+    let unplanned = f.unplanned_with("Not planned yet", None, &[]).await;
+    let reason = "day budget of all runs reached (0.43 of 0.40 USD)";
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.started.is_empty(), "{report:?}");
+    assert_eq!(report.idle.as_deref(), Some(reason));
+    let status = f.dispatcher.service.status(None).await.unwrap();
+    assert_eq!(status.phase, nullradix_domain::DispatcherPhase::Budget);
+    assert_eq!(status.message, reason);
+    // the log hears of it once, however many passes follow
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.warnings().await, [reason]);
+    // a person's work, plan and research starts are held too
+    let error = f.dispatcher.service.start_work(&second).await.unwrap_err();
+    assert_eq!(error.code(), "budget-reached");
+    assert_eq!(error.kind(), nullradix_app::ErrorKind::Conflict);
+    assert_eq!(error.message(), reason);
+    let error = f
+        .dispatcher
+        .service
+        .start_planning(&unplanned)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "budget-reached");
+    let question = f.open_question("Which database?").await;
+    let error = f
+        .dispatcher
+        .service
+        .start_research(&question)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "budget-reached");
+    assert_eq!(error.message(), reason);
+    assert!(f.research_runs(&question).await.is_empty());
+    assert_eq!(f.record(&second).await.assignee, None);
+    // a stale release changes nothing, a right one lets the next pass start
+    let version = budget.budget.record().version;
+    let error = f
+        .budgets
+        .release(id, Version::from_stored(version.value() + 1))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "version-conflict");
+    let released = f.budgets.release(id, version).await.unwrap();
+    assert_eq!(
+        released.standing.state,
+        nullradix_domain::BudgetState::Released
+    );
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [second], "{report:?}");
+    assert_eq!(report.idle, None);
+    // released is not reached: there is nothing more to release
+    let error = f
+        .budgets
+        .release(id, released.budget.record().version)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "budget-not-reached");
+}
+
+#[tokio::test]
+async fn a_budget_that_is_not_reached_cannot_be_released() {
+    let f = fixture().await;
+    let budget = f.budget("all", (None, None), "month", 100.0).await;
+    let error = f
+        .budgets
+        .release(budget.budget.record().id, budget.budget.record().version)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "budget-not-reached");
+    assert_eq!(error.kind(), nullradix_app::ErrorKind::Conflict);
+    assert!(f.warnings().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_budget_at_80_percent_warns_once_and_holds_nothing() {
+    let f = fixture().await;
+    f.enable().await;
+    f.configure(|config| config.wip = 3).await;
+    f.budget("all", (None, None), "day", 0.50).await;
+    f.spend("First", 0.4321).await;
+    let second = f.ready("Second", &["auto"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [second], "{report:?}");
+    f.dispatcher.pass.run().await;
+    assert_eq!(
+        f.warnings().await,
+        ["day budget of all runs at 86 % (0.43 of 0.50 USD)"]
+    );
+    let status = f.dispatcher.service.status(None).await.unwrap();
+    assert_ne!(status.phase, nullradix_domain::DispatcherPhase::Budget);
+}
+
+#[tokio::test]
+async fn a_project_budget_holds_only_the_tickets_of_that_project() {
+    let f = fixture().await;
+    f.enable().await;
+    f.configure(|config| config.wip = 3).await;
+    f.budget("project", (Some(f.board.project()), None), "month", 0.40)
+        .await;
+    f.spend("Arches first", 0.4321).await;
+    let held = f.ready("Arches second", &["auto"]).await;
+    let other = f.ready_of_bridges("Bridges").await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [other], "{report:?}");
+    let reason = "month budget of ARC reached (0.43 of 0.40 USD)";
+    assert_eq!(f.status_row(&held).await, reason);
+    assert_eq!(f.record(&held).await.assignee, None);
+    // a person starting it is refused with the same words
+    let error = f.dispatcher.service.start_work(&held).await.unwrap_err();
+    assert_eq!(error.code(), "budget-reached");
+    assert_eq!(error.message(), reason);
+    assert_eq!(f.warnings().await, [reason]);
+}
+
+#[tokio::test]
+async fn the_planning_automation_skips_a_held_project_and_plans_the_others() {
+    let f = fixture().await;
+    f.enable().await;
+    f.configure(|config| config.wip = 3).await;
+    f.budget("project", (Some(f.board.project()), None), "month", 0.40)
+        .await;
+    f.spend("Arches first", 0.4321).await;
+    f.auto_planning(5).await;
+    f.dispatcher.pass.run().await;
+    f.advance(1);
+    // the held project comes first by priority: it must not stop the others
+    let held = f.unplanned("Arches", Some("urgent")).await;
+    let other = f.unplanned_of_bridges("Bridges").await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.planned, [other.clone()], "{report:?}");
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert!(f.plan_runs(&held).await.is_empty());
+    // nothing was suspended: the next ticket of the free project is planned in the next pass
+    let next = f.unplanned_of_bridges("Bridges again").await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.planned, [next], "{report:?}");
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert!(f.plan_runs(&held).await.is_empty());
+}
+
+#[tokio::test]
+async fn an_account_budget_sends_the_next_run_to_another_account() {
+    let f = fixture().await;
+    let accounts = f.with_accounts(&["Max", "Pro"]).await;
+    let (max, pro) = (&accounts[0], &accounts[1]);
+    f.configure(|config| config.wip = 3).await;
+    f.limits.set(max.id(), 10, 5, Fixture::resets_in(4));
+    f.limits.set(pro.id(), 60, 5, Fixture::resets_in(4));
+    f.budget("account", (None, Some(max.id())), "day", 0.40)
+        .await;
+    let first = f.ready("First", &["auto"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [first.clone()], "{report:?}");
+    assert_eq!(f.run_accounts().await, [Some(max.id().as_uuid())]);
+    f.agent_changes(&first, "done", None).await;
+    f.finish_costing(&first, 0.4321).await;
+    let second = f.ready("Second", &["auto"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [second.clone()], "{report:?}");
+    // max was the freest account; its budget is reached, so pro takes the run
+    let used: Vec<_> = f
+        .active_runs()
+        .await
+        .iter()
+        .filter_map(|run| run.dispatch().and_then(|dispatch| dispatch.account))
+        .collect();
+    assert_eq!(used, [pro.id().as_uuid()]);
+    let comments = f.comments.list(&second).await.unwrap();
+    let body = comments.last().unwrap().comment.body().to_owned();
+    assert!(
+        body.contains("skipped default: disabled; max: day budget of account Max reached"),
+        "{body}"
     );
 }

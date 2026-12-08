@@ -1,5 +1,6 @@
 import { Navigate, type RouteObject } from 'react-router';
 import { BoardPage } from '../features/board/BoardPage';
+import { CostsPage } from '../features/costs/CostsPage';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { InboxPage } from '../features/inbox/InboxPage';
 import { MemoryPage } from '../features/memory/MemoryPage';
@@ -28,6 +29,7 @@ export const routes: RouteObject[] = [
           </ThemePage>
         ),
       },
+      { path: 'costs', element: <CostsPage /> },
       { path: 'questions', element: <QuestionsPage /> },
       { path: 'memory', element: <MemoryPage /> },
       { path: 'search', element: <SearchPage /> },

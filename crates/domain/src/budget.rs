@@ -404,9 +404,8 @@ fn share(spent: u128, limit: u128) -> u32 {
     u32::try_from(spent.saturating_mul(100) / limit).unwrap_or(u32::MAX)
 }
 
-/// How far the spend has come against the limits, and what that means at `now`.
-#[must_use]
-pub fn standing(budget: &Budget, spend: Spend, now: Timestamp) -> BudgetStanding {
+/// The share of each set limit that is spent, rounded down.
+fn shares(budget: &Budget, spend: Spend) -> (Option<u32>, Option<u32>) {
     let record = budget.record();
     let by_cost = record.limits.cents().map(|cents| {
         share(
@@ -420,6 +419,14 @@ pub fn standing(budget: &Budget, spend: Spend, now: Timestamp) -> BudgetStanding
             u128::try_from(limit).unwrap_or(0),
         )
     });
+    (by_cost, by_tokens)
+}
+
+/// How far the spend has come against the limits, and what that means at `now`.
+#[must_use]
+pub fn standing(budget: &Budget, spend: Spend, now: Timestamp) -> BudgetStanding {
+    let record = budget.record();
+    let (by_cost, by_tokens) = shares(budget, spend);
     let percent = by_cost.into_iter().chain(by_tokens).max().unwrap_or(0);
     let state = if percent >= BUDGET_REACHED_PERCENT {
         if record.released_until.is_some_and(|until| until > now) {
@@ -433,6 +440,64 @@ pub fn standing(budget: &Budget, spend: Spend, now: Timestamp) -> BudgetStanding
         BudgetState::Ok
     };
     BudgetStanding { percent, state }
+}
+
+/// The limit that is furthest along and what is spent against it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Leading {
+    Usd { spent: f64, limit: f64 },
+    Tokens { spent: i64, limit: i64 },
+}
+
+impl Leading {
+    /// For example `12.40 of 12.00 USD` or `2.1M of 2M tokens`.
+    #[must_use]
+    pub fn text(&self) -> String {
+        match *self {
+            Self::Usd { spent, limit } => format!("{spent:.2} of {limit:.2} USD"),
+            Self::Tokens { spent, limit } => {
+                format!("{} of {} tokens", tokens_text(spent), tokens_text(limit))
+            }
+        }
+    }
+}
+
+/// A token count with K, M or B and one decimal, rounded down.
+fn tokens_text(tokens: i64) -> String {
+    for (size, suffix) in [(1_000_000_000, "B"), (1_000_000, "M"), (1_000, "K")] {
+        if tokens >= size {
+            let tenths = tokens.saturating_mul(10) / size;
+            return match tenths % 10 {
+                0 => format!("{}{suffix}", tenths / 10),
+                tenth => format!("{}.{tenth}{suffix}", tenths / 10),
+            };
+        }
+    }
+    tokens.to_string()
+}
+
+/// The limit with the larger share; the dollar limit when both are equal.
+#[must_use]
+pub fn leading(budget: &Budget, spend: Spend) -> Option<Leading> {
+    let limits = budget.record().limits;
+    let (by_cost, by_tokens) = shares(budget, spend);
+    let usd = || {
+        limits.usd().map(|limit| Leading::Usd {
+            spent: spend.cost_usd_rounded(),
+            limit,
+        })
+    };
+    let tokens = || {
+        limits.tokens().map(|limit| Leading::Tokens {
+            spent: spend.tokens,
+            limit,
+        })
+    };
+    match (by_cost, by_tokens) {
+        (Some(cost), Some(count)) if count > cost => tokens(),
+        (Some(_), _) => usd(),
+        (None, _) => tokens(),
+    }
 }
 
 /// The first local day of the period holding `today` and the first day after it.
@@ -683,6 +748,58 @@ mod tests {
         assert_eq!(state_of(&capped, -3.0, 0, 0), (0, BudgetState::Ok));
         assert_eq!(state_of(&capped, 0.0, i64::MAX, 0).1, BudgetState::Reached);
         assert_eq!(state_of(&capped, 1e300, 0, 0).0, u32::MAX);
+    }
+
+    #[test]
+    fn the_leading_limit_names_what_is_spent_against_it() {
+        let both = budget(Some(12.0), Some(2_000_000));
+        let text = |spend: Spend| leading(&both, spend).map(|found| found.text());
+        // dollars at 103 %, tokens at 5 %
+        assert_eq!(
+            text(Spend {
+                cost_usd: 12.4,
+                tokens: 100_000
+            }),
+            Some(String::from("12.40 of 12.00 USD"))
+        );
+        // dollars at 10 %, tokens at 105 %
+        assert_eq!(
+            text(Spend {
+                cost_usd: 1.2,
+                tokens: 2_100_000
+            }),
+            Some(String::from("2.1M of 2M tokens"))
+        );
+        // equal shares name the dollars
+        assert_eq!(
+            text(Spend {
+                cost_usd: 12.0,
+                tokens: 2_000_000
+            }),
+            Some(String::from("12.00 of 12.00 USD"))
+        );
+        let tokens_only = budget(None, Some(1_500));
+        assert_eq!(
+            leading(
+                &tokens_only,
+                Spend {
+                    cost_usd: 99.0,
+                    tokens: 1_499
+                }
+            )
+            .map(|found| found.text()),
+            Some(String::from("1.4K of 1.5K tokens"))
+        );
+    }
+
+    #[test]
+    fn token_counts_are_written_short_and_rounded_down() {
+        assert_eq!(tokens_text(999), "999");
+        assert_eq!(tokens_text(1_000), "1K");
+        assert_eq!(tokens_text(1_999_999), "1.9M");
+        assert_eq!(tokens_text(2_000_000), "2M");
+        assert_eq!(tokens_text(3_250_000_000), "3.2B");
+        assert_eq!(tokens_text(1_000_000_000_000), "1000B");
     }
 
     #[test]

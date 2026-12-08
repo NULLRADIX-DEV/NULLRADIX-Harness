@@ -37,6 +37,7 @@ mod merge;
 mod merge_session;
 mod network_path;
 mod note;
+mod notification;
 mod project;
 mod question;
 mod repository;
@@ -78,7 +79,8 @@ pub use board_rules::{
 pub use budget::{
     BUDGET_CENTS_MAX, BUDGET_REACHED_PERCENT, BUDGET_TOKENS_MAX, BUDGET_WARNING_PERCENT,
     BUDGETS_MAX, Budget, BudgetLimits, BudgetPeriod, BudgetProblem, BudgetRecord, BudgetScope,
-    BudgetStanding, BudgetState, LimitChange, PeriodBounds, Spend, period_days, standing,
+    BudgetStanding, BudgetState, Leading, LimitChange, PeriodBounds, Spend, leading, period_days,
+    standing,
 };
 pub use check::{
     CHECK_FEEDBACK_MAX, CHECK_OUTPUT_MAX, CheckReport, CheckResult, CheckStatus,
@@ -183,7 +185,7 @@ pub use inbox::{
 };
 pub use interface_settings::{
     DONE_ARCHIVE_DAYS_MAX, Density, DoneGrouping, FOLDED_BY_DEFAULT, FOLDED_COLUMNS_MAX, FontScale,
-    InterfacePatch, InterfaceSettings, RailHover, folded_fit,
+    InterfacePatch, InterfaceSettings, RailHover, SetupStep, folded_fit,
 };
 pub use memory::{
     MEMORY_BODY_MAX, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind,
@@ -215,6 +217,7 @@ pub use note::{
     NoteState, Sighting, TicketRef, check_note_labels, drop_reason, note_number, note_title,
     shown_title, similar_notes,
 };
+pub use notification::RemoteChannel;
 pub use project::{Project, ProjectError, ProjectKey, ProjectName};
 pub use question::{
     AUTOPILOT_PREFIX, AnswerInput, Choice, Decision, DecisionError, OCCASION_MAX, OPTION_POINT_MAX,

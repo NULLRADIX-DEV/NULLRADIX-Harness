@@ -25,6 +25,7 @@ use super::state::DispatcherStateService;
 use super::titles::SubjectTitles;
 use crate::accounts::AccountService;
 use crate::boards::{self, BoardRepository};
+use crate::budgets::BudgetService;
 use crate::dispatcher_config::DispatcherConfigService;
 use crate::runs::{RunFilter, RunService};
 use crate::tickets::{TicketService, TicketView, WriteOptions};
@@ -46,6 +47,11 @@ pub(super) fn dispatcher_paused() -> AppError {
         "dispatch-paused",
         "the dispatcher is paused - resume it or wait for the pause to end",
     )
+}
+
+/// The refusal of a start held by a reached budget; `reason` names the budget.
+pub(super) fn budget_reached(reason: String) -> AppError {
+    AppError::conflict("budget-reached", reason)
 }
 
 /// The refusal of a start when no Claude account is free; `reason` is the text of the choice.
@@ -207,6 +213,7 @@ pub struct DispatcherService {
     titles: Arc<dyn SubjectTitles>,
     merge_jobs: Arc<dyn MergeJobRepository>,
     worktrees: Arc<dyn WorktreeRepository>,
+    budgets: Arc<BudgetService>,
     clock: Arc<dyn Clock>,
     local: Arc<dyn LocalTime>,
     /// Time between passes of the scheduler; none when no scheduler runs.
@@ -236,6 +243,7 @@ pub struct ControlParts {
     pub titles: Arc<dyn SubjectTitles>,
     pub merge_jobs: Arc<dyn MergeJobRepository>,
     pub worktrees: Arc<dyn WorktreeRepository>,
+    pub budgets: Arc<BudgetService>,
     pub clock: Arc<dyn Clock>,
     pub local: Arc<dyn LocalTime>,
     pub interval: Option<Duration>,
@@ -260,6 +268,7 @@ impl DispatcherService {
             titles: parts.titles,
             merge_jobs: parts.merge_jobs,
             worktrees: parts.worktrees,
+            budgets: parts.budgets,
             clock: parts.clock,
             local: parts.local,
             interval: parts.interval,
@@ -296,8 +305,12 @@ impl DispatcherService {
     async fn start_work_locked(&self, ticket: &str) -> Result<WorkStart, AppError> {
         let config = self.config.get().await?.config;
         let state = self.state.get().await?;
-        if state.paused_until(self.clock.now()).is_some() {
+        let now = self.clock.now();
+        if state.paused_until(now).is_some() {
             return Err(dispatcher_paused());
+        }
+        if let Some(reason) = self.budgets.holds(now).await?.all {
+            return Err(budget_reached(reason));
         }
         match self.starter.start_by_hand(ticket, &config).await? {
             StartOutcome::Started(id) => Ok(WorkStart::Started(Box::new(self.runs.get(id).await?))),
@@ -307,6 +320,7 @@ impl DispatcherService {
             }
             StartOutcome::FolderBusy(reason) => Err(AppError::conflict("work-folder-busy", reason)),
             StartOutcome::WaitsForAccount(reason) => Err(no_account_free(reason)),
+            StartOutcome::BudgetReached(reason) => Err(budget_reached(reason)),
             StartOutcome::Conflict(reason) => {
                 Err(AppError::conflict("work-start-conflict", reason))
             }
@@ -477,7 +491,15 @@ impl DispatcherService {
         let enabled = state.enabled(config.enabled);
         let paused_until = state.paused_until(now);
         let minute = self.local.minute_of_day(now).await;
-        let idle = idle_reason(enabled, paused_until, config.window.as_ref(), now, minute);
+        let holds = self.budgets.holds(now).await?;
+        let idle = idle_reason(
+            enabled,
+            paused_until,
+            holds.all.as_deref(),
+            config.window.as_ref(),
+            now,
+            minute,
+        );
         // read first: a setup ending meanwhile has its run in the list read afterwards
         let launching = self.starter.launching();
         let runs: Vec<Run> = self

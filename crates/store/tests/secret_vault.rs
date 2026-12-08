@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use async_trait::async_trait;
 use nullradix_app::accounts::AccountRepository;
 use nullradix_app::secrets::repository::{
-    LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultInit, VaultRecord, VaultReset,
+    ChannelSecretWrite, LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultInit,
+    VaultRecord, VaultReset,
 };
 use nullradix_app::secrets::service::{SecretVault, VaultStatus};
 use nullradix_app::secrets::testing::{FailingSecretStore, ForgetfulStore};
@@ -21,7 +22,8 @@ use nullradix_app::secrets::vault::{
 use nullradix_app::secrets::{MemorySecretStore, SecretStore, SecretValue};
 use nullradix_app::{AppError, ErrorKind, SystemClock};
 use nullradix_domain::{
-    Account, AccountKind, AccountName, AccountSlug, ConfigDir, Id, Timestamp, Version,
+    Account, AccountKind, AccountName, AccountSlug, ConfigDir, Id, RemoteChannel, Timestamp,
+    Version,
 };
 use nullradix_store::Store;
 use tokio::sync::{Barrier, Notify};
@@ -213,6 +215,47 @@ impl SecretRepository for Observed {
         expected: Version,
     ) -> Result<SecretWrite, AppError> {
         self.inner.delete_secret(next, purpose, expected).await
+    }
+
+    async fn get_channel_secret(
+        &self,
+        channel: RemoteChannel,
+    ) -> Result<Option<StoredSecret>, AppError> {
+        let found = self.inner.get_channel_secret(channel).await;
+        let gate = self.get_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            gate.reached.notify_one();
+            gate.release.notified().await;
+        }
+        found
+    }
+
+    async fn channel_secrets(&self) -> Result<Vec<RemoteChannel>, AppError> {
+        self.inner.channel_secrets().await
+    }
+
+    async fn put_channel_secret(
+        &self,
+        channel: RemoteChannel,
+        secret: &StoredSecret,
+        vault: &VaultId,
+        expected: Option<Version>,
+        at: Timestamp,
+    ) -> Result<ChannelSecretWrite, AppError> {
+        self.inner
+            .put_channel_secret(channel, secret, vault, expected, at)
+            .await
+    }
+
+    async fn delete_channel_secret(
+        &self,
+        channel: RemoteChannel,
+        expected: Option<Version>,
+        at: Timestamp,
+    ) -> Result<ChannelSecretWrite, AppError> {
+        self.inner
+            .delete_channel_secret(channel, expected, at)
+            .await
     }
 
     async fn vault(&self) -> Result<Option<VaultRecord>, AppError> {
@@ -951,6 +994,36 @@ async fn a_secret_read_before_a_reset_is_a_conflict_not_an_unauthentic_secret() 
     assert_eq!(code(reading.await.unwrap()), "secret-vault-changed");
     let again = store.get(base.id()).await.unwrap().unwrap();
     assert!(vault.reveal(&again, RUN_TOKEN).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_channel_secret_read_before_a_reset_is_a_conflict_not_an_unauthentic_secret() {
+    let store = Arc::new(Store::in_memory().await.unwrap());
+    let keys = Arc::new(MemorySecretStore::new());
+    let observed = Observed::new(store.clone(), keys.clone(), false);
+    let vault = vault_over(observed.clone(), keys);
+    vault
+        .put_channel(RemoteChannel::Telegram, TOKEN, None)
+        .await
+        .unwrap();
+
+    let gate = observed.hold_next_get();
+    let reading = tokio::spawn({
+        let vault = vault.clone();
+        async move { vault.reveal_channel(RemoteChannel::Telegram).await }
+    });
+    gate.reached.notified().await;
+    assert!(vault.reset(&[]).await.unwrap().is_some());
+    gate.release.notify_one();
+
+    assert_eq!(code(reading.await.unwrap()), "secret-vault-changed");
+    assert!(
+        vault
+            .reveal_channel(RemoteChannel::Telegram)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]

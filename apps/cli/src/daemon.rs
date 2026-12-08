@@ -94,12 +94,16 @@ const RUN_POLL: Duration = Duration::from_millis(500);
 /// The code map waits this long after start, so its first store work does not slow the start.
 const CODE_MAP_DELAY: Duration = Duration::from_secs(2);
 
+/// The empty folder draft runs work in, under the data folder.
+const DRAFTS_DIR: &str = "drafts";
+
 /// Creates the daemon folders for the owner only.
 pub(crate) fn private_roots(paths: &Paths) -> anyhow::Result<()> {
     let runs = paths.data.join("runs");
     let accounts = paths.data.join("accounts");
     let backups = paths.data.join(database_backups::BACKUPS_DIR);
     let restore = paths.data.join(database_backups::RESTORE_DIR);
+    let drafts = paths.data.join(DRAFTS_DIR);
     for dir in [
         &paths.data,
         &paths.config,
@@ -109,6 +113,7 @@ pub(crate) fn private_roots(paths: &Paths) -> anyhow::Result<()> {
         &accounts,
         &backups,
         &restore,
+        &drafts,
     ] {
         nullradix_os::create_data_dir(dir)
             .with_context(|| format!("cannot create {}", dir.display()))?;
@@ -364,6 +369,18 @@ async fn serve(
     let memory_sources = memory_source_service(&store, &memory, &signal);
     let dispatcher_prompts =
         dispatcher_prompt_service(&dispatcher_config, &board, &memory, &dispatch_runs);
+    let budgets = Arc::new(BudgetService::new(
+        BudgetPorts {
+            repository: Arc::new(store.clone()),
+            spend: Arc::new(store.clone()),
+            projects: Arc::new(store.clone()),
+            accounts: Arc::new(store.clone()),
+            local: Arc::new(OsLocalTime),
+        },
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        signal.clone(),
+    ));
     let (dispatcher, account_pauses, deciding, dispatching) = start_dispatcher(
         &store,
         &signal,
@@ -377,8 +394,10 @@ async fn serve(
             dispatch: dispatch_runs.clone(),
             prompts: dispatcher_prompts.clone(),
             board: &board,
+            budgets: budgets.clone(),
             notifier: start_notifier(config),
             plugin: config.profile.plugin_id(),
+            drafts_dir: config.paths.data.join(DRAFTS_DIR),
             shares: network_shares(config),
         },
     );
@@ -419,18 +438,7 @@ async fn serve(
             Arc::new(SystemClock),
             Arc::new(OsLocalTime),
         )),
-        budgets: Arc::new(BudgetService::new(
-            BudgetPorts {
-                repository: Arc::new(store.clone()),
-                spend: Arc::new(store.clone()),
-                projects: Arc::new(store.clone()),
-                accounts: Arc::new(store.clone()),
-                local: Arc::new(OsLocalTime),
-            },
-            Arc::new(SystemClock),
-            Arc::new(UuidV7Generator),
-            signal.clone(),
-        )),
+        budgets,
         dispatcher_log: deciding.log,
         suggestions: Arc::new(
             nullradix_app::dispatch::suggestions::SuggestionService::new(
@@ -454,6 +462,7 @@ async fn serve(
         decisions: deciding.decisions,
         merges: deciding.merges,
         retries: deciding.retries,
+        drafts: deciding.drafts,
         notes: board.notes,
         known_values: Arc::new(KnownValueService::new(
             Arc::new(store.clone()),
@@ -659,8 +668,10 @@ struct DispatcherParts<'a> {
     dispatch: Arc<DispatchRuns>,
     prompts: Arc<DispatcherPromptService>,
     board: &'a BoardServices,
+    budgets: Arc<BudgetService>,
     notifier: Arc<dyn Notifier>,
     plugin: String,
+    drafts_dir: PathBuf,
     shares: NetworkShares,
 }
 
@@ -697,6 +708,7 @@ struct Deciding {
     merges: Arc<nullradix_app::dispatch::merge_jobs::MergeQueue>,
     retries: Arc<nullradix_app::dispatch::merge_retry::MergeRetry>,
     log: Arc<nullradix_app::dispatch::log::DispatchLog>,
+    drafts: Arc<nullradix_app::dispatch::drafts::TicketDrafts>,
 }
 
 /// The dispatcher and its beat: a pass every minute until the daemon stops.
@@ -744,12 +756,15 @@ fn start_dispatcher(
                 .with_network_shares(parts.shares.clone()),
         ),
         reviews: parts.board.reviews.clone(),
+        budgets: parts.budgets,
         clock: Arc::new(SystemClock),
         ids: Arc::new(UuidV7Generator),
         signal: signal.clone(),
         local_time: Arc::new(OsLocalTime),
         notifier: parts.notifier,
         interval: Some(PASS_INTERVAL),
+        projects: Arc::new(store.clone()),
+        drafts_dir: parts.drafts_dir,
     });
     let scheduler = spawn_scheduler(
         dispatcher.pass.clone(),
@@ -769,6 +784,7 @@ fn start_dispatcher(
             merges: dispatcher.merges,
             retries: dispatcher.retries,
             log: dispatcher.log,
+            drafts: dispatcher.drafts,
         },
         dispatching,
     )

@@ -14,6 +14,7 @@ import {
   ticketEntries,
   type PaletteEntry,
 } from './entries';
+import { pageRecent } from './recents';
 
 function search(entries: readonly PaletteEntry[], query: string) {
   return searchEntries(entries, queryWords(query));
@@ -136,6 +137,7 @@ describe('searchEntries', () => {
       'Memory',
       'Sessions',
       'Settings',
+      'Costs',
     ]);
   });
 });
@@ -192,6 +194,18 @@ describe('settingsEntries', () => {
       kind: 'go',
       to: '/settings#dispatcher/prompts',
     });
+  });
+});
+
+describe('pageEntries', () => {
+  it('records a visit to the costs page as a recent page', () => {
+    expect(pageRecent('/costs')).toEqual({ kind: 'page', path: '/costs', label: 'Costs' });
+  });
+
+  it('leads to the costs page, which has no sidebar entry, from words about spending', () => {
+    const [group] = search(pageEntries(), 'tokens');
+    expect(group?.entries.map((entry) => entry.label)).toEqual(['Costs']);
+    expect(group?.entries[0]?.target).toEqual({ kind: 'go', to: '/costs' });
   });
 });
 

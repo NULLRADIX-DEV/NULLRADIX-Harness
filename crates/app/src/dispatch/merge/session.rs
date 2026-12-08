@@ -3,10 +3,10 @@
 use std::path::PathBuf;
 
 use nullradix_domain::{
-    ActorKind, DispatchOutcome, LabelOverrides, MergePhase, ProfileChoice, ReportComment, Run,
-    RunKind, RunStatus, RunTrigger, SystemMarker, TicketStatus, choose_profile, escalate,
-    failed_attempts, hold_files, label_overrides, merge_session_choice, merge_session_limit,
-    previous_attempts, session_failed_note, session_started_note,
+    ActorKind, DispatchOutcome, IdleReason, LabelOverrides, MergePhase, ProfileChoice,
+    ReportComment, Run, RunKind, RunStatus, RunTrigger, SystemMarker, TicketStatus, choose_profile,
+    escalate, failed_attempts, hold_files, label_overrides, merge_session_choice,
+    merge_session_limit, previous_attempts, session_failed_note, session_started_note,
 };
 
 use super::{Branch, MergeAll};
@@ -49,6 +49,18 @@ fn failure_text(verdict: &SessionVerdict, ended: &str) -> (String, String) {
             ended.to_owned(),
         ),
     }
+}
+
+/// The idle reason inside a sentence; a budget text keeps its units and names as written.
+fn lowered(reason: &IdleReason) -> String {
+    let text = idle_message(reason);
+    if !matches!(reason, IdleReason::Budget(_)) {
+        return text.to_lowercase();
+    }
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(letters).collect()
+    })
 }
 
 /// Errors saying nothing about the merge itself: the next pass tries the same step again.
@@ -153,7 +165,7 @@ impl MergeAll {
         if let Some(reason) = &context.idle {
             let version = job.record().version;
             let key = branch.done().first().map(|record| record.key.to_string());
-            let text = idle_message(reason).to_lowercase();
+            let text = lowered(reason);
             self.parts
                 .log
                 .write(

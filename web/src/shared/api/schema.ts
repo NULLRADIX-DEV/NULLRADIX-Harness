@@ -360,6 +360,22 @@ export interface paths {
         patch: operations["update_budget"];
         trace?: never;
     };
+    "/api/v1/budgets/{budgetId}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["release_budget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cards": {
         parameters: {
             query?: never;
@@ -1497,6 +1513,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/boards/{boardId}/ticket-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_ticket_draft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/boards/{boardId}/ticket-imports": {
         parameters: {
             query?: never;
@@ -2426,6 +2458,22 @@ export interface paths {
         put: operations["save_theme_settings"];
         post?: never;
         delete: operations["reset_theme_settings"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ticket-drafts/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_ticket_draft"];
+        put?: never;
+        post?: never;
+        delete: operations["cancel_ticket_draft"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4269,7 +4317,7 @@ export interface components {
             workers: components["schemas"]["WorkerDto"][];
         };
         /** @enum {string} */
-        DispatcherPhaseDto: "off" | "idle" | "running" | "paused" | "outside-window";
+        DispatcherPhaseDto: "off" | "idle" | "running" | "paused" | "budget" | "outside-window";
         /** @description A run of the dispatcher not yet ended. */
         DispatcherRunDto: {
             effort?: string | null;
@@ -4407,9 +4455,21 @@ export interface components {
         DocSourceStateDto: "ready" | "no-repository" | "no-checkout" | "checkout-gone";
         /** @enum {string} */
         DoneGroupingDto: "time" | "spec";
+        /** @description Why a draft run gave no drafts. */
+        DraftFailureDto: {
+            /** @description `ticket-draft-run-failed` or `ticket-draft-answer-invalid`. */
+            code: string;
+            message: string;
+        };
         DropNote: {
             /** @description Why nothing comes of it; required. */
             reason?: string;
+        };
+        /** @description Something of the answer that was left out or changed. */
+        DroppedDraftDto: {
+            /** @description 0-based position in the answer of the model. */
+            index: number;
+            reason: string;
         };
         /** @description The text in charge of a name right now. */
         EffectiveDto: {
@@ -4746,9 +4806,15 @@ export interface components {
             fontScale: components["schemas"]["FontScaleDto"];
             hideInPlanning: boolean;
             hideNotNeeded: boolean;
+            /** @description The plugin prompt is never shown again. */
+            pluginPromptDismissed: boolean;
             railHover: components["schemas"]["RailHoverDto"];
             /** @description False while nothing was ever saved. */
             saved: boolean;
+            /** @description The first start guide is hidden. */
+            setupDismissed: boolean;
+            /** @description Guide steps the person skipped, each once, in the order saved. */
+            setupSkipped: components["schemas"]["SetupStepDto"][];
         };
         /** @enum {string} */
         JoinWorktreesDto: "none" | "same-spec";
@@ -5293,7 +5359,11 @@ export interface components {
             fontScale?: components["schemas"]["FontScaleDto"] | null;
             hideInPlanning?: boolean | null;
             hideNotNeeded?: boolean | null;
+            pluginPromptDismissed?: boolean | null;
             railHover?: components["schemas"]["RailHoverDto"] | null;
+            setupDismissed?: boolean | null;
+            /** @description Replaces the whole list: each step once, at most five. */
+            setupSkipped?: components["schemas"]["SetupStepDto"][] | null;
         };
         /** @description One change of a suggestion. */
         PatchOpDto: {
@@ -5660,6 +5730,14 @@ export interface components {
         };
         RedeemStepUp: {
             code: string;
+        };
+        /** @description The version a release is based on. */
+        ReleaseBudget: {
+            /**
+             * Format: int64
+             * @description Version the release is based on; a newer stored version fails with `version-conflict`.
+             */
+            version: number;
         };
         ReleaseTicket: {
             /** @description Name to write under, such as `claude`; the acting person when left out. */
@@ -6349,6 +6427,8 @@ export interface components {
              */
             version?: number | null;
         };
+        /** @enum {string} */
+        SetupStepDto: "account" | "plugin" | "board" | "repository" | "theme";
         /** @description A note the similarity check found. */
         SimilarNoteDto: {
             /** Format: int64 */
@@ -6429,6 +6509,11 @@ export interface components {
             runnerId: string;
             /** @description Agent session of the caller; a name then writes as a session of that name. */
             session?: string | null;
+        };
+        /** @description The rough description to turn into tickets. */
+        StartTicketDraft: {
+            /** @description 1 to 32768 characters after trimming. */
+            text: string;
         };
         StartedTicket: {
             branch: string;
@@ -6714,6 +6799,39 @@ export interface components {
             steps: components["schemas"]["StepDto"][];
             ticket: components["schemas"]["TicketDto"];
         };
+        /** @description A draft run; `drafts` and `dropped` hold something only once it is `ready`. */
+        TicketDraftDto: {
+            /** Format: uuid */
+            boardId: string;
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            createdAt: number;
+            drafts: components["schemas"]["TicketDraftItemDto"][];
+            dropped: components["schemas"]["DroppedDraftDto"][];
+            failure?: components["schemas"]["DraftFailureDto"] | null;
+            /** Format: uuid */
+            projectId: string;
+            /** Format: uuid */
+            runId: string;
+            state: components["schemas"]["TicketDraftStateDto"];
+        };
+        /** @description One ticket the model suggested. */
+        TicketDraftItemDto: {
+            acceptance?: string | null;
+            /** @description 0-based positions in the draft list of the drafts this one needs first. */
+            dependsOn: number[];
+            description?: string | null;
+            labels: string[];
+            steps: string[];
+            title: string;
+        };
+        /**
+         * @description How far a draft run has come.
+         * @enum {string}
+         */
+        TicketDraftStateDto: "running" | "ready" | "failed" | "cancelled";
         /** @description A ticket as boards show it; timestamps are Unix milliseconds. */
         TicketDto: {
             acceptance: string;
@@ -8677,6 +8795,67 @@ export interface operations {
             };
             /** @description `budget-invalid` with the refused fields */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    release_budget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Budget id. */
+                budgetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseBudget"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `budget-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `budget-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `budget-not-reached` or a stale version */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13517,6 +13696,89 @@ export interface operations {
             };
         };
     };
+    start_ticket_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartTicketDraft"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    /** @description URL of the draft */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketDraftDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` or `board-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-draft-running`: the board has a running draft; `dispatch-no-account`: no Claude account is free */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-draft-text-invalid` with field `text`: empty or over 32768 characters; `input-invalid`: an unknown field or a body that is not the expected JSON; `dispatch-profile-unknown`: the planning profile is gone; `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The runner could not start it */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     import_tickets: {
         parameters: {
             query?: never;
@@ -14600,7 +14862,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `research-running`, `dispatch-paused` (the dispatcher is paused) or `dispatch-no-account` (no Claude account is free) */
+            /** @description `research-running`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), or `dispatch-no-account` (no Claude account is free) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14840,6 +15102,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `run-label-invalid`, `run-label-reserved` (labels starting with `ticket-draft ` belong to ticket drafts), `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16187,7 +16450,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `settings-invalid`: a field is null, out of range or names a board that does not exist */
+            /** @description `settings-invalid`: a field is null, out of range, names a board that does not exist or lists an unknown or repeated guide step */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17460,6 +17723,101 @@ export interface operations {
             };
         };
     };
+    get_ticket_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the draft run. */
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketDraftDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-draft-not-found`: no such run, or not a draft run */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancel_ticket_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the draft run. */
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run was asked to stop */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-draft-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `run-finished`: the run has ended */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_tickets: {
         parameters: {
             query?: {
@@ -18226,7 +18584,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (the dispatcher is paused), `dispatch-no-account` (no Claude account is free), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy` or `work-start-conflict` */
+            /** @description Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy` or `work-start-conflict` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18353,7 +18711,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `plan-running`, `plan-claimed`, `dispatch-paused` (the dispatcher is paused) or `dispatch-no-account` (no Claude account is free) */
+            /** @description `plan-running`, `plan-claimed`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), or `dispatch-no-account` (no Claude account is free) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19354,7 +19712,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `dispatch-paused` (the dispatcher is paused), `dispatch-no-account` (no Claude account is free), `work-folder-busy` or `work-start-conflict` */
+            /** @description `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), `work-folder-busy` or `work-start-conflict` */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -7,14 +7,20 @@ use crate::{TimeWindow, Timestamp, Version};
 pub enum IdleReason {
     Disabled,
     Paused(Timestamp),
-    OutsideWindow { from: String, to: String },
+    /// A budget over all runs is reached; the text says which.
+    Budget(String),
+    OutsideWindow {
+        from: String,
+        to: String,
+    },
 }
 
-/// The first reason in the order disabled, paused, outside the window.
+/// The first reason in the order disabled, paused, budget reached, outside the window.
 #[must_use]
 pub fn idle_reason(
     enabled: bool,
     paused_until: Option<Timestamp>,
+    budget: Option<&str>,
     window: Option<&TimeWindow>,
     now: Timestamp,
     minute_of_day: u32,
@@ -24,6 +30,9 @@ pub fn idle_reason(
     }
     if let Some(until) = paused_until.filter(|until| *until > now) {
         return Some(IdleReason::Paused(until));
+    }
+    if let Some(text) = budget {
+        return Some(IdleReason::Budget(text.to_owned()));
     }
     window
         .filter(|window| !window.contains(minute_of_day))
@@ -41,6 +50,7 @@ pub enum DispatcherPhase {
     Idle,
     Running,
     Paused,
+    Budget,
     OutsideWindow,
 }
 
@@ -57,6 +67,7 @@ pub fn phase(idle: Option<&IdleReason>, running: usize) -> DispatcherPhase {
     match idle {
         Some(IdleReason::Disabled) => DispatcherPhase::Off,
         Some(IdleReason::Paused(_)) => DispatcherPhase::Paused,
+        Some(IdleReason::Budget(_)) => DispatcherPhase::Budget,
         Some(IdleReason::OutsideWindow { .. }) => DispatcherPhase::OutsideWindow,
         None if running > 0 => DispatcherPhase::Running,
         None => DispatcherPhase::Idle,
@@ -160,23 +171,33 @@ mod tests {
             to: String::from("18:00"),
         };
         let now = at(1_000);
+        let budget = Some("day budget of all runs reached");
         assert_eq!(
-            idle_reason(false, Some(at(2_000)), Some(&window), now, 60),
+            idle_reason(false, Some(at(2_000)), budget, Some(&window), now, 60),
             Some(IdleReason::Disabled)
         );
         assert_eq!(
-            idle_reason(true, Some(at(2_000)), Some(&window), now, 60),
+            idle_reason(true, Some(at(2_000)), budget, Some(&window), now, 60),
             Some(IdleReason::Paused(at(2_000)))
         );
         assert_eq!(
-            idle_reason(true, Some(at(500)), Some(&window), now, 60),
+            idle_reason(true, Some(at(500)), budget, Some(&window), now, 60),
+            Some(IdleReason::Budget(String::from(
+                "day budget of all runs reached"
+            )))
+        );
+        assert_eq!(
+            idle_reason(true, Some(at(500)), None, Some(&window), now, 60),
             Some(IdleReason::OutsideWindow {
                 from: String::from("08:00"),
                 to: String::from("18:00")
             })
         );
-        assert_eq!(idle_reason(true, None, Some(&window), now, 9 * 60), None);
-        assert_eq!(idle_reason(true, None, None, now, 0), None);
+        assert_eq!(
+            idle_reason(true, None, None, Some(&window), now, 9 * 60),
+            None
+        );
+        assert_eq!(idle_reason(true, None, None, None, now, 0), None);
     }
 
     #[test]
@@ -186,6 +207,11 @@ mod tests {
             phase(Some(&IdleReason::Paused(at(1))), 0),
             DispatcherPhase::Paused
         );
+        assert_eq!(
+            phase(Some(&IdleReason::Budget(String::from("x"))), 1),
+            DispatcherPhase::Budget
+        );
+        assert_eq!(DispatcherPhase::Budget.as_str(), "budget");
         assert_eq!(phase(None, 2), DispatcherPhase::Running);
         assert_eq!(phase(None, 0), DispatcherPhase::Idle);
         assert_eq!(DispatcherPhase::OutsideWindow.as_str(), "outside-window");
