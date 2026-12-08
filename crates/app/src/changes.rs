@@ -34,6 +34,7 @@ pub enum Entity {
     MemorySource,
     DispatcherConfig,
     DispatcherState,
+    Budget,
 }
 
 impl Entity {
@@ -160,6 +161,8 @@ mod tests {
         assert_eq!(Entity::Account.as_str(), "account");
         assert_eq!(Entity::DispatcherConfig.as_str(), "dispatcher-config");
         assert_eq!(Entity::DispatcherState.as_str(), "dispatcher-state");
+        assert_eq!(Entity::Budget.as_str(), "budget");
+        assert_eq!("budget".parse::<Entity>(), Ok(Entity::Budget));
         assert_eq!(
             "dispatcher-config".parse::<Entity>(),
             Ok(Entity::DispatcherConfig)

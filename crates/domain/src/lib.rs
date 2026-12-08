@@ -4,6 +4,7 @@ mod account;
 pub mod backup;
 mod board;
 mod board_rules;
+mod budget;
 mod check;
 mod code_graph;
 mod code_map;
@@ -71,6 +72,11 @@ pub use board_rules::{
     changed_dependencies, display_order, normalize_areas, normalize_dependencies, normalize_labels,
     validate_dependencies,
 };
+pub use budget::{
+    BUDGET_CENTS_MAX, BUDGET_REACHED_PERCENT, BUDGET_TOKENS_MAX, BUDGET_WARNING_PERCENT,
+    BUDGETS_MAX, Budget, BudgetLimits, BudgetPeriod, BudgetProblem, BudgetRecord, BudgetScope,
+    BudgetStanding, BudgetState, LimitChange, PeriodBounds, Spend, period_days, standing,
+};
 pub use check::{
     CHECK_FEEDBACK_MAX, CHECK_OUTPUT_MAX, CheckReport, CheckResult, CheckStatus,
     check_abort_reason, check_feedback, output_tail, runs_aborted_since_start,
@@ -135,7 +141,7 @@ pub use dispatch_stats::{
     AbortReason, DispatchStats, OutcomeCount, ProfileRow, STATS_DEFAULT_DAYS, STATS_MAX_DAYS,
     STATS_MAX_RUNS, SeriesPoint, SeriesUnit, StatsError, StatsFacts, StatsKpis, StatsLadder,
     StatsRange, StatsRun, StatsSeries, StatsUsage, abort_label, calculate_stats, day_label,
-    local_day_of, parse_stats_kind, wants_config,
+    day_start, local_day_of, parse_stats_kind, wants_config,
 };
 pub use dispatcher_config::{
     AccountStrategy, AnsweredQuestion, AutopilotSettings, CHECK_COMMAND_MAX, CHECK_FOLDER_MAX,

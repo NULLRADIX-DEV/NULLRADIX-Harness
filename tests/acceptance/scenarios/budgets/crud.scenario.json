@@ -1,0 +1,176 @@
+{
+  "title": "Budgets are created per scope and period, refused when invalid or doubled, patched, deleted by version and kept from runs",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      },
+      "save": { "project": "json.id" }
+    },
+    {
+      "name": "the default account",
+      "http": { "method": "GET", "path": "/api/v1/accounts", "keep": ["items.0.id"] },
+      "save": { "account": "json.items.0.id" }
+    },
+    {
+      "name": "no budgets yet",
+      "http": { "method": "GET", "path": "/api/v1/budgets" }
+    },
+    {
+      "name": "a day budget over all runs",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/budgets",
+        "body": { "scope": "all", "period": "day", "limitUsd": 10.5, "limitTokens": 2000000 }
+      },
+      "save": { "all": "json.id" }
+    },
+    {
+      "name": "a month budget of one project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/budgets",
+        "body": {
+          "scope": "project",
+          "projectId": "{{project}}",
+          "period": "month",
+          "limitUsd": 250,
+          "limitTokens": 90000000
+        }
+      },
+      "save": { "projectBudget": "json.id" }
+    },
+    {
+      "name": "a day budget of one account",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/budgets",
+        "body": {
+          "scope": "account",
+          "accountId": "{{account}}",
+          "period": "day",
+          "limitUsd": 0.01
+        }
+      },
+      "save": { "accountBudget": "json.id" }
+    },
+    {
+      "name": "the same scope and period twice",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/budgets",
+        "body": { "scope": "all", "period": "day", "limitUsd": 3 }
+      }
+    },
+    {
+      "name": "a limit below one cent",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/budgets",
+        "body": { "scope": "all", "period": "month", "limitUsd": 0.001 }
+      }
+    },
+    {
+      "name": "no limit at all",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/budgets",
+        "body": { "scope": "all", "period": "month", "limitUsd": null, "limitTokens": null }
+      }
+    },
+    {
+      "name": "a project that does not exist",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/budgets",
+        "body": {
+          "scope": "project",
+          "projectId": "0199ffff-ffff-7fff-8fff-ffffffffffff",
+          "period": "month",
+          "limitUsd": 5
+        }
+      }
+    },
+    {
+      "name": "a project with the scope all",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/budgets",
+        "body": {
+          "scope": "all",
+          "projectId": "{{project}}",
+          "period": "month",
+          "limitUsd": 5
+        }
+      }
+    },
+    {
+      "name": "the list keeps its order",
+      "http": { "method": "GET", "path": "/api/v1/budgets" }
+    },
+    {
+      "name": "one budget by id",
+      "http": { "method": "GET", "path": "/api/v1/budgets/{{projectBudget}}" }
+    },
+    {
+      "name": "clear the token limit",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/budgets/{{all}}",
+        "body": { "version": 1, "limitTokens": null }
+      }
+    },
+    {
+      "name": "clearing both limits",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/budgets/{{projectBudget}}",
+        "body": { "version": 1, "limitUsd": null, "limitTokens": null }
+      }
+    },
+    {
+      "name": "a stale version",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/budgets/{{all}}",
+        "body": { "version": 1, "limitUsd": 20 }
+      }
+    },
+    {
+      "name": "delete with a stale version",
+      "http": { "method": "DELETE", "path": "/api/v1/budgets/{{all}}?version=1" }
+    },
+    {
+      "name": "a run may not create a budget",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/budgets",
+        "headers": { "X-Nullradix-Run": "run-1" },
+        "body": { "scope": "all", "period": "month", "limitUsd": 5 }
+      }
+    },
+    {
+      "name": "a run may not delete a budget",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/budgets/{{all}}?version=2",
+        "headers": { "X-Nullradix-Run": "run-1" }
+      }
+    },
+    {
+      "name": "delete with the right version",
+      "http": { "method": "DELETE", "path": "/api/v1/budgets/{{all}}?version=2" }
+    },
+    {
+      "name": "the budget is gone",
+      "http": { "method": "GET", "path": "/api/v1/budgets/{{all}}" }
+    },
+    {
+      "name": "the others stay",
+      "http": { "method": "GET", "path": "/api/v1/budgets" }
+    }
+  ]
+}

@@ -6,6 +6,7 @@ mod authors;
 pub mod autostart;
 pub mod backups;
 pub mod boards;
+pub mod budgets;
 mod changes;
 pub mod claude_theme;
 mod clock;

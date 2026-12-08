@@ -1,0 +1,449 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "field": "items.0.local",
+    "name": "the local runner",
+    "reached": true,
+    "wait": "/api/v1/runners"
+  },
+  {
+    "name": "a board without repository",
+    "request": {
+      "body": {
+        "name": "release/1"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/branches"
+    },
+    "response": {
+      "json": {
+        "code": "board-repository-missing",
+        "detail": "board Main points to no repository",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:board-repository-missing"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "init a repository",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "-b",
+          "main",
+          "arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "init a repository",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-4>",
+        "label": "init a repository",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "init a repository finished",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-4>"
+  },
+  {
+    "name": "first commit",
+    "request": {
+      "body": {
+        "args": [
+          "-c",
+          "user.name=t",
+          "-c",
+          "user.email=t@example.com",
+          "-c",
+          "commit.gpgsign=false",
+          "commit",
+          "-q",
+          "--allow-empty",
+          "-m",
+          "base"
+        ],
+        "cwd": "<WORK>/arches",
+        "label": "first commit",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-5>",
+        "label": "first commit",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "first commit finished",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-5>"
+  },
+  {
+    "name": "repository",
+    "request": {
+      "body": {
+        "path": "<WORK>/arches",
+        "runnerId": "<ID-6>",
+        "version": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/repository"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": "<ID-7>",
+        "repositoryName": "arches",
+        "updatedAt": "<TIME>",
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "create with blanks around the name",
+    "request": {
+      "body": {
+        "name": " release/1 "
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/branches"
+    },
+    "response": {
+      "json": {
+        "created": true,
+        "from": "main",
+        "name": "release/1"
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>/branches",
+      "status": 201
+    }
+  },
+  {
+    "name": "create the same branch again",
+    "request": {
+      "body": {
+        "name": "release/1"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/branches"
+    },
+    "response": {
+      "json": {
+        "created": false,
+        "from": null,
+        "name": "release/1"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the branch is listed",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/branches"
+    },
+    "response": {
+      "json": {
+        "items": [
+          "main",
+          "release/1"
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a name with a blank",
+    "request": {
+      "body": {
+        "name": "a b"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/branches"
+    },
+    "response": {
+      "json": {
+        "code": "target-branch-invalid",
+        "detail": "a b is no valid branch name",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:target-branch-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "the ticket namespace",
+    "request": {
+      "body": {
+        "name": "ticket/x"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/branches"
+    },
+    "response": {
+      "json": {
+        "code": "target-branch-invalid",
+        "detail": "ticket/x is the branch of a ticket, nothing merges there",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:target-branch-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a blank name",
+    "request": {
+      "body": {
+        "name": " "
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/branches"
+    },
+    "response": {
+      "json": {
+        "code": "branch-name-empty",
+        "detail": "the branch name is empty",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:branch-name-empty"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a name over the limit",
+    "request": {
+      "body": {
+        "name": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/branches"
+    },
+    "response": {
+      "json": {
+        "code": "value-too-long",
+        "detail": "the target branch has more than 400 characters",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:value-too-long"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "no name",
+    "request": {
+      "body": {},
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/branches"
+    },
+    "response": {
+      "json": {
+        "code": "input-invalid",
+        "detail": "Failed to deserialize the JSON body into the target type: missing field `name` at line 1 column 2",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:input-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "the same name in another case",
+    "request": {
+      "body": {
+        "name": "Release/1"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/branches"
+    },
+    "response": {
+      "json": {
+        "code": "branch-case-clash",
+        "detail": "branch release/1 exists already in another case",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:branch-case-clash"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a new branch in a folder of another case",
+    "request": {
+      "body": {
+        "name": "Release/2"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/branches"
+    },
+    "response": {
+      "json": {
+        "code": "branch-case-clash",
+        "detail": "branch release/1 exists already in another case",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:branch-case-clash"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "the branch list stays as it was",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/branches"
+    },
+    "response": {
+      "json": {
+        "items": [
+          "main",
+          "release/1"
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a missing board",
+    "request": {
+      "body": {
+        "name": "release/2"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-8>/branches"
+    },
+    "response": {
+      "json": {
+        "code": "board-not-found",
+        "detail": "board <ID-8> does not exist",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:board-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "a missing project",
+    "request": {
+      "body": {
+        "name": "release/2"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-8>/boards/<ID-2>/branches"
+    },
+    "response": {
+      "json": {
+        "code": "project-not-found",
+        "detail": "project <ID-8> does not exist",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:project-not-found"
+      },
+      "status": 404
+    }
+  }
+]

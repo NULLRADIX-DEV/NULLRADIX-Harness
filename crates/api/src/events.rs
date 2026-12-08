@@ -47,6 +47,7 @@ pub enum EntityDto {
     MemorySource,
     DispatcherConfig,
     DispatcherState,
+    Budget,
 }
 
 impl From<Entity> for EntityDto {
@@ -74,6 +75,7 @@ impl From<Entity> for EntityDto {
             Entity::MemorySource => Self::MemorySource,
             Entity::DispatcherConfig => Self::DispatcherConfig,
             Entity::DispatcherState => Self::DispatcherState,
+            Entity::Budget => Self::Budget,
         }
     }
 }

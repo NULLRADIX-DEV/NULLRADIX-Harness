@@ -10,7 +10,7 @@ use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::commits::{CommitRequest, CommitsRead};
 use nullradix_app::hooks::{HookService, SESSION_VAR, SessionHints};
 use nullradix_app::projects::ProjectService;
-use nullradix_app::repositories::{Located, RunnerService};
+use nullradix_app::repositories::{BranchCreation, Located, RunnerService};
 use nullradix_app::review::{BranchChanges, BranchFile, FilePatch, ReviewRequest};
 use nullradix_app::runs::{RunProgress, RunSpec, RunnerPort};
 use nullradix_app::session_detail::{
@@ -122,6 +122,10 @@ impl RunnerPort for SlowLocate {
 
     async fn branches(&self, root: &str) -> Result<Vec<String>, AppError> {
         common::FolderRunner.branches(root).await
+    }
+
+    async fn create_branch(&self, root: &str, name: &str) -> Result<BranchCreation, AppError> {
+        common::FolderRunner.create_branch(root, name).await
     }
 }
 

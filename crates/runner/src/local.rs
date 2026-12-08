@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use nullradix_app::AppError;
 use nullradix_app::commits::{CommitRequest, CommitsRead};
 use nullradix_app::dispatch::runs::RunFilesPort;
-use nullradix_app::repositories::{Located, network_path_refused};
+use nullradix_app::repositories::{BranchCreation, Located, network_path_refused};
 use nullradix_app::review::{BranchChanges, BranchFile, FilePatch, ReviewRequest};
 use nullradix_app::runs::{RunProgress, RunSpec, RunnerPort};
 use nullradix_app::session_detail::{
@@ -279,6 +279,11 @@ impl RunnerPort for LocalRunner {
     async fn branches(&self, root: &str) -> Result<Vec<String>, AppError> {
         self.refuse_networks(&[root])?;
         crate::branches::branches(root).await
+    }
+
+    async fn create_branch(&self, root: &str, name: &str) -> Result<BranchCreation, AppError> {
+        self.refuse_networks(&[root])?;
+        crate::branches::create(root, name).await
     }
 }
 
