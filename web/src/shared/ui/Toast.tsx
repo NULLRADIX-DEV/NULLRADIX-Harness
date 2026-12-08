@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -21,6 +22,10 @@ export interface ToastOptions {
   action?: { label: string; onAction: () => void };
   // Milliseconds; danger toasts stay until closed.
   duration?: number;
+  // Runs once when the toast goes away without its action: expiry, close, Escape or displaced.
+  onLeave?: () => void;
+  // The focus moves to the action when the toast appears, so the keyboard reaches it in time.
+  focusAction?: boolean;
 }
 
 interface ToastItem extends ToastOptions {
@@ -47,12 +52,34 @@ export function inToast(event: Event): boolean {
     .some((node) => node instanceof HTMLElement && node.classList.contains('toast-stack'));
 }
 
-function ToastCard({ item, onClose }: { item: ToastItem; onClose: () => void }) {
+function ToastCard({
+  item,
+  onClose,
+  onAct,
+}: {
+  item: ToastItem;
+  onClose: () => void;
+  onAct: () => void;
+}) {
   const { message, tone = 'neutral', action } = item;
   const duration = item.duration ?? (action ? ACTION_DURATION : DEFAULT_DURATION);
   const [paused, setPaused] = useState(false);
   const sticky = tone === 'danger';
   const expire = useEffectEvent(onClose);
+  const card = useRef<HTMLDivElement>(null);
+  const messageId = useId();
+  // our own focus must not pause the toast, or it would never end until the person moves on
+  const ownFocus = useRef(false);
+
+  useEffect(() => {
+    if (!item.focusAction) return;
+    ownFocus.current = true;
+    try {
+      card.current?.querySelector<HTMLElement>('.toast-action')?.focus();
+    } finally {
+      ownFocus.current = false;
+    }
+  }, [item.focusAction]);
 
   useEffect(() => {
     if (sticky || paused) return;
@@ -64,6 +91,7 @@ function ToastCard({ item, onClose }: { item: ToastItem; onClose: () => void }) 
 
   return (
     <div
+      ref={card}
       className="toast"
       data-tone={tone}
       role={tone === 'danger' ? 'alert' : 'status'}
@@ -74,7 +102,7 @@ function ToastCard({ item, onClose }: { item: ToastItem; onClose: () => void }) 
         setPaused(false);
       }}
       onFocus={() => {
-        setPaused(true);
+        if (!ownFocus.current) setPaused(true);
       }}
       onBlur={() => {
         setPaused(false);
@@ -85,14 +113,17 @@ function ToastCard({ item, onClose }: { item: ToastItem; onClose: () => void }) 
         onClose();
       }}
     >
-      <span className="toast-message">{message}</span>
+      <span className="toast-message" id={messageId}>
+        {message}
+      </span>
       {action && (
         <PlainButton
           variant="ghost"
           className="toast-action"
+          aria-describedby={messageId}
           onClick={() => {
             action.onAction();
-            onClose();
+            onAct();
           }}
         >
           {action.label}
@@ -108,14 +139,31 @@ function ToastCard({ item, onClose }: { item: ToastItem; onClose: () => void }) 
 // Transient results at the bottom of the window; mount once.
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
+  // The items as the last call left them; side effects stay out of the state updaters.
+  const shown = useRef<ToastItem[]>([]);
   const next = useRef(0);
   const toast = useCallback<ToastFn>((options) => {
     next.current += 1;
-    const item = { ...options, id: next.current };
-    setItems((current) => [...current, item].slice(-MAX_VISIBLE));
+    const all = [...shown.current, { ...options, id: next.current }];
+    shown.current = all.slice(-MAX_VISIBLE);
+    setItems(shown.current);
+    for (const displaced of all.slice(0, all.length - shown.current.length)) displaced.onLeave?.();
   }, []);
-  const remove = useCallback((id: number) => {
-    setItems((current) => current.filter((item) => item.id !== id));
+  // Toasts still shown when the app goes away end like those that expire.
+  useEffect(
+    () => () => {
+      const left = shown.current;
+      shown.current = [];
+      for (const item of left) item.onLeave?.();
+    },
+    [],
+  );
+  const remove = useCallback((id: number, acted: boolean) => {
+    const gone = shown.current.find((item) => item.id === id);
+    if (gone === undefined) return;
+    shown.current = shown.current.filter((item) => item.id !== id);
+    setItems(shown.current);
+    if (!acted) gone.onLeave?.();
   }, []);
   const stack = useMemo(() => [...items].reverse(), [items]);
   return (
@@ -127,7 +175,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             key={item.id}
             item={item}
             onClose={() => {
-              remove(item.id);
+              remove(item.id, false);
+            }}
+            onAct={() => {
+              remove(item.id, true);
             }}
           />
         ))}

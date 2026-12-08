@@ -197,7 +197,7 @@ function DeleteTicket({
           setConfirming(false);
         }}
       >
-        <span>Delete {ticket.key} for good? This cannot be undone.</span>
+        <span>Delete {ticket.key}?</span>
         <Button
           type="button"
           variant="danger"
@@ -208,7 +208,7 @@ function DeleteTicket({
             });
           }}
         >
-          Delete for good
+          Delete
         </Button>
         <Button
           type="button"
@@ -371,6 +371,7 @@ export function TicketPanel({
   neighbours,
   commentId,
   onClose,
+  onRemoved,
   onOpen,
 }: {
   ticketKey: string;
@@ -378,6 +379,8 @@ export function TicketPanel({
   // a comment a link points at; the panel opens on the comments with it marked
   commentId?: string | null;
   onClose: () => void;
+  // the ticket was deleted; the address may be replaced then, as nothing is left to go back to
+  onRemoved?: () => void;
   onOpen: (key: string) => void;
 }) {
   const { status, data, error } = useQuery(ticketQuery(ticketKey));
@@ -603,7 +606,7 @@ export function TicketPanel({
               loadError={status === 'error' ? loadProblem(error) : null}
               onClose={close}
               onDeleted={() => {
-                unguarded(onClose);
+                unguarded(onRemoved ?? onClose);
               }}
               pendingSave={pendingSave}
               hasDrafts={hasDrafts}
