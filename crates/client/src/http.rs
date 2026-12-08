@@ -2094,7 +2094,6 @@ mod tests {
                 notifier: Arc::new(nullradix_app::notifier::NoNotifier),
                 interval: None,
                 projects: store.clone(),
-                memory_plugin: String::from("nullradix"),
                 drafts_dir: scratch.join("drafts"),
             },
         );

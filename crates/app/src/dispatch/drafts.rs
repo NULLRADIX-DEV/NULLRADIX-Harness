@@ -19,11 +19,11 @@ use crate::accounts::AccountService;
 use crate::boards::{self, BoardRepository};
 use crate::dispatcher_config::DispatcherConfigService;
 use crate::projects::ProjectRepository;
-use crate::runs::{OutputStream, RunService, RunSpec};
+use crate::runs::{DRAFT_LABEL_PREFIX, OutputStream, RunService, RunSpec};
 use crate::{AppError, FieldProblem};
 
 /// Prefix of the label of a draft run; the board id follows.
-const LABEL_PREFIX: &str = "ticket-draft ";
+const LABEL_PREFIX: &str = DRAFT_LABEL_PREFIX;
 
 /// Output lines read per page.
 const PAGE_LINES: u32 = 1000;
@@ -296,8 +296,7 @@ impl TicketDrafts {
 
     /// Asks a running draft run to stop; a finished one is `run-finished`.
     pub async fn cancel(&self, run: Id<Run>) -> Result<(), AppError> {
-        let found = self.find(run).await?;
-        self.project_of(run, found.board).await?;
+        self.find(run).await?;
         self.parts.runs.cancel(run).await?;
         Ok(())
     }
@@ -348,8 +347,12 @@ impl TicketDrafts {
                 if total > OUTPUT_MAX {
                     return Ok(Err(answer_invalid("the output of the run is too large")));
                 }
-                if let Some(Joined::Line(text)) = joiner.push(&line.text, line.continues) {
-                    result = result_event(&text).or(result);
+                match joiner.push(&line.text, line.continues) {
+                    Some(Joined::Line(text)) => result = result_event(&text).or(result),
+                    Some(Joined::Dropped) => {
+                        result = Some(Err("a line of the output is too large"));
+                    }
+                    None => {}
                 }
             }
             let full = progress.more || u32::try_from(read).is_ok_and(|read| read >= PAGE_LINES);
@@ -357,8 +360,10 @@ impl TicketDrafts {
                 break;
             }
         }
-        if let Some(Joined::Line(text)) = joiner.finish() {
-            result = result_event(&text).or(result);
+        match joiner.finish() {
+            Some(Joined::Line(text)) => result = result_event(&text).or(result),
+            Some(Joined::Dropped) => result = Some(Err("a line of the output is too large")),
+            None => {}
         }
         Ok(match result {
             Some(Ok(text)) => Ok(text),

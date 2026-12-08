@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use nullradix_app::Clock;
 use nullradix_app::accounts::{AccountFolders, AccountPatch, AccountService};
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::commits::{CommitRequest, CommitsRead};
@@ -24,7 +25,8 @@ use nullradix_app::projects::ProjectService;
 use nullradix_app::repositories::{BranchCreation, Located};
 use nullradix_app::review::{BranchChanges, BranchFile, FilePatch, ReviewRequest};
 use nullradix_app::runs::{
-    OutputLine, OutputStream, RunEnv, RunProgress, RunReport, RunService, RunSpec, RunnerPort,
+    OutputLine, OutputStream, RunEnv, RunProgress, RunReport, RunRepository, RunService, RunSpec,
+    RunnerPort,
 };
 use nullradix_app::secrets::MemorySecretStore;
 use nullradix_app::secrets::testing::memory_vault;
@@ -39,7 +41,7 @@ use nullradix_app::worktrees::{
 use nullradix_app::{AppError, ChangeSignal, ErrorKind, SystemClock, UuidV7Generator};
 use nullradix_domain::{
     Account, AccountSlug, Actor, Board, ConfigDir, DispatchRun, Id, Project, Run, RunEnd, RunKind,
-    RunOutcome, RunProfile, RunStatus, RunTrigger,
+    RunLabel, RunOutcome, RunProfile, RunStatus, RunTrigger,
 };
 use nullradix_store::Store;
 use serde_json::json;
@@ -707,6 +709,15 @@ async fn read_maps_every_run_status() {
     let read = fx.drafts.read(view.run).await.unwrap();
     assert_eq!(read.state, DraftState::Failed);
     assert_eq!(read.failure.unwrap().code, "ticket-draft-run-failed");
+    // a run still starting reads as running; the lost run above no longer holds the board
+    let id = fx.runs.next_id();
+    let label = RunLabel::parse(&format!("ticket-draft {}", fx.board.id())).unwrap();
+    let starting = Run::new(id, label, SystemClock.now());
+    assert_eq!(starting.status(), RunStatus::Starting);
+    fx.store.insert(&starting).await.unwrap();
+    let read = fx.drafts.read(id).await.unwrap();
+    assert_eq!(read.state, DraftState::Running);
+    assert!(read.failure.is_none());
 }
 
 #[tokio::test]
@@ -881,13 +892,19 @@ async fn the_output_is_read_page_after_page_and_bounded() {
     assert_eq!(read.state, DraftState::Failed);
     assert_eq!(read.failure.unwrap().code, "ticket-draft-answer-invalid");
 
-    // a result line over one MiB is dropped, so there is no result
+    // a result line over one MiB is dropped and says so
     let view = fx.start("text").await.unwrap();
     let fat = success(&format!("[{}]", " ".repeat(1024 * 1024 + 1)));
-    fx.finish(view.run, vec![stdout(1, &fat)], Some(RunOutcome::Succeeded))
+    let (head, tail) = fat.split_at(fat.len() / 2);
+    let pieces = vec![
+        line(1, OutputStream::Stdout, head, true),
+        line(2, OutputStream::Stdout, tail, false),
+    ];
+    fx.finish(view.run, pieces, Some(RunOutcome::Succeeded))
         .await;
     let read = fx.drafts.read(view.run).await.unwrap();
     assert_eq!(read.state, DraftState::Failed);
+    assert!(read.failure.unwrap().message.contains("too large"));
 }
 
 #[tokio::test]
@@ -957,9 +974,14 @@ async fn runs_that_are_no_drafts_are_not_found() {
         .start_planned(fx.runs.next_id(), &label, &spec, Some(dispatch))
         .await
         .unwrap();
-    // a plain run labelled like a draft of a board is one
-    let labelled = fx.runs.start(&label, &spec).await.unwrap();
-    let other_label = fx.runs.start("ticket-draft nope", &spec).await.unwrap();
+    // the label of a draft is kept for the draft service
+    let started = fx.runner.specs.lock().unwrap().len();
+    for reserved in [label.as_str(), "ticket-draft nope", "ticket-draft "] {
+        let error = fx.runs.start(reserved, &spec).await.unwrap_err();
+        assert_eq!(code(&error), (ErrorKind::Invalid, "run-label-reserved"));
+    }
+    assert_eq!(fx.runner.specs.lock().unwrap().len(), started);
+    let other_label = fx.runs.start("ticket-drafts", &spec).await.unwrap();
     for run in [plain.id(), planned.id(), other_label.id()] {
         let error = fx.drafts.read(run).await.unwrap_err();
         assert_eq!(
@@ -973,10 +995,6 @@ async fn runs_that_are_no_drafts_are_not_found() {
         );
     }
     assert!(fx.runner.cancels.lock().unwrap().is_empty());
-    assert_eq!(
-        fx.drafts.read(labelled.id()).await.unwrap().state,
-        DraftState::Running
-    );
 }
 
 #[tokio::test]
@@ -994,6 +1012,30 @@ async fn a_cancel_stops_a_running_draft_and_a_finished_one_is_a_conflict() {
     let error = fx.drafts.cancel(view.run).await.unwrap_err();
     assert_eq!(code(&error), (ErrorKind::Conflict, "run-finished"));
     assert_eq!(fx.runner.cancels.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_running_draft_of_a_deleted_board_can_still_be_cancelled() {
+    let fx = fixture().await;
+    let view = fx.start("text").await.unwrap();
+    fx.boards
+        .delete(
+            fx.project,
+            fx.board.id(),
+            fx.board.version(),
+            true,
+            &fx.person,
+            false,
+        )
+        .await
+        .unwrap();
+    let error = fx.drafts.read(view.run).await.unwrap_err();
+    assert_eq!(
+        code(&error),
+        (ErrorKind::NotFound, "ticket-draft-not-found")
+    );
+    fx.drafts.cancel(view.run).await.unwrap();
+    assert_eq!(fx.runner.cancels.lock().unwrap().as_slice(), [view.run]);
 }
 
 #[tokio::test]
@@ -1027,10 +1069,7 @@ async fn a_draft_of_a_deleted_board_is_gone() {
         (ErrorKind::NotFound, "ticket-draft-not-found")
     );
     let error = fx.drafts.cancel(view.run).await.unwrap_err();
-    assert_eq!(
-        code(&error),
-        (ErrorKind::NotFound, "ticket-draft-not-found")
-    );
+    assert_eq!(code(&error), (ErrorKind::Conflict, "run-finished"));
 }
 
 #[tokio::test]

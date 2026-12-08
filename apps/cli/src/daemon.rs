@@ -384,7 +384,6 @@ async fn serve(
             board: &board,
             notifier: start_notifier(config),
             plugin: config.profile.plugin_id(),
-            memory_plugin: config.profile.plugin_name().to_owned(),
             drafts_dir: config.paths.data.join(DRAFTS_DIR),
             shares: network_shares(config),
         },
@@ -663,7 +662,6 @@ struct DispatcherParts<'a> {
     board: &'a BoardServices,
     notifier: Arc<dyn Notifier>,
     plugin: String,
-    memory_plugin: String,
     drafts_dir: PathBuf,
     shares: NetworkShares,
 }
@@ -756,7 +754,6 @@ fn start_dispatcher(
         notifier: parts.notifier,
         interval: Some(PASS_INTERVAL),
         projects: Arc::new(store.clone()),
-        memory_plugin: parts.memory_plugin,
         drafts_dir: parts.drafts_dir,
     });
     let scheduler = spawn_scheduler(

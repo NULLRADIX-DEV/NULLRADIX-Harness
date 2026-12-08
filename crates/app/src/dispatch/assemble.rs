@@ -86,8 +86,6 @@ pub struct DispatcherDeps {
     /// Time between scheduled passes; none when no scheduler runs.
     pub interval: Option<Duration>,
     pub projects: Arc<dyn ProjectRepository>,
-    /// The plugin serving the memory tools, whose tools draft runs are denied.
-    pub memory_plugin: String,
     /// The empty folder draft runs work in.
     pub drafts_dir: PathBuf,
 }
@@ -242,7 +240,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         picker: accounts.clone(),
         boards: deps.boards.clone(),
         projects: deps.projects,
-        memory_plugin: deps.memory_plugin,
+        memory_plugin: deps.dispatch.memory_plugin().to_owned(),
         folder: deps.drafts_dir,
     });
     let merge_all = Arc::new(

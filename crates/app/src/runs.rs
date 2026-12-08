@@ -271,6 +271,9 @@ fn transition(error: &RunError) -> AppError {
 /// Longest pause between checks of a run whose checks keep failing.
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
+/// Prefix of the labels of ticket draft runs; only the draft service may start them.
+pub const DRAFT_LABEL_PREFIX: &str = "ticket-draft ";
+
 pub struct RunService {
     repository: Arc<dyn RunRepository>,
     runner: Arc<dyn RunnerPort>,
@@ -312,7 +315,14 @@ impl RunService {
         self.ids.as_ref().next()
     }
 
+    /// Starts a run for a caller; labels of the daemon's own runs are refused.
     pub async fn start(self: &Arc<Self>, label: &str, spec: &RunSpec) -> Result<Run, AppError> {
+        if label.starts_with(DRAFT_LABEL_PREFIX) {
+            return Err(AppError::invalid(
+                "run-label-reserved",
+                format!("labels starting with \"{DRAFT_LABEL_PREFIX}\" are kept for ticket drafts"),
+            ));
+        }
         self.start_planned(self.next_id(), label, spec, None).await
     }
 

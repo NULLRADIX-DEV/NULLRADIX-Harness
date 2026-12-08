@@ -13374,7 +13374,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `ticket-draft-text-invalid` with field `text`: empty or over 32768 characters; `dispatch-profile-unknown`: the planning profile is gone */
+            /** @description `ticket-draft-text-invalid` with field `text`: empty or over 32768 characters; `input-invalid`: an unknown field or a body that is not the expected JSON; `dispatch-profile-unknown`: the planning profile is gone; `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -14717,6 +14717,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `run-label-invalid`, `run-label-reserved` (labels starting with `ticket-draft ` belong to ticket drafts), `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid` */
             422: {
                 headers: {
                     [name: string]: unknown;

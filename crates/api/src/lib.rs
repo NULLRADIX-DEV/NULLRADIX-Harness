@@ -944,6 +944,7 @@ pub(crate) mod tests {
         pub(crate) _accounts_dir: tempfile::TempDir,
         /// Where the test runner keeps the folders of its runs.
         pub(crate) runs_dir: tempfile::TempDir,
+        pub(crate) drafts: Arc<nullradix_app::dispatch::drafts::TicketDrafts>,
     }
 
     pub(crate) async fn test_api() -> TestApi {
@@ -1488,7 +1489,6 @@ pub(crate) mod tests {
                 notifier: Arc::new(nullradix_app::notifier::NoNotifier),
                 interval: None,
                 projects: store.clone(),
-                memory_plugin: String::from("nullradix"),
                 drafts_dir: runs_dir.path().join("drafts"),
             },
         );
@@ -1649,6 +1649,7 @@ pub(crate) mod tests {
             backups_dir,
             _accounts_dir: accounts_dir,
             runs_dir,
+            drafts: assembled.drafts.clone(),
         }
     }
 

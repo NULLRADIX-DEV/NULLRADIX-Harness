@@ -174,7 +174,7 @@ pub(crate) struct DraftPath {
         (status = 403, description = "`decision-needs-person` for a run or session of an agent", body = Problem),
         (status = 404, description = "`project-not-found` or `board-not-found`", body = Problem),
         (status = 409, description = "`ticket-draft-running`: the board has a running draft; `dispatch-no-account`: no Claude account is free", body = Problem),
-        (status = 422, description = "`ticket-draft-text-invalid` with field `text`: empty or over 32768 characters; `dispatch-profile-unknown`: the planning profile is gone", body = Problem),
+        (status = 422, description = "`ticket-draft-text-invalid` with field `text`: empty or over 32768 characters; `input-invalid`: an unknown field or a body that is not the expected JSON; `dispatch-profile-unknown`: the planning profile is gone; `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call", body = Problem),
         (status = 503, description = "The runner could not start it", body = Problem),
     )
 )]
@@ -368,17 +368,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_token_reads_a_draft_run_and_a_finished_one_cannot_be_cancelled() {
+    async fn a_token_cannot_start_a_run_labelled_like_a_draft() {
         let api = test_api().await;
         let (_, board) = board_paths(&api).await;
-        // the test runner cannot start anything, so the run is recorded as failed
         let body = json!({
             "label": format!("ticket-draft {board}"),
             "program": "echo",
             "cwd": std::env::temp_dir(),
         });
-        let (status, _) = call(Request::post("/api/v1/runs"), &api, Some(body)).await;
-        assert_eq!(status, 503);
+        let (status, problem) = call(Request::post("/api/v1/runs"), &api, Some(body)).await;
+        assert_eq!(
+            (status, problem["code"].as_str()),
+            (422, Some("run-label-reserved"))
+        );
+        let (_, list) = call(Request::get("/api/v1/runs"), &api, None).await;
+        assert_eq!(list["items"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn a_token_reads_a_draft_run_and_a_finished_one_cannot_be_cancelled() {
+        let api = test_api().await;
+        let (path, board) = board_paths(&api).await;
+        let ids: Vec<&str> = path.split('/').collect();
+        let project = nullradix_domain::Id::from_uuid(ids[4].parse().unwrap());
+        let board_id = nullradix_domain::Id::from_uuid(board.parse().unwrap());
+        // the test runner cannot start anything, so the run is recorded as failed
+        std::fs::create_dir_all(api.runs_dir.path().join("drafts")).unwrap();
+        api.drafts
+            .start(project, board_id, "Build a login.")
+            .await
+            .unwrap_err();
         let (_, list) = call(Request::get("/api/v1/runs"), &api, None).await;
         let id = list["items"][0]["id"].as_str().unwrap();
         let path = format!("/api/v1/ticket-drafts/{id}");

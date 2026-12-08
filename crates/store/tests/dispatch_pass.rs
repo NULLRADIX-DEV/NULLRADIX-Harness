@@ -1141,7 +1141,6 @@ async fn fixture() -> Fixture {
         notifier: notices.clone(),
         interval: None,
         projects: store.clone(),
-        memory_plugin: String::from("nullradix"),
         drafts_dir: std::env::temp_dir(),
     });
     Fixture {
