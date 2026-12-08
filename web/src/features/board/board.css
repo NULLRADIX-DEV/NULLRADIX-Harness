@@ -1745,7 +1745,6 @@ button.card-prio:focus-visible {
   padding-top: var(--space-1);
 }
 
-.db-columns[data-density='compact'] .card-steps,
 .db-columns[data-density='compact'] .card-excerpt {
   display: none;
 }
@@ -1755,11 +1754,199 @@ button.card-prio:focus-visible {
   font-size: var(--text-xs);
 }
 
+/* Compact: the labels fold behind a toggle, the agent badge is the Claude mark */
+.card-labels-toggle {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.card-labels-toggle:hover {
+  color: var(--text);
+}
+
+.card-labels-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.card-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.card-agent-account {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.card-agent-logo {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+
+.card-agent-logo > svg {
+  width: 100%;
+  height: 100%;
+}
+
+.card-agent-logo.active {
+  animation: card-agent-pulse 1600ms var(--ease-in-out) infinite;
+}
+
+@keyframes card-agent-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-agent-logo.active {
+    animation: none;
+  }
+}
+
+/* The done column: sections with a folding head, the options menu, the archive note */
+.db-done-head {
+  display: flex;
+}
+
+.db-done-head-button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 var(--space-1);
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.db-done-head-button:hover:where(:not([aria-disabled='true'])) {
+  color: var(--text);
+}
+
+.db-done-head-button[aria-disabled='true'] {
+  cursor: default;
+}
+
+.db-done-head-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.db-done-head-caret {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline: var(--space-1);
+  border-right: 2px solid currentcolor;
+  border-bottom: 2px solid currentcolor;
+  transform: rotate(45deg);
+  transition: transform 120ms var(--ease-in-out);
+}
+
+.db-done-head-button[aria-expanded='false'] .db-done-head-caret {
+  transform: rotate(-45deg);
+}
+
+.db-done-head-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-done-head-count {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.db-done-archived {
+  margin: var(--space-1) 0 0;
+  padding: 0 var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.db-column-menu-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.db-column-menu-button:hover,
+.db-column-menu-button[aria-expanded='true'] {
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.db-column-menu-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.db-column-menu {
+  position: fixed;
+  min-width: 160px;
+}
+
+.db-column-menu-heading {
+  padding: var(--space-1) var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.db-column-menu [role='menuitemradio'][aria-checked='true']::before,
+.db-column-menu [role='menuitemcheckbox'][aria-checked='true']::before {
+  content: '\2713\a0';
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .db-done-head-caret {
+    transition: none;
+  }
+}
+
 /* Narrow screens: one column at a time, snapping into place */
 @media (max-width: 700px) {
   /* every column is one screen wide here, so a stored width never applies and the handle goes */
   .db-columns {
-    grid-template-columns: repeat(8, 85vw);
+    grid-template-columns: repeat(var(--db-column-count, 8), 85vw);
     scroll-snap-type: x mandatory;
   }
 

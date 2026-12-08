@@ -5,10 +5,12 @@ import { chooseOption } from '../support/select';
 const SECTIONS = [
   ['general', 'General'],
   ['appearance', 'Appearance'],
+  ['interface', 'Interface'],
   ['themes', 'Themes'],
   ['snippets', 'CSS snippets'],
   ['projects', 'Projects'],
   ['accounts', 'Accounts'],
+  ['usage', 'Usage'],
   ['customizations', 'Customizations'],
   ['dispatcher', 'Dispatcher'],
   ['security', 'Security'],
