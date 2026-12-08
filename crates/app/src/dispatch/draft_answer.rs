@@ -1,0 +1,271 @@
+//! Reads the answer of a draft run: the JSON array of tickets, typed field by field.
+
+use nullradix_domain::ticket_draft::{
+    DRAFT_ANSWER_MAX, DraftError, DraftFields, DraftSet, assemble, read_draft,
+};
+use serde_json::{Map, Value};
+
+/// Reads the drafts from the text of the answer: the array from the first `[` to the last `]`.
+pub fn parse_answer(answer: &str) -> Result<DraftSet, DraftError> {
+    if answer.len() > DRAFT_ANSWER_MAX {
+        return Err(DraftError::AnswerTooLarge);
+    }
+    let items = answer_items(answer)?;
+    let read = items
+        .iter()
+        .map(|item| fields(item).and_then(|fields| read_draft(&fields)))
+        .collect();
+    Ok(assemble(read, items.len()))
+}
+
+fn answer_items(answer: &str) -> Result<Vec<Value>, DraftError> {
+    let start = answer.find('[').ok_or(DraftError::AnswerNotArray)?;
+    let end = answer
+        .rfind(']')
+        .filter(|end| *end > start)
+        .ok_or(DraftError::AnswerNotArray)?;
+    serde_json::from_str(&answer[start..=end]).map_err(|_| DraftError::AnswerNotArray)
+}
+
+/// The fields of one item; a field of the wrong type is the reason to drop the item.
+fn fields(item: &Value) -> Result<DraftFields<'_>, String> {
+    let item = item.as_object().ok_or("the item is not an object")?;
+    Ok(DraftFields {
+        title: text(item, "title")?,
+        description: text(item, "description")?,
+        acceptance: text(item, "acceptance")?,
+        steps: texts(item, "steps")?,
+        labels: texts(item, "labels")?,
+        depends_on: positions(item)?,
+    })
+}
+
+fn text<'a>(item: &'a Map<String, Value>, name: &str) -> Result<Option<&'a str>, String> {
+    match item.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text)),
+        Some(_) => Err(format!("{name} is not text")),
+    }
+}
+
+fn texts<'a>(item: &'a Map<String, Value>, name: &str) -> Result<Vec<&'a str>, String> {
+    match item.get(name) {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(values)) => values
+            .iter()
+            .map(|value| {
+                value
+                    .as_str()
+                    .ok_or_else(|| format!("{name} is not a list of texts"))
+            })
+            .collect(),
+        Some(_) => Err(format!("{name} is not a list of texts")),
+    }
+}
+
+/// An entry that is no whole number from 0 is none.
+fn positions(item: &Map<String, Value>) -> Result<Vec<Option<usize>>, String> {
+    match item.get("dependsOn") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(values)) => Ok(values
+            .iter()
+            .map(|value| value.as_u64().and_then(|index| usize::try_from(index).ok()))
+            .collect()),
+        Some(_) => Err(String::from("dependsOn is not a list")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nullradix_domain::ticket_draft::{DRAFTS_MAX, DroppedDraft};
+    use serde_json::json;
+
+    use super::*;
+
+    fn item(title: &str) -> Value {
+        json!({
+            "title": title,
+            "description": format!("About {title}"),
+            "acceptance": format!("- {title} works"),
+            "steps": ["First"],
+            "labels": ["backend"],
+            "dependsOn": [],
+        })
+    }
+
+    fn with(mut item: Value, field: &str, value: Value) -> Value {
+        item[field] = value;
+        item
+    }
+
+    fn parse(items: &[Value]) -> DraftSet {
+        parse_answer(&serde_json::to_string(items).unwrap()).unwrap()
+    }
+
+    fn titles(set: &DraftSet) -> Vec<&str> {
+        set.drafts
+            .iter()
+            .map(|draft| draft.title.as_str())
+            .collect()
+    }
+
+    fn reasons(set: &DraftSet) -> Vec<(usize, &str)> {
+        set.dropped
+            .iter()
+            .map(|DroppedDraft { index, reason }| (*index, reason.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn a_clean_answer_becomes_drafts_without_drops() {
+        let set = parse(&[item("A"), with(item("B"), "dependsOn", json!([0]))]);
+        assert_eq!(set.dropped, Vec::new());
+        assert_eq!(titles(&set), ["A", "B"]);
+        assert_eq!(set.drafts[0].description.as_deref(), Some("About A"));
+        assert_eq!(set.drafts[0].acceptance.as_deref(), Some("- A works"));
+        assert_eq!(set.drafts[0].steps, ["First"]);
+        assert_eq!(set.drafts[0].labels, ["backend"]);
+        assert_eq!(set.drafts[1].depends_on, [0]);
+    }
+
+    #[test]
+    fn the_array_is_cut_out_of_prose_and_fences() {
+        let body = serde_json::to_string(&[item("A")]).unwrap();
+        let wrapped = format!("Here you go:\n```json\n{body}\n```\nAnything else?");
+        assert_eq!(titles(&parse_answer(&wrapped).unwrap()), ["A"]);
+    }
+
+    #[test]
+    fn an_answer_without_an_array_is_refused() {
+        for answer in [
+            "",
+            "no tickets today",
+            "{\"title\":\"A\"}",
+            "] before [",
+            "[not json]",
+            "[{\"title\":\"A\"}",
+        ] {
+            assert_eq!(
+                parse_answer(answer),
+                Err(DraftError::AnswerNotArray),
+                "{answer}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_answer_one_byte_over_the_cap_is_refused_before_it_is_read() {
+        let filler = " ".repeat(DRAFT_ANSWER_MAX - 2);
+        let at_cap = format!("[]{filler}");
+        assert_eq!(at_cap.len(), DRAFT_ANSWER_MAX);
+        assert_eq!(parse_answer(&at_cap).unwrap().drafts, Vec::new());
+        let over = format!("[]{filler} ");
+        assert_eq!(parse_answer(&over), Err(DraftError::AnswerTooLarge));
+    }
+
+    #[test]
+    fn the_cap_counts_bytes_not_characters() {
+        let wide = "\u{e9}".repeat(DRAFT_ANSWER_MAX / 2);
+        let answer = format!("[]{wide}");
+        assert_eq!(parse_answer(&answer), Err(DraftError::AnswerTooLarge));
+    }
+
+    #[test]
+    fn sixteen_items_keep_fifteen_and_report_the_last_one() {
+        let items: Vec<Value> = (1..=16).map(|n| item(&format!("T{n}"))).collect();
+        let set = parse(&items);
+        assert_eq!(set.drafts.len(), DRAFTS_MAX);
+        assert_eq!(titles(&set).last(), Some(&"T15"));
+        assert_eq!(
+            reasons(&set),
+            [(15, "ticket #16 left out, at most 15 are kept")]
+        );
+        assert_eq!(parse(&items[..15]).dropped, Vec::new());
+    }
+
+    #[test]
+    fn an_item_without_a_usable_title_is_dropped_with_its_position() {
+        let set = parse(&[
+            item("A"),
+            with(item("B"), "title", json!("  ")),
+            with(item("C"), "title", Value::Null),
+            json!({ "description": "no title at all" }),
+            with(item("E"), "title", json!("x".repeat(401))),
+        ]);
+        assert_eq!(titles(&set), ["A"]);
+        assert_eq!(
+            reasons(&set),
+            [
+                (1, "the title is missing"),
+                (2, "the title is missing"),
+                (3, "the title is missing"),
+                (4, "the title has more than 400 characters"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_field_of_the_wrong_type_drops_the_item() {
+        let set = parse(&[
+            with(item("A"), "title", json!(5)),
+            with(item("B"), "description", json!(["x"])),
+            with(item("C"), "acceptance", json!(1)),
+            with(item("D"), "steps", json!("do it")),
+            with(item("E"), "steps", json!(["ok", 2])),
+            with(item("F"), "labels", json!({"a": 1})),
+            with(item("G"), "labels", json!([true])),
+            with(item("H"), "dependsOn", json!("0")),
+            json!("not an object"),
+            item("kept"),
+        ]);
+        assert_eq!(titles(&set), ["kept"]);
+        assert_eq!(
+            reasons(&set),
+            [
+                (0, "title is not text"),
+                (1, "description is not text"),
+                (2, "acceptance is not text"),
+                (3, "steps is not a list of texts"),
+                (4, "steps is not a list of texts"),
+                (5, "labels is not a list of texts"),
+                (6, "labels is not a list of texts"),
+                (7, "dependsOn is not a list"),
+                (8, "the item is not an object"),
+            ]
+        );
+    }
+
+    #[test]
+    fn optional_fields_may_be_missing_null_or_blank() {
+        let set = parse(&[json!({
+            "title": "A",
+            "description": null,
+            "acceptance": "  ",
+            "steps": null,
+            "labels": [" ", ""],
+        })]);
+        assert_eq!(set.dropped, Vec::new());
+        let draft = &set.drafts[0];
+        assert_eq!(draft.description, None);
+        assert_eq!(draft.acceptance, None);
+        assert_eq!(draft.steps, Vec::<String>::new());
+        assert_eq!(draft.labels, Vec::<String>::new());
+        assert_eq!(draft.depends_on, Vec::<usize>::new());
+    }
+
+    #[test]
+    fn entries_that_are_no_position_count_as_unknown_dependencies() {
+        let set = parse(&[
+            item("A"),
+            with(item("B"), "dependsOn", json!([0, -1, 0.5, "0", null, 99])),
+        ]);
+        assert_eq!(set.drafts[1].depends_on, [0]);
+        assert_eq!(
+            reasons(&set),
+            [(
+                1,
+                "dependencies on a ticket that does not exist left out: 5"
+            )]
+        );
+    }
+}

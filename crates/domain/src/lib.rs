@@ -53,6 +53,7 @@ mod theme_risk;
 mod theme_settings;
 mod theme_signature;
 mod ticket;
+pub mod ticket_draft;
 mod ticket_transitions;
 mod ticket_values;
 mod timestamp;
