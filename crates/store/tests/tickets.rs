@@ -27,7 +27,8 @@ use nullradix_domain::{
 };
 use nullradix_domain::{
     Comment, DependencyIndex, HistoryEntry, ProjectKey, Question, QuestionKey, Repository,
-    Research, Runner, Ticket, Tombstone, Worktree, WorktreeBranch,
+    Research, Runner, Ticket, Tombstone, Worktree, WorktreeBranch, WorktreeDraft, WorktreePath,
+    WorktreePurpose,
 };
 use nullradix_store::Store;
 use tokio::sync::watch::Receiver;
@@ -39,6 +40,7 @@ struct Fixture {
     person: Actor,
     store: Arc<Store>,
     head: Receiver<i64>,
+    local: Id<Runner>,
 }
 
 const AGENT: WriteOptions = WriteOptions {
@@ -69,6 +71,8 @@ async fn fixture() -> Fixture {
         .unwrap();
     let clock = Arc::new(SystemClock);
     let ids = Arc::new(UuidV7Generator);
+    let runners = common::runners(&store, &signal).await;
+    let local = runners.local().id();
     Fixture {
         tickets: TicketService::new(
             store.clone(),
@@ -81,7 +85,7 @@ async fn fixture() -> Fixture {
             store.clone(),
             store.clone(),
             store.clone(),
-            common::runners(&store, &signal).await,
+            runners,
             clock.clone(),
             ids.clone(),
             signal.clone(),
@@ -90,6 +94,7 @@ async fn fixture() -> Fixture {
         person,
         store,
         head,
+        local,
     }
 }
 
@@ -2076,6 +2081,132 @@ async fn tickets_move_between_boards_of_one_project_all_or_none() {
     assert_eq!(
         (last.field.as_str(), last.note.as_deref()),
         ("boardId", Some("taken from board Main"))
+    );
+}
+
+impl Fixture {
+    /// A board of `project` pointing to the repository checked out at `path`.
+    async fn board_in(&self, project: Id<Project>, name: &str, path: Option<&str>) -> Board {
+        let board = self
+            .boards
+            .create(project, name, &self.person)
+            .await
+            .unwrap()
+            .board;
+        match path {
+            Some(path) => {
+                self.boards
+                    .set_repository(project, board.id(), self.local, path, board.version())
+                    .await
+                    .unwrap()
+                    .board
+            }
+            None => board,
+        }
+    }
+
+    /// Links the ticket to a worktree of the board's repository, as a start does.
+    async fn start(&self, key: &str, board: &Board) {
+        let ticket = self.tickets.get(key).await.unwrap().view.ticket;
+        let branch = format!("ticket/{key}");
+        let draft = WorktreeDraft {
+            repository: board.repository().unwrap(),
+            runner: self.local,
+            branch: WorktreeBranch::parse(&branch).unwrap(),
+            target_branch: None,
+            path: WorktreePath::parse(&format!("/work/trees/{key}")).unwrap(),
+            purpose: WorktreePurpose::Work,
+        };
+        let worktree = Worktree::new(
+            Id::from_uuid(uuid::Uuid::now_v7()),
+            draft,
+            SystemClock.now(),
+        );
+        let mut write = TicketRepository::begin(self.store.as_ref()).await.unwrap();
+        write.insert_worktree(&worktree, ticket.id()).await.unwrap();
+        write.commit().await.unwrap();
+    }
+
+    async fn placement(&self, key: &str) -> (Id<Board>, i64, Option<String>) {
+        let record = self
+            .tickets
+            .get(key)
+            .await
+            .unwrap()
+            .view
+            .ticket
+            .record()
+            .clone();
+        (record.board, record.version.value(), record.branch)
+    }
+}
+
+#[tokio::test]
+async fn a_started_ticket_moves_only_to_a_board_of_its_repository() {
+    let fx = fixture().await;
+    let project = fx.projects.create("ARC", "Arches").await.unwrap();
+    let main = fx
+        .board_in(project.id(), "Main", Some("/work/arches"))
+        .await;
+    let sibling = fx
+        .board_in(project.id(), "Sibling", Some("/work/arches"))
+        .await;
+    let other = fx.board_in(project.id(), "Other", Some("/work/zed")).await;
+    let bare = fx.board_in(project.id(), "Bare", None).await;
+    for title in ["Started", "Waiting"] {
+        fx.create(&main, titled(title), AGENT).await.unwrap();
+    }
+    fx.start("ARC-1", &main).await;
+    let before = fx.placement("ARC-1").await;
+    assert_eq!(before.2.as_deref(), Some("ticket/ARC-1"));
+
+    for target in [&other, &bare] {
+        let patch = TicketPatch {
+            board: Some(target.id()),
+            ..patch()
+        };
+        assert_eq!(
+            fx.update("ARC-1", patch, before.1, AGENT)
+                .await
+                .unwrap_err(),
+            "ticket-worktree-other-repository"
+        );
+    }
+    assert_eq!(fx.placement("ARC-1").await, before);
+
+    let project_id = project.id();
+    let import = |target: &Board, keys: &[&str]| {
+        let keys: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
+        let (fx, target) = (&fx, target.id());
+        async move {
+            fx.tickets
+                .move_to_board(project_id, target, &keys, &fx.person)
+                .await
+                .map_err(|error| error.code().to_owned())
+        }
+    };
+    let waiting = fx.placement("ARC-2").await;
+    assert_eq!(
+        import(&other, &["ARC-2", "ARC-1"]).await.unwrap_err(),
+        "ticket-worktree-other-repository"
+    );
+    assert_eq!(fx.placement("ARC-2").await, waiting);
+    assert_eq!(fx.placement("ARC-1").await, before);
+
+    let moved = import(&other, &["ARC-2"]).await.unwrap();
+    assert_eq!(moved[0].ticket.record().board, other.id());
+    let same = TicketPatch {
+        board: Some(sibling.id()),
+        ..patch()
+    };
+    let detail = fx.update("ARC-1", same, before.1, AGENT).await.unwrap();
+    assert_eq!(detail.view.ticket.record().board, sibling.id());
+    assert_eq!(
+        import(&main, &["ARC-1"]).await.unwrap()[0]
+            .ticket
+            .record()
+            .board,
+        main.id()
     );
 }
 

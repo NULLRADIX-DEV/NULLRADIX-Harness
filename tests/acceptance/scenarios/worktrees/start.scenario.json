@@ -228,6 +228,42 @@
       "name": "listed",
       "wait": { "path": "/api/v1/runs/{{list}}", "field": "status", "equals": "succeeded" }
     },
-    { "name": "the worktrees", "cli": { "args": ["run", "logs", "{{list}}"] } }
+    { "name": "the worktrees", "cli": { "args": ["run", "logs", "{{list}}"] } },
+    {
+      "name": "a started ticket stays in its repository when fetched",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{empty}}/ticket-imports",
+        "body": { "ticketKeys": ["ARC-1"] }
+      }
+    },
+    {
+      "name": "one started ticket stops the whole fetch",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{empty}}/ticket-imports",
+        "body": { "ticketKeys": ["ARC-5", "ARC-1"] }
+      }
+    },
+    {
+      "name": "a started ticket stays in its repository when changed",
+      "cli": { "args": ["ticket", "set", "ARC-1", "--to-board", "{{empty}}"] }
+    },
+    {
+      "name": "the started ticket",
+      "http": { "method": "GET", "path": "/api/v1/tickets/ARC-0001" }
+    },
+    {
+      "name": "the waiting ticket",
+      "http": { "method": "GET", "path": "/api/v1/tickets/ARC-0005" }
+    },
+    {
+      "name": "a ticket not started moves to the other repository",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{empty}}/ticket-imports",
+        "body": { "ticketKeys": ["ARC-5"] }
+      }
+    }
   ]
 }
