@@ -23,6 +23,8 @@ export function stateLabel(status: DispatcherStatus): string {
       return `Running ${String(status.active)}/${String(status.wip)}`;
     case 'paused':
       return 'Paused';
+    case 'budget':
+      return 'Budget reached';
     case 'outside-window':
       return 'Outside window';
   }

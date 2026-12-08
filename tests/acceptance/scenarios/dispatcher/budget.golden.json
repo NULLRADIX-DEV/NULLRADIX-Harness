@@ -1,0 +1,685 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "init a repository",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "-b",
+          "main",
+          "arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "git init",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-4>",
+        "label": "git init",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "initialized",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-4>"
+  },
+  {
+    "name": "first commit",
+    "request": {
+      "body": {
+        "args": [
+          "-c",
+          "user.name=t",
+          "-c",
+          "user.email=t@example.com",
+          "commit",
+          "-q",
+          "--allow-empty",
+          "-m",
+          "init"
+        ],
+        "cwd": "<WORK>/arches",
+        "label": "git commit",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-5>",
+        "label": "git commit",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "committed",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-5>"
+  },
+  {
+    "name": "long paths on already, so every platform prints the same",
+    "request": {
+      "body": {
+        "args": [
+          "config",
+          "core.longpaths",
+          "true"
+        ],
+        "cwd": "<WORK>/arches",
+        "label": "git config",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-6>",
+        "label": "git config",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-6>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "configured",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-6>"
+  },
+  {
+    "cli": [
+      "board",
+      "repo",
+      "<ID-2>",
+      "<WORK>/arches"
+    ],
+    "exitCode": 0,
+    "name": "bind the board",
+    "stderr": "",
+    "stdout": "board <ID-2> works in arches at <WORK>/arches\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "create",
+      "Build the login",
+      "--board",
+      "<ID-2>",
+      "--label",
+      "manual",
+      "--acceptance",
+      "Done",
+      "--planned"
+    ],
+    "exitCode": 0,
+    "name": "first ticket",
+    "stderr": "",
+    "stdout": "ARC-0001 created: Build the login\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "create",
+      "Fix the logout",
+      "--board",
+      "<ID-2>",
+      "--label",
+      "manual",
+      "--acceptance",
+      "Done",
+      "--planned"
+    ],
+    "exitCode": 0,
+    "name": "second ticket",
+    "stderr": "",
+    "stdout": "ARC-0002 created: Fix the logout\n"
+  },
+  {
+    "cli": [
+      "plan",
+      "write",
+      "ARC-1",
+      "--plan",
+      "Build it",
+      "--handbook",
+      "cargo test"
+    ],
+    "exitCode": 0,
+    "name": "plan ARC-1",
+    "stderr": "",
+    "stdout": "ARC-0001 planned (planned)\n"
+  },
+  {
+    "cli": [
+      "plan",
+      "write",
+      "ARC-2",
+      "--plan",
+      "Build it",
+      "--handbook",
+      "cargo test"
+    ],
+    "exitCode": 0,
+    "name": "plan ARC-2",
+    "stderr": "",
+    "stdout": "ARC-0002 planned (planned)\n"
+  },
+  {
+    "name": "a day budget over all runs",
+    "request": {
+      "body": {
+        "limitUsd": 0.4,
+        "period": "day",
+        "scope": "all"
+      },
+      "method": "POST",
+      "path": "/api/v1/budgets"
+    },
+    "response": {
+      "json": {
+        "accountId": null,
+        "accountName": null,
+        "createdAt": "<TIME>",
+        "id": "<ID-7>",
+        "limitTokens": null,
+        "limitUsd": 0.4,
+        "period": "day",
+        "projectId": null,
+        "projectKey": null,
+        "projectName": null,
+        "releasedUntil": null,
+        "scope": "all",
+        "standing": {
+          "percent": 0,
+          "periodEndsAt": "<TIME>",
+          "periodStartsAt": "<TIME>",
+          "spentTokens": 0,
+          "spentUsd": 0.0,
+          "state": "ok"
+        },
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/budgets/<ID-7>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a release before the budget is reached",
+    "request": {
+      "body": {
+        "version": 1
+      },
+      "method": "POST",
+      "path": "/api/v1/budgets/<ID-7>/release"
+    },
+    "response": {
+      "json": {
+        "code": "budget-not-reached",
+        "detail": "budget <ID-7> has not reached its limit, so there is nothing to release",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:budget-not-reached"
+      },
+      "status": 409
+    }
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "enable"
+    ],
+    "exitCode": 0,
+    "name": "switch on",
+    "stderr": "",
+    "stdout": "idle: Idle\n0 of 1 places in use, 0 planning\n  ARC-0001 Build the login: label \"manual\"\n  ARC-0002 Fix the logout: label \"manual\"\n"
+  },
+  {
+    "name": "the first ticket is worked on",
+    "request": {
+      "auth": "session",
+      "method": "POST",
+      "path": "/api/v1/tickets/ARC-1/work-runs"
+    },
+    "response": {
+      "json": {
+        "run": {
+          "createdAt": "<TIME>",
+          "dispatch": {
+            "accountId": "<ID-8>",
+            "configHash": "99addd3c3d25a566",
+            "kind": "work",
+            "profile": {
+              "effort": "high",
+              "id": "<ID-9>",
+              "maxTurns": 80,
+              "model": "opus",
+              "name": "medium",
+              "timeoutMinutes": 90
+            },
+            "subjectKey": "ARC-0001",
+            "trigger": "manual"
+          },
+          "error": null,
+          "exitCode": null,
+          "finishedAt": null,
+          "id": "<ID-10>",
+          "label": "work ARC-0001",
+          "result": null,
+          "startedAt": "<TIME>",
+          "status": "running",
+          "version": 2
+        },
+        "settingUp": false
+      },
+      "location": "/api/v1/runs/<ID-10>",
+      "status": 202
+    }
+  },
+  {
+    "field": "status",
+    "name": "the first run ended",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-10>"
+  },
+  {
+    "name": "the budget is reached",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/budgets/<ID-7>"
+    },
+    "response": {
+      "json": {
+        "accountId": null,
+        "accountName": null,
+        "createdAt": "<TIME>",
+        "id": "<ID-7>",
+        "limitTokens": null,
+        "limitUsd": 0.4,
+        "period": "day",
+        "projectId": null,
+        "projectKey": null,
+        "projectName": null,
+        "releasedUntil": null,
+        "scope": "all",
+        "standing": {
+          "percent": 108,
+          "periodEndsAt": "<TIME>",
+          "periodStartsAt": "<TIME>",
+          "spentTokens": 1690,
+          "spentUsd": 0.4321,
+          "state": "reached"
+        },
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the dispatcher holds",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/dispatcher"
+    },
+    "response": {
+      "json": {
+        "active": 0,
+        "agentPrefix": "worker-",
+        "boardId": null,
+        "enabled": true,
+        "lastErrors": [],
+        "lastPassAt": null,
+        "message": "day budget of all runs reached (0.43 of 0.40 USD)",
+        "nextPassAt": null,
+        "pausedUntil": null,
+        "planning": 0,
+        "runs": [],
+        "state": "budget",
+        "tickets": [
+          {
+            "key": "ARC-0002",
+            "ready": false,
+            "reason": "label \"manual\"",
+            "title": "Fix the logout",
+            "waitsOn": []
+          }
+        ],
+        "version": 2,
+        "wip": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the second ticket is refused",
+    "request": {
+      "auth": "session",
+      "method": "POST",
+      "path": "/api/v1/tickets/ARC-2/work-runs"
+    },
+    "response": {
+      "json": {
+        "code": "budget-reached",
+        "detail": "day budget of all runs reached (0.43 of 0.40 USD)",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:budget-reached"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "a run may not release a budget",
+    "request": {
+      "body": {
+        "version": 1
+      },
+      "headers": {
+        "X-Nullradix-Run": "run-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/budgets/<ID-7>/release"
+    },
+    "response": {
+      "json": {
+        "code": "budget-needs-person",
+        "detail": "budgets stay with the person: change them in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:budget-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a release with a stale version",
+    "request": {
+      "body": {
+        "version": 7
+      },
+      "method": "POST",
+      "path": "/api/v1/budgets/<ID-7>/release"
+    },
+    "response": {
+      "json": {
+        "code": "version-conflict",
+        "detail": "budget <ID-7> was changed by someone else, reload and try again",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:version-conflict"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "a budget that does not exist",
+    "request": {
+      "body": {
+        "version": 1
+      },
+      "method": "POST",
+      "path": "/api/v1/budgets/<ID-11>/release"
+    },
+    "response": {
+      "json": {
+        "code": "budget-not-found",
+        "detail": "budget <ID-11> does not exist",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:budget-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "a person releases the budget",
+    "request": {
+      "body": {
+        "version": 1
+      },
+      "method": "POST",
+      "path": "/api/v1/budgets/<ID-7>/release"
+    },
+    "response": {
+      "json": {
+        "accountId": null,
+        "accountName": null,
+        "createdAt": "<TIME>",
+        "id": "<ID-7>",
+        "limitTokens": null,
+        "limitUsd": 0.4,
+        "period": "day",
+        "projectId": null,
+        "projectKey": null,
+        "projectName": null,
+        "releasedUntil": "<TIME>",
+        "scope": "all",
+        "standing": {
+          "percent": 108,
+          "periodEndsAt": "<TIME>",
+          "periodStartsAt": "<TIME>",
+          "spentTokens": 1690,
+          "spentUsd": 0.4321,
+          "state": "released"
+        },
+        "updatedAt": "<TIME>",
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the dispatcher is free again",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/dispatcher"
+    },
+    "response": {
+      "json": {
+        "active": 0,
+        "agentPrefix": "worker-",
+        "boardId": null,
+        "enabled": true,
+        "lastErrors": [],
+        "lastPassAt": null,
+        "message": "Idle",
+        "nextPassAt": null,
+        "pausedUntil": null,
+        "planning": 0,
+        "runs": [],
+        "state": "idle",
+        "tickets": [
+          {
+            "key": "ARC-0002",
+            "ready": false,
+            "reason": "label \"manual\"",
+            "title": "Fix the logout",
+            "waitsOn": []
+          }
+        ],
+        "version": 2,
+        "wip": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the second ticket is worked on",
+    "request": {
+      "auth": "session",
+      "method": "POST",
+      "path": "/api/v1/tickets/ARC-2/work-runs"
+    },
+    "response": {
+      "json": {
+        "run": {
+          "createdAt": "<TIME>",
+          "dispatch": {
+            "accountId": "<ID-8>",
+            "configHash": "99addd3c3d25a566",
+            "kind": "work",
+            "profile": {
+              "effort": "high",
+              "id": "<ID-9>",
+              "maxTurns": 80,
+              "model": "opus",
+              "name": "medium",
+              "timeoutMinutes": 90
+            },
+            "subjectKey": "ARC-0002",
+            "trigger": "manual"
+          },
+          "error": null,
+          "exitCode": null,
+          "finishedAt": null,
+          "id": "<ID-12>",
+          "label": "work ARC-0002",
+          "result": null,
+          "startedAt": "<TIME>",
+          "status": "running",
+          "version": 2
+        },
+        "settingUp": false
+      },
+      "location": "/api/v1/runs/<ID-12>",
+      "status": 202
+    }
+  },
+  {
+    "field": "status",
+    "name": "the second run ended",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-12>"
+  },
+  {
+    "name": "the release holds for the rest of the period",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/budgets/<ID-7>"
+    },
+    "response": {
+      "json": {
+        "accountId": null,
+        "accountName": null,
+        "createdAt": "<TIME>",
+        "id": "<ID-7>",
+        "limitTokens": null,
+        "limitUsd": 0.4,
+        "period": "day",
+        "projectId": null,
+        "projectKey": null,
+        "projectName": null,
+        "releasedUntil": "<TIME>",
+        "scope": "all",
+        "standing": {
+          "percent": 216,
+          "periodEndsAt": "<TIME>",
+          "periodStartsAt": "<TIME>",
+          "spentTokens": 3380,
+          "spentUsd": 0.8642,
+          "state": "released"
+        },
+        "updatedAt": "<TIME>",
+        "version": 2
+      },
+      "status": 200
+    }
+  }
+]

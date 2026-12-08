@@ -12,6 +12,7 @@ use tokio::sync::{Mutex as AsyncMutex, watch};
 use super::local_time::LocalTime;
 use super::log::DispatchLog;
 use super::state::DispatcherStateService;
+use crate::budgets::BudgetService;
 use crate::dispatcher_config::DispatcherConfigService;
 use crate::{AppError, Clock};
 
@@ -161,6 +162,7 @@ pub fn idle_message(reason: &IdleReason) -> String {
     match reason {
         IdleReason::Disabled => String::from("The dispatcher is off"),
         IdleReason::Paused(_) => String::from("Paused"),
+        IdleReason::Budget(text) => text.clone(),
         IdleReason::OutsideWindow { from, to } => {
             format!("Outside the time window {from}-{to}")
         }
@@ -175,6 +177,7 @@ pub struct DispatchPass {
     clock: Arc<dyn Clock>,
     local: Arc<dyn LocalTime>,
     log: Arc<DispatchLog>,
+    budgets: Arc<BudgetService>,
     steps: Mutex<Slots>,
     /// Shared by everything not allowed to run beside a pass: merges, accepts, returns.
     lock: AsyncMutex<()>,
@@ -207,6 +210,7 @@ impl DispatchPass {
         clock: Arc<dyn Clock>,
         local: Arc<dyn LocalTime>,
         log: Arc<DispatchLog>,
+        budgets: Arc<BudgetService>,
     ) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
             config,
@@ -214,6 +218,7 @@ impl DispatchPass {
             clock,
             local,
             log,
+            budgets,
             steps: Mutex::new(std::array::from_fn(|_| None)),
             lock: AsyncMutex::new(()),
             flight: Mutex::new(None),
@@ -321,9 +326,12 @@ impl DispatchPass {
     ) -> Result<Option<IdleReason>, AppError> {
         let state = self.state.get().await?;
         let minute = self.local.minute_of_day(now).await;
+        let holds = self.budgets.holds(now).await?;
+        self.budgets.announce(&holds).await;
         Ok(idle_reason(
             state.enabled(config.enabled),
             state.paused_until(now),
+            holds.all.as_deref(),
             config.window.as_ref(),
             now,
             minute,

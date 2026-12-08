@@ -360,6 +360,22 @@ export interface paths {
         patch: operations["update_budget"];
         trace?: never;
     };
+    "/api/v1/budgets/{budgetId}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["release_budget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cards": {
         parameters: {
             query?: never;
@@ -4253,7 +4269,7 @@ export interface components {
             workers: components["schemas"]["WorkerDto"][];
         };
         /** @enum {string} */
-        DispatcherPhaseDto: "off" | "idle" | "running" | "paused" | "outside-window";
+        DispatcherPhaseDto: "off" | "idle" | "running" | "paused" | "budget" | "outside-window";
         /** @description A run of the dispatcher not yet ended. */
         DispatcherRunDto: {
             effort?: string | null;
@@ -5583,6 +5599,14 @@ export interface components {
         };
         RedeemStepUp: {
             code: string;
+        };
+        /** @description The version a release is based on. */
+        ReleaseBudget: {
+            /**
+             * Format: int64
+             * @description Version the release is based on; a newer stored version fails with `version-conflict`.
+             */
+            version: number;
         };
         ReleaseTicket: {
             /** @description Name to write under, such as `claude`; the acting person when left out. */
@@ -8640,6 +8664,67 @@ export interface operations {
             };
             /** @description `budget-invalid` with the refused fields */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    release_budget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Budget id. */
+                budgetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseBudget"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `budget-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `budget-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `budget-not-reached` or a stale version */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14489,7 +14574,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `research-running`, `dispatch-paused` (the dispatcher is paused) or `dispatch-no-account` (no Claude account is free) */
+            /** @description `research-running`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), or `dispatch-no-account` (no Claude account is free) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18211,7 +18296,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (the dispatcher is paused), `dispatch-no-account` (no Claude account is free), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy` or `work-start-conflict` */
+            /** @description Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy` or `work-start-conflict` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18338,7 +18423,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `plan-running`, `plan-claimed`, `dispatch-paused` (the dispatcher is paused) or `dispatch-no-account` (no Claude account is free) */
+            /** @description `plan-running`, `plan-claimed`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), or `dispatch-no-account` (no Claude account is free) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19339,7 +19424,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `dispatch-paused` (the dispatcher is paused), `dispatch-no-account` (no Claude account is free), `work-folder-busy` or `work-start-conflict` */
+            /** @description `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), `work-folder-busy` or `work-start-conflict` */
             409: {
                 headers: {
                     [name: string]: unknown;

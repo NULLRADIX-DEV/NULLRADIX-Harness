@@ -30,6 +30,7 @@ describe('DispatcherIndicator', () => {
     ['idle', 'Dispatcher: Idle'],
     ['running', 'Dispatcher: Running 1/2'],
     ['paused', 'Dispatcher: Paused'],
+    ['budget', 'Dispatcher: Budget reached'],
     ['outside-window', 'Dispatcher: Outside window'],
   ])('labels the %s state', async (state, label) => {
     renderIndicator({

@@ -91,7 +91,7 @@ impl PassStep for StartReady {
                 | StartOutcome::Conflict(_)
                 | StartOutcome::NotReady(_)
                 | StartOutcome::FolderBusy(_) => {}
-                StartOutcome::WaitsForAccount(reason) => {
+                StartOutcome::WaitsForAccount(reason) | StartOutcome::BudgetReached(reason) => {
                     waiting.get_or_insert(format!("{key} waits - {reason}"));
                 }
                 StartOutcome::Failed(message) => report.errors.push(format!("{key}: {message}")),
