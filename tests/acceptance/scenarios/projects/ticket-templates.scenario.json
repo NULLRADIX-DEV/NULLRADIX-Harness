@@ -1,0 +1,125 @@
+{
+  "title": "A project shows built-in ticket templates until its first save, and only a person changes them",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      },
+      "save": { "project": "json.id" }
+    },
+    {
+      "name": "nothing is saved so the built-in templates show",
+      "http": { "method": "GET", "path": "/api/v1/projects/{{project}}/ticket-templates" }
+    },
+    {
+      "name": "the first save sends version 0",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/projects/{{project}}/ticket-templates",
+        "body": {
+          "version": 0,
+          "items": [
+            {
+              "name": "Chore",
+              "description": "## Why\n\n## What\n",
+              "acceptance": "- It is done",
+              "labels": ["chore", "Ops, ops"],
+              "priority": "low"
+            },
+            {
+              "name": "Spike",
+              "description": "",
+              "acceptance": "",
+              "labels": [],
+              "priority": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the saved templates are read back",
+      "http": { "method": "GET", "path": "/api/v1/projects/{{project}}/ticket-templates" }
+    },
+    {
+      "name": "a stale version conflicts",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/projects/{{project}}/ticket-templates",
+        "body": { "version": 0, "items": [] }
+      }
+    },
+    {
+      "name": "a duplicate name is refused on the later one",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/projects/{{project}}/ticket-templates",
+        "body": {
+          "version": 1,
+          "items": [
+            { "name": "Bug", "description": "", "acceptance": "", "labels": [], "priority": null },
+            { "name": "bug", "description": "", "acceptance": "", "labels": [], "priority": null }
+          ]
+        }
+      }
+    },
+    {
+      "name": "an agent cannot change the templates",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/projects/{{project}}/ticket-templates",
+        "body": { "version": 1, "items": [] },
+        "headers": { "X-Nullradix-Run": "run-1" }
+      }
+    },
+    {
+      "name": "an agent cannot restore the built-in templates",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{{project}}/ticket-templates?version=1",
+        "headers": { "X-Nullradix-Run": "run-1" }
+      }
+    },
+    {
+      "name": "an agent may read them",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/ticket-templates",
+        "headers": { "X-Nullradix-Run": "run-1" },
+        "keep": ["version"]
+      }
+    },
+    {
+      "name": "deleting needs a version",
+      "http": { "method": "DELETE", "path": "/api/v1/projects/{{project}}/ticket-templates" }
+    },
+    {
+      "name": "restore the built-in templates",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{{project}}/ticket-templates?version=1"
+      }
+    },
+    {
+      "name": "the built-in templates show again",
+      "http": { "method": "GET", "path": "/api/v1/projects/{{project}}/ticket-templates" }
+    },
+    {
+      "name": "deleting with nothing saved conflicts",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{{project}}/ticket-templates?version=1"
+      }
+    },
+    {
+      "name": "an unknown project is not found",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/00000000-0000-7000-8000-000000000063/ticket-templates"
+      }
+    }
+  ]
+}

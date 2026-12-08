@@ -45,6 +45,7 @@ pub mod swap;
 pub mod testing;
 mod theme_catalog;
 mod themes;
+mod ticket_templates;
 mod tickets;
 mod worktrees;
 

@@ -459,6 +459,12 @@ async fn serve(
         plugin,
         customizations,
         snippets,
+        ticket_templates: Arc::new(nullradix_app::ticket_templates::TicketTemplateService::new(
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(SystemClock),
+            signal.clone(),
+        )),
         backups: backups.clone(),
         memory,
         memory_sources,

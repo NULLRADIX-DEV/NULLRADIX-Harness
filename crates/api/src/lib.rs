@@ -54,6 +54,7 @@ mod snippets;
 mod theme_catalog;
 mod theme_fetch;
 mod themes;
+mod ticket_templates;
 mod tickets;
 mod usage;
 mod web;
@@ -104,6 +105,7 @@ use nullradix_app::theme_catalog::CatalogService;
 use nullradix_app::theme_fetch::ThemeAssets;
 use nullradix_app::theme_preview::ThemePreviews;
 use nullradix_app::themes::ThemeService;
+use nullradix_app::ticket_templates::TicketTemplateService;
 use nullradix_app::tickets::TicketService;
 use nullradix_app::usage::UsageService;
 use nullradix_app::worktrees::WorktreeService;
@@ -262,6 +264,7 @@ pub use themes::{
     ChooseTheme, ColorSchemeDto, SaveThemeSettings, SetThemeCode, ThemeDto, ThemeListDto,
     ThemeOptionDto, ThemeSettingDto, ThemeSettingValueDto, ThemeSettingsDto,
 };
+pub use ticket_templates::{PutTicketTemplates, TicketTemplateDto, TicketTemplatesDto};
 pub use tickets::{
     AcceptTicket, AddStep, CardDto, CardList, CardTextDto, ChangeStep, ClaimPlanning, ClaimTicket,
     ColumnDto, CreateTicket, HistoryDto, ImportTickets, ImportedTickets, MoveStep, MoveTicket,
@@ -364,6 +367,7 @@ pub struct ApiState {
     pub backups: Arc<BackupService>,
     pub customizations: Arc<CustomizationService>,
     pub snippets: Arc<SnippetService>,
+    pub ticket_templates: Arc<TicketTemplateService>,
     pub memory: Arc<nullradix_app::memory::MemoryService>,
     pub memory_sources: Arc<nullradix_app::memory_sources::MemorySourceService>,
     pub code_query: Arc<CodeQueryService>,
@@ -606,6 +610,11 @@ fn routes() -> OpenApiRouter<ApiState> {
             projects::get_project,
             projects::rename_project,
             projects::delete_project
+        ))
+        .routes(routes!(
+            ticket_templates::ticket_templates,
+            ticket_templates::put_ticket_templates,
+            ticket_templates::delete_ticket_templates
         ))
         .routes(routes!(boards::list_all_boards))
         .routes(routes!(boards::list_boards, boards::create_board))
@@ -1517,6 +1526,12 @@ pub(crate) mod tests {
             catalog,
             customizations,
             snippets,
+            ticket_templates: Arc::new(TicketTemplateService::new(
+                store.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                signal.clone(),
+            )),
             memory,
             memory_sources,
             code_query,
