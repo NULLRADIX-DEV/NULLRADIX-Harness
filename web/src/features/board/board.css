@@ -2203,6 +2203,12 @@ button.badge.card-prio {
   transform: rotate(-45deg);
 }
 
+/* Create branch next to the target branch field */
+.branch-create {
+  display: flex;
+  justify-content: flex-start;
+}
+
 /* Move a ticket to another board from its panel */
 .db-panel-move {
   display: flex;
