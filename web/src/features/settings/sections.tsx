@@ -20,9 +20,11 @@ import { THEME_LABEL } from '../themes/labels';
 import { ThemesSection } from '../themes/ThemesSection';
 import { AppearanceSection } from './AppearanceSection';
 import { AutostartSection } from './AutostartSection';
-import { GENERAL_LABEL, PLUGIN_LABEL } from './labels';
+import { InterfaceSection } from './InterfaceSection';
+import { GENERAL_LABEL, INTERFACE_LABEL, PLUGIN_LABEL, USAGE_LABEL } from './labels';
 import { PluginSection } from './PluginSection';
 import { SecuritySection } from './SecuritySection';
+import { UsageSection } from './UsageSection';
 
 export interface SettingsGroup {
   id: string;
@@ -83,10 +85,29 @@ export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = 
     id: 'appearance',
     group: 'app',
     title: 'Appearance',
-    hint: 'Light, dark or installed themes, text size, and whether Claude shares the look.',
+    hint: 'Light, dark or installed themes, and whether Claude shares the look.',
     icon: 'M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2 0-1.5-1-1.5-1-3 0-1 1-2 2.5-2H18a3 3 0 0 0 3-3c0-4.4-4-8-9-8z',
-    keywords: [THEME_LABEL.choice, 'Font size', THEME_LABEL.claude, THEME_LABEL.claudeSwitch],
+    keywords: [THEME_LABEL.choice, THEME_LABEL.claude, THEME_LABEL.claudeSwitch],
     Component: AppearanceSection,
+  },
+  {
+    id: 'interface',
+    group: 'app',
+    title: 'Interface',
+    hint: 'Density, text size, hidden board columns, the archive of done tickets and the sidebar hover.',
+    icon: 'M4 5h16v14H4zM4 10h16M10 10v9',
+    keywords: [
+      ...Object.values(INTERFACE_LABEL),
+      'Comfortable',
+      'Compact',
+      'Look',
+      'Cards',
+      'Done column',
+      'Board',
+      'Sidebar',
+      'Pill',
+    ],
+    Component: InterfaceSection,
   },
   {
     id: 'themes',
@@ -132,6 +153,15 @@ export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = 
     icon: 'M16 20v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM20 20v-2a4 4 0 0 0-3-3.9',
     keywords: Object.values(ACCOUNT_LABEL),
     Component: AccountsSection,
+  },
+  {
+    id: 'usage',
+    group: 'workspace',
+    title: 'Usage',
+    hint: 'Read the Claude usage limits, after you have read the warning.',
+    icon: 'M4 18a8 8 0 1 1 16 0M12 18l4-6',
+    keywords: [...Object.values(USAGE_LABEL), 'Limits', 'Anthropic', 'Claude login', 'Token'],
+    Component: UsageSection,
   },
   {
     id: 'plugin',

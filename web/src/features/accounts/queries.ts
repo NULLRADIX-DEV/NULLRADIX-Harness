@@ -1,6 +1,7 @@
 import { queryOptions, useMutation } from '@tanstack/react-query';
 import { api, type components } from '../../shared/api/client';
 import { unwrap, unwrapEmpty } from '../../shared/api/errors';
+import { USAGE_READING_KEY } from '../../shared/lib/interfaceSettings';
 import type { ChangeRegistry } from '../../shared/live/registry';
 import { useInvalidate } from '../../shared/query/useInvalidate';
 
@@ -16,6 +17,8 @@ export const accountKeys = {
 
 export const accountsLive: ChangeRegistry = {
   account: [accountKeys.all],
+  // the Claude usage switch is a setting; another window turning it on or off shows here
+  setting: [USAGE_READING_KEY],
 };
 
 export type AccountStatus = components['schemas']['AccountStatusDto'];
@@ -27,7 +30,7 @@ export const LOGIN_POLL_MS = 2_000;
 // Short-lived failures are asked again soon, readings every two minutes.
 export function usageQuery() {
   return queryOptions({
-    queryKey: [...accountKeys.all, 'usage'] as const,
+    queryKey: USAGE_READING_KEY,
     queryFn: async () => unwrap(await api.GET('/api/v1/accounts/usage')),
     refetchInterval: (query) => {
       const statuses = query.state.data?.items ?? [];
