@@ -82,6 +82,14 @@ fn joiner(letter: char) -> bool {
     matches!(letter, '\u{fe0f}' | '\u{200d}')
 }
 
+/// Names that differ only in case or in emoji joiners count as the same name.
+fn folded_name(name: &str) -> String {
+    name.chars()
+        .filter(|letter| !joiner(*letter))
+        .collect::<String>()
+        .to_lowercase()
+}
+
 fn examine(draft: &TicketTemplateDraft, taken: &HashSet<String>) -> Examined {
     let mut problems = Vec::new();
     let name = draft.name.trim();
@@ -104,14 +112,14 @@ fn examine(draft: &TicketTemplateDraft, taken: &HashSet<String>) -> Examined {
             String::from("must not hold control or invisible characters"),
         ));
         None
-    } else if taken.contains(&name.to_lowercase()) {
+    } else if taken.contains(&folded_name(name)) {
         problems.push((
             "name",
             String::from("is already used by an earlier template"),
         ));
         None
     } else {
-        Some(name.to_lowercase())
+        Some(folded_name(name))
     };
     for (field, text, max) in [
         ("description", &draft.description, TEMPLATE_DESCRIPTION_MAX),
@@ -323,6 +331,12 @@ mod tests {
                 "{name:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_name_that_differs_only_in_emoji_joiners_is_taken() {
+        let drafts = [draft("Bug"), draft("B\u{200d}ug\u{fe0f}")];
+        assert_eq!(fields(TicketTemplates::parse(&drafts)), ["items[1].name"]);
     }
 
     #[test]
