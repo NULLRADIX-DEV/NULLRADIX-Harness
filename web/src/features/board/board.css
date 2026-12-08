@@ -1857,21 +1857,6 @@ button.card-prio:focus-visible {
   outline-offset: 1px;
 }
 
-.fold-caret {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin-inline: var(--space-1);
-  border-right: 2px solid currentcolor;
-  border-bottom: 2px solid currentcolor;
-  transform: rotate(45deg);
-  transition: transform 120ms var(--ease-in-out);
-}
-
-[aria-expanded='false'] > .fold-caret {
-  transform: rotate(-45deg);
-}
-
 .db-done-head-title {
   min-width: 0;
   overflow: hidden;
@@ -1934,12 +1919,6 @@ button.card-prio:focus-visible {
 .db-column-menu [role='menuitemradio'][aria-checked='true']::before,
 .db-column-menu [role='menuitemcheckbox'][aria-checked='true']::before {
   content: '\2713\a0';
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fold-caret {
-    transition: none;
-  }
 }
 
 /* Narrow screens: one column at a time, snapping into place */
@@ -2206,4 +2185,20 @@ button.badge.card-prio {
 .fetch-title {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* Fold caret of a head that opens and closes a list */
+.fold-caret {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline: var(--space-1);
+  border-right: 2px solid currentcolor;
+  border-bottom: 2px solid currentcolor;
+  transform: rotate(45deg);
+  transition: transform var(--duration-fast) var(--ease-in-out);
+}
+
+[aria-expanded='false'] > .fold-caret {
+  transform: rotate(-45deg);
 }

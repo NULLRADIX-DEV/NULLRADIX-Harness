@@ -63,16 +63,16 @@ function ColumnGroup({
   return (
     <section className="fetch-column">
       <div className="fetch-column-head">
-        <button
-          type="button"
-          className="btn ghost fetch-fold"
+        <Button
+          variant="ghost"
+          className="fetch-fold"
           aria-expanded={open}
           aria-controls={listId}
           onClick={onFold}
         >
           <span className="fold-caret" aria-hidden="true" />
           {label} ({group.cards.length})
-        </button>
+        </Button>
         <Button
           variant="ghost"
           className="small"
@@ -223,7 +223,11 @@ export function FetchTicketsDialog({
               onChange={setChosen}
             />
           </label>
-          {gone && <p className="muted">That board is gone; showing {source.name}.</p>}
+          {gone && (
+            <p className="muted" role="status">
+              That board is gone; showing {source.name}.
+            </p>
+          )}
           {cards.isPending && <p className="muted">Loading the tickets...</p>}
           {cards.isError && (
             <Alert
@@ -264,14 +268,14 @@ export function FetchTicketsDialog({
       )}
       <FormError message={choice.error} />
       <div className="actions">
-        <button
+        <Button
           type="submit"
-          className="btn primary"
+          variant="primary"
           disabled={!ready}
-          aria-describedby={tooMany ? tooManyId : undefined}
+          {...(tooMany ? { 'aria-describedby': tooManyId } : {})}
         >
           Fetch ({ordered.length})
-        </button>
+        </Button>
         <Button type="button" disabled={busy} onClick={cancel}>
           Cancel
         </Button>

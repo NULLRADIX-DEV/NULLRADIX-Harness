@@ -75,14 +75,14 @@ describe('FetchTicketsDialog', () => {
     });
     await userEvent.click(screen.getByRole('menuitem', { name: TITLE }));
     const dialog = within(await screen.findByRole('dialog', { name: TITLE }));
-    expect(dialog.getByRole('combobox', { name: /Source board/ })).toHaveTextContent('Roadmap');
+    expect(dialog.getByRole('combobox', { name: 'Source board' })).toHaveTextContent('Roadmap');
   });
 
   it('offers only the other boards of the same project', async () => {
     boardAdminServer({ boards: [MAIN, ROADMAP, ELSEWHERE, PLANS] });
     renderApp('/board');
     const dialog = await openDialog();
-    await userEvent.click(dialog.getByRole('combobox', { name: /Source board/ }));
+    await userEvent.click(dialog.getByRole('combobox', { name: 'Source board' }));
     const names = (await screen.findAllByRole('option')).map((option) => option.textContent);
     expect(names).toEqual(['Roadmap', 'Plans']);
   });
@@ -245,12 +245,12 @@ describe('FetchTicketsDialog', () => {
     await userEvent.click(dialog.getByRole('button', { name: 'Fetch (1)' }));
     expect(await dialog.findByRole('alert')).toHaveTextContent('already there');
 
-    await choose(dialog.getByRole('combobox', { name: /Source board/ }), 'Plans');
+    await choose(dialog.getByRole('combobox', { name: 'Source board' }), 'Plans');
     expect(await dialog.findByRole('checkbox', { name: 'ARC-0003 Ticket 3' })).not.toBeChecked();
     expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
     expect(dialog.getByRole('button', { name: 'Fetch (0)' })).toBeDisabled();
 
-    await choose(dialog.getByRole('combobox', { name: /Source board/ }), 'Roadmap');
+    await choose(dialog.getByRole('combobox', { name: 'Source board' }), 'Roadmap');
     expect(await dialog.findByRole('checkbox', { name: 'ARC-0002 Ticket 2' })).not.toBeChecked();
     expect(dialog.getByRole('button', { name: 'Done (1)' })).toHaveAttribute(
       'aria-expanded',
@@ -303,7 +303,7 @@ describe('FetchTicketsDialog', () => {
       const id = new URL(request.url).searchParams.get('boardId');
       return id === PLANS.id ? problem(404, 'board-not-found', 'gone') : json(200, { items: [] });
     });
-    await choose(dialog.getByRole('combobox', { name: /Source board/ }), 'Plans');
+    await choose(dialog.getByRole('combobox', { name: 'Source board' }), 'Plans');
     expect(await dialog.findByText('Could not load the tickets.')).toBeInTheDocument();
     expect(dialog.getByRole('button', { name: 'Fetch (0)' })).toBeDisabled();
   });
@@ -405,7 +405,7 @@ describe('FetchTicketsDialog', () => {
     boardAdminServer({ boards: [MAIN, ROADMAP, PLANS], tickets: [on(ROADMAP, 1), on(PLANS, 2)] });
     renderApp('/board');
     const dialog = await openDialog();
-    await choose(dialog.getByRole('combobox', { name: /Source board/ }), 'Plans');
+    await choose(dialog.getByRole('combobox', { name: 'Source board' }), 'Plans');
     expect(await dialog.findByRole('checkbox', { name: 'ARC-0002 Ticket 2' })).toBeInTheDocument();
     expect(dialog.queryByText(/is gone/)).not.toBeInTheDocument();
     await fetch(
