@@ -5,19 +5,19 @@ import { useActiveWork } from '../runs/activeWork';
 import { COLUMN_LABELS, PRIORITY_LABELS } from '../tickets/labels';
 import {
   ticketQuery,
-  useDeleteTicket,
   useMoveTicket,
   useUpdateTicket,
   type Column,
   type Priority,
   type TicketCard,
 } from '../tickets/queries';
-import { movable, partialMessage, tickets, type Tally } from './bulkRules';
+import { movable, listKeys, partialMessage, tickets, type Tally } from './bulkRules';
 import { cardCache } from './cardCache';
 import { runOf, startsRun, undoable } from '../tickets/runColumns';
 import { statusOf } from './dragRules';
 import { holdOf, holdReason } from './hold';
 import { undoBlock } from './lateUndo';
+import { useScheduleDelete } from '../tickets/pendingDeletes';
 import { ticketProblem } from './messages';
 import { selection } from './selectionStore';
 
@@ -62,7 +62,7 @@ export function useBulk(boardId: string) {
   const queryClient = useQueryClient();
   const move = useMoveTicket();
   const update = useUpdateTicket();
-  const remove = useDeleteTicket();
+  const scheduleDelete = useScheduleDelete();
   const toast = useToast();
   const { listKey, cardOf, put } = cardCache(queryClient, boardId);
   // the runs that hold a card, as of the last render
@@ -257,18 +257,23 @@ export function useBulk(boardId: string) {
       );
     },
 
-    async deleteAll(keys: readonly string[]) {
-      const outcomes = await runLimited(keys, CONCURRENCY, async (key): Promise<Outcome> => {
-        const card = cardOf(key);
-        if (card === undefined) return { key, kind: 'failed' };
-        try {
-          await remove.mutateAsync({ key, version: card.version });
-        } catch {
-          return { key, kind: 'failed' };
-        }
-        return { key, kind: 'ok', previous: card };
-      });
-      report(`Deleted ${tickets(outcomes.length)}`, 'Deleted', outcomes);
+    // Hides the tickets behind one toast with Undo; the deletes go out when the toast ends.
+    deleteAll(keys: readonly string[]) {
+      const cards = keys.flatMap((key) => cardOf(key) ?? []);
+      const missing = keys.filter((key) => cardOf(key) === undefined);
+      if (cards.length > 0) {
+        scheduleDelete(
+          cards.map(({ key, version }) => ({ key, version })),
+          `Deleted ${tickets(cards.length)}`,
+        );
+      }
+      if (missing.length > 0) {
+        toast({
+          message: `Not deleted - ${String(missing.length)} failed: ${listKeys(missing)}`,
+          tone: 'danger',
+        });
+      }
+      selection.replace([]);
     },
   };
 }

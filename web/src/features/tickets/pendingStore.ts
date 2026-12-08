@@ -5,9 +5,15 @@ export interface DeleteItem {
   version: number;
 }
 
+// Why a ticket was not deleted: the text for one ticket and the short note inside a batch.
+export interface Refusal {
+  message: string;
+  note: string;
+}
+
 export interface Pending extends DeleteItem {
-  // The request once it left, so a ticket is never sent twice.
-  sent: Promise<string | null> | null;
+  // The request once it left, so a ticket is never sent twice; null means deleted.
+  sent: Promise<Refusal | null> | null;
 }
 
 // The tickets that were deleted from the screen and wait for their toast to end.

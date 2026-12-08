@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import { ApiProblemError, isVersionConflict } from '../../shared/api/errors';
 import { runLimited } from '../../shared/lib/runLimited';
 import { useToast, type ToastOptions } from '../../shared/ui/Toast';
+import { partialMessage } from '../board/bulkRules';
 import { boardKeys } from '../boards/queries';
 import { cardsQuery, deleteTicketNow, ticketKeys, type TicketCard } from './queries';
 import {
@@ -11,6 +12,7 @@ import {
   usePendingDeleteKeys,
   type DeleteItem,
   type Pending,
+  type Refusal,
 } from './pendingStore';
 
 // How many deletes go out at once when a toast closes.
@@ -19,21 +21,27 @@ const CONCURRENCY = 4;
 let listening = false;
 
 // Sends a delete once, with keepalive so a send in flight outlives the page; null means deleted.
-function send(item: Pending): Promise<string | null> {
+function send(item: Pending): Promise<Refusal | null> {
   item.sent ??= attempt(item);
   return item.sent;
 }
 
-async function attempt({ key, version }: DeleteItem): Promise<string | null> {
+async function attempt({ key, version }: DeleteItem): Promise<Refusal | null> {
   try {
     await deleteTicketNow(key, version, { keepalive: true });
     return null;
   } catch (error) {
     // already gone counts as deleted
     if (error instanceof ApiProblemError && error.status === 404) return null;
-    if (isVersionConflict(error)) return `${key} changed meanwhile and was not deleted.`;
+    if (isVersionConflict(error)) {
+      return {
+        message: `${key} changed meanwhile and was not deleted.`,
+        note: 'changed meanwhile',
+      };
+    }
     const detailed = error instanceof ApiProblemError && error.status < 500 && error.status !== 401;
-    return `${key} was not deleted: ${detailed ? error.detail : 'the daemon could not delete it'}`;
+    const reason = detailed ? error.detail : 'the daemon could not delete it';
+    return { message: `${key} was not deleted: ${reason}`, note: reason };
   }
 }
 
@@ -79,7 +87,7 @@ function focusCardOnceBack(key: string, attempts = 10) {
 interface Result {
   item: Pending;
   // why the ticket was not deleted, or null when it is gone
-  reason: string | null;
+  reason: Refusal | null;
 }
 
 // Hides the tickets behind a toast with Undo; the delete goes out when the toast ends without it.
@@ -88,8 +96,12 @@ export function useScheduleDelete() {
   const toast = useToast();
   return useCallback(
     (items: readonly DeleteItem[], message: string) => {
+      // a ticket that already waits for its delete is not sent twice
+      const mine = items
+        .filter((item) => !pending.has(item.key))
+        .map((item): Pending => ({ ...item, sent: null }));
+      if (mine.length === 0) return;
       listen();
-      const mine = items.map((item): Pending => ({ ...item, sent: null }));
       for (const item of mine) pending.set(item.key, item);
       publish();
 
@@ -114,7 +126,18 @@ export function useScheduleDelete() {
         );
         forget(gone);
         if (undone) for (const key of gone) toast({ message: `${key} was already deleted` });
-        else for (const r of refused) toast({ message: r.reason, tone: 'danger' });
+        else if (refused[0] !== undefined && refused.length === 1)
+          toast({ message: refused[0].reason.message, tone: 'danger' });
+        else if (refused.length > 1) {
+          // one toast for the whole batch
+          const tally = {
+            ok: gone.length,
+            failed: refused.map((r) => r.item.key),
+            skipped: [],
+            notes: refused.map((r) => `${r.item.key}: ${r.reason.note}`),
+          };
+          toast({ message: partialMessage('Deleted', tally), tone: 'danger' });
+        }
         const returning = refused.map((r) => r.item.key);
         try {
           await refetch(queryClient, returning);
