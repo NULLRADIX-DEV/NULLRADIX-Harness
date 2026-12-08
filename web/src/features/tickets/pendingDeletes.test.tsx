@@ -1,10 +1,13 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { board, boardServer, entry, ticket } from '../../test/boardServer';
 import { problem } from '../../test/fakeApi';
+import { AppProviders } from '../../app/providers';
+import { createQueryClient } from '../../app/queryClient';
 import { renderApp } from '../../test/renderApp';
 import { chooseBoardId } from '../board/useBoardChoice';
+import { useScheduleDelete } from './pendingDeletes';
 import { pending } from './pendingStore';
 import { ticketKeys, type TicketCard } from './queries';
 
@@ -42,6 +45,43 @@ function toastOf(message: string) {
   if (!(node instanceof HTMLElement)) throw new Error(`no toast for ${message}`);
   return within(node);
 }
+
+function Scheduler() {
+  const schedule = useScheduleDelete();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        schedule([{ key: KEY, version: 1 }], `${KEY} deleted`);
+      }}
+    >
+      Schedule
+    </button>
+  );
+}
+
+describe('scheduling a delete twice', () => {
+  it('sends a ticket that is already pending only once', async () => {
+    const { api } = server();
+    render(
+      <AppProviders queryClient={createQueryClient({ retry: false })}>
+        <Scheduler />
+      </AppProviders>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Schedule' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Schedule' }));
+
+    expect(screen.getAllByText(`${KEY} deleted`)).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => {
+      expect(api.requests(`DELETE ${BASE}`)).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(pending.size).toBe(0);
+    });
+    expect(api.requests(`DELETE ${BASE}`)).toHaveLength(1);
+  });
+});
 
 describe('a deferred ticket delete', () => {
   it('hides the card and sends nothing while the toast with Undo is open', async () => {

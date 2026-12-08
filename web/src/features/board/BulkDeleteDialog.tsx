@@ -5,7 +5,7 @@ import { tickets } from './bulkRules';
 
 const LISTED = 10;
 
-// There is no way back from a delete, so it is asked once for all of them.
+// A delete is asked once for all of them; Undo stays open for the toast's few seconds.
 export function BulkDeleteDialog({
   keys,
   onConfirm,
@@ -32,7 +32,7 @@ export function BulkDeleteDialog({
     >
       <h2 id={titleId}>Delete {tickets(keys.length)}</h2>
       <div id={bodyId}>
-        <p>Delete {tickets(keys.length)} for good? This cannot be undone.</p>
+        <p>Delete {tickets(keys.length)}? You can undo it for a few seconds.</p>
         <p className="muted">
           {keys.slice(0, LISTED).join(', ')}
           {keys.length > LISTED ? ` +${String(keys.length - LISTED)} more` : ''}
