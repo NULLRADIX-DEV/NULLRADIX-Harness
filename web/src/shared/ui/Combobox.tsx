@@ -165,10 +165,14 @@ export function Combobox({
       const below = window.innerHeight - rect.bottom - GAP - EDGE;
       const above = rect.top - GAP - EDGE;
       const upward = Math.min(list.scrollHeight + 2, MAX_HEIGHT) > below && above > below;
-      setPlace({
+      const next: CSSProperties = {
         maxHeight: Math.max(0, Math.min(MAX_HEIGHT, upward ? above : below)),
         ...(upward ? { top: 'auto', bottom: '100%', margin: `0 0 ${String(GAP)}px` } : {}),
-      });
+      };
+      // An unchanged place keeps the state, so a page scroll does not re-scroll the list.
+      setPlace((last) =>
+        last.maxHeight === next.maxHeight && last.bottom === next.bottom ? last : next,
+      );
     }
     function follow(event: Event) {
       if (event.target !== listRef.current) reposition();
