@@ -8053,6 +8053,124 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/boards/{boardId}/ticket-drafts": {
+      "post": {
+        "tags": [
+          "tickets"
+        ],
+        "operationId": "start_ticket_draft",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartTicketDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "URL of the draft"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketDraftDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found` or `board-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`ticket-draft-running`: the board has a running draft; `dispatch-no-account`: no Claude account is free",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`ticket-draft-text-invalid` with field `text`: empty or over 32768 characters; `input-invalid`: an unknown field or a body that is not the expected JSON; `dispatch-profile-unknown`: the planning profile is gone; `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The runner could not start it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/boards/{boardId}/ticket-imports": {
       "post": {
         "tags": [
@@ -9844,6 +9962,7 @@
             }
           },
           "422": {
+            "description": "`run-label-invalid`, `run-label-reserved` (labels starting with `ticket-draft ` belong to ticket drafts), `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`",
             "content": {
               "application/json": {
                 "schema": {
@@ -13311,6 +13430,118 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ticket-drafts/{runId}": {
+      "get": {
+        "tags": [
+          "tickets"
+        ],
+        "operationId": "get_ticket_draft",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "description": "Id of the draft run.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketDraftDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`ticket-draft-not-found`: no such run, or not a draft run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "tickets"
+        ],
+        "operationId": "cancel_ticket_draft",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "description": "Id of the draft run.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The run was asked to stop"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`ticket-draft-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`run-finished`: the run has ended",
             "content": {
               "application/json": {
                 "schema": {
@@ -20370,6 +20601,23 @@
           "spec"
         ]
       },
+      "DraftFailureDto": {
+        "type": "object",
+        "description": "Why a draft run gave no drafts.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "`ticket-draft-run-failed` or `ticket-draft-answer-invalid`."
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
       "DropNote": {
         "type": "object",
         "properties": {
@@ -20379,6 +20627,24 @@
           }
         },
         "additionalProperties": false
+      },
+      "DroppedDraftDto": {
+        "type": "object",
+        "description": "Something of the answer that was left out or changed.",
+        "required": [
+          "index",
+          "reason"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "description": "0-based position in the answer of the model.",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
       },
       "EffectiveDto": {
         "type": "object",
@@ -26734,6 +27000,20 @@
         },
         "additionalProperties": false
       },
+      "StartTicketDraft": {
+        "type": "object",
+        "description": "The rough description to turn into tickets.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "1 to 32768 characters after trimming."
+          }
+        },
+        "additionalProperties": false
+      },
       "StartedTicket": {
         "type": "object",
         "required": [
@@ -27613,6 +27893,120 @@
             "$ref": "#/components/schemas/TicketDto"
           }
         }
+      },
+      "TicketDraftDto": {
+        "type": "object",
+        "description": "A draft run; `drafts` and `dropped` hold something only once it is `ready`.",
+        "required": [
+          "runId",
+          "projectId",
+          "boardId",
+          "state",
+          "createdAt",
+          "drafts",
+          "dropped"
+        ],
+        "properties": {
+          "boardId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix milliseconds."
+          },
+          "drafts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketDraftItemDto"
+            }
+          },
+          "dropped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DroppedDraftDto"
+            }
+          },
+          "failure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DraftFailureDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "$ref": "#/components/schemas/TicketDraftStateDto"
+          }
+        }
+      },
+      "TicketDraftItemDto": {
+        "type": "object",
+        "description": "One ticket the model suggested.",
+        "required": [
+          "title",
+          "steps",
+          "labels",
+          "dependsOn"
+        ],
+        "properties": {
+          "acceptance": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dependsOn": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "0-based positions in the draft list of the drafts this one needs first."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "TicketDraftStateDto": {
+        "type": "string",
+        "description": "How far a draft run has come.",
+        "enum": [
+          "running",
+          "ready",
+          "failed",
+          "cancelled"
+        ]
       },
       "TicketDto": {
         "type": "object",

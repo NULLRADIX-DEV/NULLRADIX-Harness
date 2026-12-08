@@ -1449,6 +1449,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/boards/{boardId}/ticket-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_ticket_draft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/boards/{boardId}/ticket-imports": {
         parameters: {
             query?: never;
@@ -2378,6 +2394,22 @@ export interface paths {
         put: operations["save_theme_settings"];
         post?: never;
         delete: operations["reset_theme_settings"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ticket-drafts/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_ticket_draft"];
+        put?: never;
+        post?: never;
+        delete: operations["cancel_ticket_draft"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4276,9 +4308,21 @@ export interface components {
         DisplayStateDto: "idle" | "running" | "waiting" | "ended" | "stale";
         /** @enum {string} */
         DoneGroupingDto: "time" | "spec";
+        /** @description Why a draft run gave no drafts. */
+        DraftFailureDto: {
+            /** @description `ticket-draft-run-failed` or `ticket-draft-answer-invalid`. */
+            code: string;
+            message: string;
+        };
         DropNote: {
             /** @description Why nothing comes of it; required. */
             reason?: string;
+        };
+        /** @description Something of the answer that was left out or changed. */
+        DroppedDraftDto: {
+            /** @description 0-based position in the answer of the model. */
+            index: number;
+            reason: string;
         };
         /** @description The text in charge of a name right now. */
         EffectiveDto: {
@@ -6311,6 +6355,11 @@ export interface components {
             /** @description Agent session of the caller; a name then writes as a session of that name. */
             session?: string | null;
         };
+        /** @description The rough description to turn into tickets. */
+        StartTicketDraft: {
+            /** @description 1 to 32768 characters after trimming. */
+            text: string;
+        };
         StartedTicket: {
             branch: string;
             /** @description Ready worktrees removed or kept before the start. */
@@ -6595,6 +6644,39 @@ export interface components {
             steps: components["schemas"]["StepDto"][];
             ticket: components["schemas"]["TicketDto"];
         };
+        /** @description A draft run; `drafts` and `dropped` hold something only once it is `ready`. */
+        TicketDraftDto: {
+            /** Format: uuid */
+            boardId: string;
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            createdAt: number;
+            drafts: components["schemas"]["TicketDraftItemDto"][];
+            dropped: components["schemas"]["DroppedDraftDto"][];
+            failure?: components["schemas"]["DraftFailureDto"] | null;
+            /** Format: uuid */
+            projectId: string;
+            /** Format: uuid */
+            runId: string;
+            state: components["schemas"]["TicketDraftStateDto"];
+        };
+        /** @description One ticket the model suggested. */
+        TicketDraftItemDto: {
+            acceptance?: string | null;
+            /** @description 0-based positions in the draft list of the drafts this one needs first. */
+            dependsOn: number[];
+            description?: string | null;
+            labels: string[];
+            steps: string[];
+            title: string;
+        };
+        /**
+         * @description How far a draft run has come.
+         * @enum {string}
+         */
+        TicketDraftStateDto: "running" | "ready" | "failed" | "cancelled";
         /** @description A ticket as boards show it; timestamps are Unix milliseconds. */
         TicketDto: {
             acceptance: string;
@@ -13241,6 +13323,89 @@ export interface operations {
             };
         };
     };
+    start_ticket_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartTicketDraft"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    /** @description URL of the draft */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketDraftDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` or `board-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-draft-running`: the board has a running draft; `dispatch-no-account`: no Claude account is free */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-draft-text-invalid` with field `text`: empty or over 32768 characters; `input-invalid`: an unknown field or a body that is not the expected JSON; `dispatch-profile-unknown`: the planning profile is gone; `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The runner could not start it */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     import_tickets: {
         parameters: {
             query?: never;
@@ -14564,6 +14729,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `run-label-invalid`, `run-label-reserved` (labels starting with `ticket-draft ` belong to ticket drafts), `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17175,6 +17341,101 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_ticket_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the draft run. */
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketDraftDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-draft-not-found`: no such run, or not a draft run */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancel_ticket_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the draft run. */
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run was asked to stop */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-draft-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `run-finished`: the run has ended */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
