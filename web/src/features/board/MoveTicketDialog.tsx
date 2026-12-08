@@ -40,6 +40,7 @@ export function MoveTicketDialog({
   onCancel: () => void;
 }) {
   const titleId = useId();
+  const noteId = useId();
   const [chosen, setChosen] = useState<string | null>(null);
   const enabled = targets.filter((target) => !target.disabled);
   const target =
@@ -71,6 +72,7 @@ export function MoveTicketDialog({
             <Select
               value={target?.board.id ?? ''}
               disabled={busy}
+              aria-describedby={ticket.branch ? noteId : undefined}
               placeholder="No board can take this ticket"
               options={targets.map((each) => ({
                 value: each.board.id,
@@ -81,7 +83,9 @@ export function MoveTicketDialog({
             />
           </label>
           {ticket.branch ? (
-            <p className="muted">The work of this ticket stays in its repository.</p>
+            <p id={noteId} className="muted">
+              The work of this ticket stays in its repository.
+            </p>
           ) : null}
         </>
       )}
