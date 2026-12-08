@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT total(cost_usd) AS \"cost_usd!: f64\",\n                          COALESCE(SUM(ifnull(input_tokens, 0) + ifnull(output_tokens, 0)\n                                       + ifnull(cache_write_tokens, 0)), 0) AS \"tokens!: i64\"\n                   FROM runs\n                   WHERE created_at >= ? AND created_at < ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "cost_usd!: f64",
+        "ordinal": 0,
+        "type_info": "Float",
+        "origin": "Expression"
+      },
+      {
+        "name": "tokens!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "8306f5e99bfe8c6ddb638622e77ad62ccbb429b52eabe40b355c887bbbb35b6b"
+}

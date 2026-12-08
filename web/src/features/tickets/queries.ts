@@ -177,18 +177,26 @@ export interface DeleteTicketVars {
   version: number;
 }
 
+// Deletes at once; the page closing sends it with `keepalive` so it outlives the page.
+export async function deleteTicketNow(
+  key: string,
+  version: number,
+  init?: { keepalive?: boolean },
+): Promise<void> {
+  unwrapEmpty(
+    await api.DELETE('/api/v1/tickets/{ticketKey}', {
+      params: { path: { ticketKey: key }, query: { version } },
+      ...init,
+    }),
+  );
+}
+
 // Refetches the lists; the ticket itself only after a refusal, giving a retry its new version.
 export function useDeleteTicket() {
   const queryClient = useQueryClient();
   const changed = useTicketsChanged(TICKET_LISTS);
   return useMutation({
-    mutationFn: async ({ key, version }: DeleteTicketVars) => {
-      unwrapEmpty(
-        await api.DELETE('/api/v1/tickets/{ticketKey}', {
-          params: { path: { ticketKey: key }, query: { version } },
-        }),
-      );
-    },
+    mutationFn: ({ key, version }: DeleteTicketVars) => deleteTicketNow(key, version),
     onError: (_error, { key }) =>
       queryClient.invalidateQueries({ queryKey: ticketKeys.detail(key) }),
     onSettled: changed,

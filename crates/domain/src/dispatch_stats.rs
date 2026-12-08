@@ -76,7 +76,9 @@ pub fn local_day_of(at: Timestamp, offset_minutes: i32) -> i64 {
     (at.as_millis().div_euclid(MINUTE_MS) + i64::from(offset_minutes)).div_euclid(DAY_MINUTES)
 }
 
-fn day_start(day: i64, offset_minutes: i32) -> Timestamp {
+/// The first moment of a local day under a fixed offset from UTC in minutes.
+#[must_use]
+pub fn day_start(day: i64, offset_minutes: i32) -> Timestamp {
     Timestamp::from_millis(
         day.saturating_mul(DAY_MINUTES * MINUTE_MS)
             .saturating_sub(i64::from(offset_minutes) * MINUTE_MS),

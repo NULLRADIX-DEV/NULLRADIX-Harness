@@ -1,4 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { runLimited } from '../../shared/lib/runLimited';
 import { useToast } from '../../shared/ui/Toast';
 import { useActiveWork } from '../runs/activeWork';
 import { COLUMN_LABELS, PRIORITY_LABELS } from '../tickets/labels';
@@ -21,25 +22,6 @@ import { ticketProblem } from './messages';
 import { selection } from './selectionStore';
 
 const CONCURRENCY = 4;
-
-// Runs `work` over `items`, at most `limit` at a time; results keep the order of `items`.
-export async function runLimited<T, R>(
-  items: readonly T[],
-  limit: number,
-  work: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results: R[] = [];
-  let next = 0;
-  async function lane() {
-    while (next < items.length) {
-      const at = next++;
-      const item = items[at];
-      if (item !== undefined) results[at] = await work(item);
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
-  return results;
-}
 
 interface Op {
   patch: (card: TicketCard) => TicketCard;

@@ -6,6 +6,7 @@ mod autostart;
 mod backups;
 mod boards;
 mod body_guard;
+mod budgets;
 mod claude_theme;
 mod code_map;
 mod comments;
@@ -72,6 +73,7 @@ use nullradix_app::auth::AuthService;
 use nullradix_app::autostart::AutostartService;
 use nullradix_app::backups::BackupService;
 use nullradix_app::boards::BoardService;
+use nullradix_app::budgets::BudgetService;
 use nullradix_app::claude_theme::ClaudeThemeService;
 use nullradix_app::code_query::CodeQueryService;
 use nullradix_app::comments::CommentService;
@@ -133,6 +135,10 @@ pub use backups::{
     RestoreBackup, RestoreOutcomeDto, RestoreStarted, SetBackupSettings,
 };
 pub use boards::{BoardDeleted, BoardDto, BoardList, CreateBoard, RenameBoard, SetBoardRepository};
+pub use budgets::{
+    BudgetDto, BudgetList, BudgetPeriodDto, BudgetScopeDto, BudgetStandingDto, BudgetStateDto,
+    CreateBudget, UpdateBudget,
+};
 pub use claude_theme::{ClaudeThemeDto, ClaudeThemeStateDto, ClaudeThemeTargetDto, SetClaudeTheme};
 pub use code_map::{
     CodeDependencyDto, CodeDepsDto, CodeDepsList, CodeDepsOutcome, CodeDirectionDto,
@@ -326,6 +332,7 @@ pub struct ApiState {
     pub dispatcher_prompts: Arc<DispatcherPromptService>,
     pub dispatcher: Arc<DispatcherService>,
     pub dispatch_stats: Arc<DispatchStatsService>,
+    pub budgets: Arc<BudgetService>,
     pub dispatcher_log: Arc<nullradix_app::dispatch::log::DispatchLog>,
     pub suggestions: Arc<nullradix_app::dispatch::suggestions::SuggestionService>,
     pub account_pauses: Arc<AccountPauses>,
@@ -583,6 +590,12 @@ fn dispatcher_routes() -> OpenApiRouter<ApiState> {
         ))
         .routes(routes!(dispatcher_prompts::preview_prompt))
         .routes(routes!(dispatch_stats::get_dispatch_stats))
+        .routes(routes!(budgets::list_budgets, budgets::create_budget))
+        .routes(routes!(
+            budgets::get_budget,
+            budgets::update_budget,
+            budgets::delete_budget
+        ))
         .routes(routes!(dispatch_runs::start_dispatch_run))
         .routes(routes!(
             dispatcher_control::get_dispatcher,
@@ -1455,6 +1468,18 @@ pub(crate) mod tests {
                 store.clone(),
                 Arc::new(SystemClock),
                 Arc::new(nullradix_app::dispatch::local_time::UtcTime),
+            )),
+            budgets: Arc::new(BudgetService::new(
+                nullradix_app::budgets::BudgetPorts {
+                    repository: store.clone(),
+                    spend: store.clone(),
+                    projects: store.clone(),
+                    accounts: store.clone(),
+                    local: Arc::new(nullradix_app::dispatch::local_time::UtcTime),
+                },
+                Arc::new(SystemClock),
+                Arc::new(UuidV7Generator),
+                signal.clone(),
             )),
             dispatcher_log: assembled.log.clone(),
             suggestions: Arc::new(
