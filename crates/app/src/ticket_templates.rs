@@ -116,17 +116,25 @@ fn draft_of(entry: &Value) -> Option<TicketTemplateDraft> {
     })
 }
 
-/// The entries of the stored object; a row of another shape reads as no entries and is logged.
-fn stored_entries(project: Id<Project>, text: &str) -> Vec<Value> {
+/// The stored entries; the delete marker reads as none, another shape is an error.
+fn read_entries(text: &str) -> Result<Vec<Value>, &'static str> {
+    if text == BUILTIN_MARKER {
+        return Ok(Vec::new());
+    }
     let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(text) else {
-        tracing::warn!(project = %project, "a stored ticket template row is not a JSON object");
-        return Vec::new();
+        return Err("a stored ticket template row is not a JSON object");
     };
-    let Some(Value::Array(entries)) = object.remove("items") else {
-        tracing::warn!(project = %project, "a stored ticket template row has no list of items");
-        return Vec::new();
-    };
-    entries
+    match object.remove("items") {
+        Some(Value::Array(entries)) => Ok(entries),
+        _ => Err("a stored ticket template row has no list of items"),
+    }
+}
+
+fn stored_entries(project: Id<Project>, text: &str) -> Vec<Value> {
+    read_entries(text).unwrap_or_else(|reason| {
+        tracing::warn!(project = %project, "{reason}");
+        Vec::new()
+    })
 }
 
 /// Reads the stored object: an entry that fails the rules now is skipped and logged.
@@ -327,8 +335,16 @@ mod tests {
 
     #[test]
     fn a_stored_text_that_is_not_a_list_reads_as_an_empty_one() {
-        for junk in ["", "[]", "null", "7", "{", r#"{"items": 3}"#, r"{}"] {
+        for junk in ["", "[]", "7", "{", r#"{"items": 3}"#, r"{}"] {
             assert!(parse_stored(project(), junk).is_empty(), "{junk}");
         }
+    }
+
+    #[test]
+    fn the_delete_marker_reads_as_an_empty_list_without_a_complaint() {
+        assert!(parse_stored(project(), "null").is_empty());
+        assert_eq!(read_entries(BUILTIN_MARKER), Ok(Vec::new()));
+        assert!(read_entries("7").is_err());
+        assert!(read_entries("{}").is_err());
     }
 }

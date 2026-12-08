@@ -77,6 +77,11 @@ fn too_long(length: usize, max: usize) -> String {
     format!("has {length} characters, at most {max}")
 }
 
+/// The two characters emoji names need: the emoji variation selector and the zero-width joiner.
+fn joiner(letter: char) -> bool {
+    matches!(letter, '\u{fe0f}' | '\u{200d}')
+}
+
 fn examine(draft: &TicketTemplateDraft, taken: &HashSet<String>) -> Examined {
     let mut problems = Vec::new();
     let name = draft.name.trim();
@@ -87,9 +92,12 @@ fn examine(draft: &TicketTemplateDraft, taken: &HashSet<String>) -> Examined {
     } else if length > TEMPLATE_NAME_MAX {
         problems.push(("name", too_long(length, TEMPLATE_NAME_MAX)));
         None
+    } else if name.chars().all(joiner) {
+        problems.push(("name", String::from("must not be blank")));
+        None
     } else if name
         .chars()
-        .any(|letter| letter.is_control() || hidden(letter))
+        .any(|letter| letter.is_control() || (hidden(letter) && !joiner(letter)))
     {
         problems.push((
             "name",
@@ -288,6 +296,26 @@ mod tests {
             "isolate\u{2066}d",
             "zero\u{200b}width",
             "joined\u{2060}",
+        ] {
+            assert_eq!(
+                fields(TicketTemplates::parse(&[draft(name)])),
+                ["items[0].name"],
+                "{name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn emoji_joiners_are_allowed_but_not_alone() {
+        for name in ["\u{1f41e}\u{fe0f} Bug", "\u{1f469}\u{200d}\u{1f4bb} Dev"] {
+            let templates = TicketTemplates::parse(&[draft(name)]).unwrap();
+            assert_eq!(templates.items()[0].name(), name);
+        }
+        for name in [
+            "\u{200d}",
+            "\u{fe0f}",
+            " \u{200d}\u{fe0f} ",
+            "bad\u{200b}\u{200d}",
         ] {
             assert_eq!(
                 fields(TicketTemplates::parse(&[draft(name)])),
