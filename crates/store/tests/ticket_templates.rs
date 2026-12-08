@@ -1,5 +1,6 @@
 #![allow(
     clippy::unwrap_used,
+    clippy::assert_is_empty,
     clippy::too_many_lines,
     reason = "integration tests fail loudly and read as one story"
 )]

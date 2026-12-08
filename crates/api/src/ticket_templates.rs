@@ -71,7 +71,7 @@ impl From<TemplateState> for TicketTemplatesDto {
                 .iter()
                 .map(TicketTemplateDto::from)
                 .collect(),
-            version: state.version.map_or(0, |version| version.value()),
+            version: state.version.map_or(0, nullradix_domain::Version::value),
         }
     }
 }

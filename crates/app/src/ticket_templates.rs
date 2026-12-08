@@ -25,7 +25,7 @@ pub enum WriteOutcome {
 pub trait TicketTemplateRepository: Send + Sync {
     /// The stored JSON and its version; none until the first save.
     async fn read(&self, project: Id<Project>) -> Result<Option<(String, Version)>, AppError>;
-    /// Saves `text` when the stored version is `expected`, or nothing is stored and none is expected.
+    /// Saves `text` when the stored version is `expected`; none expects an unsaved row.
     async fn write(
         &self,
         project: Id<Project>,
@@ -257,7 +257,11 @@ mod tests {
     }
 
     fn names(templates: &TicketTemplates) -> Vec<&str> {
-        templates.items().iter().map(|t| t.name()).collect()
+        templates
+            .items()
+            .iter()
+            .map(nullradix_domain::TicketTemplate::name)
+            .collect()
     }
 
     #[test]
@@ -301,7 +305,7 @@ mod tests {
 
     #[test]
     fn a_stored_text_that_is_not_a_list_reads_as_an_empty_one() {
-        for junk in ["", "[]", "null", "7", "{", r#"{"items": 3}"#, r#"{}"#] {
+        for junk in ["", "[]", "null", "7", "{", r#"{"items": 3}"#, r"{}"] {
             assert!(parse_stored(project(), junk).is_empty(), "{junk}");
         }
     }

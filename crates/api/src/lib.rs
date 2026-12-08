@@ -499,6 +499,21 @@ fn search_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(search_logs::search_logs))
 }
 
+fn project_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(projects::list_projects, projects::create_project))
+        .routes(routes!(
+            projects::get_project,
+            projects::rename_project,
+            projects::delete_project
+        ))
+        .routes(routes!(
+            ticket_templates::ticket_templates,
+            ticket_templates::put_ticket_templates,
+            ticket_templates::delete_ticket_templates
+        ))
+}
+
 fn code_map_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(code_map::get_code_map))
@@ -605,17 +620,7 @@ fn routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(auth::logout))
         .routes(routes!(auth::me))
         .routes(routes!(events::events))
-        .routes(routes!(projects::list_projects, projects::create_project))
-        .routes(routes!(
-            projects::get_project,
-            projects::rename_project,
-            projects::delete_project
-        ))
-        .routes(routes!(
-            ticket_templates::ticket_templates,
-            ticket_templates::put_ticket_templates,
-            ticket_templates::delete_ticket_templates
-        ))
+        .merge(project_routes())
         .routes(routes!(boards::list_all_boards))
         .routes(routes!(boards::list_boards, boards::create_board))
         .routes(routes!(
