@@ -1,7 +1,14 @@
-import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  queryOptions,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { api, type components } from '../../shared/api/client';
 import { unwrap } from '../../shared/api/errors';
 import type { ChangeRegistry } from '../../shared/live/registry';
+import { boardsQuery } from '../boards/queries';
 
 export type BoardKnownValues = components['schemas']['BoardKnownValues'];
 export type ProjectKnownValues = components['schemas']['ProjectKnownValues'];
@@ -157,6 +164,26 @@ export function useTicketLabelChoices(projectId: string, boardId: string): Choic
   const board = useQuery(boardKnownValuesQuery(projectId, boardId));
   const everywhere = useQuery(knownValuesQuery());
   return choices(picked(board, 'labels'), picked(everywhere, 'labelKeywords'));
+}
+
+// Labels in use on the boards of a project, then the labels the dispatcher reads.
+export function useProjectLabelChoices(projectId: string): Choices {
+  const boards = useQuery(boardsQuery());
+  const own = boards.data?.filter((board) => board.projectId === projectId) ?? [];
+  const known = useQueries({
+    queries: own.map((board) => boardKnownValuesQuery(projectId, board.id)),
+  });
+  const everywhere = useQuery(knownValuesQuery());
+  const listed: Source<readonly string[]> = {
+    isError: boards.isError,
+    data: boards.data === undefined ? undefined : [],
+  };
+  const all = choices(
+    listed,
+    ...known.map((board) => picked(board, 'labels')),
+    picked(everywhere, 'labelKeywords'),
+  );
+  return { ...all, options: all.options && [...new Set(all.options)] };
 }
 
 export function useQuestionTagChoices(projectId: string): Choices {
