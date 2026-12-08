@@ -1,0 +1,392 @@
+//! Draft runs: tickets from a rough text, started on a board, read from the output, cancelled.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use nullradix_domain::ticket_draft::{self, DroppedDraft, TicketDraft};
+use nullradix_domain::{Board, Id, Project, Run, RunStatus, Timestamp};
+use parking_lot::Mutex;
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::accounts::{AccountPick, AccountPicker, AccountRequest, PickMode};
+use super::draft_answer::parse_answer;
+use super::invocation::{self, DraftInvocationInput};
+use super::runs::profile_unknown;
+use super::stream::{Joined, LineJoiner};
+use crate::accounts::AccountService;
+use crate::boards::{self, BoardRepository};
+use crate::dispatcher_config::DispatcherConfigService;
+use crate::projects::ProjectRepository;
+use crate::runs::{OutputStream, RunService, RunSpec};
+use crate::{AppError, FieldProblem};
+
+/// Prefix of the label of a draft run; the board id follows.
+const LABEL_PREFIX: &str = "ticket-draft ";
+
+/// Output lines read per page.
+const PAGE_LINES: u32 = 1000;
+/// Longest output line kept whole.
+const LINE_MAX: usize = 1024 * 1024;
+/// Output bytes read in all; a run saying more has no usable answer.
+const OUTPUT_MAX: usize = 8 * 1024 * 1024;
+
+/// How far a draft run has come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftState {
+    Running,
+    Ready,
+    Failed,
+    Cancelled,
+}
+
+/// Why a draft run gave no drafts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftFailure {
+    pub code: &'static str,
+    pub message: String,
+}
+
+/// A draft run and, once it is ready, what it suggested.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TicketDraftView {
+    pub run: Id<Run>,
+    pub project: Id<Project>,
+    pub board: Id<Board>,
+    pub state: DraftState,
+    pub created_at: Timestamp,
+    pub drafts: Vec<TicketDraft>,
+    pub dropped: Vec<DroppedDraft>,
+    pub failure: Option<DraftFailure>,
+}
+
+/// Everything the draft runs work with.
+pub struct DraftParts {
+    pub runs: Arc<RunService>,
+    pub config: Arc<DispatcherConfigService>,
+    pub accounts: Arc<AccountService>,
+    pub picker: Arc<AccountPicker>,
+    pub boards: Arc<dyn BoardRepository>,
+    pub projects: Arc<dyn ProjectRepository>,
+    /// The plugin serving the memory tools, whose tools the run is denied.
+    pub memory_plugin: String,
+    /// The empty folder the runs work in.
+    pub folder: PathBuf,
+}
+
+pub struct TicketDrafts {
+    parts: DraftParts,
+    /// Boards whose draft is being started; a second start on one fails.
+    starting: Mutex<HashSet<Id<Board>>>,
+}
+
+impl std::fmt::Debug for TicketDrafts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TicketDrafts").finish_non_exhaustive()
+    }
+}
+
+/// Gives the place of a start back, also when the start fails or stops early.
+struct Starting<'a> {
+    set: &'a Mutex<HashSet<Id<Board>>>,
+    board: Id<Board>,
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        self.set.lock().remove(&self.board);
+    }
+}
+
+fn label_of(board: Id<Board>) -> String {
+    format!("{LABEL_PREFIX}{board}")
+}
+
+fn not_found(run: Id<Run>) -> AppError {
+    AppError::not_found(
+        "ticket-draft-not-found",
+        format!("there is no ticket draft {run}"),
+    )
+}
+
+fn running(board: Id<Board>) -> AppError {
+    AppError::conflict(
+        "ticket-draft-running",
+        format!("a draft for board {board} is running already"),
+    )
+}
+
+fn text_invalid(error: &ticket_draft::DraftError) -> AppError {
+    let message = error.to_string();
+    AppError::invalid("ticket-draft-text-invalid", message.clone()).with_fields(vec![
+        FieldProblem {
+            field: String::from("text"),
+            message,
+        },
+    ])
+}
+
+fn answer_invalid(message: impl Into<String>) -> DraftFailure {
+    DraftFailure {
+        code: "ticket-draft-answer-invalid",
+        message: message.into(),
+    }
+}
+
+/// A draft run found by id: the run and the board its label names.
+struct Found {
+    run: Run,
+    board: Id<Board>,
+}
+
+impl TicketDrafts {
+    #[must_use]
+    pub fn new(parts: DraftParts) -> Arc<Self> {
+        Arc::new(Self {
+            parts,
+            starting: Mutex::default(),
+        })
+    }
+
+    /// Starts a draft run for `text` on a board; the run answers in its output.
+    pub async fn start(
+        &self,
+        project: Id<Project>,
+        board: Id<Board>,
+        text: &str,
+    ) -> Result<TicketDraftView, AppError> {
+        let found = self
+            .parts
+            .boards
+            .get(board)
+            .await?
+            .filter(|found| found.board.project() == project);
+        let Some(found) = found else {
+            return Err(boards::missing(self.parts.projects.as_ref(), project, board).await);
+        };
+        let text = ticket_draft::draft_text(text).map_err(|error| text_invalid(&error))?;
+        if !self.starting.lock().insert(board) {
+            return Err(running(board));
+        }
+        let _place = Starting {
+            set: &self.starting,
+            board,
+        };
+        let label = label_of(board);
+        if self
+            .parts
+            .runs
+            .active()
+            .await?
+            .iter()
+            .any(|run| run.label().as_str() == label)
+        {
+            return Err(running(board));
+        }
+        let config = self.parts.config.get().await?.config;
+        let chosen = match self
+            .parts
+            .picker
+            .pick(&AccountRequest::default(), &config, PickMode::Start)
+            .await?
+        {
+            AccountPick::Picked(chosen) => chosen,
+            AccountPick::Waiting { reason, .. } => {
+                return Err(super::control::no_account_free(reason));
+            }
+        };
+        let name = config
+            .planning
+            .profile
+            .as_deref()
+            .unwrap_or(&config.default_profile);
+        let profile = config.profile(name).ok_or_else(|| profile_unknown(name))?;
+        let account = self.parts.accounts.get(chosen.account).await?;
+        let id = self.parts.runs.next_id();
+        let run_id = id.to_string();
+        let invocation = invocation::draft(&DraftInvocationInput {
+            claude: &config.claude,
+            profile,
+            memory_plugin: &self.parts.memory_plugin,
+            run_id: &run_id,
+            config_dir: account
+                .config_dir()
+                .map(nullradix_domain::ConfigDir::as_str),
+            git_bash: config.claude.git_bash_path.as_deref(),
+        });
+        let spec = RunSpec {
+            program: invocation.program,
+            args: invocation.args,
+            cwd: self.parts.folder.clone(),
+            timeout: Some(invocation.timeout),
+            env: invocation.env,
+            stdin: Some(ticket_draft::prompt(
+                found.board.name().as_str(),
+                &found.project_key,
+                &text,
+            )),
+            claude: true,
+        };
+        let run = self
+            .parts
+            .runs
+            .start_planned(id, &label, &spec, None)
+            .await?;
+        self.parts.picker.record_start(run.id(), &chosen).await;
+        Ok(TicketDraftView {
+            run: run.id(),
+            project,
+            board,
+            state: DraftState::Running,
+            created_at: run.created_at(),
+            drafts: Vec::new(),
+            dropped: Vec::new(),
+            failure: None,
+        })
+    }
+
+    /// The state of a draft run and, when it is ready, its drafts; never writes.
+    pub async fn read(&self, run: Id<Run>) -> Result<TicketDraftView, AppError> {
+        let Found { run, board } = self.find(run).await?;
+        let project = self.project_of(run.id(), board).await?;
+        let mut view = TicketDraftView {
+            run: run.id(),
+            project,
+            board,
+            state: DraftState::Running,
+            created_at: run.created_at(),
+            drafts: Vec::new(),
+            dropped: Vec::new(),
+            failure: None,
+        };
+        match run.status() {
+            RunStatus::Starting | RunStatus::Running => {}
+            RunStatus::Cancelled => view.state = DraftState::Cancelled,
+            RunStatus::Failed | RunStatus::TimedOut | RunStatus::Lost => {
+                view.state = DraftState::Failed;
+                view.failure = Some(DraftFailure {
+                    code: "ticket-draft-run-failed",
+                    message: run.error().map_or_else(
+                        || format!("the run ended {}", run.status().as_str()),
+                        str::to_owned,
+                    ),
+                });
+            }
+            RunStatus::Succeeded => match self.answer(run.id()).await? {
+                Ok(text) => match parse_answer(&text) {
+                    Ok(set) => {
+                        view.state = DraftState::Ready;
+                        view.drafts = set.drafts;
+                        view.dropped = set.dropped;
+                    }
+                    Err(error) => {
+                        view.state = DraftState::Failed;
+                        view.failure = Some(answer_invalid(error.to_string()));
+                    }
+                },
+                Err(failure) => {
+                    view.state = DraftState::Failed;
+                    view.failure = Some(failure);
+                }
+            },
+        }
+        Ok(view)
+    }
+
+    /// Asks a running draft run to stop; a finished one is `run-finished`.
+    pub async fn cancel(&self, run: Id<Run>) -> Result<(), AppError> {
+        let found = self.find(run).await?;
+        self.project_of(run, found.board).await?;
+        self.parts.runs.cancel(run).await?;
+        Ok(())
+    }
+
+    /// The draft run with this id; any other run, or none, is not found.
+    async fn find(&self, id: Id<Run>) -> Result<Found, AppError> {
+        let run = match self.parts.runs.get(id).await {
+            Ok(run) => run,
+            Err(error) if error.code() == "run-not-found" => return Err(not_found(id)),
+            Err(error) => return Err(error),
+        };
+        let board = run
+            .label()
+            .as_str()
+            .strip_prefix(LABEL_PREFIX)
+            .and_then(|rest| Uuid::parse_str(rest).ok())
+            .map(Id::from_uuid)
+            .filter(|_| run.dispatch().is_none())
+            .ok_or_else(|| not_found(id))?;
+        Ok(Found { run, board })
+    }
+
+    /// The project of the board a draft belongs to; a board gone makes the draft gone too.
+    async fn project_of(&self, run: Id<Run>, board: Id<Board>) -> Result<Id<Project>, AppError> {
+        self.parts
+            .boards
+            .get(board)
+            .await?
+            .map(|found| found.board.project())
+            .ok_or_else(|| not_found(run))
+    }
+
+    /// The answer text of the final result event, or why there is none.
+    async fn answer(&self, run: Id<Run>) -> Result<Result<String, DraftFailure>, AppError> {
+        let mut joiner = LineJoiner::with_cap(LINE_MAX);
+        let mut result: Option<Result<String, &'static str>> = None;
+        let mut total = 0_usize;
+        let mut after = 0_i64;
+        loop {
+            let (_, progress) = self.parts.runs.output(run, after, PAGE_LINES).await?;
+            let read = progress.lines.len();
+            for line in progress.lines {
+                after = line.seq;
+                if line.stream != OutputStream::Stdout {
+                    continue;
+                }
+                total = total.saturating_add(line.text.len());
+                if total > OUTPUT_MAX {
+                    return Ok(Err(answer_invalid("the output of the run is too large")));
+                }
+                if let Some(Joined::Line(text)) = joiner.push(&line.text, line.continues) {
+                    result = result_event(&text).or(result);
+                }
+            }
+            let full = progress.more || u32::try_from(read).is_ok_and(|read| read >= PAGE_LINES);
+            if !full {
+                break;
+            }
+        }
+        if let Some(Joined::Line(text)) = joiner.finish() {
+            result = result_event(&text).or(result);
+        }
+        Ok(match result {
+            Some(Ok(text)) => Ok(text),
+            Some(Err(reason)) => Err(answer_invalid(reason)),
+            None => Err(answer_invalid("the run ended without a result")),
+        })
+    }
+}
+
+/// What a result event says: the answer text, or why it is no answer; other lines are `None`.
+fn result_event(line: &str) -> Option<Result<String, &'static str>> {
+    if !line.contains("\"result\"") {
+        return None;
+    }
+    let event: Value = serde_json::from_str(line).ok()?;
+    if event.get("type").and_then(Value::as_str) != Some("result") {
+        return None;
+    }
+    let success = event.get("subtype").and_then(Value::as_str) == Some("success")
+        && event.get("is_error").and_then(Value::as_bool) != Some(true);
+    if !success {
+        return Some(Err("the run ended with an error result"));
+    }
+    Some(
+        event
+            .get("result")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or("the result holds no text"),
+    )
+}

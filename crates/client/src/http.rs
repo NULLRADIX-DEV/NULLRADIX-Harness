@@ -2093,6 +2093,9 @@ mod tests {
                 local_time: Arc::new(nullradix_app::dispatch::local_time::UtcTime),
                 notifier: Arc::new(nullradix_app::notifier::NoNotifier),
                 interval: None,
+                projects: store.clone(),
+                memory_plugin: String::from("nullradix"),
+                drafts_dir: scratch.join("drafts"),
             },
         );
         let themes = theme_service(&store, &signal);
@@ -2173,6 +2176,7 @@ mod tests {
             decisions: assembled.decisions,
             merges: assembled.merges,
             retries: assembled.retries,
+            drafts: assembled.drafts,
             notes,
             known_values: Arc::new(nullradix_app::known_values::KnownValueService::new(
                 store.clone(),

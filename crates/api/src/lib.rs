@@ -55,6 +55,7 @@ mod snippets;
 mod theme_catalog;
 mod theme_fetch;
 mod themes;
+mod ticket_drafts;
 mod tickets;
 mod usage;
 mod web;
@@ -269,6 +270,10 @@ pub use themes::{
     ChooseTheme, ColorSchemeDto, SaveThemeSettings, SetThemeCode, ThemeDto, ThemeListDto,
     ThemeOptionDto, ThemeSettingDto, ThemeSettingValueDto, ThemeSettingsDto,
 };
+pub use ticket_drafts::{
+    DraftFailureDto, DroppedDraftDto, StartTicketDraft, TicketDraftDto, TicketDraftItemDto,
+    TicketDraftStateDto,
+};
 pub use tickets::{
     AcceptTicket, AddStep, CardDto, CardList, CardTextDto, ChangeStep, ClaimPlanning, ClaimTicket,
     ColumnDto, CreateTicket, HistoryDto, ImportTickets, ImportedTickets, MoveStep, MoveTicket,
@@ -349,6 +354,8 @@ pub struct ApiState {
     pub decisions: Arc<ReviewDecisions>,
     pub merges: Arc<nullradix_app::dispatch::merge_jobs::MergeQueue>,
     pub retries: Arc<nullradix_app::dispatch::merge_retry::MergeRetry>,
+    /// Tickets from text: draft runs on a board.
+    pub drafts: Arc<nullradix_app::dispatch::drafts::TicketDrafts>,
     pub notes: Arc<NoteService>,
     pub known_values: Arc<KnownValueService>,
     pub inbox: Arc<InboxService>,
@@ -546,6 +553,15 @@ fn step_up_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(auth::step_up_setting, auth::set_step_up_setting))
 }
 
+fn ticket_draft_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(ticket_drafts::start_ticket_draft))
+        .routes(routes!(
+            ticket_drafts::get_ticket_draft,
+            ticket_drafts::cancel_ticket_draft
+        ))
+}
+
 fn review_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(merge::list_merges))
@@ -697,7 +713,8 @@ fn routes() -> OpenApiRouter<ApiState> {
         .merge(step_up_routes())
         .merge(run_routes())
         .merge(question_routes())
-        .merge(review_routes());
+        .merge(review_routes())
+        .merge(ticket_draft_routes());
     let v1 = extension_routes(v1)
         .merge(dispatcher_routes())
         .merge(memory_source_routes())
@@ -1451,6 +1468,9 @@ pub(crate) mod tests {
                 local_time: Arc::new(nullradix_app::dispatch::local_time::UtcTime),
                 notifier: Arc::new(nullradix_app::notifier::NoNotifier),
                 interval: None,
+                projects: store.clone(),
+                memory_plugin: String::from("nullradix"),
+                drafts_dir: runs_dir.path().join("drafts"),
             },
         );
         let pauses = assembled.pauses.clone();
@@ -1503,6 +1523,7 @@ pub(crate) mod tests {
             decisions: assembled.decisions.clone(),
             merges: assembled.merges.clone(),
             retries: assembled.retries.clone(),
+            drafts: assembled.drafts.clone(),
             notes,
             known_values: Arc::new(KnownValueService::new(
                 store.clone(),
