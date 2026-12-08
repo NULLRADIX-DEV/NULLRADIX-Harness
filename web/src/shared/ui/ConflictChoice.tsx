@@ -21,7 +21,8 @@ export function ConflictChoice({
   // Puts the focus on the reload button when the choice opens.
   autoFocus?: boolean;
   onReload: () => void;
-  onKeep: () => void;
+  // Left out where there is nothing of the person's own to keep.
+  onKeep?: () => void;
 }) {
   return (
     <div
@@ -50,9 +51,11 @@ export function ConflictChoice({
         >
           {reloadLabel}
         </Button>
-        <Button type="button" className="small" disabled={busy || !loaded} onClick={onKeep}>
-          Keep mine
-        </Button>
+        {onKeep && (
+          <Button type="button" className="small" disabled={busy || !loaded} onClick={onKeep}>
+            Keep mine
+          </Button>
+        )}
       </div>
     </div>
   );

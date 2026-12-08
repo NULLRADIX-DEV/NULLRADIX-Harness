@@ -14,12 +14,21 @@ import { PROJECT_LABEL } from '../projects/labels';
 import { ProjectsSection } from '../projects/ProjectsSection';
 import { SNIPPET_LABEL } from '../snippets/labels';
 import { SnippetsSection } from '../snippets/SnippetsSection';
+import {
+  TEMPLATE_FIELD,
+  TEMPLATE_LABEL,
+  TEMPLATE_NEW,
+  TEMPLATE_PROJECT,
+  TEMPLATE_RESTORE,
+} from '../templates/labels';
+import { TemplatesSection } from '../templates/TemplatesSection';
 import { STEP_UP_CODE_LABEL, STEP_UP_LABEL } from '../stepUp/labels';
 import { CatalogSection } from '../themes/CatalogSection';
 import { THEME_LABEL } from '../themes/labels';
 import { ThemesSection } from '../themes/ThemesSection';
 import { AppearanceSection } from './AppearanceSection';
 import { AutostartSection } from './AutostartSection';
+import { DOCUMENT_ICON } from './icons';
 import { InterfaceSection } from './InterfaceSection';
 import { GENERAL_LABEL, INTERFACE_LABEL, PLUGIN_LABEL, USAGE_LABEL } from './labels';
 import { PluginSection } from './PluginSection';
@@ -144,6 +153,26 @@ export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = 
     icon: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
     keywords: Object.values(PROJECT_LABEL),
     Component: ProjectsSection,
+  },
+  {
+    id: 'ticket-templates',
+    group: 'workspace',
+    title: 'Ticket templates',
+    hint: 'Prefilled tickets per project',
+    icon: DOCUMENT_ICON,
+    keywords: [
+      TEMPLATE_LABEL,
+      TEMPLATE_NEW,
+      TEMPLATE_RESTORE,
+      TEMPLATE_PROJECT,
+      ...Object.values(TEMPLATE_FIELD),
+      'template',
+      'bug',
+      'feature',
+      'refactor',
+      'acceptance',
+    ],
+    Component: TemplatesSection,
   },
   {
     id: 'accounts',

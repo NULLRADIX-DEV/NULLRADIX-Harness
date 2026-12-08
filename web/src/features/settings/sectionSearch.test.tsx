@@ -6,6 +6,7 @@ import { fakeApi, json } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import { SECTIONS, sectionMatches, type SettingsSectionDef } from './sections';
 
+const PROJECT_ID = '0190a0b0-0000-7000-8000-000000000001';
 const CONTROLS = ['textbox', 'combobox', 'checkbox', 'switch', 'group'] as const;
 
 // What a person could type to find a field: names of controls and headings outside of lists.
@@ -94,6 +95,20 @@ async function shown(section: SettingsSectionDef): Promise<HTMLElement> {
     });
     renderApp('/settings#backups');
     await screen.findByRole('switch', { name: 'Back up on a schedule' });
+  } else if (section.id === 'ticket-templates') {
+    fakeApi({
+      'GET /api/v1/projects': () =>
+        json(200, {
+          items: [
+            { id: PROJECT_ID, key: 'ARC', name: 'Arches', createdAt: 1, updatedAt: 1, version: 1 },
+          ],
+        }),
+      'GET /api/v1/boards': () => json(200, { items: [] }),
+      [`GET /api/v1/projects/${PROJECT_ID}/ticket-templates`]: () =>
+        json(200, { items: [], version: 0 }),
+    });
+    renderApp('/settings#ticket-templates');
+    await screen.findByRole('button', { name: 'New template' });
   } else {
     renderApp(`/settings#${section.id}`);
     await screen.findByRole('heading', { level: 2 });
