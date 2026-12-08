@@ -317,7 +317,8 @@ impl RunService {
 
     /// Starts a run for a caller; labels of the daemon's own runs are refused.
     pub async fn start(self: &Arc<Self>, label: &str, spec: &RunSpec) -> Result<Run, AppError> {
-        if label.starts_with(DRAFT_LABEL_PREFIX) {
+        // RunLabel::parse trims, so the check reads the label as it is stored
+        if label.trim_start().starts_with(DRAFT_LABEL_PREFIX) {
             return Err(AppError::invalid(
                 "run-label-reserved",
                 format!("labels starting with \"{DRAFT_LABEL_PREFIX}\" are kept for ticket drafts"),

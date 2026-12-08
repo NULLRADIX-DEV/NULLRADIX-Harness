@@ -976,7 +976,13 @@ async fn runs_that_are_no_drafts_are_not_found() {
         .unwrap();
     // the label of a draft is kept for the draft service
     let started = fx.runner.specs.lock().unwrap().len();
-    for reserved in [label.as_str(), "ticket-draft nope", "ticket-draft "] {
+    let padded = format!(" \t{label}");
+    for reserved in [
+        label.as_str(),
+        padded.as_str(),
+        "ticket-draft nope",
+        "ticket-draft ",
+    ] {
         let error = fx.runs.start(reserved, &spec).await.unwrap_err();
         assert_eq!(code(&error), (ErrorKind::Invalid, "run-label-reserved"));
     }
