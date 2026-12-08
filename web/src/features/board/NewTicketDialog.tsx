@@ -53,6 +53,8 @@ const EMPTY: Draft = {
 };
 
 const NO_TEMPLATE = 'none';
+// Shown while the applied template is no longer in the list.
+const APPLIED_GONE = 'applied';
 
 // What a fresh dialog holds once the template is applied to it.
 function baselineOf(applied: TicketTemplate | null, opt: AutoLabels | null): Draft {
@@ -77,7 +79,8 @@ function templateValue(
   applied: TicketTemplate | null,
 ): string {
   const index = templates.findIndex((template) => template.name === applied?.name);
-  return index < 0 ? NO_TEMPLATE : String(index);
+  if (index >= 0) return String(index);
+  return applied === null ? NO_TEMPLATE : APPLIED_GONE;
 }
 
 export interface TicketPrefill {
@@ -122,6 +125,8 @@ export function NewTicketDialog({
   const [asking, setAsking] = useState(false);
   const create = useCreateTicket();
   const titleId = useId();
+  const templateLabelId = useId();
+  const priorityLabelId = useId();
   const labelsId = useId();
   const errorId = useId();
   const problems = fieldErrors(create.error);
@@ -261,8 +266,10 @@ export function NewTicketDialog({
       <h2 id={titleId}>New ticket on {board.name}</h2>
       {templates.length > 0 && (
         <label className="field">
-          <span>Template</span>
+          <span id={templateLabelId}>Template</span>
           <Select
+            aria-labelledby={templateLabelId}
+            placeholder={applied?.name ?? ''}
             value={templateValue(templates, applied)}
             options={[
               { value: NO_TEMPLATE, label: 'No template' },
@@ -272,7 +279,7 @@ export function NewTicketDialog({
               })),
             ]}
             onChange={(value) => {
-              pickTemplate(templates[Number(value)] ?? null);
+              pickTemplate(value === NO_TEMPLATE ? null : (templates[Number(value)] ?? null));
             }}
           />
         </label>
@@ -280,6 +287,7 @@ export function NewTicketDialog({
       <label className="field">
         <span>Title</span>
         <input
+          autoFocus
           value={draft.title}
           autoComplete="off"
           {...aria('title')}
@@ -304,8 +312,9 @@ export function NewTicketDialog({
       <FieldError id={`${errorId}-description`} message={problems['description']} />
       <div className="db-fields">
         <label className="field">
-          <span>Priority</span>
+          <span id={priorityLabelId}>Priority</span>
           <Select
+            aria-labelledby={priorityLabelId}
             value={draft.priority}
             options={PRIORITY_OPTIONS}
             onChange={(priority) => {

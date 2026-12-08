@@ -6,7 +6,7 @@ import { createQueryClient } from '../../app/queryClient';
 import { BOARD_ID, PROJECT_ID, board, boardServer, entry, ticket } from '../../test/boardServer';
 import { json, problem } from '../../test/fakeApi';
 import { choose } from '../../test/select';
-import type { TicketTemplate } from '../templates/queries';
+import { ticketTemplatesQuery, type TicketTemplate } from '../templates/queries';
 import { NewTicketDialog } from './NewTicketDialog';
 
 const CREATE = `POST /api/v1/projects/${PROJECT_ID}/boards/${BOARD_ID}/tickets`;
@@ -33,8 +33,9 @@ async function open(items: TicketTemplate[] | 'failed', onClose = vi.fn()) {
   api.set(TEMPLATES, () =>
     items === 'failed' ? problem(500, 'internal', 'broken') : json(200, { items, version: 0 }),
   );
+  const queryClient = createQueryClient({ retry: false });
   render(
-    <AppProviders queryClient={createQueryClient({ retry: false })}>
+    <AppProviders queryClient={queryClient}>
       <NewTicketDialog board={board()} onClose={onClose} onCreated={vi.fn()} />
     </AppProviders>,
   );
@@ -42,7 +43,7 @@ async function open(items: TicketTemplate[] | 'failed', onClose = vi.fn()) {
   await vi.waitFor(() => {
     expect(api.requests(TEMPLATES)).toHaveLength(1);
   });
-  return { api, form, onClose };
+  return { api, form, onClose, queryClient };
 }
 
 async function pick(name: string) {
@@ -151,16 +152,14 @@ describe('the template select of the New ticket dialog', () => {
     ['a failed load', 'failed' as const],
   ])('shows no select for %s and still creates', async (_name, items) => {
     const { api, form } = await open(items);
-    await waitFor(() => {
-      expect(screen.queryByRole('combobox', { name: 'Template' })).not.toBeInTheDocument();
-    });
     await userEvent.type(form.getByRole('textbox', { name: 'Title' }), 'Plain');
     await userEvent.click(form.getByRole('button', { name: 'Create' }));
     expect(await created(api)).toMatchObject({ title: 'Plain', priority: 'normal' });
+    expect(screen.queryByRole('combobox', { name: 'Template' })).not.toBeInTheDocument();
   });
 
   it('turns Auto on for a template label equal to the opt-in label', async () => {
-    const { form } = await open([{ ...FEATURE, labels: ['auto'] }]);
+    const { form, onClose } = await open([{ ...FEATURE, labels: ['auto'] }]);
     const toggle = form.getByRole('switch', { name: 'Auto' });
     await waitFor(() => {
       expect(toggle).toBeEnabled();
@@ -168,5 +167,44 @@ describe('the template select of the New ticket dialog', () => {
     expect(toggle).not.toBeChecked();
     await pick('Feature');
     expect(toggle).toBeChecked();
+
+    await userEvent.click(form.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('focuses the title when the templates are already cached', async () => {
+    const { api } = boardServer({ entries: [entry(ticket())] });
+    const queryClient = createQueryClient({ retry: false });
+    queryClient.setQueryData(ticketTemplatesQuery(PROJECT_ID).queryKey, {
+      items: [BUG],
+      version: 0,
+    });
+    render(
+      <AppProviders queryClient={queryClient}>
+        <NewTicketDialog board={board()} onClose={vi.fn()} onCreated={vi.fn()} />
+      </AppProviders>,
+    );
+    expect(await screen.findByRole('combobox', { name: 'Template' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Title' })).toHaveFocus();
+    expect(api.requests(TEMPLATES)).toHaveLength(0);
+  });
+
+  it('still clears the fields for No template when the applied template left the list', async () => {
+    const { form, queryClient } = await open([BUG, FEATURE]);
+    await pick('Bug');
+    queryClient.setQueryData(ticketTemplatesQuery(PROJECT_ID).queryKey, {
+      items: [FEATURE],
+      version: 1,
+    });
+    const select = await screen.findByRole('combobox', { name: 'Template' });
+    await waitFor(() => {
+      expect(select).toHaveTextContent('Bug');
+    });
+    await pick('No template');
+
+    expect(form.getByRole('textbox', { name: 'Acceptance' })).toHaveValue('');
+    expect(form.getByRole('textbox', { name: 'Description' })).toHaveValue('');
+    expect(form.getByRole('combobox', { name: 'Labels' })).toHaveValue('');
   });
 });
