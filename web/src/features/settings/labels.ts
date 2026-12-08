@@ -16,7 +16,7 @@ export const INTERFACE_LABEL = {
 // Texts of the usage settings: shown there and found by the filter.
 export const USAGE_LABEL = {
   switch: 'Read Claude usage limits',
-  understood: 'Understood',
+  understood: 'Understood, I want to read the usage limits.',
 } as const;
 
 // Texts of the Claude plugin settings: shown there and found by the filter.

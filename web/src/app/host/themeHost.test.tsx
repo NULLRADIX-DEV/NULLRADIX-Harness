@@ -15,7 +15,7 @@ import { useEffect } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BOARD_STORAGE_KEY } from '../../features/board/boardChoice';
 import { boardKeys } from '../../features/boards/queries';
-import { interfaceServer, json } from '../../test/fakeApi';
+import { interfaceServer, json, problem } from '../../test/fakeApi';
 import { BOARD_ID } from '../../test/boardServer';
 import type { ThemeSettingSpec } from '../../shared/query/themes';
 import { OPS_BOARD_ID, SIDE_BOARD_ID, renderShell } from '../../test/renderShell';
@@ -255,6 +255,66 @@ describe('settings', () => {
       expect(last().settings.values).toMatchObject({ density: 'compact', claudeUsage: false });
     });
     expect(server.patches).toEqual([{ density: 'compact', claudeUsage: false }]);
+    await waitFor(() => {
+      expect(reads()).toBeGreaterThan(before);
+    });
+  });
+
+  it('rejects the update when the daemon refuses the save', async () => {
+    const server = interfaceServer({ saved: true });
+    renderShell(ocean, {
+      routes: {
+        ...server.routes,
+        'PATCH /api/v1/settings/interface': () =>
+          problem(422, 'settings-invalid', 'density is refused'),
+      },
+    });
+    await waitFor(() => {
+      expect(last().settings.values).not.toBeNull();
+    });
+    let refused: unknown;
+    await act(async () => {
+      await last()
+        .settings.update({ density: 'compact' })
+        .catch((error: unknown) => {
+          refused = error;
+        });
+    });
+    expect(refused).toMatchObject({ detail: 'density is refused' });
+    expect(last().settings.values?.density).toBe('comfortable');
+  });
+
+  it('still gives the theme and the defaults when the interface settings cannot be read', async () => {
+    renderShell(ocean, {
+      routes: { 'GET /api/v1/settings/interface': () => problem(500, 'internal', 'down') },
+    });
+    await waitFor(() => {
+      expect(last().settings.values).toEqual({
+        theme: 'ocean',
+        density: 'comfortable',
+        claudeUsage: false,
+      });
+    });
+    expect(last().settings.loading).toBe(false);
+  });
+
+  it('refreshes the limits for the usage patch of a theme that saves again at once', async () => {
+    const server = interfaceServer({ claudeUsage: true, saved: true });
+    renderShell(ocean, { routes: server.routes });
+    await waitFor(() => {
+      expect(last().settings.values?.claudeUsage).toBe(true);
+    });
+    const reads = () => fakeCalls('GET /api/v1/accounts/usage').length;
+    await waitFor(() => {
+      expect(reads()).toBeGreaterThan(0);
+    });
+    const before = reads();
+    await act(async () => {
+      await Promise.all([
+        last().settings.update({ claudeUsage: false }),
+        last().settings.update({ density: 'compact' }),
+      ]);
+    });
     await waitFor(() => {
       expect(reads()).toBeGreaterThan(before);
     });

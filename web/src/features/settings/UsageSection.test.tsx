@@ -3,7 +3,7 @@ import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { fakeApi, interfaceServer, json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
-import { accountKeys } from '../accounts/queries';
+import { USAGE_READING_KEY } from '../../shared/lib/interfaceSettings';
 import { usageHint } from './UsageSection';
 
 const SWITCH = 'Read Claude usage limits';
@@ -19,7 +19,7 @@ function toggle() {
 }
 
 function understood() {
-  return screen.getByRole('checkbox', { name: 'Understood' });
+  return screen.getByRole('checkbox', { name: 'Understood, I want to read the usage limits.' });
 }
 
 describe('Usage settings', () => {
@@ -42,7 +42,7 @@ describe('Usage settings', () => {
   it('turns the reading on after the agreement and hides the warning', async () => {
     const server = serve();
     const { queryClient } = renderApp('/settings#usage');
-    const key = [...accountKeys.all, 'usage'];
+    const key = USAGE_READING_KEY;
     queryClient.setQueryData(key, { enabled: false, items: [] });
     await waitFor(() => {
       expect(understood()).toBeEnabled();
@@ -51,7 +51,9 @@ describe('Usage settings', () => {
     await userEvent.click(toggle());
     expect(toggle()).toBeChecked();
     expect(screen.queryByText(/undocumented Anthropic endpoint/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('checkbox', { name: 'Understood' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('checkbox', { name: 'Understood, I want to read the usage limits.' }),
+    ).not.toBeInTheDocument();
     expect(screen.getByText(usageHint(true))).toBeVisible();
     await waitFor(() => {
       expect(server.state().claudeUsage).toBe(true);
@@ -68,7 +70,9 @@ describe('Usage settings', () => {
     await waitFor(() => {
       expect(toggle()).toBeChecked();
     });
-    expect(screen.queryByRole('checkbox', { name: 'Understood' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('checkbox', { name: 'Understood, I want to read the usage limits.' }),
+    ).not.toBeInTheDocument();
     expect(toggle()).toBeEnabled();
     await userEvent.click(toggle());
     expect(toggle()).not.toBeChecked();
@@ -94,7 +98,9 @@ describe('Usage settings', () => {
       },
     });
     renderApp('/settings#usage');
-    expect(await screen.findByRole('checkbox', { name: 'Understood' })).toBeDisabled();
+    expect(
+      await screen.findByRole('checkbox', { name: 'Understood, I want to read the usage limits.' }),
+    ).toBeDisabled();
     expect(toggle()).toBeDisabled();
     answer();
     await waitFor(() => {
@@ -123,5 +129,22 @@ describe('Usage settings', () => {
     expect(screen.getByText(/undocumented Anthropic endpoint/)).toBeVisible();
     expect(understood()).not.toBeChecked();
     expect(toggle()).toBeDisabled();
+  });
+
+  it('shows the warning as a note with the facts, and ties the locked switch to it', async () => {
+    serve();
+    renderApp('/settings#usage');
+    const note = await screen.findByRole('note');
+    expect(note).toHaveTextContent('.credentials.json');
+    expect(note).toHaveTextContent('api.anthropic.com/api/oauth/usage');
+    expect(note).toHaveTextContent('at most once a minute');
+    expect(note).toHaveTextContent('may act without notice');
+    await waitFor(() => {
+      expect(understood()).toBeEnabled();
+    });
+    expect(toggle().getAttribute('aria-describedby')).toContain(note.id);
+    await userEvent.click(understood());
+    await userEvent.click(toggle());
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
   });
 });

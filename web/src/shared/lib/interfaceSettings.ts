@@ -48,6 +48,9 @@ export const INTERFACE_DEFAULTS: InterfaceSettings = {
 
 export const interfaceKeys = { all: ['interface-settings'] as const };
 
+// The limits reading of the accounts; it follows the Claude usage switch.
+export const USAGE_READING_KEY = ['accounts', 'usage'] as const;
+
 // Another tab or window saving a setting refreshes the answer.
 export const interfaceLive: ChangeRegistry = {
   setting: [interfaceKeys.all],
@@ -214,11 +217,16 @@ interface Saving {
 // Saves a patch at once on screen and on the daemon; a refusal puts the fields back.
 export function useUpdateInterface() {
   const queryClient = useQueryClient();
-  const { mutate } = useMutation({
+  const { mutateAsync } = useMutation({
     // one patch at a time, in the order they were made
     scope: { id: 'interface-settings' },
     mutationFn: async ({ patch }: Saving) =>
       unwrap(await api.PATCH('/api/v1/settings/interface', { body: patch })),
+    onSuccess: (_saved, { patch }) => {
+      if (patch.claudeUsage !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: USAGE_READING_KEY });
+      }
+    },
     onError: (_error, { patch, before }) => {
       queryClient.setQueryData<InterfaceSettings>(interfaceKeys.all, (current) => {
         const reverted = revertPatch(current ?? before, before, patch);
@@ -248,8 +256,16 @@ export function useUpdateInterface() {
       queryClient.setQueryData(interfaceKeys.all, next);
       writeCachedSettings(next);
       saving.set(queryClient, savingCount(queryClient) + 1);
-      mutate({ patch, before }, options);
+      // every call hears its own answer, however many patches follow it
+      mutateAsync({ patch, before }).then(
+        () => {
+          options?.onSuccess?.();
+        },
+        (error: unknown) => {
+          options?.onError?.(error instanceof Error ? error : new Error(String(error)));
+        },
+      );
     },
-    [queryClient, mutate],
+    [queryClient, mutateAsync],
   );
 }

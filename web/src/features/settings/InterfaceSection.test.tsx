@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { fakeApi, interfaceServer, problem } from '../../test/fakeApi';
+import { fakeApi, interfaceServer, json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import { archiveOptions } from './InterfaceSection';
 
@@ -13,6 +13,13 @@ function serve(seed: Parameters<typeof interfaceServer>[0] = { saved: true }) {
 
 function archive() {
   return screen.getByRole('combobox', { name: 'Archive done tickets' });
+}
+
+// The controls unlock once the daemon has said what is set.
+async function ready() {
+  await waitFor(() => {
+    expect(screen.getByRole('radio', { name: 'Compact' })).toBeEnabled();
+  });
 }
 
 async function pick(name: string) {
@@ -73,7 +80,8 @@ describe('Interface settings', () => {
   it('saves the density, the hover pill and each hidden column at once', async () => {
     const { server } = serve();
     renderApp('/settings#interface');
-    await userEvent.click(await screen.findByRole('radio', { name: 'Compact' }));
+    await ready();
+    await userEvent.click(screen.getByRole('radio', { name: 'Compact' }));
     expect(screen.getByRole('radio', { name: 'Compact' })).toBeChecked();
     await userEvent.click(screen.getByRole('radio', { name: 'Icons only' }));
     await userEvent.click(screen.getByRole('switch', { name: 'Hide the Not needed column' }));
@@ -126,9 +134,7 @@ describe('Interface settings', () => {
         problem(422, 'settings-invalid', 'doneArchiveDays must be between 0 and 365'),
     });
     renderApp('/settings#interface');
-    await waitFor(() => {
-      expect(archive()).toHaveTextContent('Never');
-    });
+    await ready();
     await pick('After 7 days');
     expect(await screen.findByText('doneArchiveDays must be between 0 and 365')).toBeVisible();
     await waitFor(() => {
@@ -141,5 +147,84 @@ describe('Interface settings', () => {
     fakeApi({ 'GET /api/v1/settings/interface': () => problem(500, 'internal', 'down') });
     renderApp('/settings#interface');
     expect(await screen.findByText('Could not load the interface settings.')).toBeVisible();
+  });
+
+  it('locks every control until the daemon answered, and when it never does', async () => {
+    const server = interfaceServer({ saved: true, hideInPlanning: true });
+    let answer: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    fakeApi({
+      ...server.routes,
+      'GET /api/v1/settings/interface': async () => {
+        await gate;
+        return json(200, server.state());
+      },
+    });
+    renderApp('/settings#interface');
+    const planning = await screen.findByRole('switch', { name: 'Hide the In planning column' });
+    expect(planning).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'Compact' })).toBeDisabled();
+    expect(archive()).toBeDisabled();
+    answer();
+    await waitFor(() => {
+      expect(planning).toBeEnabled();
+    });
+    expect(planning).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Compact' })).toBeEnabled();
+    expect(archive()).toBeEnabled();
+  });
+
+  it('keeps the controls locked and says so when the daemon cannot be asked', async () => {
+    fakeApi({ 'GET /api/v1/settings/interface': () => problem(500, 'internal', 'down') });
+    renderApp('/settings#interface');
+    expect(await screen.findByText('Could not load the interface settings.')).toBeVisible();
+    expect(screen.getByRole('radio', { name: 'Compact' })).toBeDisabled();
+    expect(screen.getByRole('switch', { name: 'Hide the Not needed column' })).toBeDisabled();
+  });
+
+  it('links each choice group to its label, its hint and its refusal', async () => {
+    const server = interfaceServer({ saved: true });
+    fakeApi({
+      ...server.routes,
+      'PATCH /api/v1/settings/interface': () =>
+        problem(422, 'settings-invalid', 'density is refused'),
+    });
+    renderApp('/settings#interface');
+    await ready();
+    const group = screen.getByRole('radiogroup', { name: 'Density' });
+    const hint = screen.getByText('Compact cards fold their labels and show fewer badges.');
+    expect(group.getAttribute('aria-describedby')).toContain(hint.id);
+    expect(group).not.toHaveAttribute('aria-invalid');
+    await userEvent.click(screen.getByRole('radio', { name: 'Compact' }));
+    const refusal = await screen.findByText('density is refused');
+    expect(group).toHaveAttribute('aria-invalid', 'true');
+    expect(group.getAttribute('aria-describedby')).toContain(refusal.id);
+  });
+
+  it('shows the refusal of a patch although another patch followed it at once', async () => {
+    const server = interfaceServer({ saved: true });
+    let refuse: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      refuse = resolve;
+    });
+    fakeApi({
+      ...server.routes,
+      'PATCH /api/v1/settings/interface': async (request) => {
+        const body = (await request.json()) as { density?: string };
+        if (body.density === undefined)
+          return json(200, { ...server.state(), ...body, saved: true });
+        await held;
+        return problem(422, 'settings-invalid', 'density is refused');
+      },
+    });
+    renderApp('/settings#interface');
+    await ready();
+    await userEvent.click(screen.getByRole('radio', { name: 'Compact' }));
+    await userEvent.click(screen.getByRole('switch', { name: 'Hide the Not needed column' }));
+    refuse();
+    expect(await screen.findByText('density is refused')).toBeVisible();
+    expect(screen.getByRole('radio', { name: 'Comfortable' })).toBeChecked();
   });
 });

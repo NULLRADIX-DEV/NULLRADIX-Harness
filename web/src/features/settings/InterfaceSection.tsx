@@ -41,7 +41,7 @@ export function archiveOptions(stored: number): { value: string; label: string }
 }
 
 export function InterfaceSection() {
-  const { settings, loadFailed, save, errorOf } = useInterfaceControls();
+  const { settings, ready, loadFailed, save, errorOf } = useInterfaceControls();
   return (
     <>
       {loadFailed && <FormError message="Could not load the interface settings." />}
@@ -56,8 +56,11 @@ export function InterfaceSection() {
           hint="Compact cards fold their labels and show fewer badges."
           error={errorOf('density')}
         >
-          {() => (
+          {(control) => (
             <Segmented
+              {...control}
+              aria-labelledby={labelIdOf(control.id)}
+              disabled={!ready}
               label={INTERFACE_LABEL.density}
               value={settings.density}
               options={DENSITIES.map((value) => ({ value, label: DENSITY_LABELS[value] }))}
@@ -72,8 +75,11 @@ export function InterfaceSection() {
           hint="The size of the text in the whole app."
           error={errorOf('fontScale')}
         >
-          {() => (
+          {(control) => (
             <Segmented
+              {...control}
+              aria-labelledby={labelIdOf(control.id)}
+              disabled={!ready}
               label={INTERFACE_LABEL.fontScale}
               value={settings.fontScale}
               options={FONT_SCALES.map((value) => ({ value, label: FONT_SCALE_LABELS[value] }))}
@@ -98,6 +104,7 @@ export function InterfaceSection() {
           {(control) => (
             <Switch
               {...control}
+              disabled={!ready}
               checked={settings.hideNotNeeded}
               onChange={(hideNotNeeded) => {
                 save({ hideNotNeeded });
@@ -113,6 +120,7 @@ export function InterfaceSection() {
           {(control) => (
             <Switch
               {...control}
+              disabled={!ready}
               checked={settings.hideInPlanning}
               onChange={(hideInPlanning) => {
                 save({ hideInPlanning });
@@ -129,6 +137,7 @@ export function InterfaceSection() {
             <Select
               {...control}
               aria-labelledby={labelIdOf(control.id)}
+              disabled={!ready}
               value={String(settings.doneArchiveDays)}
               options={archiveOptions(settings.doneArchiveDays)}
               onChange={(days) => {
@@ -149,8 +158,11 @@ export function InterfaceSection() {
           hint="Liquid: the item flows out of the rail with its name. Icons only: the icon turns bold."
           error={errorOf('railHover')}
         >
-          {() => (
+          {(control) => (
             <Segmented
+              {...control}
+              aria-labelledby={labelIdOf(control.id)}
+              disabled={!ready}
               label={INTERFACE_LABEL.railHover}
               value={settings.railHover}
               options={RAIL_HOVERS}

@@ -1,10 +1,9 @@
 import type { SettingsState, ThemeSettings, ThemeSettingsState } from '@nullradix/theme-sdk';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useRef } from 'react';
-import { accountKeys } from '../../features/accounts/queries';
 import {
   DENSITIES,
-  interfaceQuery,
+  useInterfaceSettings,
   useUpdateInterface,
   type InterfacePatch,
 } from '../../shared/lib/interfaceSettings';
@@ -16,19 +15,16 @@ import {
   useChooseTheme,
   useSaveThemeSettings,
 } from '../../shared/query/themes';
-import { useInvalidate } from '../../shared/query/useInvalidate';
 import { useTheme } from '../../shared/ui/ThemeProvider';
 
 // The user settings; a theme may not choose an installed theme or turn the usage reading on.
 export function useHostSettings(): SettingsState {
   const themes = useQuery(themesQuery());
-  const stored = useQuery(interfaceQuery());
+  const interfaceSettings = useInterfaceSettings();
   const { mutateAsync: choose } = useChooseTheme();
   const updateInterface = useUpdateInterface();
-  const invalidateAccounts = useInvalidate(accountKeys.all);
   const active = themes.data?.active;
-  const density = stored.data?.density;
-  const claudeUsage = stored.data?.claudeUsage;
+  const { density, claudeUsage } = interfaceSettings;
   const update = useCallback(
     async (patch: Partial<ThemeSettings>) => {
       const theme: unknown = patch.theme;
@@ -37,39 +33,27 @@ export function useHostSettings(): SettingsState {
       if (theme !== undefined && !isThemeMode(theme)) {
         throw new Error('A theme can switch only to nullradix, light, dark or system.');
       }
-      if (wantedDensity !== undefined && !DENSITIES.some((value) => value === wantedDensity)) {
-        throw new Error('The density is comfortable or compact.');
+      const saved: InterfacePatch = {};
+      if (wantedDensity !== undefined) {
+        const chosen = DENSITIES.find((value) => value === wantedDensity);
+        if (chosen === undefined) throw new Error('The density is comfortable or compact.');
+        saved.density = chosen;
       }
       if (wantedUsage === true) {
         throw new Error('Only you can turn the usage limits on, in Settings under Usage.');
       }
-      if (wantedUsage !== undefined && wantedUsage !== false) {
-        throw new Error('claudeUsage is true or false.');
-      }
+      if (wantedUsage === false) saved.claudeUsage = false;
+      else if (wantedUsage !== undefined) throw new Error('claudeUsage is true or false.');
       if (theme !== undefined) await choose(theme);
-      const saved: InterfacePatch = {
-        ...(patch.density !== undefined && { density: patch.density }),
-        ...(wantedUsage === false && { claudeUsage: false }),
-      };
       if (Object.keys(saved).length === 0) return;
-      updateInterface(
-        saved,
-        wantedUsage === false
-          ? {
-              onSuccess: () => {
-                void invalidateAccounts();
-              },
-            }
-          : undefined,
-      );
+      await new Promise<void>((resolve, reject) => {
+        updateInterface(saved, { onSuccess: resolve, onError: reject });
+      });
     },
-    [choose, updateInterface, invalidateAccounts],
+    [choose, updateInterface],
   );
   const values = useMemo(
-    () =>
-      active === undefined || density === undefined || claudeUsage === undefined
-        ? null
-        : { theme: active, density, claudeUsage },
+    () => (active === undefined ? null : { theme: active, density, claudeUsage }),
     [active, density, claudeUsage],
   );
   return useMemo(() => ({ values, loading: values === null, update }), [values, update]);
