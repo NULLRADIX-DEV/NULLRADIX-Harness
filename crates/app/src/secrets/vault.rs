@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use chacha20poly1305::{AeadInOut, Key, KeyInit, XChaCha20Poly1305, XNonce};
-use nullradix_domain::{Account, AccountKind, Id};
+use nullradix_domain::{Account, AccountKind, Id, RemoteChannel};
 use strum::IntoStaticStr;
 use zeroize::Zeroizing;
 
@@ -26,6 +26,7 @@ pub const MAX_PLAINTEXT_LEN: usize = 8192;
 /// Bytes of the authentication tag the ciphertext carries after the plaintext.
 pub const TAG_LEN: usize = 16;
 const AAD_LABEL: &[u8] = b"nullradix.secret.v1";
+const CHANNEL_AAD_LABEL: &[u8] = b"nullradix.channel-secret.v1";
 const CANARY: &[u8] = b"canary";
 const CANARY_AAD_LABEL: &[u8] = b"nullradix.canary.v1";
 const KEY_ENTRY_PREFIX: &str = "data-key/";
@@ -178,6 +179,26 @@ impl SecretContext {
     }
 }
 
+/// Everything a sealed channel secret is bound to; opening under any other context fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChannelSecretContext {
+    pub channel: RemoteChannel,
+    pub key_version: KeyVersion,
+}
+
+impl ChannelSecretContext {
+    fn associated_data(self) -> Vec<u8> {
+        let channel = self.channel.as_str();
+        let mut data = Vec::with_capacity(CHANNEL_AAD_LABEL.len() + 1 + channel.len() + 1 + 4);
+        data.extend_from_slice(CHANNEL_AAD_LABEL);
+        data.push(0);
+        data.extend_from_slice(channel.as_bytes());
+        data.push(0);
+        data.extend_from_slice(&self.key_version.get().to_be_bytes());
+        data
+    }
+}
+
 /// A secret as stored: the nonce and the ciphertext with its tag.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Sealed {
@@ -240,6 +261,24 @@ pub fn seal(
 pub fn open(
     key: &DataKey,
     context: &SecretContext,
+    sealed: &Sealed,
+) -> Result<Plaintext, VaultError> {
+    open_bound(key, &context.associated_data(), sealed)
+}
+
+/// Seals a channel secret under a fresh random nonce, bound to `context`.
+pub fn seal_channel(
+    key: &DataKey,
+    context: ChannelSecretContext,
+    plaintext: &[u8],
+) -> Result<Sealed, VaultError> {
+    seal_bound(key, &context.associated_data(), plaintext)
+}
+
+/// Opens a sealed channel secret; any other key or context fails.
+pub fn open_channel(
+    key: &DataKey,
+    context: ChannelSecretContext,
     sealed: &Sealed,
 ) -> Result<Plaintext, VaultError> {
     open_bound(key, &context.associated_data(), sealed)
@@ -553,6 +592,120 @@ mod tests {
         expected.extend_from_slice(b"openrouter\0oauth-credentials\0");
         expected.extend_from_slice(&[0x0a, 0x0b, 0x0c, 0x0d]);
         assert_eq!(context.associated_data(), expected);
+    }
+
+    fn channel_context() -> ChannelSecretContext {
+        ChannelSecretContext {
+            channel: RemoteChannel::Telegram,
+            key_version: KeyVersion::FIRST,
+        }
+    }
+
+    fn channel_sealed() -> Sealed {
+        seal_channel(&key(1), channel_context(), TOKEN).unwrap()
+    }
+
+    #[test]
+    fn a_channel_secret_opens_only_as_its_channel() {
+        let opened = open_channel(&key(1), channel_context(), &channel_sealed()).unwrap();
+        assert_eq!(opened.expose(), TOKEN);
+        let other = ChannelSecretContext {
+            channel: RemoteChannel::Discord,
+            ..channel_context()
+        };
+        assert!(matches!(
+            open_channel(&key(1), other, &channel_sealed()),
+            Err(VaultError::Unauthentic)
+        ));
+    }
+
+    #[test]
+    fn a_channel_secret_does_not_open_under_another_key_or_version() {
+        let version = ChannelSecretContext {
+            key_version: KeyVersion::new(2).unwrap(),
+            ..channel_context()
+        };
+        assert!(matches!(
+            open_channel(&key(1), version, &channel_sealed()),
+            Err(VaultError::Unauthentic)
+        ));
+        assert!(matches!(
+            open_channel(&key(2), channel_context(), &channel_sealed()),
+            Err(VaultError::Unauthentic)
+        ));
+    }
+
+    #[test]
+    fn a_channel_secret_does_not_open_under_any_account_context() {
+        let sealed = channel_sealed();
+        for kind in [
+            AccountKind::Claude,
+            AccountKind::Codex,
+            AccountKind::Openrouter,
+        ] {
+            for purpose in [
+                SecretPurpose::RunToken,
+                SecretPurpose::ApiKey,
+                SecretPurpose::OauthCredentials,
+            ] {
+                let account = SecretContext {
+                    kind,
+                    purpose,
+                    ..context()
+                };
+                assert!(matches!(
+                    open(&key(1), &account, &sealed),
+                    Err(VaultError::Unauthentic)
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn an_account_secret_does_not_open_as_a_channel_secret() {
+        for channel in [
+            RemoteChannel::Ntfy,
+            RemoteChannel::Telegram,
+            RemoteChannel::Discord,
+        ] {
+            let as_channel = ChannelSecretContext {
+                channel,
+                ..channel_context()
+            };
+            assert!(matches!(
+                open_channel(&key(1), as_channel, &sealed()),
+                Err(VaultError::Unauthentic)
+            ));
+        }
+    }
+
+    #[test]
+    fn the_channel_associated_data_layout_is_stable() {
+        let context = ChannelSecretContext {
+            channel: RemoteChannel::Discord,
+            key_version: KeyVersion::new(0x0A0B_0C0D).unwrap(),
+        };
+        let mut expected = b"nullradix.channel-secret.v1\0discord\0".to_vec();
+        expected.extend_from_slice(&[0x0a, 0x0b, 0x0c, 0x0d]);
+        assert_eq!(context.associated_data(), expected);
+    }
+
+    #[test]
+    fn channel_secrets_are_one_to_the_cap_bytes() {
+        let longest = vec![b'a'; MAX_PLAINTEXT_LEN];
+        let sealed = seal_channel(&key(1), channel_context(), &longest).unwrap();
+        assert_eq!(
+            open_channel(&key(1), channel_context(), &sealed)
+                .unwrap()
+                .expose(),
+            longest
+        );
+        for bad in [vec![], vec![b'a'; MAX_PLAINTEXT_LEN + 1]] {
+            assert!(matches!(
+                seal_channel(&key(1), channel_context(), &bad),
+                Err(VaultError::PlaintextSize)
+            ));
+        }
     }
 
     #[test]

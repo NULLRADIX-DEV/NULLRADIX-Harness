@@ -1,5 +1,6 @@
 //! Puts the dispatcher's parts together; every composition root wires them alike.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,6 +15,7 @@ use super::candidates::Candidates;
 use super::check_port::CheckPort;
 use super::control::{ControlParts, DispatcherService};
 use super::detached::DetachedWorktreePort;
+use super::drafts::{DraftParts, TicketDrafts};
 use super::evaluate::EvaluateRuns;
 use super::local_time::LocalTime;
 use super::log::{DispatchLog, DispatcherLogRepository, LogLevel};
@@ -42,6 +44,7 @@ use crate::comments::CommentService;
 use crate::dispatcher_config::DispatcherConfigService;
 use crate::dispatcher_prompts::DispatcherPromptService;
 use crate::notifier::Notifier;
+use crate::projects::ProjectRepository;
 use crate::questions::QuestionService;
 use crate::repositories::RunnerService;
 use crate::review::ReviewService;
@@ -87,6 +90,9 @@ pub struct DispatcherDeps {
     pub notifier: Arc<dyn Notifier>,
     /// Time between scheduled passes; none when no scheduler runs.
     pub interval: Option<Duration>,
+    pub projects: Arc<dyn ProjectRepository>,
+    /// The empty folder draft runs work in.
+    pub drafts_dir: PathBuf,
 }
 
 pub struct Dispatcher {
@@ -106,6 +112,8 @@ pub struct Dispatcher {
     /// Retry of a merge, serialized with the pass.
     pub retries: Arc<MergeRetry>,
     pub log: Arc<DispatchLog>,
+    /// Tickets from text: draft runs on a board.
+    pub drafts: Arc<TicketDrafts>,
 }
 
 impl std::fmt::Debug for Dispatcher {
@@ -245,6 +253,16 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         log: log.clone(),
         clock: deps.clock.clone(),
         budgets: deps.budgets.clone(),
+    });
+    let drafts = TicketDrafts::new(DraftParts {
+        runs: deps.runs.clone(),
+        config: deps.config.clone(),
+        accounts: deps.accounts.clone(),
+        picker: accounts.clone(),
+        boards: deps.boards.clone(),
+        projects: deps.projects,
+        memory_plugin: deps.dispatch.memory_plugin().to_owned(),
+        folder: deps.drafts_dir,
     });
     let merge_all = Arc::new(
         MergeAll::new(MergeParts {
@@ -411,5 +429,6 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         merges,
         retries,
         log,
+        drafts,
     }
 }

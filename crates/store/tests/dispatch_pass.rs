@@ -1158,6 +1158,8 @@ async fn fixture() -> Fixture {
         local_time: clock.clone(),
         notifier: notices.clone(),
         interval: None,
+        projects: store.clone(),
+        drafts_dir: std::env::temp_dir(),
     });
     Fixture {
         notices,

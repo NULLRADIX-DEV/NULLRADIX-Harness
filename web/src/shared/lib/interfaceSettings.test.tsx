@@ -89,6 +89,74 @@ describe('normalizeSettings', () => {
   });
 });
 
+describe('the setup fields', () => {
+  it('read as the defaults when absent or not valid', () => {
+    expect(INTERFACE_DEFAULTS.setupDismissed).toBe(false);
+    expect(INTERFACE_DEFAULTS.setupSkipped).toEqual([]);
+    expect(INTERFACE_DEFAULTS.pluginPromptDismissed).toBe(false);
+    const read = normalizeSettings({
+      setupDismissed: 'yes',
+      pluginPromptDismissed: 1,
+      setupSkipped: 'theme',
+    });
+    expect(read.setupDismissed).toBe(false);
+    expect(read.pluginPromptDismissed).toBe(false);
+    expect(read.setupSkipped).toEqual([]);
+  });
+
+  it('keep known steps once each in the stored order and the other fields', () => {
+    const read = normalizeSettings({
+      setupDismissed: true,
+      pluginPromptDismissed: true,
+      setupSkipped: ['theme', 'sideways', 'theme', 3, 'account', 'Account'],
+      density: 'compact',
+    });
+    expect(read.setupSkipped).toEqual(['theme', 'account']);
+    expect(read.setupDismissed).toBe(true);
+    expect(read.pluginPromptDismissed).toBe(true);
+    expect(read.density).toBe('compact');
+  });
+
+  it('are set by a patch, which replaces the whole skipped list', () => {
+    const base: InterfaceSettings = { ...INTERFACE_DEFAULTS, setupSkipped: ['plugin', 'theme'] };
+    const next = applyPatch(base, { setupDismissed: true, setupSkipped: ['board'] });
+    expect(next.setupDismissed).toBe(true);
+    expect(next.setupSkipped).toEqual(['board']);
+    expect(next.pluginPromptDismissed).toBe(false);
+    expect(applyPatch(next, { setupSkipped: [] }).setupSkipped).toEqual([]);
+    expect(base.setupSkipped).toEqual(['plugin', 'theme']);
+  });
+
+  it('show at once and are put back when the daemon refuses the patch', async () => {
+    const server = interfaceServer({ setupSkipped: ['plugin'] });
+    const api = fakeApi(server.routes);
+    let refuse: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      refuse = resolve;
+    });
+    api.set('PATCH /api/v1/settings/interface', async () => {
+      await held;
+      return problem(422, 'settings-invalid', 'refused');
+    });
+    const { result } = setup();
+    await waitFor(() => {
+      expect(result.current.settings.setupSkipped).toEqual(['plugin']);
+    });
+    act(() => {
+      result.current.update({ setupSkipped: ['plugin', 'theme'], setupDismissed: true });
+    });
+    await waitFor(() => {
+      expect(result.current.settings.setupSkipped).toEqual(['plugin', 'theme']);
+    });
+    expect(result.current.settings.setupDismissed).toBe(true);
+    refuse();
+    await waitFor(() => {
+      expect(result.current.settings.setupSkipped).toEqual(['plugin']);
+    });
+    expect(result.current.settings.setupDismissed).toBe(false);
+  });
+});
+
 describe('applyPatch', () => {
   it('changes the named fields and replaces the lists of the named boards only', () => {
     const base: InterfaceSettings = {

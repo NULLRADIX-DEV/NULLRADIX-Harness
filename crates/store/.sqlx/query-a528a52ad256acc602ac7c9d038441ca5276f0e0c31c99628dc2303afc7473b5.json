@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT 1 FROM account_secrets LIMIT 1",
+  "query": "SELECT 1 FROM account_secrets UNION ALL SELECT 1 FROM notification_secrets LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -17,5 +17,5 @@
       false
     ]
   },
-  "hash": "936c1143ecc3a9637cc47aa302b5dc62197d742038e142b9155aac47dd734f20"
+  "hash": "a528a52ad256acc602ac7c9d038441ca5276f0e0c31c99628dc2303afc7473b5"
 }

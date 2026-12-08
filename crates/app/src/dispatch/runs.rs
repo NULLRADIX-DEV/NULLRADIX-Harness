@@ -154,6 +154,12 @@ fn run_profile(config: &nullradix_domain::DispatcherConfig, profile: &Profile) -
 }
 
 impl DispatchRuns {
+    /// The plugin serving the memory tools.
+    #[must_use]
+    pub fn memory_plugin(&self) -> &str {
+        &self.memory_plugin
+    }
+
     #[must_use]
     pub fn new(
         runs: Arc<RunService>,

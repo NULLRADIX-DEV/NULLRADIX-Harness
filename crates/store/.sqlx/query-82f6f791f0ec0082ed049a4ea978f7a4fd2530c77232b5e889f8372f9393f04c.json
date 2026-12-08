@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM notification_secrets WHERE channel = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "82f6f791f0ec0082ed049a4ea978f7a4fd2530c77232b5e889f8372f9393f04c"
+}

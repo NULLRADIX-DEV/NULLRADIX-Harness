@@ -52,6 +52,54 @@
       "http": { "method": "GET", "path": "/api/v1/settings/interface" }
     },
     {
+      "name": "the first start guide state is saved",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/interface",
+        "body": {
+          "setupDismissed": true,
+          "setupSkipped": ["theme", "board"],
+          "pluginPromptDismissed": true
+        }
+      }
+    },
+    {
+      "name": "a repeated skipped step is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/interface",
+        "body": { "setupSkipped": ["plugin", "plugin"] }
+      }
+    },
+    {
+      "name": "six skipped steps are refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/interface",
+        "body": { "setupSkipped": ["account", "plugin", "board", "repository", "theme", "account"] }
+      }
+    },
+    {
+      "name": "an unknown skipped step is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/interface",
+        "body": { "setupSkipped": ["sideways"] }
+      }
+    },
+    {
+      "name": "a null skipped list is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/interface",
+        "body": { "setupSkipped": null }
+      }
+    },
+    {
+      "name": "the guide state is read back",
+      "http": { "method": "GET", "path": "/api/v1/settings/interface" }
+    },
+    {
       "name": "a board that does not exist is refused",
       "http": {
         "method": "PATCH",

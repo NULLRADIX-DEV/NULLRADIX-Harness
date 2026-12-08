@@ -23,6 +23,7 @@ mod dispatch_pass;
 mod dispatch_run;
 mod dispatch_stats;
 mod dispatcher_config;
+pub mod doc;
 mod favorite;
 mod hook;
 mod id;
@@ -36,6 +37,7 @@ mod merge;
 mod merge_session;
 mod network_path;
 mod note;
+mod notification;
 mod project;
 mod question;
 mod repository;
@@ -163,6 +165,10 @@ pub use dispatcher_config::{
     placeholders, render_prompt, render_template, required_parts, size_problem,
     unknown_placeholders,
 };
+pub use doc::{
+    DOC_BYTES_MAX, DOC_PATH_MAX, DOC_TITLE_BYTES, DOCS_MAX, DocGroup, DocPath, DocPathError,
+    DocRangeError, DocSection, DocSource,
+};
 pub use favorite::{
     FAVORITE_NOTE_MAX, Favorite, FavoriteRecord, Resumption, favorite_note, resume_command,
     resumed_favorite,
@@ -179,7 +185,7 @@ pub use inbox::{
 };
 pub use interface_settings::{
     DONE_ARCHIVE_DAYS_MAX, Density, DoneGrouping, FOLDED_BY_DEFAULT, FOLDED_COLUMNS_MAX, FontScale,
-    InterfacePatch, InterfaceSettings, RailHover, folded_fit,
+    InterfacePatch, InterfaceSettings, RailHover, SetupStep, folded_fit,
 };
 pub use memory::{
     MEMORY_BODY_MAX, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind,
@@ -211,6 +217,7 @@ pub use note::{
     NoteState, Sighting, TicketRef, check_note_labels, drop_reason, note_number, note_title,
     shown_title, similar_notes,
 };
+pub use notification::RemoteChannel;
 pub use project::{Project, ProjectError, ProjectKey, ProjectName};
 pub use question::{
     AUTOPILOT_PREFIX, AnswerInput, Choice, Decision, DecisionError, OCCASION_MAX, OPTION_POINT_MAX,
