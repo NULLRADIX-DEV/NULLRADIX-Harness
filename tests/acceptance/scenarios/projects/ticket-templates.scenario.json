@@ -144,6 +144,32 @@
       }
     },
     {
+      "name": "a name with emoji joiners is saved",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/projects/{{project}}/ticket-templates",
+        "body": {
+          "version": 3,
+          "items": [
+            {
+              "name": "\ud83d\udc1e\ufe0f Bug",
+              "description": "",
+              "acceptance": "",
+              "labels": [],
+              "priority": null
+            },
+            {
+              "name": "\ud83d\udc69\u200d\ud83d\udcbb Dev",
+              "description": "",
+              "acceptance": "",
+              "labels": [],
+              "priority": null
+            }
+          ]
+        }
+      }
+    },
+    {
       "name": "another project",
       "http": {
         "method": "POST",
