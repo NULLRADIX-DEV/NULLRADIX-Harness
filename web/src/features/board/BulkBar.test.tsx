@@ -141,19 +141,115 @@ describe('bulk actions', () => {
     expect(server.entries.get(key(2))?.ticket.labels).toEqual(['bug']);
   });
 
-  it('asks once before deleting, lists the keys and deletes them', async () => {
+  async function bulkDelete(titles: string[]) {
+    select(...titles);
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    const dialog = screen.getByRole('alertdialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete tickets' }));
+  }
+
+  function deleteToast() {
+    const node = screen.getByText('Deleted 3 tickets').closest('.toast');
+    if (!(node instanceof HTMLElement)) throw new Error('no toast');
+    return within(node);
+  }
+
+  it('asks once before deleting and lists the keys', async () => {
     const server = await setup({}, 12);
     select(...Array.from({ length: 12 }, (_, at) => `Card ${String(at + 1)}`));
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
     const dialog = screen.getByRole('alertdialog');
-    expect(dialog).toHaveTextContent('Delete 12 tickets for good? This cannot be undone.');
+    expect(dialog).toHaveTextContent('Delete 12 tickets? You can undo it for a few seconds.');
     expect(dialog).toHaveTextContent('ARC-0010');
     expect(dialog).not.toHaveTextContent('ARC-0011');
     expect(dialog).toHaveTextContent('+2 more');
     expect(server.entries.size).toBe(12);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete tickets' }));
     expect(await screen.findByText('Deleted 12 tickets')).toBeInTheDocument();
-    expect(server.entries.size).toBe(0);
+  });
+
+  it('hides the selection behind one toast with Undo and sends nothing yet', async () => {
+    const server = await setup();
+    await bulkDelete(['Card 1', 'Card 2', 'Card 3']);
+    expect(await screen.findByText('Deleted 3 tickets')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByText('Card 1')).not.toBeInTheDocument();
+    });
+    expect(screen.queryByText('Card 2')).not.toBeInTheDocument();
+    expect(screen.queryByText('Card 3')).not.toBeInTheDocument();
+    expect(deleteToast().getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    expect(screen.queryByRole('toolbar')).toBeNull();
+    for (let number = 1; number <= 3; number += 1) {
+      expect(server.api.requests(`DELETE /api/v1/tickets/${key(number)}`)).toHaveLength(0);
+    }
+    expect(server.entries.size).toBe(3);
+  });
+
+  it('brings every card back on Undo and never sends a delete', async () => {
+    const server = await setup();
+    await bulkDelete(['Card 1', 'Card 2', 'Card 3']);
+    await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() => {
+      expect(within(region('Backlog')).getByText('Card 1')).toBeVisible();
+    });
+    expect(within(region('Backlog')).getByText('Card 2')).toBeVisible();
+    expect(within(region('Backlog')).getByText('Card 3')).toBeVisible();
+    window.dispatchEvent(new Event('pagehide'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    for (let number = 1; number <= 3; number += 1) {
+      expect(server.api.requests(`DELETE /api/v1/tickets/${key(number)}`)).toHaveLength(0);
+    }
+  });
+
+  it('sends one delete per card with its version when the toast is closed', async () => {
+    const server = await setup({ 2: { version: 4 } });
+    await bulkDelete(['Card 1', 'Card 2', 'Card 3']);
+    await screen.findByText('Deleted 3 tickets');
+    await userEvent.click(deleteToast().getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => {
+      expect(server.entries.size).toBe(0);
+    });
+    const versions = [1, 2, 3].map((number) => {
+      const requests = server.api.requests(`DELETE /api/v1/tickets/${key(number)}`);
+      expect(requests).toHaveLength(1);
+      return new URL(requests[0]?.url ?? '').search;
+    });
+    expect(versions).toEqual(['?version=1', '?version=4', '?version=1']);
+  });
+
+  it('shows a card again that changed meanwhile and names it in a danger toast', async () => {
+    const server = await setup();
+    await bulkDelete(['Card 1', 'Card 2', 'Card 3']);
+    await screen.findByText('Deleted 3 tickets');
+    server.bumpElsewhere(key(2), { description: 'Changed elsewhere' });
+    await userEvent.click(deleteToast().getByRole('button', { name: 'Dismiss' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      `${key(2)} changed meanwhile and was not deleted.`,
+    );
+    expect(await within(region('Backlog')).findByText('Card 2')).toBeVisible();
+    expect(screen.queryByText('Card 1')).not.toBeInTheDocument();
+    expect(screen.queryByText('Card 3')).not.toBeInTheDocument();
+    expect(server.entries.has(key(2))).toBe(true);
+    expect(server.entries.size).toBe(1);
+  });
+
+  it('names every refused card in one danger toast', async () => {
+    const server = await setup();
+    server.api.set(`DELETE /api/v1/tickets/${key(1)}`, () =>
+      problem(422, 'ticket-delete-refused', 'a run is still working on it'),
+    );
+    await bulkDelete(['Card 1', 'Card 2', 'Card 3']);
+    await screen.findByText('Deleted 3 tickets');
+    server.bumpElsewhere(key(2), { description: 'Changed elsewhere' });
+    await userEvent.click(deleteToast().getByRole('button', { name: 'Dismiss' }));
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent(
+      'Deleted 1 of 3 - 2 failed: ARC-0001, ARC-0002. ARC-0001: a run is still working on it; ARC-0002: changed meanwhile',
+    );
+    expect(await within(region('Backlog')).findByText('Card 1')).toBeVisible();
+    expect(within(region('Backlog')).getByText('Card 2')).toBeVisible();
+    expect(screen.queryByText('Card 3')).not.toBeInTheDocument();
   });
 
   it('does not delete when the dialog is cancelled', async () => {
