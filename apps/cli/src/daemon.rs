@@ -405,6 +405,14 @@ async fn serve(
             Arc::new(SystemClock),
             Arc::new(OsLocalTime),
         )),
+        costs: Arc::new(nullradix_app::costs::CostsService::new(
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(SystemClock),
+            Arc::new(OsLocalTime),
+        )),
         dispatcher_log: deciding.log,
         suggestions: Arc::new(
             nullradix_app::dispatch::suggestions::SuggestionService::new(

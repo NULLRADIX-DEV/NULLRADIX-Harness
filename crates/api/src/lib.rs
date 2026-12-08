@@ -9,6 +9,7 @@ mod body_guard;
 mod claude_theme;
 mod code_map;
 mod comments;
+mod costs;
 mod customizations;
 mod daemon_stop;
 mod dependency_graph;
@@ -75,6 +76,7 @@ use nullradix_app::boards::BoardService;
 use nullradix_app::claude_theme::ClaudeThemeService;
 use nullradix_app::code_query::CodeQueryService;
 use nullradix_app::comments::CommentService;
+use nullradix_app::costs::CostsService;
 use nullradix_app::customizations::CustomizationService;
 use nullradix_app::dependency_graph::DependencyGraphService;
 use nullradix_app::dispatch::accounts::AccountPauses;
@@ -144,6 +146,7 @@ pub use code_map::{
     RepositoryMapDto, RepositoryModulesDto, RepositoryOutlineDto, RepositorySymbolsDto,
 };
 pub use comments::{ActorKindDto, AddComment, CommentDto, CommentList, SystemMarkerDto};
+pub use costs::{CostGroupByDto, CostGroupDto, CostReportDto, CostTotalsDto};
 pub use customizations::{
     BaseStateDto, CreateCustomization, CustomizationDto, CustomizationList, EffectiveDto,
     ExtensionPointDto, FindingDto as CustomizationFindingDto, OverlayKindDto, OverlayStateDto,
@@ -325,6 +328,7 @@ pub struct ApiState {
     pub dispatcher_prompts: Arc<DispatcherPromptService>,
     pub dispatcher: Arc<DispatcherService>,
     pub dispatch_stats: Arc<DispatchStatsService>,
+    pub costs: Arc<CostsService>,
     pub dispatcher_log: Arc<nullradix_app::dispatch::log::DispatchLog>,
     pub suggestions: Arc<nullradix_app::dispatch::suggestions::SuggestionService>,
     pub account_pauses: Arc<AccountPauses>,
@@ -570,6 +574,7 @@ fn dispatcher_routes() -> OpenApiRouter<ApiState> {
         ))
         .routes(routes!(dispatcher_prompts::preview_prompt))
         .routes(routes!(dispatch_stats::get_dispatch_stats))
+        .routes(routes!(costs::get_costs))
         .routes(routes!(dispatch_runs::start_dispatch_run))
         .routes(routes!(
             dispatcher_control::get_dispatcher,
@@ -1443,6 +1448,14 @@ pub(crate) mod tests {
             dispatch_stats: Arc::new(DispatchStatsService::new(
                 store.clone(),
                 dispatcher_config.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                Arc::new(nullradix_app::dispatch::local_time::UtcTime),
+            )),
+            costs: Arc::new(CostsService::new(
+                store.clone(),
+                store.clone(),
+                store.clone(),
                 store.clone(),
                 Arc::new(SystemClock),
                 Arc::new(nullradix_app::dispatch::local_time::UtcTime),

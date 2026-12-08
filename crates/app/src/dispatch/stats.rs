@@ -8,7 +8,7 @@ use nullradix_domain::{
     StatsRun, Timestamp, calculate_stats, local_day_of, parse_stats_kind, wants_config,
 };
 
-use super::local_time::LocalTime;
+use super::local_time::{LocalTime, local_day_start};
 use crate::boards::{self, BoardRepository};
 use crate::dispatcher_config::DispatcherConfigService;
 use crate::{AppError, Clock};
@@ -66,13 +66,6 @@ impl std::fmt::Debug for DispatchStatsService {
     }
 }
 
-const MINUTE_MS: i64 = 60_000;
-const DAY_MS: i64 = 24 * 60 * MINUTE_MS;
-
-fn moment_plus(at: Timestamp, millis: i64) -> Timestamp {
-    Timestamp::from_millis(at.as_millis().saturating_add(millis))
-}
-
 #[derive(Clone, Copy)]
 enum Bound {
     Start,
@@ -107,50 +100,11 @@ impl DispatchStatsService {
 
     /// A midnight bound of the range: the first moment of its local day.
     async fn bound(&self, range: StatsRange, side: Bound, today_offset: i32) -> Timestamp {
-        let at = |offset| match side {
-            Bound::Start => range.start(offset),
-            Bound::End => range.end(offset),
-        };
         let day = match side {
             Bound::Start => range.first_day(),
             Bound::End => range.last_day() + 1,
         };
-        // zones switching at midnight have two candidates; the right one starts the day
-        let guess = at(today_offset);
-        let around = [
-            guess,
-            moment_plus(guess, -DAY_MS),
-            moment_plus(guess, DAY_MS),
-        ];
-        let mut candidates: Vec<Timestamp> = self
-            .local
-            .offsets(&around)
-            .await
-            .into_iter()
-            .map(at)
-            .collect();
-        candidates.sort_unstable();
-        candidates.dedup();
-        let probes: Vec<Timestamp> = candidates
-            .iter()
-            .flat_map(|at| [*at, moment_plus(*at, -MINUTE_MS)])
-            .collect();
-        let offsets = self.local.offsets(&probes).await;
-        candidates
-            .iter()
-            .enumerate()
-            .find(|(index, at)| {
-                let (Some(&here), Some(&before)) =
-                    (offsets.get(index * 2), offsets.get(index * 2 + 1))
-                else {
-                    return false;
-                };
-                local_day_of(**at, here) == day
-                    && local_day_of(moment_plus(**at, -MINUTE_MS), before) < day
-            })
-            .map(|(_, at)| *at)
-            .or_else(|| candidates.last().copied())
-            .unwrap_or(guess)
+        local_day_start(self.local.as_ref(), day, today_offset).await
     }
 
     /// The numbers of the runs started on the days asked for, in local time.

@@ -11,6 +11,7 @@ mod code_paths;
 mod code_resolve;
 mod code_view;
 mod comment;
+mod costs;
 mod css_check;
 mod customization;
 mod cycles;
@@ -100,6 +101,10 @@ pub use code_view::{
     ModuleLinks, ModulesQuery, OutlineSymbol, SymbolLookup, normalize_path,
 };
 pub use comment::{Comment, CommentBody, CommentError, CommentOn, CommentRecord, SystemMarker};
+pub use costs::{
+    COST_NONE_KEY, COST_TICKETS_MAX, COST_UNKNOWN_MODEL, CostGroup, CostGroupBy, CostReport,
+    CostRun, CostTotals, CostsError, history_first_day, report as cost_report, wants_history,
+};
 pub use customization::{
     Base, BaseState, ExtensionPoint, Finding, FrontMatter, OVERLAY_CONTENT_MAX, OVERLAY_NAME_MAX,
     Overlay, OverlayError, OverlayKind, OverlayName, OverlayRecord, OverlayState, base_state,
@@ -134,7 +139,7 @@ pub use dispatch_stats::{
     AbortReason, DispatchStats, OutcomeCount, ProfileRow, STATS_DEFAULT_DAYS, STATS_MAX_DAYS,
     STATS_MAX_RUNS, SeriesPoint, SeriesUnit, StatsError, StatsFacts, StatsKpis, StatsLadder,
     StatsRange, StatsRun, StatsSeries, StatsUsage, abort_label, calculate_stats, day_label,
-    local_day_of, parse_stats_kind, wants_config,
+    day_start, local_day_of, parse_stats_kind, wants_config,
 };
 pub use dispatcher_config::{
     AccountStrategy, AnsweredQuestion, AutopilotSettings, CHECK_COMMAND_MAX, CHECK_FOLDER_MAX,

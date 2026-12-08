@@ -76,7 +76,9 @@ pub fn local_day_of(at: Timestamp, offset_minutes: i32) -> i64 {
     (at.as_millis().div_euclid(MINUTE_MS) + i64::from(offset_minutes)).div_euclid(DAY_MINUTES)
 }
 
-fn day_start(day: i64, offset_minutes: i32) -> Timestamp {
+/// The first moment of a local day under a fixed offset from UTC in minutes.
+#[must_use]
+pub fn day_start(day: i64, offset_minutes: i32) -> Timestamp {
     Timestamp::from_millis(
         day.saturating_mul(DAY_MINUTES * MINUTE_MS)
             .saturating_sub(i64::from(offset_minutes) * MINUTE_MS),
@@ -109,11 +111,38 @@ impl StatsRange {
         today: i64,
         config_day: Option<i64>,
     ) -> Result<Self, StatsError> {
+        Self::resolve_with(from, to, today, config_day, |last| {
+            last - (STATS_DEFAULT_DAYS - 1)
+        })
+    }
+
+    /// Days from `from` to `to`; `from` falls back to the first day of the month of `to`.
+    pub fn resolve_month(
+        from: Option<&str>,
+        to: Option<&str>,
+        today: i64,
+    ) -> Result<Self, StatsError> {
+        if wants_config(from) {
+            return Err(StatsError::BadDay("from"));
+        }
+        Self::resolve_with(from, to, today, None, |last| {
+            let (year, month, _) = civil_date(last);
+            days_from_civil(year, month, 1)
+        })
+    }
+
+    fn resolve_with(
+        from: Option<&str>,
+        to: Option<&str>,
+        today: i64,
+        config_day: Option<i64>,
+        default_first: impl FnOnce(i64) -> i64,
+    ) -> Result<Self, StatsError> {
         let last = match filled(to) {
             Some(text) => parse_day(text, "to")?,
             None => today,
         };
-        let fallback = last - (STATS_DEFAULT_DAYS - 1);
+        let fallback = default_first(last);
         let earliest = last - (STATS_MAX_DAYS - 1);
         let first = match (config_day, filled(from)) {
             (Some(changed), _) => changed.max(earliest),
