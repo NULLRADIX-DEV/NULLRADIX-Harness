@@ -25,7 +25,7 @@ describe('font size setting', () => {
   it('scales the whole app through the root attribute and keeps the choice on the daemon', async () => {
     const user = userEvent.setup();
     const server = serve();
-    const view = renderApp('/settings#appearance');
+    const view = renderApp('/settings#interface');
     expect(await screen.findByRole('radio', { name: 'Default' })).toBeChecked();
     expect(root()).toBe('default');
     await user.click(screen.getByRole('radio', { name: 'Large' }));
@@ -34,7 +34,7 @@ describe('font size setting', () => {
       expect(server.state().fontScale).toBe('large');
     });
     view.unmount();
-    renderApp('/settings#appearance');
+    renderApp('/settings#interface');
     await waitFor(() => {
       expect(screen.getByRole('radio', { name: 'Large' })).toBeChecked();
     });
@@ -69,7 +69,7 @@ describe('font size setting', () => {
       throw new Error('blocked');
     });
     serve();
-    renderApp('/settings#appearance');
+    renderApp('/settings#interface');
     await user.click(await screen.findByRole('radio', { name: 'Large' }));
     expect(root()).toBe('large');
   });
