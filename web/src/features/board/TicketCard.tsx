@@ -8,7 +8,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from 'react';
-import { Badge, type BadgeTone } from '../../shared/ui/Badge';
+import { Badge } from '../../shared/ui/Badge';
 import { Card as CardFrame } from '../../shared/ui/Card';
 import { Progress } from '../../shared/ui/Progress';
 import type { HostAttributes } from '../../shared/ui/SlotHost';
@@ -17,8 +17,8 @@ import { KIND_LABELS, type ActiveWork } from '../runs/activeWork';
 import { RunningRow } from '../runs/RunningRow';
 import { waitsForReview } from '../review/reason';
 import { isAuto, type AutoLabels } from '../tickets/autoLabel';
-import { PRIORITY_LABELS } from '../tickets/labels';
-import type { Priority, TicketCard as Card } from '../tickets/queries';
+import { PRIORITY_LABELS, PRIORITY_TONE } from '../tickets/labels';
+import type { TicketCard as Card } from '../tickets/queries';
 import { holdOf, holdingRun } from './hold';
 import { dragStore } from './dragStore';
 import { AutoIcon, CheckIcon } from '../../shared/ui/icons';
@@ -56,13 +56,6 @@ function StepsProgress({ done, total }: { done: number; total: number }) {
     </Progress>
   );
 }
-
-const PRIORITY_TONE: Record<Priority, BadgeTone> = {
-  urgent: 'danger',
-  high: 'blocked',
-  normal: 'neutral',
-  low: 'neutral',
-};
 
 function leadingStatus(ticket: Card) {
   if (ticket.status === 'done' || ticket.status === 'not-needed') return null;
