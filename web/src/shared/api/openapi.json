@@ -8567,7 +8567,7 @@
             }
           },
           "404": {
-            "description": "`ticket-draft-not-found`: no such draft, or one of another board",
+            "description": "`ticket-draft-not-found`: no such draft, one of another board, or one whose board is gone",
             "content": {
               "application/json": {
                 "schema": {

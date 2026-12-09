@@ -13857,7 +13857,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `ticket-draft-not-found`: no such draft, or one of another board */
+            /** @description `ticket-draft-not-found`: no such draft, one of another board, or one whose board is gone */
             404: {
                 headers: {
                     [name: string]: unknown;

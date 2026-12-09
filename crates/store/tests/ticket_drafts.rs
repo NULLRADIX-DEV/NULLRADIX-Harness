@@ -1334,7 +1334,10 @@ async fn an_open_ticket_with_a_title_refuses_the_whole_accept() {
     assert_eq!(code(&error), (ErrorKind::Conflict, "ticket-duplicate"));
     assert_eq!(error.existing(), Some("ARC-0001"));
     assert_eq!(field_names(&error), ["drafts.1.title"]);
-    assert!(error.message().contains("draft 2"), "{}", error.message());
+    assert_eq!(
+        error.fields()[0].message,
+        "draft 2 has the title of an open ticket"
+    );
     assert_eq!(fx.ticket_count().await, 1);
     assert_eq!(fx.head().await, before);
 }
@@ -1526,13 +1529,15 @@ async fn two_accepts_at_once_create_the_tickets_once() {
     assert_eq!(fx.ticket_count().await, 3);
 }
 
-/// Hands out the store's writes, but a rival creates a ticket just before the first one.
+/// Hands out the store's writes, but a rival acts just before the first one.
 struct Rival {
     store: Arc<Store>,
     service: Arc<TicketService>,
+    boards: Arc<BoardService>,
     project: Id<Project>,
-    board: Id<Board>,
+    board: Board,
     actor: Actor,
+    deletes_board: bool,
     armed: AtomicBool,
 }
 
@@ -1540,19 +1545,32 @@ struct Rival {
 impl TicketRepository for Rival {
     async fn begin(&self) -> Result<Box<dyn TicketWrite>, AppError> {
         if self.armed.swap(false, Ordering::SeqCst) {
-            let input = NewTicket {
-                title: String::from("Two"),
-                ..NewTicket::default()
-            };
-            self.service
-                .create(
-                    self.project,
-                    self.board,
-                    &input,
-                    &self.actor,
-                    WriteOptions::default(),
-                )
-                .await?;
+            if self.deletes_board {
+                self.boards
+                    .delete(
+                        self.project,
+                        self.board.id(),
+                        self.board.version(),
+                        true,
+                        &self.actor,
+                        false,
+                    )
+                    .await?;
+            } else {
+                let input = NewTicket {
+                    title: String::from("Two"),
+                    ..NewTicket::default()
+                };
+                self.service
+                    .create(
+                        self.project,
+                        self.board.id(),
+                        &input,
+                        &self.actor,
+                        WriteOptions::default(),
+                    )
+                    .await?;
+            }
         }
         TicketRepository::begin(self.store.as_ref()).await
     }
@@ -1570,20 +1588,20 @@ impl TicketRepository for Rival {
     }
 }
 
-#[tokio::test]
-async fn a_title_taken_after_the_draft_was_read_is_still_a_duplicate() {
-    let fx = fixture().await;
-    let run = fx.ready().await;
+/// Drafts whose first write is preceded by a rival.
+fn drafts_with_rival(fx: &Fixture, deletes_board: bool) -> Arc<TicketDrafts> {
     let rival = Rival {
         store: fx.store.clone(),
         service: fx.tickets.clone(),
+        boards: fx.boards.clone(),
         project: fx.project,
-        board: fx.board.id(),
+        board: fx.board.clone(),
         actor: fx.person.clone(),
+        deletes_board,
         armed: AtomicBool::new(true),
     };
     let tickets = ticket_service(Arc::new(rival), &fx.store, &fx.signal);
-    let drafts = drafts_over(
+    drafts_over(
         &fx.store,
         &fx.config,
         &fx.accounts,
@@ -1591,7 +1609,14 @@ async fn a_title_taken_after_the_draft_was_read_is_still_a_duplicate() {
         &tickets,
         &fx.signal,
         &fx.folder,
-    );
+    )
+}
+
+#[tokio::test]
+async fn a_title_taken_after_the_draft_was_read_is_still_a_duplicate() {
+    let fx = fixture().await;
+    let run = fx.ready().await;
+    let drafts = drafts_with_rival(&fx, false);
     let error = drafts
         .accept(
             fx.project,
@@ -1606,6 +1631,28 @@ async fn a_title_taken_after_the_draft_was_read_is_still_a_duplicate() {
     assert_eq!(error.existing(), Some("ARC-0001"));
     assert_eq!(field_names(&error), ["drafts.1.title"]);
     assert_eq!(fx.ticket_count().await, 1);
+}
+
+#[tokio::test]
+async fn a_board_deleted_after_the_draft_was_read_makes_the_draft_not_found() {
+    let fx = fixture().await;
+    let run = fx.ready().await;
+    let drafts = drafts_with_rival(&fx, true);
+    let error = drafts
+        .accept(
+            fx.project,
+            fx.board.id(),
+            run,
+            &[input("One", &[])],
+            &fx.person,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        code(&error),
+        (ErrorKind::NotFound, "ticket-draft-not-found")
+    );
+    assert_eq!(fx.ticket_count().await, 0);
 }
 
 #[tokio::test]

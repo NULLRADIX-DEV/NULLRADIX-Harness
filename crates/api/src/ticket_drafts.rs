@@ -312,7 +312,7 @@ pub(crate) async fn cancel_ticket_draft(
             headers(("Location" = String, description = "URL of the tickets of the board"))),
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person` for a run or session of an agent", body = Problem),
-        (status = 404, description = "`ticket-draft-not-found`: no such draft, or one of another board", body = Problem),
+        (status = 404, description = "`ticket-draft-not-found`: no such draft, one of another board, or one whose board is gone", body = Problem),
         (status = 409, description = "`ticket-draft-not-ready`: the draft is not `ready`; `ticket-duplicate`: an open ticket or another draft has a title, nothing is created", body = Problem),
         (status = 422, description = "`ticket-draft-invalid` with fields `drafts.<i>.<field>`: a draft breaks a ticket rule, or there are not 1 to 15; `ticket-draft-cycle`: the dependencies run in a circle; `input-invalid`: an unknown field or a body that is not the expected JSON", body = Problem),
     )
@@ -340,10 +340,9 @@ pub(crate) async fn accept_ticket_drafts(
         )
         .await?;
     let mut headers = HeaderMap::new();
-    if let Ok(value) = HeaderValue::from_str(&format!(
-        "{API_PREFIX}/projects/{}/boards/{}/tickets",
-        path.project, path.board
-    )) {
+    if let Ok(value) =
+        HeaderValue::from_str(&format!("{API_PREFIX}/tickets?boardId={}", path.board))
+    {
         headers.insert(header::LOCATION, value);
     }
     let items = created.into_iter().map(TicketDto::from).collect();

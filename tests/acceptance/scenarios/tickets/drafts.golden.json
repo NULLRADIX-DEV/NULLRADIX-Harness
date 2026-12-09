@@ -929,7 +929,7 @@
           }
         ]
       },
-      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>/tickets",
+      "location": "/api/v1/tickets?boardId=<ID-2>",
       "status": 201
     }
   },
@@ -1116,11 +1116,11 @@
     "response": {
       "json": {
         "code": "ticket-duplicate",
-        "detail": "the open ticket ARC-0002 already has the title of draft 1",
+        "detail": "the open ticket ARC-0002 already has this title",
         "errors": [
           {
             "field": "drafts.0.title",
-            "message": "the open ticket ARC-0002 already has the title of draft 1"
+            "message": "draft 1 has the title of an open ticket"
           }
         ],
         "existing": "ARC-0002",
