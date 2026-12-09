@@ -1,0 +1,166 @@
+/* Budgets: banner lines, the list with its meters, and the limit hint of the dialog */
+.budget-banner-lines {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+.budget-banner-lines + a {
+  display: inline-block;
+  margin-top: var(--space-1);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.budgets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  min-width: 0;
+}
+
+.budgets-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.budgets-head h2 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+
+.budget-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.budget-row {
+  display: grid;
+  grid-template:
+    'head actions' auto
+    'meter meter' auto
+    'facts facts' auto
+    / minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) 0;
+  min-width: 0;
+}
+
+.budget-row + .budget-row {
+  border-top: 1px solid var(--line-soft);
+}
+
+.budget-head {
+  grid-area: head;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+  font-size: var(--text-ui);
+}
+
+.budget-scope {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.budget-actions {
+  grid-area: actions;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-2);
+}
+
+.budget-meter {
+  grid-area: meter;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.budget-bar {
+  flex: 1;
+  min-width: 0;
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--line-soft);
+}
+
+.budget-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+}
+
+.budget-bar.is-warning > span {
+  background: var(--warn);
+}
+
+.budget-bar.is-reached > span {
+  background: var(--danger);
+}
+
+.budget-bar.is-released > span {
+  background: var(--muted);
+}
+
+.budget-percent {
+  min-width: 4ch;
+  text-align: right;
+  font-size: var(--text-ui);
+}
+
+.budget-facts {
+  grid-area: facts;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.budget-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+
+@media (max-width: 480px) {
+  .budget-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.budget-hint {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 640px) {
+  .budget-row {
+    grid-template:
+      'head' auto
+      'meter' auto
+      'facts' auto
+      'actions' auto
+      / minmax(0, 1fr);
+  }
+
+  .budget-actions {
+    justify-content: flex-start;
+  }
+}

@@ -8480,6 +8480,125 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/boards/{boardId}/ticket-drafts/{runId}/accept": {
+      "post": {
+        "tags": [
+          "tickets"
+        ],
+        "operationId": "accept_ticket_drafts",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "path",
+            "description": "Id of the draft run.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptTicketDrafts"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The created tickets in the order of the request",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "URL of the tickets of the board"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`ticket-draft-not-found`: no such draft, one of another board, or one whose board is gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`ticket-draft-not-ready`: the draft is not `ready`; `ticket-duplicate`: an open ticket or another draft has a title, nothing is created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`ticket-draft-invalid` with fields `drafts.<i>.<field>`: a draft breaks a ticket rule, or there are not 1 to 15; `ticket-draft-cycle`: the dependencies run in a circle; `input-invalid`: an unknown field or a body that is not the expected JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/boards/{boardId}/ticket-imports": {
       "post": {
         "tags": [
@@ -12114,6 +12233,91 @@
           },
           "422": {
             "description": "`settings-invalid`: a field is null, out of range, names a board that does not exist or lists an unknown or repeated guide step",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/notifications": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "notification_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSettingsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "patch_notification_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNotificationSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The whole saved state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSettingsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent; `notification-target-needs-person` for a token changing the ntfy server or topic or the Telegram chat",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`settings-invalid`: a field is null, malformed, too long or lists an unknown or repeated event; the errors name each field path",
             "content": {
               "application/json": {
                 "schema": {
@@ -16464,6 +16668,22 @@
         },
         "additionalProperties": false
       },
+      "AcceptTicketDrafts": {
+        "type": "object",
+        "description": "The drafts to turn into tickets, 1 to 15.",
+        "required": [
+          "drafts"
+        ],
+        "properties": {
+          "drafts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketDraftInput"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "AccountDto": {
         "type": "object",
         "description": "An account as the API shows it; its secrets never leave the daemon.",
@@ -20210,6 +20430,14 @@
           }
         }
       },
+      "DeliveryDto": {
+        "type": "string",
+        "enum": [
+          "off",
+          "desktop",
+          "browser"
+        ]
+      },
       "DeniedToolDto": {
         "type": "object",
         "required": [
@@ -20326,6 +20554,34 @@
           "remove",
           "context"
         ]
+      },
+      "DiscordDto": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "events",
+          "hasWebhook",
+          "ready"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationEventDto"
+            }
+          },
+          "hasWebhook": {
+            "type": "boolean",
+            "description": "A webhook URL is stored; the URL itself is never shown."
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "Switched on with a webhook."
+          }
+        }
       },
       "DispatchDto": {
         "type": "object",
@@ -23723,6 +23979,105 @@
           "dropped"
         ]
       },
+      "NotificationEventDto": {
+        "type": "string",
+        "description": "Something worth a notice.",
+        "enum": [
+          "session-waiting",
+          "session-ready",
+          "question",
+          "research",
+          "review",
+          "blocked",
+          "merge-waiting",
+          "merged",
+          "paused",
+          "budget"
+        ]
+      },
+      "NotificationSettingsDto": {
+        "type": "object",
+        "description": "Every notification setting, with defaults filled in.",
+        "required": [
+          "delivery",
+          "heroImage",
+          "events",
+          "quietHours",
+          "ntfy",
+          "telegram",
+          "discord",
+          "saved"
+        ],
+        "properties": {
+          "delivery": {
+            "$ref": "#/components/schemas/DeliveryDto"
+          },
+          "discord": {
+            "$ref": "#/components/schemas/DiscordDto"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationEventDto"
+            },
+            "description": "What desktop or browser shows."
+          },
+          "heroImage": {
+            "type": "boolean",
+            "description": "A large image for waiting sessions, Windows only."
+          },
+          "ntfy": {
+            "$ref": "#/components/schemas/NtfyDto"
+          },
+          "quietHours": {
+            "$ref": "#/components/schemas/QuietHoursDto",
+            "description": "Applies to ntfy, Telegram and Discord only."
+          },
+          "saved": {
+            "type": "boolean",
+            "description": "False while nothing was ever saved."
+          },
+          "telegram": {
+            "$ref": "#/components/schemas/TelegramDto"
+          }
+        }
+      },
+      "NtfyDto": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "server",
+          "topic",
+          "events",
+          "hasToken",
+          "ready"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationEventDto"
+            }
+          },
+          "hasToken": {
+            "type": "boolean",
+            "description": "An access token is stored; the token itself is never shown."
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "Switched on with a topic."
+          },
+          "server": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
       "OpenQuestionDto": {
         "type": "object",
         "description": "An open question holding a ticket back.",
@@ -25152,6 +25507,27 @@
               "null"
             ],
             "description": "The ticket owning the worktree."
+          }
+        }
+      },
+      "QuietHoursDto": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "from",
+          "to"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "from": {
+            "type": "string",
+            "description": "Local time as `HH:MM`, included."
+          },
+          "to": {
+            "type": "string",
+            "description": "Local time as `HH:MM`, left out; earlier than `from` means over midnight."
           }
         }
       },
@@ -28151,6 +28527,38 @@
           }
         }
       },
+      "TelegramDto": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "chatId",
+          "events",
+          "hasToken",
+          "ready"
+        ],
+        "properties": {
+          "chatId": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationEventDto"
+            }
+          },
+          "hasToken": {
+            "type": "boolean",
+            "description": "A bot token is stored; the token itself is never shown."
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "Switched on with a chat id and a token."
+          }
+        }
+      },
       "TestRunDto": {
         "type": "object",
         "description": "A command the agent ran to check its work.",
@@ -28524,6 +28932,51 @@
             "$ref": "#/components/schemas/TicketDraftStateDto"
           }
         }
+      },
+      "TicketDraftInput": {
+        "type": "object",
+        "description": "One ticket to create, as the person left it after editing.",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "acceptance": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dependsOn": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "0-based positions in this list of the drafts that must be done first."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "TicketDraftItemDto": {
         "type": "object",
@@ -29484,6 +29937,29 @@
         },
         "additionalProperties": false
       },
+      "UpdateDiscord": {
+        "type": "object",
+        "description": "The Discord fields to change; the others stay.",
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "events": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/NotificationEventDto"
+            },
+            "description": "Replaces the whole list: known events, each once."
+          }
+        },
+        "additionalProperties": false
+      },
       "UpdateDispatcher": {
         "type": "object",
         "required": [
@@ -29651,6 +30127,116 @@
         },
         "additionalProperties": false
       },
+      "UpdateNotificationSettings": {
+        "type": "object",
+        "description": "The fields to change; the others stay as they are. Secrets have routes of their own.",
+        "properties": {
+          "delivery": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeliveryDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "discord": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateDiscord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "events": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/NotificationEventDto"
+            },
+            "description": "Replaces the whole list: known events, each once."
+          },
+          "heroImage": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "ntfy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateNtfy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quietHours": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateQuietHours"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "telegram": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateTelegram"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateNtfy": {
+        "type": "object",
+        "description": "The ntfy fields to change; the others stay.",
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "events": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/NotificationEventDto"
+            },
+            "description": "Replaces the whole list: known events, each once."
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`http(s)://host[:port][/path]`, at most 300 characters; needs the person in the app."
+          },
+          "topic": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty or 1 to 64 letters, digits, `-` or `_`; needs the person in the app."
+          }
+        },
+        "additionalProperties": false
+      },
       "UpdateQuestion": {
         "type": "object",
         "description": "A change of fields; left out fields stay, `null` clears the occasion.",
@@ -29695,6 +30281,33 @@
         },
         "additionalProperties": false
       },
+      "UpdateQuietHours": {
+        "type": "object",
+        "description": "Quiet hours to change; the others stay.",
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Local time as `HH:MM`."
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Local time as `HH:MM`; not the same as `from`."
+          }
+        },
+        "additionalProperties": false
+      },
       "UpdateSnippet": {
         "type": "object",
         "required": [
@@ -29726,6 +30339,36 @@
             "type": "integer",
             "format": "int64",
             "description": "Version the change is based on; a newer stored version fails with `version-conflict`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateTelegram": {
+        "type": "object",
+        "description": "The Telegram fields to change; the others stay.",
+        "properties": {
+          "chatId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty or a number of up to 20 digits, negative for groups; needs the person in the app."
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "events": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/NotificationEventDto"
+            },
+            "description": "Replaces the whole list: known events, each once."
           }
         },
         "additionalProperties": false

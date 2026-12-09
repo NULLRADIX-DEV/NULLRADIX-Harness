@@ -223,6 +223,19 @@ impl TicketView {
         }
     }
 
+    /// Rebuilt with a newer index, which knows the dependents added since.
+    pub(crate) fn reindexed(self, index: &DependencyIndex) -> Self {
+        Self::new(
+            TicketRow {
+                ticket: self.ticket,
+                created_by_name: self.created_by_name,
+                steps: self.steps,
+                open_questions: self.open_questions,
+            },
+            index,
+        )
+    }
+
     fn order(&self) -> (Column, u8, u32, String) {
         let record = self.ticket.record();
         display_order(self.column, record.priority, &record.key)
@@ -595,6 +608,23 @@ fn duplicate(existing: &TicketKey) -> AppError {
     .with_existing(existing.to_string())
 }
 
+/// Fails when an open ticket of the board has this title; a blank one never counts.
+pub(crate) async fn refuse_open_title(
+    write: &mut dyn TicketWrite,
+    board: Id<Board>,
+    title: &str,
+) -> Result<(), AppError> {
+    // legacy compared the raw title
+    let wanted = TicketTitle::fold(title.trim());
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    match write.open_title(board, &wanted).await? {
+        Some(existing) => Err(duplicate(&existing)),
+        None => Ok(()),
+    }
+}
+
 /// Ticket keys without blank entries and duplicates, in the order given.
 fn dependency_keys(texts: &[String]) -> Result<Vec<TicketKey>, AppError> {
     let keys = texts
@@ -698,13 +728,7 @@ impl TicketService {
             .await?
             .filter(|(found, _)| found.project() == project);
         if found.is_some() && !options.allow_duplicate {
-            // legacy compared the raw title; a blank one never counts as a duplicate
-            let wanted = input.title.trim().to_lowercase();
-            if !wanted.is_empty()
-                && let Some(existing) = write.open_title(board, &wanted).await?
-            {
-                return Err(duplicate(&existing));
-            }
+            refuse_open_title(write.as_mut(), board, &input.title).await?;
         }
         let Some((board, project_key)) = found else {
             drop(write);

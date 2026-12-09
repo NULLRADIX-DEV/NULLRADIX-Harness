@@ -39,6 +39,7 @@ mod memory;
 mod memory_sources;
 mod merge;
 mod notes;
+mod notification_settings;
 mod plugin;
 mod problem;
 mod projects;
@@ -99,6 +100,7 @@ use nullradix_app::interface_settings::InterfaceSettingsService;
 use nullradix_app::known_values::KnownValueService;
 use nullradix_app::login::LoginService;
 use nullradix_app::notes::NoteService;
+use nullradix_app::notification_settings::NotificationSettingsService;
 use nullradix_app::plugin::PluginService;
 use nullradix_app::projects::ProjectService;
 use nullradix_app::questions::QuestionService;
@@ -235,6 +237,11 @@ pub use merge::{
 pub use notes::{
     CreateNote, DropNote, NoteDto, NoteList, NoteStateDto, PromoteNote, PromotedNote, SeenNote,
 };
+pub use notification_settings::{
+    DeliveryDto, DiscordDto, NotificationEventDto, NotificationSettingsDto, NtfyDto, QuietHoursDto,
+    TelegramDto, UpdateDiscord, UpdateNotificationSettings, UpdateNtfy, UpdateQuietHours,
+    UpdateTelegram,
+};
 pub use plugin::{
     PluginAccountDto, PluginAccountResultDto, PluginAccountStateDto, PluginDto, PluginInstallDto,
     PluginOutcomeDto,
@@ -282,8 +289,8 @@ pub use themes::{
     ThemeOptionDto, ThemeSettingDto, ThemeSettingValueDto, ThemeSettingsDto,
 };
 pub use ticket_drafts::{
-    DraftFailureDto, DroppedDraftDto, StartTicketDraft, TicketDraftDto, TicketDraftItemDto,
-    TicketDraftStateDto,
+    AcceptTicketDrafts, DraftFailureDto, DroppedDraftDto, StartTicketDraft, TicketDraftDto,
+    TicketDraftInput, TicketDraftItemDto, TicketDraftStateDto,
 };
 pub use ticket_templates::{PutTicketTemplates, TicketTemplateDto, TicketTemplatesDto};
 pub use tickets::{
@@ -388,6 +395,7 @@ pub struct ApiState {
     pub catalog: Arc<CatalogService>,
     pub claude_theme: Arc<ClaudeThemeService>,
     pub interface_settings: Arc<InterfaceSettingsService>,
+    pub notification_settings: Arc<NotificationSettingsService>,
     pub autostart: Arc<AutostartService>,
     pub plugin: Arc<PluginService>,
     pub backups: Arc<BackupService>,
@@ -449,6 +457,10 @@ fn extension_routes(router: OpenApiRouter<ApiState>) -> OpenApiRouter<ApiState> 
         .routes(routes!(
             interface_settings::interface_settings,
             interface_settings::patch_interface_settings
+        ))
+        .routes(routes!(
+            notification_settings::notification_settings,
+            notification_settings::patch_notification_settings
         ))
         .routes(routes!(autostart::autostart, autostart::set_autostart))
         .routes(routes!(plugin::plugin))
@@ -593,6 +605,7 @@ fn step_up_routes() -> OpenApiRouter<ApiState> {
 fn ticket_draft_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(ticket_drafts::start_ticket_draft))
+        .routes(routes!(ticket_drafts::accept_ticket_drafts))
         .routes(routes!(
             ticket_drafts::get_ticket_draft,
             ticket_drafts::cancel_ticket_draft
@@ -952,6 +965,7 @@ pub(crate) mod tests {
         pub(crate) sessions: Arc<SessionService>,
         pub(crate) slots: Arc<crate::claude_theme::fake::Slots>,
         pub(crate) interface_settings: Arc<InterfaceSettingsService>,
+        pub(crate) vault: Arc<SecretVault>,
         /// The fake Claude login and usage endpoint, with the calls it saw.
         pub(crate) claude: Arc<FakeClaude>,
         pub(crate) plugin: Arc<crate::plugin::fake::Installer>,
@@ -1209,13 +1223,13 @@ pub(crate) mod tests {
     fn test_accounts(
         store: &Arc<Store>,
         signal: &ChangeSignal,
-        vault: Option<Arc<SecretVault>>,
+        vault: Arc<SecretVault>,
     ) -> (Arc<AccountService>, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let accounts = Arc::new(AccountService::new(
             store.clone(),
             Arc::new(nullradix_app::secrets::MemorySecretStore::new()),
-            vault.unwrap_or_else(|| nullradix_app::secrets::testing::memory_vault(store.clone())),
+            vault,
             Arc::new(nullradix_runner::LocalAccountFolders::new(
                 dir.path().join("accounts"),
             )),
@@ -1312,7 +1326,9 @@ pub(crate) mod tests {
             Arc::new(UuidV7Generator),
             signal.clone(),
         ));
-        let (accounts, accounts_dir) = test_accounts(&store, &signal, vault);
+        let vault =
+            vault.unwrap_or_else(|| nullradix_app::secrets::testing::memory_vault(store.clone()));
+        let (accounts, accounts_dir) = test_accounts(&store, &signal, vault.clone());
         let changes: Arc<dyn ChangeFeed> = store.clone();
         let runs_dir = tempfile::tempdir().unwrap();
         let (runner, runners) = test_runners(&store, &signal, runs_dir.path()).await;
@@ -1470,6 +1486,12 @@ pub(crate) mod tests {
             Arc::new(SystemClock),
             signal.clone(),
         ));
+        let notification_settings = Arc::new(NotificationSettingsService::new(
+            store.clone(),
+            vault.clone(),
+            Arc::new(SystemClock),
+            signal.clone(),
+        ));
         let budgets = Arc::new(BudgetService::new(
             nullradix_app::budgets::BudgetPorts {
                 repository: store.clone(),
@@ -1609,6 +1631,7 @@ pub(crate) mod tests {
                 signal.clone(),
             )),
             interface_settings: interface_settings.clone(),
+            notification_settings,
             autostart: Arc::new(nullradix_app::autostart::AutostartService::new(Arc::new(
                 crate::autostart::fake::Entry::default(),
             ))),
@@ -1666,6 +1689,7 @@ pub(crate) mod tests {
             sessions,
             slots,
             interface_settings,
+            vault,
             claude,
             plugin,
             backups,

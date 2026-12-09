@@ -1529,6 +1529,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/boards/{boardId}/ticket-drafts/{runId}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["accept_ticket_drafts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/boards/{boardId}/ticket-imports": {
         parameters: {
             query?: never;
@@ -2189,6 +2205,22 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["patch_interface_settings"];
+        trace?: never;
+    };
+    "/api/v1/settings/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["notification_settings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patch_notification_settings"];
         trace?: never;
     };
     "/api/v1/settings/step-up": {
@@ -2921,6 +2953,10 @@ export interface components {
         AcceptTicket: {
             /** Format: int64 */
             version?: number | null;
+        };
+        /** @description The drafts to turn into tickets, 1 to 15. */
+        AcceptTicketDrafts: {
+            drafts: components["schemas"]["TicketDraftInput"][];
         };
         /** @description An account as the API shows it; its secrets never leave the daemon. */
         AccountDto: {
@@ -4152,6 +4188,8 @@ export interface components {
             /** @description Own answer instead of an option. */
             text?: string | null;
         };
+        /** @enum {string} */
+        DeliveryDto: "off" | "desktop" | "browser";
         DeniedToolDto: {
             /** Format: int32 */
             count: number;
@@ -4184,6 +4222,14 @@ export interface components {
         };
         /** @enum {string} */
         DiffLineKindDto: "add" | "remove" | "context";
+        DiscordDto: {
+            enabled: boolean;
+            events: components["schemas"]["NotificationEventDto"][];
+            /** @description A webhook URL is stored; the URL itself is never shown. */
+            hasWebhook: boolean;
+            /** @description Switched on with a webhook. */
+            ready: boolean;
+        };
         /** @description Purpose and settings of a Claude run of the dispatcher. */
         DispatchDto: {
             /** Format: uuid */
@@ -5282,6 +5328,36 @@ export interface components {
         };
         /** @enum {string} */
         NoteStateDto: "open" | "promoted" | "dropped";
+        /**
+         * @description Something worth a notice.
+         * @enum {string}
+         */
+        NotificationEventDto: "session-waiting" | "session-ready" | "question" | "research" | "review" | "blocked" | "merge-waiting" | "merged" | "paused" | "budget";
+        /** @description Every notification setting, with defaults filled in. */
+        NotificationSettingsDto: {
+            delivery: components["schemas"]["DeliveryDto"];
+            discord: components["schemas"]["DiscordDto"];
+            /** @description What desktop or browser shows. */
+            events: components["schemas"]["NotificationEventDto"][];
+            /** @description A large image for waiting sessions, Windows only. */
+            heroImage: boolean;
+            ntfy: components["schemas"]["NtfyDto"];
+            /** @description Applies to ntfy, Telegram and Discord only. */
+            quietHours: components["schemas"]["QuietHoursDto"];
+            /** @description False while nothing was ever saved. */
+            saved: boolean;
+            telegram: components["schemas"]["TelegramDto"];
+        };
+        NtfyDto: {
+            enabled: boolean;
+            events: components["schemas"]["NotificationEventDto"][];
+            /** @description An access token is stored; the token itself is never shown. */
+            hasToken: boolean;
+            /** @description Switched on with a topic. */
+            ready: boolean;
+            server: string;
+            topic: string;
+        };
         /** @description An open question holding a ticket back. */
         OpenQuestionDto: {
             /** @description Human key such as `ARC-Q0007`. */
@@ -5717,6 +5793,13 @@ export interface components {
             target?: string | null;
             /** @description The ticket owning the worktree. */
             ticket?: string | null;
+        };
+        QuietHoursDto: {
+            enabled: boolean;
+            /** @description Local time as `HH:MM`, included. */
+            from: string;
+            /** @description Local time as `HH:MM`, left out; earlier than `from` means over midnight. */
+            to: string;
         };
         /** @enum {string} */
         RailHoverDto: "liquid" | "icons";
@@ -6705,6 +6788,15 @@ export interface components {
             /** @description Such as `origin/release`, or the branch or commit of the main checkout. */
             from: string;
         };
+        TelegramDto: {
+            chatId: string;
+            enabled: boolean;
+            events: components["schemas"]["NotificationEventDto"][];
+            /** @description A bot token is stored; the token itself is never shown. */
+            hasToken: boolean;
+            /** @description Switched on with a chat id and a token. */
+            ready: boolean;
+        };
         /** @description A command the agent ran to check its work. */
         TestRunDto: {
             command: string;
@@ -6816,6 +6908,16 @@ export interface components {
             /** Format: uuid */
             runId: string;
             state: components["schemas"]["TicketDraftStateDto"];
+        };
+        /** @description One ticket to create, as the person left it after editing. */
+        TicketDraftInput: {
+            acceptance?: string | null;
+            /** @description 0-based positions in this list of the drafts that must be done first. */
+            dependsOn?: number[];
+            description?: string | null;
+            labels?: string[];
+            steps?: string[];
+            title: string;
         };
         /** @description One ticket the model suggested. */
         TicketDraftItemDto: {
@@ -7102,6 +7204,12 @@ export interface components {
              */
             version: number;
         };
+        /** @description The Discord fields to change; the others stay. */
+        UpdateDiscord: {
+            enabled?: boolean | null;
+            /** @description Replaces the whole list: known events, each once. */
+            events?: components["schemas"]["NotificationEventDto"][] | null;
+        };
         UpdateDispatcher: {
             /** @description Start new tickets, or not, whatever the configuration says. */
             enabled: boolean;
@@ -7142,6 +7250,27 @@ export interface components {
              */
             version: number;
         };
+        /** @description The fields to change; the others stay as they are. Secrets have routes of their own. */
+        UpdateNotificationSettings: {
+            delivery?: components["schemas"]["DeliveryDto"] | null;
+            discord?: components["schemas"]["UpdateDiscord"] | null;
+            /** @description Replaces the whole list: known events, each once. */
+            events?: components["schemas"]["NotificationEventDto"][] | null;
+            heroImage?: boolean | null;
+            ntfy?: components["schemas"]["UpdateNtfy"] | null;
+            quietHours?: components["schemas"]["UpdateQuietHours"] | null;
+            telegram?: components["schemas"]["UpdateTelegram"] | null;
+        };
+        /** @description The ntfy fields to change; the others stay. */
+        UpdateNtfy: {
+            enabled?: boolean | null;
+            /** @description Replaces the whole list: known events, each once. */
+            events?: components["schemas"]["NotificationEventDto"][] | null;
+            /** @description `http(s)://host[:port][/path]`, at most 300 characters; needs the person in the app. */
+            server?: string | null;
+            /** @description Empty or 1 to 64 letters, digits, `-` or `_`; needs the person in the app. */
+            topic?: string | null;
+        };
         /** @description A change of fields; left out fields stay, `null` clears the occasion. */
         UpdateQuestion: {
             /** @description Markdown, at most 20 000 characters. */
@@ -7156,6 +7285,14 @@ export interface components {
              */
             version: number;
         };
+        /** @description Quiet hours to change; the others stay. */
+        UpdateQuietHours: {
+            enabled?: boolean | null;
+            /** @description Local time as `HH:MM`. */
+            from?: string | null;
+            /** @description Local time as `HH:MM`; not the same as `from`. */
+            to?: string | null;
+        };
         UpdateSnippet: {
             /** @description Replaces the style text; left out keeps it. */
             css?: string | null;
@@ -7168,6 +7305,14 @@ export interface components {
              * @description Version the change is based on; a newer stored version fails with `version-conflict`.
              */
             version: number;
+        };
+        /** @description The Telegram fields to change; the others stay. */
+        UpdateTelegram: {
+            /** @description Empty or a number of up to 20 digits, negative for groups; needs the person in the app. */
+            chatId?: string | null;
+            enabled?: boolean | null;
+            /** @description Replaces the whole list: known events, each once. */
+            events?: components["schemas"]["NotificationEventDto"][] | null;
         };
         /** @description A change of fields; left out fields stay, `null` clears those allowed empty. */
         UpdateTicket: {
@@ -13779,6 +13924,83 @@ export interface operations {
             };
         };
     };
+    accept_ticket_drafts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+                /** @description Id of the draft run. */
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptTicketDrafts"];
+            };
+        };
+        responses: {
+            /** @description The created tickets in the order of the request */
+            201: {
+                headers: {
+                    /** @description URL of the tickets of the board */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-draft-not-found`: no such draft, one of another board, or one whose board is gone */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-draft-not-ready`: the draft is not `ready`; `ticket-duplicate`: an open ticket or another draft has a title, nothing is created */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-draft-invalid` with fields `drafts.<i>.<field>`: a draft breaks a ticket rule, or there are not 1 to 15; `ticket-draft-cycle`: the dependencies run in a circle; `input-invalid`: an unknown field or a body that is not the expected JSON */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     import_tickets: {
         parameters: {
             query?: never;
@@ -16451,6 +16673,83 @@ export interface operations {
                 };
             };
             /** @description `settings-invalid`: a field is null, out of range, names a board that does not exist or lists an unknown or repeated guide step */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    notification_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettingsDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patch_notification_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateNotificationSettings"];
+            };
+        };
+        responses: {
+            /** @description The whole saved state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettingsDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent; `notification-target-needs-person` for a token changing the ntfy server or topic or the Telegram chat */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `settings-invalid`: a field is null, malformed, too long or lists an unknown or repeated event; the errors name each field path */
             422: {
                 headers: {
                     [name: string]: unknown;
