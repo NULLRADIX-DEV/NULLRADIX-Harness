@@ -135,6 +135,7 @@ describe('searchEntries', () => {
       'Dashboard',
       'Questions',
       'Memory',
+      'Docs',
       'Sessions',
       'Settings',
       'Costs',
