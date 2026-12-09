@@ -48,6 +48,7 @@ pub mod search_logs;
 pub mod secrets;
 pub mod session_detail;
 pub mod sessions;
+mod settings_problems;
 pub mod snippets;
 #[cfg(test)]
 mod test_signing;

@@ -10,7 +10,8 @@ use serde_json::Value;
 
 use crate::notification_row;
 use crate::secrets::service::SecretVault;
-use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem};
+use crate::settings_problems as problems;
+use crate::{AppError, Change, ChangeSignal, Clock};
 
 pub use crate::secrets::repository::NOTIFICATIONS_FEED_ID;
 
@@ -96,47 +97,28 @@ pub fn target_needs_person() -> AppError {
     )
 }
 
-fn settings_invalid(fields: Vec<FieldProblem>) -> AppError {
-    AppError::invalid(
-        "settings-invalid",
-        "the notification settings are not valid",
-    )
-    .with_fields(fields)
-}
+const INVALID: &str = "the notification settings are not valid";
 
 /// A present `null` is refused: a field is set or left out.
 #[must_use]
 pub fn null_refused(fields: &[&str]) -> AppError {
-    settings_invalid(
-        fields
-            .iter()
-            .map(|field| FieldProblem {
-                field: (*field).to_owned(),
-                message: String::from("must not be null; leave the field out to keep it"),
-            })
-            .collect(),
-    )
+    problems::null_refused(INVALID, fields)
 }
 
 fn refused(errors: Vec<FieldError>) -> AppError {
-    settings_invalid(
-        errors
-            .into_iter()
-            .map(|error| FieldProblem {
-                field: error.field,
-                message: error.message,
-            })
-            .collect(),
-    )
+    problems::refused(INVALID, errors)
 }
 
-/// Reads the stored text: an invalid field reads as default and is logged by name only.
-fn settings_of(text: Option<&str>) -> NotificationSettings {
+/// Reads the stored text; the flag is set when the stored ntfy server reads as the default.
+fn read_row(text: Option<&str>) -> (NotificationSettings, bool) {
     let Some(text) = text else {
-        return NotificationSettings::default();
+        return (NotificationSettings::default(), false);
     };
     let stored = serde_json::from_str::<Value>(text).unwrap_or(Value::Null);
     let (settings, reset) = notification_row::normalize(&stored);
+    let server_lost = reset
+        .iter()
+        .any(|field| matches!(*field, "ntfy.server" | "ntfy" | "row"));
     for field in reset {
         tracing::warn!(
             key = NOTIFICATIONS_KEY,
@@ -144,7 +126,11 @@ fn settings_of(text: Option<&str>) -> NotificationSettings {
             "a stored notification setting is not valid and reads as its default"
         );
     }
-    settings
+    (settings, server_lost)
+}
+
+fn settings_of(text: Option<&str>) -> NotificationSettings {
+    read_row(text).0
 }
 
 pub struct NotificationSettingsService {
@@ -202,13 +188,15 @@ impl NotificationSettingsService {
             return self.state().await;
         }
         let edit = |text: Option<&str>| {
-            let (next, patched) = settings_of(text).patched(patch).map_err(refused)?;
+            let (current, server_lost) = read_row(text);
+            let (next, patched) = current.patched(patch).map_err(refused)?;
             if patched.target_changed && writer != SettingsWriter::Person {
                 return Err(target_needs_person());
             }
+            // the token was entered for the server that was stored, so it goes with a lost one
             Ok(Edited {
                 text: notification_row::to_value(&next).to_string(),
-                drop_ntfy_token: patched.ntfy_server_changed,
+                drop_ntfy_token: patched.ntfy_server_changed || server_lost,
             })
         };
         let (stored, change) = self.repository.edit(&edit, self.clock.now()).await?;

@@ -184,15 +184,6 @@ impl From<NotificationState> for NotificationSettingsDto {
     }
 }
 
-#[expect(
-    clippy::option_option,
-    clippy::ref_option,
-    reason = "missing keeps a field, null clears it"
-)]
-fn is_null<T>(field: &Option<Option<T>>) -> bool {
-    field.as_ref().is_some_and(Option::is_none)
-}
-
 /// Quiet hours to change; the others stay.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -225,9 +216,18 @@ pub struct UpdateQuietHours {
 impl UpdateQuietHours {
     fn nulls(&self) -> Vec<&'static str> {
         [
-            ("quietHours.enabled", is_null(&self.enabled)),
-            ("quietHours.from", is_null(&self.from)),
-            ("quietHours.to", is_null(&self.to)),
+            (
+                "quietHours.enabled",
+                self.enabled.as_ref().is_some_and(Option::is_none),
+            ),
+            (
+                "quietHours.from",
+                self.from.as_ref().is_some_and(Option::is_none),
+            ),
+            (
+                "quietHours.to",
+                self.to.as_ref().is_some_and(Option::is_none),
+            ),
         ]
         .into_iter()
         .filter_map(|(field, null)| null.then_some(field))
@@ -283,10 +283,22 @@ pub struct UpdateNtfy {
 impl UpdateNtfy {
     fn nulls(&self) -> Vec<&'static str> {
         [
-            ("ntfy.enabled", is_null(&self.enabled)),
-            ("ntfy.server", is_null(&self.server)),
-            ("ntfy.topic", is_null(&self.topic)),
-            ("ntfy.events", is_null(&self.events)),
+            (
+                "ntfy.enabled",
+                self.enabled.as_ref().is_some_and(Option::is_none),
+            ),
+            (
+                "ntfy.server",
+                self.server.as_ref().is_some_and(Option::is_none),
+            ),
+            (
+                "ntfy.topic",
+                self.topic.as_ref().is_some_and(Option::is_none),
+            ),
+            (
+                "ntfy.events",
+                self.events.as_ref().is_some_and(Option::is_none),
+            ),
         ]
         .into_iter()
         .filter_map(|(field, null)| null.then_some(field))
@@ -335,9 +347,18 @@ pub struct UpdateTelegram {
 impl UpdateTelegram {
     fn nulls(&self) -> Vec<&'static str> {
         [
-            ("telegram.enabled", is_null(&self.enabled)),
-            ("telegram.chatId", is_null(&self.chat_id)),
-            ("telegram.events", is_null(&self.events)),
+            (
+                "telegram.enabled",
+                self.enabled.as_ref().is_some_and(Option::is_none),
+            ),
+            (
+                "telegram.chatId",
+                self.chat_id.as_ref().is_some_and(Option::is_none),
+            ),
+            (
+                "telegram.events",
+                self.events.as_ref().is_some_and(Option::is_none),
+            ),
         ]
         .into_iter()
         .filter_map(|(field, null)| null.then_some(field))
@@ -377,8 +398,14 @@ pub struct UpdateDiscord {
 impl UpdateDiscord {
     fn nulls(&self) -> Vec<&'static str> {
         [
-            ("discord.enabled", is_null(&self.enabled)),
-            ("discord.events", is_null(&self.events)),
+            (
+                "discord.enabled",
+                self.enabled.as_ref().is_some_and(Option::is_none),
+            ),
+            (
+                "discord.events",
+                self.events.as_ref().is_some_and(Option::is_none),
+            ),
         ]
         .into_iter()
         .filter_map(|(field, null)| null.then_some(field))
@@ -453,13 +480,28 @@ impl UpdateNotificationSettings {
     /// The fields sent as `null`, nested ones by their path.
     fn nulls(&self) -> Vec<&'static str> {
         let mut nulls: Vec<&'static str> = [
-            ("delivery", is_null(&self.delivery)),
-            ("heroImage", is_null(&self.hero_image)),
-            ("events", is_null(&self.events)),
-            ("quietHours", is_null(&self.quiet_hours)),
-            ("ntfy", is_null(&self.ntfy)),
-            ("telegram", is_null(&self.telegram)),
-            ("discord", is_null(&self.discord)),
+            (
+                "delivery",
+                self.delivery.as_ref().is_some_and(Option::is_none),
+            ),
+            (
+                "heroImage",
+                self.hero_image.as_ref().is_some_and(Option::is_none),
+            ),
+            ("events", self.events.as_ref().is_some_and(Option::is_none)),
+            (
+                "quietHours",
+                self.quiet_hours.as_ref().is_some_and(Option::is_none),
+            ),
+            ("ntfy", self.ntfy.as_ref().is_some_and(Option::is_none)),
+            (
+                "telegram",
+                self.telegram.as_ref().is_some_and(Option::is_none),
+            ),
+            (
+                "discord",
+                self.discord.as_ref().is_some_and(Option::is_none),
+            ),
         ]
         .into_iter()
         .filter_map(|(field, null)| null.then_some(field))

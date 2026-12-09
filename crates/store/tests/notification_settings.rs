@@ -707,6 +707,33 @@ async fn a_stored_row_with_bad_fields_reads_them_as_defaults_and_warns_by_name_e
 }
 
 #[tokio::test]
+async fn a_token_does_not_follow_a_stored_server_that_reads_as_the_default() {
+    for bad in [
+        r#"{"ntfy": {"server": "ftp://old.example.org", "enabled": true}}"#,
+        r#"{"ntfy": "https://old.example.org"}"#,
+        "[1, 2]",
+    ] {
+        let f = fixture().await;
+        f.insert_row(bad).await;
+        f.seed(RemoteChannel::Ntfy).await;
+        assert_eq!(f.secrets().await, ["ntfy"], "{bad}");
+
+        let state = f.service.patch(&hero(true), PERSON).await.unwrap();
+        assert_eq!(state.settings.ntfy.server, "https://ntfy.sh", "{bad}");
+        assert!(state.settings.hero_image, "{bad}");
+        assert_eq!(f.secrets().await, Vec::<String>::new(), "{bad}");
+        assert!(!state.has_secret(RemoteChannel::Ntfy), "{bad}");
+    }
+    // a bad field other than the server leaves the token with its server
+    let f = fixture().await;
+    f.insert_row(r#"{"ntfy": {"topic": "not a topic", "enabled": true}}"#)
+        .await;
+    f.seed(RemoteChannel::Ntfy).await;
+    f.service.patch(&hero(true), PERSON).await.unwrap();
+    assert_eq!(f.secrets().await, ["ntfy"]);
+}
+
+#[tokio::test]
 async fn a_row_that_is_not_an_object_reads_as_the_defaults() {
     let f = fixture().await;
     f.insert_row("[1, 2]").await;
