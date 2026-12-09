@@ -114,6 +114,7 @@ describe('the slot Shell', () => {
       'Dashboard',
       'Questions',
       'Memory',
+      'Docs',
       'Sessions',
       'Settings',
     ]);
@@ -168,7 +169,7 @@ describe('the parts of the shell', () => {
     const escape = within(screen.getByRole('navigation', { name: 'Leave theme' }));
     await userEvent.click(escape.getByRole('link', { name: 'Settings' }));
     const main = within(await screen.findByRole('navigation', { name: 'Main navigation' }));
-    expect(main.getAllByRole('link')).toHaveLength(7);
+    expect(main.getAllByRole('link')).toHaveLength(8);
     expect(screen.getByRole('button', { name: /Daemon status/ })).toBeVisible();
   });
 });
@@ -252,7 +253,7 @@ describe('the way out of a theme shell', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
     expect(icons).not.toHaveBeenCalled();
     expect(document.querySelector('[data-slot], [data-themed-panel], i[data-icon]')).toBeNull();
-    expect(document.querySelectorAll('.nav svg.nav-icon')).toHaveLength(7);
+    expect(document.querySelectorAll('.nav svg.nav-icon')).toHaveLength(8);
   });
 
   it('reloads in safe mode from the escape bar', async () => {
@@ -281,7 +282,7 @@ describe('the slot NavIcon', () => {
       guideHidden(),
     );
     const nav = within(await screen.findByRole('navigation', { name: 'Main navigation' }));
-    expect(nav.getAllByRole('link')).toHaveLength(7);
+    expect(nav.getAllByRole('link')).toHaveLength(8);
     expect(document.querySelector('a[href="/board"] i[data-icon="board"]')).not.toBeNull();
     expect(document.querySelector('a[href="/settings"] i[data-icon="settings"]')).not.toBeNull();
     expect(document.querySelector('svg.nav-icon')).toBeNull();
@@ -303,7 +304,7 @@ describe('the slot NavIcon', () => {
 
   it('falls back to the built-in icons when it throws', () => {
     renderShell(ocean({ NavIcon: Broken }));
-    expect(document.querySelectorAll('.nav svg.nav-icon')).toHaveLength(7);
+    expect(document.querySelectorAll('.nav svg.nav-icon')).toHaveLength(8);
     expect(getThemeNotice()?.message).toContain('"ocean"');
   });
 });
