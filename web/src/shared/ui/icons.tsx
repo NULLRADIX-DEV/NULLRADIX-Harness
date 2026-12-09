@@ -96,6 +96,14 @@ export function SessionsIcon() {
   );
 }
 
+export function GuideIcon() {
+  return (
+    <LineIcon>
+      <path d="M10 6h10M10 12h10M10 18h10M4 5.5l1.2 1.2L7 4.8M4 11.5l1.2 1.2L7 10.8M4 17.5l1.2 1.2L7 16.8" />
+    </LineIcon>
+  );
+}
+
 export function SettingsIcon() {
   return (
     <LineIcon>

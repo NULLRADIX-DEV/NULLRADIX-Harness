@@ -17,12 +17,13 @@ import { NullradixThemeHost } from '../host/ThemeHost';
 import { ChangeAnnouncer } from './ChangeAnnouncer';
 import { ConnectionBanner } from './ConnectionBanner';
 import { DefaultShell } from './DefaultShell';
-import { NAV_ITEMS } from './navigation';
+import { NAV_ITEMS, SETUP_NAV_ITEM } from './navigation';
 import { ShellEscape, wantsBuiltinShell } from './ShellEscape';
+import { SetupNavLink } from './SetupNavLink';
 import { ShellNavLink } from './ShellNavLink';
 
 function buildParts(): ShellParts {
-  const navItems: ShellParts['navItems'] = {};
+  const navItems: ShellParts['navItems'] = { [SETUP_NAV_ITEM.id]: <SetupNavLink /> };
   for (const item of NAV_ITEMS) {
     navItems[item.id] = <ShellNavLink {...item} />;
   }
@@ -39,7 +40,9 @@ function buildParts(): ShellParts {
 }
 
 function navigationOf(parts: ShellParts): ReactNode {
-  return NAV_ITEMS.map(({ id }) => <Fragment key={id}>{parts.navItems[id]}</Fragment>);
+  return [SETUP_NAV_ITEM, ...NAV_ITEMS].map(({ id }) => (
+    <Fragment key={id}>{parts.navItems[id]}</Fragment>
+  ));
 }
 
 // The shell of the shown theme, or the built-in one; a failing theme shell is replaced.
