@@ -88,6 +88,14 @@ export function MemoryIcon() {
   );
 }
 
+export function DocsIcon() {
+  return (
+    <LineIcon>
+      <path d="M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 17h7" />
+    </LineIcon>
+  );
+}
+
 export function SessionsIcon() {
   return (
     <LineIcon>

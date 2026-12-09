@@ -21,6 +21,7 @@ describe('AppLayout', () => {
       'Dashboard',
       'Questions',
       'Memory',
+      'Docs',
       'Sessions',
       'Settings',
     ]);
