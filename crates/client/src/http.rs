@@ -2291,6 +2291,14 @@ mod tests {
                     signal.clone(),
                 ),
             ),
+            notification_settings: Arc::new(
+                nullradix_app::notification_settings::NotificationSettingsService::new(
+                    store.clone(),
+                    nullradix_app::secrets::testing::memory_vault(store.clone()),
+                    Arc::new(SystemClock),
+                    signal.clone(),
+                ),
+            ),
             autostart: Arc::new(nullradix_app::autostart::AutostartService::new(Arc::new(
                 nullradix_app::autostart::NoAutostart,
             ))),

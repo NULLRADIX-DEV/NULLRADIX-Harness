@@ -33,6 +33,7 @@ mod memory;
 mod memory_sources;
 mod merge_jobs;
 mod notes;
+mod notification_settings;
 mod projects;
 mod questions;
 mod repositories;
