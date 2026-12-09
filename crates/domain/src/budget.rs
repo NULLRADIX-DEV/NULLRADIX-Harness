@@ -463,7 +463,8 @@ impl Leading {
 }
 
 /// A token count with K, M or B and one decimal, rounded down.
-fn tokens_text(tokens: i64) -> String {
+#[must_use]
+pub fn tokens_text(tokens: i64) -> String {
     for (size, suffix) in [(1_000_000_000, "B"), (1_000_000, "M"), (1_000, "K")] {
         if tokens >= size {
             let tenths = tokens.saturating_mul(10) / size;
