@@ -428,5 +428,707 @@
       },
       "status": 404
     }
+  },
+  {
+    "name": "a second board",
+    "request": {
+      "body": {
+        "name": "Other"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-8>",
+        "name": "Other",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-8>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a cancelled draft cannot be accepted",
+    "request": {
+      "body": {
+        "drafts": [
+          {
+            "title": "Add the login form"
+          }
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/ticket-drafts/<ID-5>/accept"
+    },
+    "response": {
+      "json": {
+        "code": "ticket-draft-not-ready",
+        "detail": "the draft is cancelled and has no tickets to create",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:ticket-draft-not-ready"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "a plain run is no draft to accept",
+    "request": {
+      "body": {
+        "drafts": [
+          {
+            "title": "Add the login form"
+          }
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/ticket-drafts/<ID-7>/accept"
+    },
+    "response": {
+      "json": {
+        "code": "ticket-draft-not-found",
+        "detail": "there is no ticket draft <ID-7>",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:ticket-draft-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "a draft of another board",
+    "request": {
+      "body": {
+        "drafts": [
+          {
+            "title": "Add the login form"
+          }
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-8>/ticket-drafts/<ID-4>/accept"
+    },
+    "response": {
+      "json": {
+        "code": "ticket-draft-not-found",
+        "detail": "there is no ticket draft <ID-4>",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:ticket-draft-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "an agent cannot accept",
+    "request": {
+      "body": {
+        "drafts": [
+          {
+            "title": "Add the login form"
+          }
+        ]
+      },
+      "headers": {
+        "X-Nullradix-Run": "run-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/ticket-drafts/<ID-4>/accept"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "creating tickets from a draft stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an unknown field in a draft",
+    "request": {
+      "body": {
+        "drafts": [
+          {
+            "spec": "001-login",
+            "title": "Add the login form"
+          }
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/ticket-drafts/<ID-4>/accept"
+    },
+    "response": {
+      "json": {
+        "code": "input-invalid",
+        "detail": "Failed to deserialize the JSON body into the target type: drafts[0].spec: unknown field `spec`, expected one of `title`, `description`, `acceptance`, `steps`, `labels`, `dependsOn` at line 4 column 12",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:input-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "no drafts",
+    "request": {
+      "body": {
+        "drafts": []
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/ticket-drafts/<ID-4>/accept"
+    },
+    "response": {
+      "json": {
+        "code": "ticket-draft-invalid",
+        "detail": "give 1 to 15 tickets, not 0",
+        "errors": [
+          {
+            "field": "drafts",
+            "message": "give 1 to 15 tickets, not 0"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:ticket-draft-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "broken drafts name their fields",
+    "request": {
+      "body": {
+        "drafts": [
+          {
+            "dependsOn": [
+              0,
+              5
+            ],
+            "title": "Add the login form"
+          },
+          {
+            "steps": [
+              "Form",
+              " "
+            ],
+            "title": "   "
+          }
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/ticket-drafts/<ID-4>/accept"
+    },
+    "response": {
+      "json": {
+        "code": "ticket-draft-invalid",
+        "detail": "draft 1: a draft cannot depend on itself",
+        "errors": [
+          {
+            "field": "drafts.0.dependsOn",
+            "message": "a draft cannot depend on itself"
+          },
+          {
+            "field": "drafts.1.title",
+            "message": "the title is empty"
+          },
+          {
+            "field": "drafts.1.steps",
+            "message": "step 2 is empty"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:ticket-draft-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "dependencies in a circle",
+    "request": {
+      "body": {
+        "drafts": [
+          {
+            "dependsOn": [
+              1
+            ],
+            "title": "Add the login form"
+          },
+          {
+            "dependsOn": [
+              0
+            ],
+            "title": "Check the password"
+          }
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/ticket-drafts/<ID-4>/accept"
+    },
+    "response": {
+      "json": {
+        "code": "ticket-draft-cycle",
+        "detail": "the dependencies of the drafts run in a circle",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:ticket-draft-cycle"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "two drafts with one title",
+    "request": {
+      "body": {
+        "drafts": [
+          {
+            "title": "Add the login form"
+          },
+          {
+            "title": " add the LOGIN form "
+          }
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/ticket-drafts/<ID-4>/accept"
+    },
+    "response": {
+      "json": {
+        "code": "ticket-duplicate",
+        "detail": "draft 2 has the same title as draft 1",
+        "errors": [
+          {
+            "field": "drafts.1.title",
+            "message": "draft 2 has the same title as draft 1"
+          }
+        ],
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:ticket-duplicate"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "nothing was created yet",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tickets?boardId=<ID-2>"
+    },
+    "response": {
+      "json": {
+        "items": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "accept the edited drafts",
+    "request": {
+      "body": {
+        "drafts": [
+          {
+            "acceptance": "- the form shows both fields",
+            "dependsOn": [
+              1
+            ],
+            "description": "People sign in with a mail and a password.",
+            "labels": [
+              "ui"
+            ],
+            "steps": [
+              "Build the form"
+            ],
+            "title": "Add the login form"
+          },
+          {
+            "description": "Refuse a wrong password.",
+            "title": "Check the password"
+          },
+          {
+            "acceptance": "- the sixth try is refused",
+            "dependsOn": [
+              0
+            ],
+            "title": "Lock the account"
+          }
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/ticket-drafts/<ID-4>/accept"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "acceptance": "- the form shows both fields",
+            "assignee": null,
+            "blockedReason": null,
+            "boardId": "<ID-2>",
+            "branch": null,
+            "column": "waiting",
+            "consumes": [],
+            "createdAt": "<TIME>",
+            "createdById": "<ID-3>",
+            "createdByName": "tester",
+            "dependents": [
+              "ARC-0003"
+            ],
+            "dependsOn": [
+              "ARC-0001"
+            ],
+            "dependsOpen": [
+              "ARC-0001"
+            ],
+            "description": "People sign in with a mail and a password.",
+            "diagram": "",
+            "handbook": "",
+            "id": "<ID-9>",
+            "key": "ARC-0002",
+            "labels": [
+              "ui"
+            ],
+            "needsPlanning": true,
+            "number": 2,
+            "openQuestions": [],
+            "plan": "",
+            "plannedAt": null,
+            "plannedBy": null,
+            "planningClaimAt": null,
+            "planningClaimBy": null,
+            "priority": "normal",
+            "produces": [],
+            "projectId": "<ID-1>",
+            "spec": null,
+            "specTask": null,
+            "status": "backlog",
+            "stepsDone": 0,
+            "stepsTotal": 1,
+            "targetBranch": null,
+            "title": "Add the login form",
+            "touches": [],
+            "unlocks": [
+              "ARC-0003"
+            ],
+            "updatedAt": "<TIME>",
+            "version": 1,
+            "waiting": true,
+            "worktree": null
+          },
+          {
+            "acceptance": "",
+            "assignee": null,
+            "blockedReason": null,
+            "boardId": "<ID-2>",
+            "branch": null,
+            "column": "backlog",
+            "consumes": [],
+            "createdAt": "<TIME>",
+            "createdById": "<ID-3>",
+            "createdByName": "tester",
+            "dependents": [
+              "ARC-0002"
+            ],
+            "dependsOn": [],
+            "dependsOpen": [],
+            "description": "Refuse a wrong password.",
+            "diagram": "",
+            "handbook": "",
+            "id": "<ID-10>",
+            "key": "ARC-0001",
+            "labels": [],
+            "needsPlanning": true,
+            "number": 1,
+            "openQuestions": [],
+            "plan": "",
+            "plannedAt": null,
+            "plannedBy": null,
+            "planningClaimAt": null,
+            "planningClaimBy": null,
+            "priority": "normal",
+            "produces": [],
+            "projectId": "<ID-1>",
+            "spec": null,
+            "specTask": null,
+            "status": "backlog",
+            "stepsDone": 0,
+            "stepsTotal": 0,
+            "targetBranch": null,
+            "title": "Check the password",
+            "touches": [],
+            "unlocks": [
+              "ARC-0002"
+            ],
+            "updatedAt": "<TIME>",
+            "version": 1,
+            "waiting": false,
+            "worktree": null
+          },
+          {
+            "acceptance": "- the sixth try is refused",
+            "assignee": null,
+            "blockedReason": null,
+            "boardId": "<ID-2>",
+            "branch": null,
+            "column": "waiting",
+            "consumes": [],
+            "createdAt": "<TIME>",
+            "createdById": "<ID-3>",
+            "createdByName": "tester",
+            "dependents": [],
+            "dependsOn": [
+              "ARC-0002"
+            ],
+            "dependsOpen": [
+              "ARC-0002"
+            ],
+            "description": "",
+            "diagram": "",
+            "handbook": "",
+            "id": "<ID-11>",
+            "key": "ARC-0003",
+            "labels": [],
+            "needsPlanning": true,
+            "number": 3,
+            "openQuestions": [],
+            "plan": "",
+            "plannedAt": null,
+            "plannedBy": null,
+            "planningClaimAt": null,
+            "planningClaimBy": null,
+            "priority": "normal",
+            "produces": [],
+            "projectId": "<ID-1>",
+            "spec": null,
+            "specTask": null,
+            "status": "backlog",
+            "stepsDone": 0,
+            "stepsTotal": 0,
+            "targetBranch": null,
+            "title": "Lock the account",
+            "touches": [],
+            "unlocks": [],
+            "updatedAt": "<TIME>",
+            "version": 1,
+            "waiting": true,
+            "worktree": null
+          }
+        ]
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>/tickets",
+      "status": 201
+    }
+  },
+  {
+    "name": "the board has the tickets with their dependencies",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tickets?boardId=<ID-2>"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "acceptance": "",
+            "assignee": null,
+            "blockedReason": null,
+            "boardId": "<ID-2>",
+            "branch": null,
+            "column": "backlog",
+            "consumes": [],
+            "createdAt": "<TIME>",
+            "createdById": "<ID-3>",
+            "createdByName": "tester",
+            "dependents": [
+              "ARC-0002"
+            ],
+            "dependsOn": [],
+            "dependsOpen": [],
+            "description": "Refuse a wrong password.",
+            "diagram": "",
+            "handbook": "",
+            "id": "<ID-10>",
+            "key": "ARC-0001",
+            "labels": [],
+            "needsPlanning": true,
+            "number": 1,
+            "openQuestions": [],
+            "plan": "",
+            "plannedAt": null,
+            "plannedBy": null,
+            "planningClaimAt": null,
+            "planningClaimBy": null,
+            "priority": "normal",
+            "produces": [],
+            "projectId": "<ID-1>",
+            "spec": null,
+            "specTask": null,
+            "status": "backlog",
+            "stepsDone": 0,
+            "stepsTotal": 0,
+            "targetBranch": null,
+            "title": "Check the password",
+            "touches": [],
+            "unlocks": [
+              "ARC-0002"
+            ],
+            "updatedAt": "<TIME>",
+            "version": 1,
+            "waiting": false,
+            "worktree": null
+          },
+          {
+            "acceptance": "- the form shows both fields",
+            "assignee": null,
+            "blockedReason": null,
+            "boardId": "<ID-2>",
+            "branch": null,
+            "column": "waiting",
+            "consumes": [],
+            "createdAt": "<TIME>",
+            "createdById": "<ID-3>",
+            "createdByName": "tester",
+            "dependents": [
+              "ARC-0003"
+            ],
+            "dependsOn": [
+              "ARC-0001"
+            ],
+            "dependsOpen": [
+              "ARC-0001"
+            ],
+            "description": "People sign in with a mail and a password.",
+            "diagram": "",
+            "handbook": "",
+            "id": "<ID-9>",
+            "key": "ARC-0002",
+            "labels": [
+              "ui"
+            ],
+            "needsPlanning": true,
+            "number": 2,
+            "openQuestions": [],
+            "plan": "",
+            "plannedAt": null,
+            "plannedBy": null,
+            "planningClaimAt": null,
+            "planningClaimBy": null,
+            "priority": "normal",
+            "produces": [],
+            "projectId": "<ID-1>",
+            "spec": null,
+            "specTask": null,
+            "status": "backlog",
+            "stepsDone": 0,
+            "stepsTotal": 1,
+            "targetBranch": null,
+            "title": "Add the login form",
+            "touches": [],
+            "unlocks": [
+              "ARC-0003"
+            ],
+            "updatedAt": "<TIME>",
+            "version": 1,
+            "waiting": true,
+            "worktree": null
+          },
+          {
+            "acceptance": "- the sixth try is refused",
+            "assignee": null,
+            "blockedReason": null,
+            "boardId": "<ID-2>",
+            "branch": null,
+            "column": "waiting",
+            "consumes": [],
+            "createdAt": "<TIME>",
+            "createdById": "<ID-3>",
+            "createdByName": "tester",
+            "dependents": [],
+            "dependsOn": [
+              "ARC-0002"
+            ],
+            "dependsOpen": [
+              "ARC-0002"
+            ],
+            "description": "",
+            "diagram": "",
+            "handbook": "",
+            "id": "<ID-11>",
+            "key": "ARC-0003",
+            "labels": [],
+            "needsPlanning": true,
+            "number": 3,
+            "openQuestions": [],
+            "plan": "",
+            "plannedAt": null,
+            "plannedBy": null,
+            "planningClaimAt": null,
+            "planningClaimBy": null,
+            "priority": "normal",
+            "produces": [],
+            "projectId": "<ID-1>",
+            "spec": null,
+            "specTask": null,
+            "status": "backlog",
+            "stepsDone": 0,
+            "stepsTotal": 0,
+            "targetBranch": null,
+            "title": "Lock the account",
+            "touches": [],
+            "unlocks": [],
+            "updatedAt": "<TIME>",
+            "version": 1,
+            "waiting": true,
+            "worktree": null
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "accept the same drafts again",
+    "request": {
+      "body": {
+        "drafts": [
+          {
+            "title": "Add the login form"
+          }
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/ticket-drafts/<ID-4>/accept"
+    },
+    "response": {
+      "json": {
+        "code": "ticket-duplicate",
+        "detail": "the open ticket ARC-0002 already has the title of draft 1",
+        "errors": [
+          {
+            "field": "drafts.0.title",
+            "message": "the open ticket ARC-0002 already has the title of draft 1"
+          }
+        ],
+        "existing": "ARC-0002",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:ticket-duplicate"
+      },
+      "status": 409
+    }
   }
 ]

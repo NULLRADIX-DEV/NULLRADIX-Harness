@@ -4,8 +4,10 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use nullradix_domain::ticket_draft::{self, DroppedDraft, TicketDraft};
-use nullradix_domain::{Board, Id, Project, Run, RunStatus, Timestamp};
+use nullradix_domain::ticket_draft::{self, DraftError, DroppedDraft, TicketDraft};
+use nullradix_domain::{
+    Actor, Board, Id, Project, Run, RunStatus, TicketKey, TicketTitle, Timestamp,
+};
 use parking_lot::Mutex;
 use serde_json::Value;
 use uuid::Uuid;
@@ -20,7 +22,8 @@ use crate::boards::{self, BoardRepository};
 use crate::dispatcher_config::DispatcherConfigService;
 use crate::projects::ProjectRepository;
 use crate::runs::{DRAFT_LABEL_PREFIX, OutputStream, RunService, RunSpec};
-use crate::{AppError, FieldProblem};
+use crate::tickets::{Kind, NewTicket, Placement, Reach, TicketService, TicketView, WriteOptions};
+use crate::{AppError, Change, ChangeSignal, FieldProblem};
 
 /// Prefix of the label of a draft run; the board id follows.
 const LABEL_PREFIX: &str = DRAFT_LABEL_PREFIX;
@@ -69,6 +72,9 @@ pub struct DraftParts {
     pub picker: Arc<AccountPicker>,
     pub boards: Arc<dyn BoardRepository>,
     pub projects: Arc<dyn ProjectRepository>,
+    /// Writes the tickets of an accepted draft.
+    pub tickets: Arc<TicketService>,
+    pub signal: ChangeSignal,
     /// The plugin serving the memory tools, whose tools the run is denied.
     pub memory_plugin: String,
     /// The empty folder the runs work in.
@@ -125,6 +131,63 @@ fn text_invalid(error: &ticket_draft::DraftError) -> AppError {
             message,
         },
     ])
+}
+
+fn not_ready(state: DraftState) -> AppError {
+    let state = match state {
+        DraftState::Running => "still running",
+        DraftState::Ready => "ready",
+        DraftState::Failed => "failed",
+        DraftState::Cancelled => "cancelled",
+    };
+    AppError::conflict(
+        "ticket-draft-not-ready",
+        format!("the draft is {state} and has no tickets to create"),
+    )
+}
+
+/// The path of a field of the accepted drafts, such as `drafts.3.title`.
+fn field_path(index: Option<usize>, field: &str) -> String {
+    index.map_or_else(
+        || field.to_owned(),
+        |index| format!("drafts.{index}.{field}"),
+    )
+}
+
+fn drafts_invalid(problems: Vec<ticket_draft::DraftProblem>) -> AppError {
+    let message = problems.first().map_or_else(
+        || String::from("the drafts are not valid"),
+        |problem| match problem.index {
+            Some(index) => format!("draft {}: {}", index + 1, problem.message),
+            None => problem.message.clone(),
+        },
+    );
+    AppError::invalid("ticket-draft-invalid", message).with_fields(
+        problems
+            .into_iter()
+            .map(|problem| FieldProblem {
+                field: field_path(problem.index, problem.field),
+                message: problem.message,
+            })
+            .collect(),
+    )
+}
+
+fn drafts_cycle(error: &DraftError) -> AppError {
+    AppError::invalid("ticket-draft-cycle", error.to_string())
+}
+
+/// A duplicate title, with the draft whose title it is.
+fn duplicate(index: usize, message: String, existing: Option<&TicketKey>) -> AppError {
+    let error =
+        AppError::conflict("ticket-duplicate", message.clone()).with_fields(vec![FieldProblem {
+            field: field_path(Some(index), "title"),
+            message,
+        }]);
+    match existing {
+        Some(key) => error.with_existing(key.to_string()),
+        None => error,
+    }
 }
 
 fn answer_invalid(message: impl Into<String>) -> DraftFailure {
@@ -299,6 +362,116 @@ impl TicketDrafts {
         self.find(run).await?;
         self.parts.runs.cancel(run).await?;
         Ok(())
+    }
+
+    /// Creates the confirmed drafts as tickets in one write; the views keep the order of `drafts`.
+    pub async fn accept(
+        &self,
+        project: Id<Project>,
+        board: Id<Board>,
+        run: Id<Run>,
+        drafts: &[TicketDraft],
+        actor: &Actor,
+    ) -> Result<Vec<TicketView>, AppError> {
+        let view = self.read(run).await?;
+        if view.board != board || view.project != project {
+            return Err(not_found(run));
+        }
+        if view.state != DraftState::Ready {
+            return Err(not_ready(view.state));
+        }
+        let problems = ticket_draft::check_drafts(drafts);
+        if !problems.is_empty() {
+            return Err(drafts_invalid(problems));
+        }
+        let order = ticket_draft::creation_order(drafts).map_err(|error| drafts_cycle(&error))?;
+        if let Some((first, again)) = ticket_draft::repeated_title(drafts) {
+            return Err(duplicate(
+                again,
+                format!(
+                    "draft {} has the same title as draft {}",
+                    again + 1,
+                    first + 1
+                ),
+                None,
+            ));
+        }
+        let tickets = &self.parts.tickets;
+        let mut write = tickets.repository().begin().await?;
+        let found = write
+            .board(board)
+            .await?
+            .filter(|(found, _)| found.project() == project);
+        let Some((found, project_key)) = found else {
+            drop(write);
+            return Err(boards::missing(self.parts.projects.as_ref(), project, board).await);
+        };
+        for (index, draft) in drafts.iter().enumerate() {
+            let folded = TicketTitle::fold(draft.title.trim());
+            if let Some(existing) = write.open_title(board, &folded).await? {
+                return Err(duplicate(
+                    index,
+                    format!(
+                        "the open ticket {existing} already has the title of draft {}",
+                        index + 1
+                    ),
+                    Some(&existing),
+                ));
+            }
+        }
+        let mut created: Vec<Option<(TicketKey, TicketView)>> = vec![None; drafts.len()];
+        let mut newest: Option<Change> = None;
+        for index in order {
+            let draft = &drafts[index];
+            let input = NewTicket {
+                title: draft.title.clone(),
+                description: draft.description.clone(),
+                acceptance: draft.acceptance.clone(),
+                labels: draft.labels.clone(),
+                // dependencies come first in the order, so their tickets exist
+                depends_on: draft
+                    .depends_on
+                    .iter()
+                    .filter_map(|at| created.get(*at)?.as_ref())
+                    .map(|(key, _)| key.to_string())
+                    .collect(),
+                needs_planning: Some(true),
+                steps: draft.steps.clone(),
+                ..NewTicket::default()
+            };
+            let placement = Placement {
+                board: &found,
+                project_key: project_key.clone(),
+                kind: Kind::of(&input)?,
+            };
+            let (ticket, change) = tickets
+                .insert_new(
+                    write.as_mut(),
+                    placement,
+                    &input,
+                    actor,
+                    WriteOptions::default(),
+                )
+                .await?;
+            newest = Some(change);
+            created[index] = Some((ticket.ticket.key().clone(), ticket));
+        }
+        // the first tickets were built before their dependents existed
+        let keys: Vec<TicketKey> = created
+            .iter()
+            .flatten()
+            .map(|(key, _)| key.clone())
+            .collect();
+        let index = write.dependency_index(&keys, Reach::Direct).await?;
+        write.commit().await?;
+        if let Some(change) = &newest {
+            self.parts.signal.notify(change);
+        }
+        Ok(created
+            .into_iter()
+            .flatten()
+            .map(|(_, ticket)| ticket.reindexed(&index))
+            .collect())
     }
 
     /// The draft run with this id; any other run, or none, is not found.

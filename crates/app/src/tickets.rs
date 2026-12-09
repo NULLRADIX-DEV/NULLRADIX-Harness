@@ -223,6 +223,19 @@ impl TicketView {
         }
     }
 
+    /// Rebuilt with a newer index, which knows the dependents added since.
+    pub(crate) fn reindexed(self, index: &DependencyIndex) -> Self {
+        Self::new(
+            TicketRow {
+                ticket: self.ticket,
+                created_by_name: self.created_by_name,
+                steps: self.steps,
+                open_questions: self.open_questions,
+            },
+            index,
+        )
+    }
+
     fn order(&self) -> (Column, u8, u32, String) {
         let record = self.ticket.record();
         display_order(self.column, record.priority, &record.key)
