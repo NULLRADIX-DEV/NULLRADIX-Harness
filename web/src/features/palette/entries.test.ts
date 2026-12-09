@@ -153,17 +153,18 @@ describe('actionEntries', () => {
       'New board',
       'Open notes',
       'Open the dispatcher overview',
+      'Get started',
     ]);
-    expect(actions(false)).toEqual(['New board', 'Open the dispatcher overview']);
+    expect(actions(false)).toEqual(['New board', 'Open the dispatcher overview', 'Get started']);
   });
 
   it('offers pause or resume and enable or disable by the state of the dispatcher', () => {
-    expect(actions(false, {}).slice(2)).toEqual([
+    expect(actions(false, {}).slice(3)).toEqual([
       'Pause the dispatcher for 1 h',
       'Disable the dispatcher',
       'Run a dispatcher pass now',
     ]);
-    expect(actions(false, { state: 'paused', enabled: false }).slice(2)).toEqual([
+    expect(actions(false, { state: 'paused', enabled: false }).slice(3)).toEqual([
       'Resume the dispatcher',
       'Enable the dispatcher',
       'Run a dispatcher pass now',
@@ -177,7 +178,18 @@ describe('actionEntries', () => {
       { kind: 'go', to: '/board?newBoard=1' },
       { kind: 'go', to: '/board?notes=1' },
       { kind: 'go', to: '/board?overview=1' },
+      { kind: 'go', to: '/setup' },
     ]);
+  });
+
+  it('always offers the get started guide, with or without a board', () => {
+    for (const hasBoard of [true, false]) {
+      const guide = actionEntries(hasBoard, undefined).find(
+        (entry) => entry.label === 'Get started',
+      );
+      expect(guide?.target).toEqual({ kind: 'go', to: '/setup' });
+      expect(guide?.group).toBe('actions');
+    }
   });
 });
 

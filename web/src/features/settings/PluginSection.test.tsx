@@ -5,7 +5,7 @@ import type { PluginAccount, PluginInstall, PluginStatus } from '../../shared/qu
 import { fakeApi, json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import { pluginLive } from '../../shared/query/plugin';
-import { pluginAction, resultMessage } from './PluginSection';
+import { pluginAction, resultMessage } from './PluginInstall';
 
 const STATUS = 'GET /api/v1/plugin';
 const INSTALL = 'POST /api/v1/plugin/install';
@@ -231,6 +231,10 @@ describe('PluginSection', () => {
     });
     const panel = await section();
     expect(await panel.findByLabelText('Confirmation code')).toBeInTheDocument();
+    // the settings keep the switch of the check beside the code
+    expect(
+      panel.getByRole('checkbox', { name: 'Ask for a confirmation before changing commands' }),
+    ).toBeInTheDocument();
     expect(panel.queryByText(/Then save again/)).not.toBeInTheDocument();
     await userEvent.click(await panel.findByRole('button', { name: 'Install plugin' }));
     await waitFor(() => {

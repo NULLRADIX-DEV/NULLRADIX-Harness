@@ -1,7 +1,15 @@
 import { act, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakeEventSource } from '../../test/eventSource';
-import { fakeApi, json, problem, signedIn, signedOut, type Handler } from '../../test/fakeApi';
+import {
+  fakeApi,
+  interfaceServer,
+  json,
+  problem,
+  signedIn,
+  signedOut,
+  type Handler,
+} from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import { SESSION_RECHECK_MS } from './queries';
 
@@ -52,7 +60,8 @@ describe('session gate', () => {
     expect(api.requests('GET /api/v1/auth/me')).toHaveLength(2);
   });
 
-  it('stays on the gate while the page behind it answers 401 too', async () => {
+  // The get started guide of the sidebar is hidden, so the counts are those of the page alone.
+  function gatedBehindA401(settings: Parameters<typeof interfaceServer>[0]) {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     // A slow answer lets a recheck render while it runs.
     const slowSignedOut: Handler = (request) =>
@@ -61,10 +70,15 @@ describe('session gate', () => {
           resolve(signedOut(request));
         }, 20);
       });
-    const api = fakeApi({
+    return fakeApi({
+      ...interfaceServer(settings).routes,
       'GET /api/v1/auth/me': slowSignedOut,
       'GET /api/v1/boards': () => problem(401, 'credentials-missing', 'sign in first'),
     });
+  }
+
+  it('stays on the gate while the page behind it answers 401 too', async () => {
+    const api = gatedBehindA401({ setupDismissed: true });
     renderApp('/board');
     await screen.findByRole('heading', gateHeading);
 
@@ -73,6 +87,22 @@ describe('session gate', () => {
     expect(screen.getByRole('heading', gateHeading)).toBeInTheDocument();
     expect(api.requests('GET /api/v1/boards').length).toBeLessThanOrEqual(1);
     expect(api.requests('GET /api/v1/auth/me').length).toBeLessThanOrEqual(3);
+  });
+
+  it('asks no more than once for each reading of the get started guide behind the gate', async () => {
+    const api = gatedBehindA401({ setupDismissed: false });
+    renderApp('/board');
+    await screen.findByRole('heading', gateHeading);
+
+    await act(() => vi.advanceTimersByTimeAsync(SESSION_RECHECK_MS + 100));
+
+    expect(screen.getByRole('heading', gateHeading)).toBeInTheDocument();
+    // the page asks for the boards once, and the guide joins it once
+    expect(api.requests('GET /api/v1/boards').length).toBeLessThanOrEqual(2);
+    expect(api.requests('GET /api/v1/accounts').length).toBeLessThanOrEqual(1);
+    expect(api.requests('GET /api/v1/plugin').length).toBeLessThanOrEqual(1);
+    // each refused reading of the boards asks who is signed in
+    expect(api.requests('GET /api/v1/auth/me').length).toBeLessThanOrEqual(4);
   });
 
   it('keeps checking after an error and opens the stream once the daemon answers', async () => {
