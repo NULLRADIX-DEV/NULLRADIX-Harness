@@ -11,6 +11,8 @@ import { Tabs } from '../../shared/ui/Tabs';
 import { addDays, formatCost, formatDay, isoDay } from '../dashboard/format';
 import { formatTokens } from '../runs/format';
 import { boardsQuery, type Board } from '../boards/queries';
+import { BudgetBanner } from './BudgetBanner';
+import { BudgetsPanel } from './BudgetsPanel';
 import { CostTable, subjectTarget } from './CostTable';
 import { formatRuns } from './format';
 import { CostsChart } from './CostsChart';
@@ -236,6 +238,8 @@ export function CostsPage({ today }: { today?: Date }) {
         )}
       </header>
       <FieldError id={RANGE_ERROR_ID} message={rangeMessage ?? undefined} />
+      <BudgetBanner link={false} />
+      <BudgetsPanel />
       {filter.ticket !== null && (
         <p className="costs-ticket">
           <span>Runs of </span>
