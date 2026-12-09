@@ -69,7 +69,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderValue, Request, StatusCode, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
@@ -196,7 +196,7 @@ pub use dispatcher_prompts::{
 };
 pub use docs::{
     DocDto, DocFileDto, DocGroupDto, DocHitDto, DocListDto, DocSearchDto, DocSectionDto,
-    DocSourceDto, DocSourceStateDto,
+    DocSourceDto, DocSourceStateDto, WriteSection,
 };
 pub use events::{ChangeDto, ChangeOpDto, EntityDto, StreamPosition};
 pub use extract::{ApiJson, ApiPath, ApiQuery};
@@ -548,6 +548,9 @@ fn doc_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(docs::list_docs))
         .routes(routes!(docs::read_doc))
         .routes(routes!(docs::search_docs))
+        .routes(routes!(docs::write_doc_section))
+        // routes registered above this layer get the body limit
+        .layer(DefaultBodyLimit::max(docs::SECTION_BODY_MAX))
 }
 
 fn search_routes() -> OpenApiRouter<ApiState> {
@@ -1585,6 +1588,9 @@ pub(crate) mod tests {
                 boards.clone(),
                 runners.clone(),
                 store.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                signal.clone(),
             )),
             tickets,
             dependency_graph: Arc::new(DependencyGraphService::new(store.clone())),

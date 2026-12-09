@@ -1,0 +1,499 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "field": "items.0.local",
+    "name": "the local runner",
+    "reached": true,
+    "wait": "/api/v1/runners"
+  },
+  {
+    "name": "init a repository",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "-b",
+          "main",
+          "arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "init a repository",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-4>",
+        "label": "init a repository",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "init a repository finished",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-4>"
+  },
+  {
+    "file": "<WORK>/arches/docs/superpowers/specs/2026-01-02-login-design.md",
+    "lines": 0,
+    "name": "a spec"
+  },
+  {
+    "file": "<WORK>/arches/GLOSSARY.md",
+    "lines": 0,
+    "name": "the glossary"
+  },
+  {
+    "name": "repository",
+    "request": {
+      "body": {
+        "path": "<WORK>/arches",
+        "runnerId": "<ID-5>",
+        "version": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/repository"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": "<ID-6>",
+        "repositoryName": "arches",
+        "updatedAt": "<TIME>",
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "read the spec",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/file?path=docs/superpowers/specs/2026-01-02-login-design.md"
+    },
+    "response": {
+      "json": {
+        "content": "# Login\n\nIntro.\n\n## Flow\n\nStep one.\n\n## Limits\n\nNothing.\n",
+        "editable": true,
+        "group": "spec",
+        "hash": "<SECRET>",
+        "modifiedAt": "<TIME>",
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "sections": [
+          {
+            "endLine": 12,
+            "heading": "Login",
+            "level": 1,
+            "startLine": 1
+          },
+          {
+            "endLine": 8,
+            "heading": "Flow",
+            "level": 2,
+            "startLine": 5
+          },
+          {
+            "endLine": 12,
+            "heading": "Limits",
+            "level": 2,
+            "startLine": 9
+          }
+        ],
+        "title": "Login"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "write the flow section",
+    "request": {
+      "body": {
+        "content": "## Flow\n\nStep one.\nStep two.\n",
+        "endLine": 8,
+        "expectedHash": "<SECRET>",
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "startLine": 5
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/section"
+    },
+    "response": {
+      "json": {
+        "content": "# Login\n\nIntro.\n\n## Flow\n\nStep one.\nStep two.\n\n## Limits\n\nNothing.\n",
+        "editable": true,
+        "group": "spec",
+        "hash": "<SECRET>",
+        "modifiedAt": "<TIME>",
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "sections": [
+          {
+            "endLine": 13,
+            "heading": "Login",
+            "level": 1,
+            "startLine": 1
+          },
+          {
+            "endLine": 9,
+            "heading": "Flow",
+            "level": 2,
+            "startLine": 5
+          },
+          {
+            "endLine": 13,
+            "heading": "Limits",
+            "level": 2,
+            "startLine": 10
+          }
+        ],
+        "title": "Login"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "read the spec again",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/file?path=docs/superpowers/specs/2026-01-02-login-design.md"
+    },
+    "response": {
+      "json": {
+        "content": "# Login\n\nIntro.\n\n## Flow\n\nStep one.\nStep two.\n\n## Limits\n\nNothing.\n",
+        "editable": true,
+        "group": "spec",
+        "hash": "<SECRET>",
+        "modifiedAt": "<TIME>",
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "sections": [
+          {
+            "endLine": 13,
+            "heading": "Login",
+            "level": 1,
+            "startLine": 1
+          },
+          {
+            "endLine": 9,
+            "heading": "Flow",
+            "level": 2,
+            "startLine": 5
+          },
+          {
+            "endLine": 13,
+            "heading": "Limits",
+            "level": 2,
+            "startLine": 10
+          }
+        ],
+        "title": "Login"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "write with the old hash",
+    "request": {
+      "body": {
+        "content": "# Other",
+        "endLine": 1,
+        "expectedHash": "<SECRET>",
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "startLine": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/section"
+    },
+    "response": {
+      "json": {
+        "code": "doc-changed",
+        "detail": "the document changed since it was read: read it again",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:doc-changed"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "write past the end",
+    "request": {
+      "body": {
+        "content": "x",
+        "endLine": 99,
+        "expectedHash": "<SECRET>",
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "startLine": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/section"
+    },
+    "response": {
+      "json": {
+        "code": "doc-range-invalid",
+        "detail": "the document has 13 lines",
+        "errors": [
+          {
+            "field": "endLine",
+            "message": "the document has 13 lines"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:doc-range-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "write before the start",
+    "request": {
+      "body": {
+        "content": "x",
+        "endLine": 1,
+        "expectedHash": "<SECRET>",
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "startLine": 0
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/section"
+    },
+    "response": {
+      "json": {
+        "code": "doc-range-invalid",
+        "detail": "the first line is 1",
+        "errors": [
+          {
+            "field": "startLine",
+            "message": "the first line is 1"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:doc-range-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "write the glossary",
+    "request": {
+      "body": {
+        "content": "# Words",
+        "endLine": 1,
+        "expectedHash": "<SECRET>",
+        "path": "GLOSSARY.md",
+        "startLine": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/section"
+    },
+    "response": {
+      "json": {
+        "code": "doc-not-editable",
+        "detail": "only specs, plans and maps can be changed through the app",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:doc-not-editable"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "write outside the checkout",
+    "request": {
+      "body": {
+        "content": "x",
+        "endLine": 1,
+        "expectedHash": "<SECRET>",
+        "path": "../secret.md",
+        "startLine": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/section"
+    },
+    "response": {
+      "json": {
+        "code": "doc-not-found",
+        "detail": "the path is not a document of this board",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:doc-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "a run may not write a section",
+    "request": {
+      "body": {
+        "content": "# Hijacked",
+        "endLine": 1,
+        "expectedHash": "<SECRET>",
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "startLine": 1
+      },
+      "headers": {
+        "X-Nullradix-Run": "run-1"
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/section"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "editing documents stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an empty content clears the lines",
+    "request": {
+      "body": {
+        "content": "",
+        "endLine": 12,
+        "expectedHash": "<SECRET>",
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "startLine": 10
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/section"
+    },
+    "response": {
+      "json": {
+        "content": "# Login\n\nIntro.\n\n## Flow\n\nStep one.\nStep two.\n\n\n",
+        "editable": true,
+        "group": "spec",
+        "hash": "<SECRET>",
+        "modifiedAt": "<TIME>",
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "sections": [
+          {
+            "endLine": 11,
+            "heading": "Login",
+            "level": 1,
+            "startLine": 1
+          },
+          {
+            "endLine": 11,
+            "heading": "Flow",
+            "level": 2,
+            "startLine": 5
+          }
+        ],
+        "title": "Login"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the spec at the end",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/file?path=docs/superpowers/specs/2026-01-02-login-design.md"
+    },
+    "response": {
+      "json": {
+        "content": "# Login\n\nIntro.\n\n## Flow\n\nStep one.\nStep two.\n\n\n",
+        "editable": true,
+        "group": "spec",
+        "hash": "<SECRET>",
+        "modifiedAt": "<TIME>",
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "sections": [
+          {
+            "endLine": 11,
+            "heading": "Login",
+            "level": 1,
+            "startLine": 1
+          },
+          {
+            "endLine": 11,
+            "heading": "Flow",
+            "level": 2,
+            "startLine": 5
+          }
+        ],
+        "title": "Login"
+      },
+      "status": 200
+    }
+  }
+]

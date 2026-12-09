@@ -1,14 +1,21 @@
 //! The documents of a board: listed, read and searched in the checkout of its repository.
 
-use axum::Json;
 use axum::extract::State;
-use nullradix_app::docs::{DocFile, DocHit, DocItem, DocList, DocSearch, SourceState};
-use nullradix_domain::{DocGroup, DocSection, Id};
+use axum::{Extension, Json};
+use nullradix_app::auth::decision_needs_person;
+use nullradix_app::docs::{
+    DocFile, DocHit, DocItem, DocList, DocSearch, SectionWrite, SourceState,
+};
+use nullradix_domain::{DOC_BYTES_MAX, DocGroup, DocSection, Id};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::{ApiError, ApiPath, ApiQuery, ApiState, Problem};
+use crate::auth::{AgentContext, refuse_agent};
+use crate::{ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
+
+/// Largest body of the docs routes: 2x a document covers escaped quotes and backslashes.
+pub(crate) const SECTION_BODY_MAX: usize = 2 * DOC_BYTES_MAX + 16 * 1024;
 
 /// The kind of a document, named after the folder it lives in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -325,6 +332,66 @@ pub(crate) async fn search_docs(
     Ok(Json(found.into()))
 }
 
+/// Lines of a document to replace; they count on the content the read gave.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WriteSection {
+    /// Relative to the checkout; only specs, plans and maps can be changed.
+    pub path: String,
+    /// From 1.
+    pub start_line: i64,
+    /// Included; not before `startLine`, not past the last line.
+    pub end_line: i64,
+    /// The new text of the lines; the document after the change is at most 2 MiB.
+    pub content: String,
+    /// The `hash` of the read the lines come from.
+    pub expected_hash: String,
+}
+
+/// A line number below 1 is no line; the domain refuses the 0 it becomes.
+fn line_of(number: i64) -> usize {
+    usize::try_from(number).unwrap_or(0)
+}
+
+#[utoipa::path(
+    put,
+    path = "/projects/{projectId}/boards/{boardId}/docs/section",
+    tag = "docs",
+    params(DocsPath),
+    request_body = WriteSection,
+    responses(
+        (status = 200, description = "The document as it is now", body = DocFileDto),
+        (status = 401, body = Problem),
+        (status = 403, description = "`decision-needs-person` for a run or session of an agent", body = Problem),
+        (status = 404, description = "`project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of the board or is gone", body = Problem),
+        (status = 409, description = "`doc-changed` when the document no longer has `expectedHash`", body = Problem),
+        (status = 422, description = "`board-repository-missing`, `checkout-missing`, `doc-not-editable`, `doc-too-large`, `doc-range-invalid` with the field `startLine` or `endLine`, `input-invalid`, `path-invalid` for an id that is no UUID", body = Problem),
+    )
+)]
+pub(crate) async fn write_doc_section(
+    State(state): State<ApiState>,
+    Extension(context): Extension<AgentContext>,
+    ApiPath(path): ApiPath<DocsPath>,
+    ApiJson(input): ApiJson<WriteSection>,
+) -> Result<Json<DocFileDto>, ApiError> {
+    refuse_agent(context, || decision_needs_person("editing documents"))?;
+    let file = state
+        .docs
+        .write_section(
+            Id::from_uuid(path.project_id),
+            Id::from_uuid(path.board_id),
+            &SectionWrite {
+                path: &input.path,
+                start_line: line_of(input.start_line),
+                end_line: line_of(input.end_line),
+                content: &input.content,
+                expected_hash: &input.expected_hash,
+            },
+        )
+        .await?;
+    Ok(Json(file.into()))
+}
+
 #[cfg(test)]
 mod tests {
     use axum::body::Body;
@@ -468,5 +535,245 @@ mod tests {
             (422, Some("doc-query-invalid"))
         );
         assert_eq!(problem["errors"][0]["field"], "q");
+    }
+
+    const SPEC: &str = "docs/superpowers/specs/a.md";
+
+    /// A board whose checkout holds `SPEC`; the answer is the base of its docs routes.
+    async fn board_with_spec(api: &crate::tests::TestApi, dir: &tempfile::TempDir) -> String {
+        let project = api.projects.create("ARC", "Arches").await.unwrap();
+        let board = api
+            .boards
+            .create(project.id(), "Main", &api.person)
+            .await
+            .unwrap()
+            .board;
+        git(dir.path(), &["init", "-q", "-b", "main"]);
+        std::fs::create_dir_all(dir.path().join("docs/superpowers/specs")).unwrap();
+        std::fs::write(dir.path().join(SPEC), "# One\ntext\n## Two\nmore\n").unwrap();
+        std::fs::write(dir.path().join("GLOSSARY.md"), "# Words\n").unwrap();
+        api.boards
+            .set_repository(
+                project.id(),
+                board.id(),
+                api.runners.local().id(),
+                &dir.path().to_string_lossy(),
+                board.version(),
+            )
+            .await
+            .unwrap();
+        format!(
+            "/api/v1/projects/{}/boards/{}/docs",
+            project.id().as_uuid(),
+            board.id().as_uuid()
+        )
+    }
+
+    fn put_section(
+        api: &crate::tests::TestApi,
+        base: &str,
+        body: &serde_json::Value,
+    ) -> Request<Body> {
+        bearer(Request::put(format!("{base}/section")), &api.token)
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    fn section(start: i64, end: i64, content: &str, hash: &str) -> serde_json::Value {
+        serde_json::json!({
+            "path": SPEC,
+            "startLine": start,
+            "endLine": end,
+            "content": content,
+            "expectedHash": hash,
+        })
+    }
+
+    #[tokio::test]
+    async fn a_section_is_replaced_and_the_answer_is_the_new_document() {
+        let api = test_api().await;
+        let dir = tempfile::tempdir().unwrap();
+        let base = board_with_spec(&api, &dir).await;
+        let get = |url: String| {
+            bearer(Request::get(url), &api.token)
+                .body(Body::empty())
+                .unwrap()
+        };
+        let (_, _, before) = send(&api.router, get(format!("{base}/file?path={SPEC}"))).await;
+        let hash = before["hash"].as_str().unwrap().to_owned();
+
+        let (status, _, written) = send(
+            &api.router,
+            put_section(&api, &base, &section(3, 4, "## Two\nchanged", &hash)),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(written["content"], "# One\ntext\n## Two\nchanged\n");
+        assert_ne!(written["hash"], before["hash"]);
+        assert_eq!(written["sections"][1]["heading"], "Two");
+        assert_eq!(written["editable"], true);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(SPEC)).unwrap(),
+            "# One\ntext\n## Two\nchanged\n"
+        );
+        let (_, _, again) = send(&api.router, get(format!("{base}/file?path={SPEC}"))).await;
+        assert_eq!(again["hash"], written["hash"]);
+        assert_eq!(again["modifiedAt"], written["modifiedAt"]);
+
+        let (status, _, stale) = send(
+            &api.router,
+            put_section(&api, &base, &section(1, 1, "# Other", &hash)),
+        )
+        .await;
+        assert_eq!(
+            (status.as_u16(), stale["code"].as_str()),
+            (409, Some("doc-changed"))
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(SPEC)).unwrap(),
+            "# One\ntext\n## Two\nchanged\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bad_range_names_the_field_and_a_read_only_document_is_refused() {
+        let api = test_api().await;
+        let dir = tempfile::tempdir().unwrap();
+        let base = board_with_spec(&api, &dir).await;
+        let (_, _, before) = send(
+            &api.router,
+            bearer(Request::get(format!("{base}/file?path={SPEC}")), &api.token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        let hash = before["hash"].as_str().unwrap();
+        for (start, end, field) in [
+            (0, 1, "startLine"),
+            (-3, 1, "startLine"),
+            (3, 2, "endLine"),
+            (1, 99, "endLine"),
+        ] {
+            let (status, _, problem) = send(
+                &api.router,
+                put_section(&api, &base, &section(start, end, "x", hash)),
+            )
+            .await;
+            assert_eq!(
+                (status.as_u16(), problem["code"].as_str()),
+                (422, Some("doc-range-invalid")),
+                "{start}-{end}"
+            );
+            assert_eq!(problem["errors"][0]["field"], field, "{start}-{end}");
+        }
+        let mut glossary = section(1, 1, "x", hash);
+        glossary["path"] = "GLOSSARY.md".into();
+        let (status, _, problem) = send(&api.router, put_section(&api, &base, &glossary)).await;
+        assert_eq!(
+            (status.as_u16(), problem["code"].as_str()),
+            (422, Some("doc-not-editable"))
+        );
+        let mut outside = section(1, 1, "x", hash);
+        outside["path"] = "../a.md".into();
+        let (status, _, problem) = send(&api.router, put_section(&api, &base, &outside)).await;
+        assert_eq!(
+            (status.as_u16(), problem["code"].as_str()),
+            (404, Some("doc-not-found"))
+        );
+        let mut unknown = section(1, 1, "x", hash);
+        unknown["extra"] = true.into();
+        let (status, _, problem) = send(&api.router, put_section(&api, &base, &unknown)).await;
+        assert_eq!(
+            (status.as_u16(), problem["code"].as_str()),
+            (422, Some("input-invalid"))
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(SPEC)).unwrap(),
+            "# One\ntext\n## Two\nmore\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("GLOSSARY.md")).unwrap(),
+            "# Words\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_run_or_session_of_an_agent_cannot_write_a_section() {
+        let api = test_api().await;
+        let dir = tempfile::tempdir().unwrap();
+        let base = board_with_spec(&api, &dir).await;
+        let (_, _, before) = send(
+            &api.router,
+            bearer(Request::get(format!("{base}/file?path={SPEC}")), &api.token)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        let body = section(1, 1, "# Hijacked", before["hash"].as_str().unwrap());
+        for from in [
+            crate::tests::in_run
+                as fn(axum::http::request::Builder) -> axum::http::request::Builder,
+            crate::tests::in_session,
+        ] {
+            let request = from(bearer(Request::put(format!("{base}/section")), &api.token))
+                .header(axum::http::header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let (status, _, problem) = send(&api.router, request).await;
+            assert_eq!(
+                (status.as_u16(), problem["code"].as_str()),
+                (403, Some("decision-needs-person"))
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(SPEC)).unwrap(),
+            "# One\ntext\n## Two\nmore\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_document_of_the_size_limit_fits_the_body_of_the_route() {
+        use tower::ServiceExt;
+
+        let api = test_api().await;
+        let dir = tempfile::tempdir().unwrap();
+        let base = board_with_spec(&api, &dir).await;
+        std::fs::write(dir.path().join(SPEC), "# A\n").unwrap();
+        let hash = nullradix_domain::doc::doc_hash("# A\n");
+        // each quote is escaped, so the body is about twice the content
+        let fits = "\"".repeat(DOC_BYTES_MAX - 1);
+        let request = put_section(&api, &base, &section(1, 2, &fits, &hash));
+        let response = api.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            std::fs::metadata(dir.path().join(SPEC)).unwrap().len(),
+            DOC_BYTES_MAX as u64
+        );
+        std::fs::write(dir.path().join(SPEC), "# A\n").unwrap();
+        let over = "\"".repeat(DOC_BYTES_MAX);
+        let (status, _, problem) = send(
+            &api.router,
+            put_section(&api, &base, &section(1, 2, &over, &hash)),
+        )
+        .await;
+        assert_eq!(
+            (status.as_u16(), problem["code"].as_str()),
+            (422, Some("doc-too-large"))
+        );
+        let beyond = "a".repeat(SECTION_BODY_MAX);
+        let (status, _, problem) = send(
+            &api.router,
+            put_section(&api, &base, &section(1, 2, &beyond, &hash)),
+        )
+        .await;
+        assert_eq!(
+            (status.as_u16(), problem["code"].as_str()),
+            (422, Some("input-invalid"))
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(SPEC)).unwrap(),
+            "# A\n"
+        );
     }
 }
