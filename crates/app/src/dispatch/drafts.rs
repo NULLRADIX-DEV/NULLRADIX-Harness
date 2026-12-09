@@ -4,8 +4,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use nullradix_domain::ticket_draft::{self, DroppedDraft, TicketDraft};
-use nullradix_domain::{Board, Id, Project, Run, RunStatus, Timestamp};
+use nullradix_domain::ticket_draft::{self, DraftError, DroppedDraft, TicketDraft};
+use nullradix_domain::{Actor, Board, Id, Project, Run, RunStatus, TicketKey, Timestamp};
 use parking_lot::Mutex;
 use serde_json::Value;
 use uuid::Uuid;
@@ -20,7 +20,10 @@ use crate::boards::{self, BoardRepository};
 use crate::dispatcher_config::DispatcherConfigService;
 use crate::projects::ProjectRepository;
 use crate::runs::{DRAFT_LABEL_PREFIX, OutputStream, RunService, RunSpec};
-use crate::{AppError, FieldProblem};
+use crate::tickets::{
+    Kind, NewTicket, Placement, Reach, TicketService, TicketView, WriteOptions, refuse_open_title,
+};
+use crate::{AppError, Change, ChangeSignal, ErrorKind, FieldProblem};
 
 /// Prefix of the label of a draft run; the board id follows.
 const LABEL_PREFIX: &str = DRAFT_LABEL_PREFIX;
@@ -69,6 +72,9 @@ pub struct DraftParts {
     pub picker: Arc<AccountPicker>,
     pub boards: Arc<dyn BoardRepository>,
     pub projects: Arc<dyn ProjectRepository>,
+    /// Writes the tickets of an accepted draft.
+    pub tickets: Arc<TicketService>,
+    pub signal: ChangeSignal,
     /// The plugin serving the memory tools, whose tools the run is denied.
     pub memory_plugin: String,
     /// The empty folder the runs work in.
@@ -125,6 +131,86 @@ fn text_invalid(error: &ticket_draft::DraftError) -> AppError {
             message,
         },
     ])
+}
+
+fn not_ready(state: DraftState) -> AppError {
+    let state = match state {
+        DraftState::Running => "still running",
+        DraftState::Ready => "ready",
+        DraftState::Failed => "failed",
+        DraftState::Cancelled => "cancelled",
+    };
+    AppError::conflict(
+        "ticket-draft-not-ready",
+        format!("the draft is {state} and has no tickets to create"),
+    )
+}
+
+/// The path of a field of the accepted drafts, such as `drafts.3.title`.
+fn field_path(index: Option<usize>, field: &str) -> String {
+    index.map_or_else(
+        || field.to_owned(),
+        |index| format!("drafts.{index}.{field}"),
+    )
+}
+
+fn drafts_invalid(problems: Vec<ticket_draft::DraftProblem>) -> AppError {
+    let message = problems.first().map_or_else(
+        || String::from("the drafts are not valid"),
+        |problem| match problem.index {
+            Some(index) => format!("draft {}: {}", index + 1, problem.message),
+            None => problem.message.clone(),
+        },
+    );
+    AppError::invalid("ticket-draft-invalid", message).with_fields(
+        problems
+            .into_iter()
+            .map(|problem| FieldProblem {
+                field: field_path(problem.index, problem.field),
+                message: problem.message,
+            })
+            .collect(),
+    )
+}
+
+fn drafts_cycle(error: &DraftError) -> AppError {
+    AppError::invalid("ticket-draft-cycle", error.to_string())
+}
+
+/// The title field of one draft with a problem message.
+fn title_field(index: usize, message: String) -> Vec<FieldProblem> {
+    vec![FieldProblem {
+        field: field_path(Some(index), "title"),
+        message,
+    }]
+}
+
+/// Two drafts of one batch with the same title.
+fn repeated(again: usize, first: usize) -> AppError {
+    let message = format!(
+        "draft {} has the same title as draft {}",
+        again + 1,
+        first + 1
+    );
+    AppError::conflict("ticket-duplicate", message.clone()).with_fields(title_field(again, message))
+}
+
+/// The keys of the tickets already created for `depends_on`, which the order puts first.
+fn created_keys(
+    depends_on: &[usize],
+    created: &[Option<(TicketKey, TicketView)>],
+) -> Result<Vec<String>, AppError> {
+    depends_on
+        .iter()
+        .map(|at| match created.get(*at) {
+            Some(Some((key, _))) => Ok(key.to_string()),
+            _ => Err(AppError::new(
+                ErrorKind::Internal,
+                "ticket-draft-order",
+                format!("draft {} was not created before its dependent", at + 1),
+            )),
+        })
+        .collect()
 }
 
 fn answer_invalid(message: impl Into<String>) -> DraftFailure {
@@ -301,6 +387,100 @@ impl TicketDrafts {
         Ok(())
     }
 
+    /// Creates the confirmed drafts as tickets in one write; the views keep the order of `drafts`.
+    pub async fn accept(
+        &self,
+        project: Id<Project>,
+        board: Id<Board>,
+        run: Id<Run>,
+        drafts: &[TicketDraft],
+        actor: &Actor,
+    ) -> Result<Vec<TicketView>, AppError> {
+        let view = self.read(run).await?;
+        if view.board != board || view.project != project {
+            return Err(not_found(run));
+        }
+        if view.state != DraftState::Ready {
+            return Err(not_ready(view.state));
+        }
+        let problems = ticket_draft::check_drafts(drafts);
+        if !problems.is_empty() {
+            return Err(drafts_invalid(problems));
+        }
+        let order = ticket_draft::creation_order(drafts).map_err(|error| drafts_cycle(&error))?;
+        if let Some((first, again)) = ticket_draft::repeated_title(drafts) {
+            return Err(repeated(again, first));
+        }
+        let tickets = &self.parts.tickets;
+        let mut write = tickets.repository().begin().await?;
+        let found = write
+            .board(board)
+            .await?
+            .filter(|(found, _)| found.project() == project);
+        // a board deleted since the read takes its drafts with it
+        let Some((found, project_key)) = found else {
+            return Err(not_found(run));
+        };
+        for (index, draft) in drafts.iter().enumerate() {
+            refuse_open_title(write.as_mut(), board, &draft.title)
+                .await
+                .map_err(|error| {
+                    if error.code() != "ticket-duplicate" {
+                        return error;
+                    }
+                    let message = format!("draft {} has the title of an open ticket", index + 1);
+                    error.with_fields(title_field(index, message))
+                })?;
+        }
+        let mut created: Vec<Option<(TicketKey, TicketView)>> = vec![None; drafts.len()];
+        let mut newest: Option<Change> = None;
+        for index in order {
+            let draft = &drafts[index];
+            let input = NewTicket {
+                title: draft.title.clone(),
+                description: draft.description.clone(),
+                acceptance: draft.acceptance.clone(),
+                labels: draft.labels.clone(),
+                depends_on: created_keys(&draft.depends_on, &created)?,
+                needs_planning: Some(true),
+                steps: draft.steps.clone(),
+                ..NewTicket::default()
+            };
+            let placement = Placement {
+                board: &found,
+                project_key: project_key.clone(),
+                kind: Kind::of(&input)?,
+            };
+            let (ticket, change) = tickets
+                .insert_new(
+                    write.as_mut(),
+                    placement,
+                    &input,
+                    actor,
+                    WriteOptions::default(),
+                )
+                .await?;
+            newest = Some(change);
+            created[index] = Some((ticket.ticket.key().clone(), ticket));
+        }
+        // the first tickets were built before their dependents existed
+        let keys: Vec<TicketKey> = created
+            .iter()
+            .flatten()
+            .map(|(key, _)| key.clone())
+            .collect();
+        let index = write.dependency_index(&keys, Reach::Direct).await?;
+        write.commit().await?;
+        if let Some(change) = &newest {
+            self.parts.signal.notify(change);
+        }
+        Ok(created
+            .into_iter()
+            .flatten()
+            .map(|(_, ticket)| ticket.reindexed(&index))
+            .collect())
+    }
+
     /// The draft run with this id; any other run, or none, is not found.
     async fn find(&self, id: Id<Run>) -> Result<Found, AppError> {
         let run = match self.parts.runs.get(id).await {
@@ -394,4 +574,22 @@ fn result_event(line: &str) -> Option<Result<String, &'static str>> {
             .map(str::to_owned)
             .ok_or("the result holds no text"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dependency_without_a_ticket_is_an_internal_error_not_a_skipped_entry() {
+        let created: Vec<Option<(TicketKey, TicketView)>> = vec![None, None];
+        assert_eq!(created_keys(&[], &created).unwrap(), Vec::<String>::new());
+        for depends_on in [vec![1], vec![5]] {
+            let error = created_keys(&depends_on, &created).unwrap_err();
+            assert_eq!(
+                (error.kind(), error.code()),
+                (ErrorKind::Internal, "ticket-draft-order")
+            );
+        }
+    }
 }

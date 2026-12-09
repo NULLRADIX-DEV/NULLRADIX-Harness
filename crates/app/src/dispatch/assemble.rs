@@ -261,6 +261,8 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         picker: accounts.clone(),
         boards: deps.boards.clone(),
         projects: deps.projects,
+        tickets: deps.tickets.clone(),
+        signal: deps.signal.clone(),
         memory_plugin: deps.dispatch.memory_plugin().to_owned(),
         folder: deps.drafts_dir,
     });
