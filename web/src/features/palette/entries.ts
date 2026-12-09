@@ -138,6 +138,7 @@ export function actionEntries(
       'workers log suggestions',
       go(boardLink(OVERVIEW_PARAM)),
     ),
+    action('get-started', 'Get started', 'guide setup checklist first steps', go('/setup')),
   );
   if (status) {
     entries.push(

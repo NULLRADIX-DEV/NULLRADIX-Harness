@@ -5,7 +5,7 @@ import type { PluginAccount, PluginInstall, PluginStatus } from '../../shared/qu
 import { fakeApi, json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import { pluginLive } from '../../shared/query/plugin';
-import { pluginAction, resultMessage } from './PluginSection';
+import { pluginAction, resultMessage } from './PluginInstall';
 
 const STATUS = 'GET /api/v1/plugin';
 const INSTALL = 'POST /api/v1/plugin/install';

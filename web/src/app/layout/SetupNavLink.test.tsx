@@ -1,0 +1,132 @@
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { FakeEventSource } from '../../test/eventSource';
+import { board } from '../../test/boardServer';
+import { renderApp } from '../../test/renderApp';
+import {
+  claudeAccount,
+  linkedBoard,
+  pluginAccount,
+  pluginStatus,
+  setupServer,
+} from '../../test/setupServer';
+
+function main() {
+  return within(screen.getByRole('navigation', { name: 'Main navigation' }));
+}
+
+describe('the Get started entry of the sidebar', () => {
+  it('leads the navigation with the steps done so far', async () => {
+    setupServer();
+    renderApp('/inbox');
+    const link = await main().findByRole('link', { name: 'Get started' });
+    expect(link).toHaveAttribute('href', '/setup');
+    expect(link.querySelector('.nav-count')).toHaveTextContent('0/5');
+    expect(link).toHaveAccessibleDescription('0 of 5 steps done');
+    expect(main().getAllByRole('link')[0]).toBe(link);
+  });
+
+  it('counts the steps that are done or left out', async () => {
+    setupServer({ accounts: [claudeAccount()], boards: [board()] }, { setupSkipped: ['theme'] });
+    renderApp('/inbox');
+    const link = await main().findByRole('link', { name: 'Get started' });
+    // the link shows with the first answer; the count follows the others
+    await waitFor(() => {
+      expect(link.querySelector('.nav-count')).toHaveTextContent('3/5');
+    });
+    expect(link).toHaveAccessibleDescription('3 of 5 steps done');
+  });
+
+  it('opens the guide', async () => {
+    setupServer();
+    const { router } = renderApp('/inbox');
+    await userEvent.click(await main().findByRole('link', { name: 'Get started' }));
+    expect(router.state.location.pathname).toBe('/setup');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Get started' })).toBeVisible();
+  });
+
+  it('is marked as the open page on the guide itself', async () => {
+    setupServer();
+    renderApp('/setup');
+    expect(await main().findByRole('link', { name: 'Get started' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+  });
+
+  it('is not there once the guide was hidden, and the guide reads nothing', async () => {
+    const { api } = setupServer({}, { setupDismissed: true });
+    renderApp('/inbox');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Inbox' })).toBeVisible();
+    await main().findByRole('link', { name: 'Settings' });
+    expect(main().queryByRole('link', { name: 'Get started' })).not.toBeInTheDocument();
+    expect(api.requests('GET /api/v1/plugin')).toHaveLength(0);
+    expect(api.requests('GET /api/v1/accounts')).toHaveLength(0);
+  });
+
+  it('is not there when no step is left open', async () => {
+    const current = pluginAccount({ state: 'current', installedVersion: '0.9.0' });
+    setupServer({
+      accounts: [claudeAccount()],
+      plugin: pluginStatus(current),
+      boards: [linkedBoard()],
+      active: 'dark',
+    });
+    renderApp('/inbox');
+    await main().findByRole('link', { name: 'Settings' });
+    await waitFor(() => {
+      expect(main().queryByRole('link', { name: 'Get started' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('is not there while the first reading is on its way', () => {
+    setupServer();
+    renderApp('/inbox');
+    expect(main().queryByRole('link', { name: 'Get started' })).not.toBeInTheDocument();
+  });
+
+  it('goes when the last open step is done in another window', async () => {
+    const current = pluginAccount({ state: 'current', installedVersion: '0.9.0' });
+    const { data } = setupServer({
+      accounts: [claudeAccount()],
+      plugin: pluginStatus(current),
+      boards: [linkedBoard()],
+    });
+    renderApp('/inbox');
+    expect(await main().findByRole('link', { name: 'Get started' })).toBeVisible();
+    await waitFor(() => {
+      expect(FakeEventSource.instances).not.toHaveLength(0);
+    });
+    data.active = 'dark';
+    act(() => {
+      FakeEventSource.latest().emit(
+        'change',
+        { seq: 3, entity: 'setting', entityId: 'theme', op: 'update', at: 2 },
+        '3',
+      );
+    });
+    await waitFor(() => {
+      expect(main().queryByRole('link', { name: 'Get started' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('comes back when the guide is shown again', async () => {
+    const { saved } = setupServer({}, { setupDismissed: true });
+    renderApp('/inbox');
+    await main().findByRole('link', { name: 'Settings' });
+    expect(main().queryByRole('link', { name: 'Get started' })).not.toBeInTheDocument();
+    saved.saveElsewhere({ setupDismissed: false });
+    await waitFor(() => {
+      expect(FakeEventSource.instances).not.toHaveLength(0);
+    });
+    act(() => {
+      FakeEventSource.latest().emit(
+        'change',
+        { seq: 3, entity: 'setting', entityId: 'interface', op: 'update', at: 2 },
+        '3',
+      );
+    });
+    expect(await main().findByRole('link', { name: 'Get started' })).toBeVisible();
+  });
+});

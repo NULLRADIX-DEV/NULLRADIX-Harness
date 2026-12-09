@@ -1,0 +1,4 @@
+/* The link colour on hover must not take over the text of a plain button */
+a.btn:hover:where(:not(.primary)) {
+  color: var(--text);
+}

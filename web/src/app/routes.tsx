@@ -10,6 +10,8 @@ import { SearchPage } from '../features/search/SearchPage';
 import { SessionDetailPage } from '../features/sessions/SessionDetailPage';
 import { SessionsPage } from '../features/sessions/SessionsPage';
 import { SettingsPage } from '../features/settings/SettingsPage';
+import { SetupPage } from '../features/setup/SetupPage';
+import { SetupRedirect } from '../features/setup/SetupRedirect';
 import { AppShell } from './AppShell';
 import { ThemePage } from './layout/ThemePage';
 
@@ -18,7 +20,7 @@ export const routes: RouteObject[] = [
     path: '/',
     element: <AppShell />,
     children: [
-      { index: true, element: <Navigate to="/board" replace /> },
+      { index: true, element: <SetupRedirect /> },
       { path: 'board', element: <BoardPage /> },
       { path: 'inbox', element: <InboxPage /> },
       {
@@ -36,6 +38,7 @@ export const routes: RouteObject[] = [
       { path: 'sessions', element: <SessionsPage /> },
       { path: 'sessions/:sessionId', element: <SessionDetailPage /> },
       { path: 'settings', element: <SettingsPage /> },
+      { path: 'setup', element: <SetupPage /> },
       { path: 'open/:kind/:id', element: <OpenLinkPage /> },
       { path: '*', element: <Navigate to="/board" replace /> },
     ],

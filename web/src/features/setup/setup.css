@@ -1,0 +1,152 @@
+.setup-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.setup-page .page-title {
+  margin: 0;
+}
+
+.setup-lead {
+  margin: calc(-1 * var(--space-3)) 0 0;
+  color: var(--muted);
+}
+
+.setup-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.setup-progress-bar {
+  flex: 1;
+  max-width: 320px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--line-soft);
+}
+
+.setup-progress-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+}
+
+.setup-progress-text {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.setup-done p {
+  color: var(--muted);
+}
+
+.setup-steps-panel {
+  padding-block: var(--space-2);
+}
+
+.setup-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-step {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-5) 0;
+}
+
+.setup-step + .setup-step {
+  border-top: 1px solid var(--line-soft);
+}
+
+.setup-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line-dashed);
+  border-radius: var(--radius-full);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.setup-mark svg {
+  width: 16px;
+  height: 16px;
+}
+
+.setup-step[data-state='done'] .setup-mark {
+  border-color: var(--ok);
+  background: var(--ok-ring);
+  color: var(--ok-fg);
+}
+
+.setup-step-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.setup-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+.setup-step-title {
+  font-size: var(--text-md);
+  line-height: var(--leading-md);
+}
+
+.setup-step[data-state='skipped'] .setup-step-title {
+  color: var(--muted);
+}
+
+.setup-step-hint,
+.setup-step-detail,
+.setup-step-body .form-error {
+  max-width: 60ch;
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.setup-step-hint,
+.setup-step-detail {
+  color: var(--muted);
+}
+
+.setup-step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.setup-step-actions:empty {
+  display: none;
+}
+
+.setup-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.setup-foot-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
