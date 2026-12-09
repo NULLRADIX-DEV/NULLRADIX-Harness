@@ -10,7 +10,7 @@ use crate::table::{Column, ascii, render};
 
 #[derive(Args)]
 pub(crate) struct CostsArgs {
-    /// First day as YYYY-MM-DD in local time; the first of this month when left out
+    /// First day as YYYY-MM-DD in local time; the first of the month of --to when left out
     #[arg(long, value_name = "DAY")]
     from: Option<String>,
     /// Last day as YYYY-MM-DD in local time; today when left out
