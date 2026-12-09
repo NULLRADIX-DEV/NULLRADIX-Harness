@@ -30320,7 +30320,7 @@
         "properties": {
           "content": {
             "type": "string",
-            "description": "The new text of the lines, at most 2 MiB."
+            "description": "The new text of the lines; the document after the change is at most 2 MiB."
           },
           "endLine": {
             "type": "integer",

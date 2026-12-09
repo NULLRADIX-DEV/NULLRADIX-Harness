@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, TryLockError, Weak};
 use std::time::UNIX_EPOCH;
 
 use async_trait::async_trait;
-use nullradix_app::AppError;
 use nullradix_app::docs::{DocEntry, DocFiles, DocListing, DocRead, DocWrite, ListingState};
+use nullradix_app::{AppError, Clock, SystemClock};
 use nullradix_domain::doc::doc_hash;
 use nullradix_domain::{DOC_BYTES_MAX, DOC_TITLE_BYTES, DOCS_MAX, DocPath, Timestamp};
 use nullradix_os::{FolderFile, ReadText};
@@ -15,22 +15,59 @@ use crate::Store;
 
 /// One lock per document being written; a lock nobody holds any more is dropped on the next use.
 #[derive(Debug, Default)]
-struct DocLocks(Mutex<HashMap<String, Weak<Mutex<()>>>>);
+struct DocLocks {
+    held: Mutex<HashMap<String, Weak<Mutex<()>>>>,
+    /// Tests learn from these that a writer waits for the holder of a file.
+    #[cfg(test)]
+    watchers: Mutex<HashMap<String, tokio::sync::mpsc::UnboundedSender<()>>>,
+}
 
 /// Every store handle writes the same files, so the locks are not per handle.
 static LOCKS: LazyLock<DocLocks> = LazyLock::new(DocLocks::default);
 
 impl DocLocks {
     /// The lock of the file with this key; callers share one while any of them holds it.
-    fn of(&self, key: String) -> Arc<Mutex<()>> {
-        let mut locks = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(held) = locks.get(&key).and_then(Weak::upgrade) {
+    fn of(&self, key: &str) -> Arc<Mutex<()>> {
+        let mut locks = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(held) = locks.get(key).and_then(Weak::upgrade) {
             return held;
         }
         locks.retain(|_, lock| lock.strong_count() > 0);
         let lock = Arc::new(Mutex::new(()));
-        locks.insert(key, Arc::downgrade(&lock));
+        locks.insert(key.to_owned(), Arc::downgrade(&lock));
         lock
+    }
+
+    /// Runs `work` while holding the lock of the file with this key; never held across an await.
+    fn run<T>(&self, key: &str, work: impl FnOnce() -> T) -> T {
+        let lock = self.of(key);
+        let _held = match lock.try_lock() {
+            Ok(held) => held,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                #[cfg(test)]
+                self.announce_wait(key);
+                lock.lock().unwrap_or_else(PoisonError::into_inner)
+            }
+        };
+        work()
+    }
+}
+
+#[cfg(test)]
+impl DocLocks {
+    /// Hears of each writer that finds the file of `key` held and waits for it.
+    fn watch(&self, key: &str) -> tokio::sync::mpsc::UnboundedReceiver<()> {
+        let (announce, waiting) = tokio::sync::mpsc::unbounded_channel();
+        let mut watchers = self.watchers.lock().unwrap();
+        watchers.insert(key.to_owned(), announce);
+        waiting
+    }
+
+    fn announce_wait(&self, key: &str) {
+        if let Some(announce) = self.watchers.lock().unwrap().get(key) {
+            let _ = announce.send(());
+        }
     }
 }
 
@@ -197,14 +234,24 @@ fn written(
     if !nullradix_os::replace_markdown(root, path.as_str(), text.as_bytes()).map_err(failed)? {
         return Ok(DocWrite::Gone);
     }
-    Ok(
-        match nullradix_os::plain_file(root, path.as_str()).map_err(failed)? {
-            Some(file) => DocWrite::Written {
-                modified_at: modified(&file),
-            },
-            None => DocWrite::Gone,
-        },
-    )
+    after_replace(root, path)
+}
+
+/// The text is on disk by now; the clock stands in if the file is gone again or a link.
+fn after_replace(root: &Path, path: &DocPath) -> Result<DocWrite, AppError> {
+    let modified_at = match nullradix_os::plain_file(root, path.as_str()).map_err(failed)? {
+        Some(file) => modified(&file),
+        None => SystemClock.now(),
+    };
+    Ok(DocWrite::Written { modified_at })
+}
+
+/// The key of a file in the lock table; folders that ignore letter case share one lock per name.
+fn lock_key(root: &str, path: &DocPath) -> String {
+    Path::new(root)
+        .join(path.as_str())
+        .to_string_lossy()
+        .to_lowercase()
 }
 
 #[async_trait]
@@ -241,16 +288,12 @@ impl DocFiles for Store {
         text: String,
         expected_hash: &str,
     ) -> Result<DocWrite, AppError> {
-        let key = Path::new(root)
-            .join(path.as_str())
-            .to_string_lossy()
-            .to_lowercase();
+        let key = lock_key(root, path);
         let (root, path, expected_hash) = (root.to_owned(), path.clone(), expected_hash.to_owned());
         tokio::task::spawn_blocking(move || {
-            // the lock is taken and given back inside this call, never across an await
-            let lock = LOCKS.of(key);
-            let _held = lock.lock().unwrap_or_else(PoisonError::into_inner);
-            written(Path::new(&root), &path, &text, &expected_hash)
+            LOCKS.run(&key, || {
+                written(Path::new(&root), &path, &text, &expected_hash)
+            })
         })
         .await
         .map_err(AppError::internal)?
@@ -280,19 +323,19 @@ mod tests {
     #[test]
     fn writers_of_one_file_share_a_lock_and_other_files_have_their_own() {
         let locks = DocLocks::default();
-        let first = locks.of(String::from("a"));
-        assert!(Arc::ptr_eq(&first, &locks.of(String::from("a"))));
-        assert!(!Arc::ptr_eq(&first, &locks.of(String::from("b"))));
+        let first = locks.of("a");
+        assert!(Arc::ptr_eq(&first, &locks.of("a")));
+        assert!(!Arc::ptr_eq(&first, &locks.of("b")));
     }
 
     #[test]
     fn a_lock_nobody_holds_is_gone_with_the_next_new_one() {
         let locks = DocLocks::default();
-        drop(locks.of(String::from("a")));
-        let kept = locks.of(String::from("b"));
-        drop(locks.of(String::from("c")));
-        assert_eq!(locks.0.lock().unwrap().len(), 2);
-        assert!(locks.0.lock().unwrap().contains_key("b"));
+        drop(locks.of("a"));
+        let kept = locks.of("b");
+        drop(locks.of("c"));
+        assert_eq!(locks.held.lock().unwrap().len(), 2);
+        assert!(locks.held.lock().unwrap().contains_key("b"));
         drop(kept);
     }
 
@@ -304,11 +347,9 @@ mod tests {
         fs::write(&file, "old").unwrap();
         let root = dir.path().to_str().unwrap().to_owned();
         let path = DocPath::parse("docs/adr/a.md").unwrap();
-        let key = Path::new(&root)
-            .join(path.as_str())
-            .to_string_lossy()
-            .to_lowercase();
-        let lock = LOCKS.of(key);
+        let key = lock_key(&root, &path);
+        let lock = LOCKS.of(&key);
+        let mut waiting = LOCKS.watch(&key);
         let (locked, is_locked) = std::sync::mpsc::channel();
         let (release, released) = std::sync::mpsc::channel::<()>();
         let holder = std::thread::spawn(move || {
@@ -318,18 +359,47 @@ mod tests {
         });
         is_locked.recv().unwrap();
         let store = Store::in_memory().await.unwrap();
-        let write = tokio::spawn(async move {
+        let mut write = tokio::spawn(async move {
             DocFiles::write(&store, &root, &path, String::from("mine"), &doc_hash("old")).await
         });
-        // the pool thread has every chance to run; a write without the lock is done by now
-        for _ in 0..5000 {
-            tokio::task::yield_now().await;
+        // the writer reports the held lock before it blocks; one that ignores the lock finishes
+        tokio::select! {
+            _ = waiting.recv() => {}
+            _ = &mut write => panic!("the write finished without waiting for the holder"),
         }
-        assert!(!write.is_finished());
         fs::write(&file, "the holder was here").unwrap();
         release.send(()).unwrap();
         holder.join().unwrap();
         assert_eq!(write.await.unwrap().unwrap(), DocWrite::Stale);
         assert_eq!(fs::read_to_string(&file).unwrap(), "the holder was here");
+    }
+
+    #[test]
+    fn a_file_gone_after_the_write_still_counts_as_written_at_the_clock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = DocPath::parse("docs/adr/a.md").unwrap();
+        let before = SystemClock.now();
+        let DocWrite::Written { modified_at } = after_replace(dir.path(), &path).unwrap() else {
+            panic!("the write is on disk, whatever happened to the file since");
+        };
+        assert!(modified_at >= before && modified_at <= SystemClock.now());
+    }
+
+    #[test]
+    fn a_file_still_there_after_the_write_gives_its_own_modification_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("docs/adr/a.md");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "text").unwrap();
+        let path = DocPath::parse("docs/adr/a.md").unwrap();
+        let on_disk = fs::metadata(&file).unwrap().modified().unwrap();
+        let expected = on_disk.duration_since(UNIX_EPOCH).unwrap().as_millis();
+        let DocWrite::Written { modified_at } = after_replace(dir.path(), &path).unwrap() else {
+            panic!("the file is there");
+        };
+        assert_eq!(
+            i128::from(modified_at.as_millis()),
+            i128::try_from(expected).unwrap()
+        );
     }
 }

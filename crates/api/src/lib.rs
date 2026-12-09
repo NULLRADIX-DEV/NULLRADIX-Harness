@@ -537,6 +537,7 @@ fn doc_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(docs::read_doc))
         .routes(routes!(docs::search_docs))
         .routes(routes!(docs::write_doc_section))
+        // routes registered above this layer get the body limit
         .layer(DefaultBodyLimit::max(docs::SECTION_BODY_MAX))
 }
 

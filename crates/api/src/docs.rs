@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::auth::{AgentContext, refuse_agent};
 use crate::{ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
-/// Largest request body of the docs routes: a full document with its JSON escapes, plus the fields.
+/// Largest body of the docs routes: 2x a document covers escaped quotes and backslashes.
 pub(crate) const SECTION_BODY_MAX: usize = 2 * DOC_BYTES_MAX + 16 * 1024;
 
 /// The kind of a document, named after the folder it lives in.
@@ -342,7 +342,7 @@ pub struct WriteSection {
     pub start_line: i64,
     /// Included; not before `startLine`, not past the last line.
     pub end_line: i64,
-    /// The new text of the lines, at most 2 MiB.
+    /// The new text of the lines; the document after the change is at most 2 MiB.
     pub content: String,
     /// The `hash` of the read the lines come from.
     pub expected_hash: String,

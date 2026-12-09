@@ -7314,7 +7314,7 @@ export interface components {
         };
         /** @description Lines of a document to replace; they count on the content the read gave. */
         WriteSection: {
-            /** @description The new text of the lines, at most 2 MiB. */
+            /** @description The new text of the lines; the document after the change is at most 2 MiB. */
             content: string;
             /**
              * Format: int64

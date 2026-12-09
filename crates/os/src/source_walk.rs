@@ -915,13 +915,16 @@ mod tests {
         assert!(!dir.path().join("docs").exists());
     }
 
-    #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "creating a file symlink needs the symlink privilege of Windows"
+    )]
     fn a_link_at_the_end_is_replaced_and_its_target_stays() {
         let dir = tempfile::tempdir().unwrap();
         touch(dir.path(), "secret.md", "s");
         let link = dir.path().join("l.md");
-        std::os::unix::fs::symlink(dir.path().join("secret.md"), &link).unwrap();
+        make_file_link(&dir.path().join("secret.md"), &link);
         assert!(replace_markdown(dir.path(), "l.md", b"x").unwrap());
         assert_eq!(fs::read(dir.path().join("secret.md")).unwrap(), b"s");
         assert!(
@@ -932,22 +935,14 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    fn make_file_link(target: &Path, link: &Path) {
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
     #[cfg(windows)]
-    #[test]
-    #[ignore = "creating a file symlink needs the symlink privilege of Windows"]
-    fn a_link_at_the_end_is_replaced_and_its_target_stays() {
-        let dir = tempfile::tempdir().unwrap();
-        touch(dir.path(), "secret.md", "s");
-        let link = dir.path().join("l.md");
-        std::os::windows::fs::symlink_file(dir.path().join("secret.md"), &link).unwrap();
-        assert!(replace_markdown(dir.path(), "l.md", b"x").unwrap());
-        assert_eq!(fs::read(dir.path().join("secret.md")).unwrap(), b"s");
-        assert!(
-            !fs::symlink_metadata(&link)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
+    fn make_file_link(target: &Path, link: &Path) {
+        std::os::windows::fs::symlink_file(target, link).unwrap();
     }
 
     #[cfg(unix)]
