@@ -27,14 +27,25 @@ interface Action {
   primary: boolean;
 }
 
-// What the button does: install where it is missing, update where it lags, else repair.
-export function pluginAction(status: PluginStatus): Action {
+export type PluginActionKind = 'install' | 'update' | 'repair';
+
+const ACTIONS: Readonly<Record<PluginActionKind, Action>> = {
+  install: { label: PLUGIN_LABEL.install, primary: true },
+  update: { label: PLUGIN_LABEL.update, primary: true },
+  repair: { label: PLUGIN_LABEL.repair, primary: false },
+};
+
+// What an install does: install where it is missing, update where it lags, else repair.
+export function pluginActionKind(status: PluginStatus): PluginActionKind {
   const states = status.accounts.map((account) => account.state);
-  if (states.length === 0 || states.includes('not-installed')) {
-    return { label: PLUGIN_LABEL.install, primary: true };
-  }
-  if (states.includes('outdated')) return { label: PLUGIN_LABEL.update, primary: true };
-  return { label: PLUGIN_LABEL.repair, primary: false };
+  if (states.length === 0 || states.includes('not-installed')) return 'install';
+  if (states.includes('outdated')) return 'update';
+  return 'repair';
+}
+
+// What the button says and whether it is the main action.
+export function pluginAction(status: PluginStatus): Action {
+  return ACTIONS[pluginActionKind(status)];
 }
 
 function plural(count: number, noun: string): string {
@@ -61,7 +72,7 @@ function installError(error: unknown): string | null {
   return problemMessage(error, MESSAGES, 'Could not install the plugin.');
 }
 
-function Failures({ done }: { done: PluginInstallResult }) {
+export function Failures({ done }: { done: PluginInstallResult }) {
   const failed = done.accounts.filter((account) => account.outcome === 'failed');
   return (
     <>
@@ -83,6 +94,43 @@ function Failures({ done }: { done: PluginInstallResult }) {
   );
 }
 
+// The install mutation with the confirmation state and the text of its problem.
+export function usePluginInstall(onInstalled?: (done: PluginInstallResult) => void) {
+  const install = useInstallPlugin(onInstalled);
+  // an install needs a confirmed session while the check is on
+  const { confirmed, needsConfirmation } = useConfirmation();
+  const refused = askedForConfirmation(install.error);
+  return {
+    install,
+    confirmed,
+    refused,
+    // the confirmation shows before the first try and after a refusal
+    confirming: needsConfirmation || refused,
+    error: installError(install.error),
+  };
+}
+
+// The need for a confirmed session and the way to get one; the guide shows no switch of the check.
+export function InstallConfirmation({
+  confirmOnly,
+  refused,
+  confirmed,
+}: {
+  confirmOnly: boolean;
+  refused: boolean;
+  confirmed: boolean;
+}) {
+  return (
+    <>
+      <p className="setting-hint">
+        Installing writes into the Claude folders and needs a confirmed session.
+      </p>
+      {confirmOnly ? <StepUpConfirm /> : <StepUpPanel />}
+      {refused && confirmed && <p role="status">Confirmed - install now.</p>}
+    </>
+  );
+}
+
 // The install button with its confirmation; the guide shows no switch of the check.
 export function PluginInstall({
   status,
@@ -93,25 +141,16 @@ export function PluginInstall({
 }) {
   const toast = useToast();
   // the toast belongs to the install, so it shows even when the page has moved on by then
-  const install = useInstallPlugin((done) => {
+  const { install, confirmed, refused, confirming, error } = usePluginInstall((done) => {
     const message = resultMessage(done);
     if (message) toast({ message, tone: 'success' });
   });
   const action = pluginAction(status);
-  // an install needs a confirmed session while the check is on
-  const { confirmed, needsConfirmation } = useConfirmation();
-  const refused = askedForConfirmation(install.error);
   return (
     <>
-      {(needsConfirmation || refused) && (
-        <>
-          <p className="setting-hint">
-            Installing writes into the Claude folders and needs a confirmed session.
-          </p>
-          {confirmOnly ? <StepUpConfirm /> : <StepUpPanel />}
-        </>
+      {confirming && (
+        <InstallConfirmation confirmOnly={confirmOnly} refused={refused} confirmed={confirmed} />
       )}
-      {refused && confirmed && <p role="status">Confirmed - install now.</p>}
       <div className="form-row">
         <Button
           variant={action.primary ? 'primary' : 'secondary'}
@@ -124,7 +163,7 @@ export function PluginInstall({
         </Button>
         {install.isPending && <Spinner label="Installing the plugin" />}
       </div>
-      <FormError message={installError(install.error)} />
+      <FormError message={error} />
       {install.data && <Failures done={install.data} />}
     </>
   );
