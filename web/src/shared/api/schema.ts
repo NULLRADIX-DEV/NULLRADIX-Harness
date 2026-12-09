@@ -1465,6 +1465,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/section": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["write_doc_section"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/boards/{boardId}/known-values": {
         parameters: {
             query?: never;
@@ -4487,7 +4503,7 @@ export interface components {
             elevatedUntil: number;
         };
         /** @enum {string} */
-        EntityDto: "project" | "board" | "ticket" | "run" | "runner" | "repository" | "worktree" | "comment" | "note" | "question" | "session" | "inbox-order" | "favorite" | "account" | "theme" | "setting" | "customization" | "snippet" | "memory" | "memory-source" | "dispatcher-config" | "dispatcher-state" | "budget";
+        EntityDto: "project" | "board" | "ticket" | "run" | "runner" | "repository" | "worktree" | "comment" | "note" | "question" | "session" | "inbox-order" | "favorite" | "account" | "theme" | "setting" | "customization" | "snippet" | "memory" | "memory-source" | "dispatcher-config" | "dispatcher-state" | "budget" | "doc";
         EvidenceDto: {
             /** Format: int64 */
             hits: number;
@@ -7295,6 +7311,25 @@ export interface components {
             /** @description Agent session of the caller. */
             session?: string | null;
             status?: components["schemas"]["TicketStatusDto"] | null;
+        };
+        /** @description Lines of a document to replace; they count on the content the read gave. */
+        WriteSection: {
+            /** @description The new text of the lines, at most 2 MiB. */
+            content: string;
+            /**
+             * Format: int64
+             * @description Included; not before `startLine`, not past the last line.
+             */
+            endLine: number;
+            /** @description The `hash` of the read the lines come from. */
+            expectedHash: string;
+            /** @description Relative to the checkout; only specs, plans and maps can be changed. */
+            path: string;
+            /**
+             * Format: int64
+             * @description From 1.
+             */
+            startLine: number;
         };
     };
     responses: never;
@@ -13388,6 +13423,79 @@ export interface operations {
                 };
             };
             /** @description `board-repository-missing`, `checkout-missing`, `doc-query-invalid` with the field `q`, `query-invalid`, `path-invalid` for an id that is no UUID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    write_doc_section: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WriteSection"];
+            };
+        };
+        responses: {
+            /** @description The document as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocFileDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of the board or is gone */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `doc-changed` when the document no longer has `expectedHash` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `board-repository-missing`, `checkout-missing`, `doc-not-editable`, `doc-too-large`, `doc-range-invalid` with the field `startLine` or `endLine`, `input-invalid`, `path-invalid` for an id that is no UUID */
             422: {
                 headers: {
                     [name: string]: unknown;

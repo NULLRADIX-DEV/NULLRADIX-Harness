@@ -45,6 +45,20 @@ pub enum DocRead {
     Gone,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DocWrite {
+    Written {
+        /// Of the file after the write.
+        modified_at: Timestamp,
+    },
+    /// The file no longer has the hash the writer read, or is no text any more.
+    Stale,
+    /// The folder of the checkout is gone, no folder or a link.
+    RootMissing,
+    /// A link, a folder or nothing any more.
+    Gone,
+}
+
 #[async_trait]
 pub trait DocFiles: Send + Sync {
     /// The documents in the allow-listed places below `root`, at most the limit of a board.
@@ -57,4 +71,12 @@ pub trait DocFiles: Send + Sync {
         root: &str,
         paths: Vec<DocPath>,
     ) -> Result<Vec<(DocPath, String)>, AppError>;
+    /// Replaces a document if its hash is still `expected_hash`; writers of one file queue up.
+    async fn write(
+        &self,
+        root: &str,
+        path: &DocPath,
+        text: String,
+        expected_hash: &str,
+    ) -> Result<DocWrite, AppError>;
 }

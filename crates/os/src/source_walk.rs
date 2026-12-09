@@ -342,6 +342,16 @@ pub fn read_markdown_head(root: &Path, relative: &str, max_bytes: usize) -> io::
     })
 }
 
+/// Replaces the file at `relative` below `root`; false when the root or a folder is a link or gone.
+pub fn replace_markdown(root: &Path, relative: &str, bytes: &[u8]) -> io::Result<bool> {
+    let Some(path) = below(root, relative, false)? else {
+        return Ok(false);
+    };
+    // the rename puts the new file in place of a link at the end, never through it
+    crate::files::write_atomic(&path, bytes)?;
+    Ok(true)
+}
+
 /// A plain file as a folder lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderFile {
@@ -871,6 +881,72 @@ mod tests {
         assert_eq!(
             read_markdown(&link, "secret.md", 100).unwrap(),
             ReadText::Gone
+        );
+    }
+
+    #[test]
+    fn a_file_is_replaced_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "docs/a.md", "old");
+        touch(dir.path(), "docs/b.md", "other");
+        assert!(replace_markdown(dir.path(), "docs/a.md", b"new\r\n").unwrap());
+        assert_eq!(fs::read(dir.path().join("docs/a.md")).unwrap(), b"new\r\n");
+        assert_eq!(fs::read(dir.path().join("docs/b.md")).unwrap(), b"other");
+    }
+
+    #[test]
+    fn nothing_is_written_through_a_link_on_the_way_or_at_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        touch(outside.path(), "secret.md", "s");
+        make_dir_link(outside.path(), &dir.path().join("linked"));
+        assert!(!replace_markdown(dir.path(), "linked/secret.md", b"x").unwrap());
+        let root_link = dir.path().join("rootlink");
+        make_dir_link(outside.path(), &root_link);
+        assert!(!replace_markdown(&root_link, "secret.md", b"x").unwrap());
+        assert_eq!(fs::read(outside.path().join("secret.md")).unwrap(), b"s");
+    }
+
+    #[test]
+    fn a_folder_or_root_that_is_gone_is_not_made() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!replace_markdown(dir.path(), "docs/a.md", b"x").unwrap());
+        assert!(!replace_markdown(&dir.path().join("none"), "a.md", b"x").unwrap());
+        assert!(!dir.path().join("docs").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_end_is_replaced_and_its_target_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "secret.md", "s");
+        let link = dir.path().join("l.md");
+        std::os::unix::fs::symlink(dir.path().join("secret.md"), &link).unwrap();
+        assert!(replace_markdown(dir.path(), "l.md", b"x").unwrap());
+        assert_eq!(fs::read(dir.path().join("secret.md")).unwrap(), b"s");
+        assert!(
+            !fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "creating a file symlink needs the symlink privilege of Windows"]
+    fn a_link_at_the_end_is_replaced_and_its_target_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "secret.md", "s");
+        let link = dir.path().join("l.md");
+        std::os::windows::fs::symlink_file(dir.path().join("secret.md"), &link).unwrap();
+        assert!(replace_markdown(dir.path(), "l.md", b"x").unwrap());
+        assert_eq!(fs::read(dir.path().join("secret.md")).unwrap(), b"s");
+        assert!(
+            !fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
         );
     }
 
