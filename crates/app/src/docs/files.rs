@@ -48,8 +48,8 @@ pub enum DocRead {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocWrite {
     Written {
-        /// Of the file after the write.
-        modified_at: Timestamp,
+        /// Of the file after the write; none when the file was gone or a link again by then.
+        modified_at: Option<Timestamp>,
     },
     /// The file no longer has the hash the writer read, or is no text any more.
     Stale,

@@ -315,7 +315,7 @@ impl DocsService {
             .write(&root, &path, updated.clone(), &current)
             .await?
         {
-            DocWrite::Written { modified_at } => modified_at,
+            DocWrite::Written { modified_at } => modified_at.unwrap_or_else(|| self.clock.now()),
             DocWrite::Stale => return Err(doc_changed()),
             DocWrite::RootMissing => return Err(checkout_missing(&name)),
             DocWrite::Gone => return Err(doc_not_found()),

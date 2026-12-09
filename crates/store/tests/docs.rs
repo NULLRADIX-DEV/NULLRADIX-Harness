@@ -14,7 +14,9 @@ use nullradix_app::docs::{
 };
 use nullradix_app::projects::ProjectService;
 use nullradix_app::repositories::{CheckoutRepository, RunnerRepository, RunnerService};
-use nullradix_app::{AppError, ChangeFeed, ChangeSignal, ErrorKind, SystemClock, UuidV7Generator};
+use nullradix_app::{
+    AppError, ChangeFeed, ChangeSignal, Clock, ErrorKind, SystemClock, UuidV7Generator,
+};
 use nullradix_domain::doc::doc_hash;
 use nullradix_domain::{
     Actor, Checkout, CheckoutPath, DOC_BYTES_MAX, DOCS_MAX, DocPath, Id, Project, Repository,
@@ -60,6 +62,49 @@ impl DocFiles for Mapped {
     ) -> Result<DocWrite, AppError> {
         self.roots.lock().unwrap().push(root.to_owned());
         DocFiles::write(self.inner.as_ref(), &self.real, path, text, expected_hash).await
+    }
+}
+
+/// Writes like `Mapped` but reports that the file was gone again by the time its time was read.
+struct Vanishing(Arc<Mapped>);
+
+#[async_trait]
+impl DocFiles for Vanishing {
+    async fn list(&self, root: &str) -> Result<DocListing, AppError> {
+        self.0.list(root).await
+    }
+
+    async fn read(&self, root: &str, path: &DocPath) -> Result<DocRead, AppError> {
+        self.0.read(root, path).await
+    }
+
+    async fn read_many(
+        &self,
+        root: &str,
+        paths: Vec<DocPath>,
+    ) -> Result<Vec<(DocPath, String)>, AppError> {
+        self.0.read_many(root, paths).await
+    }
+
+    async fn write(
+        &self,
+        root: &str,
+        path: &DocPath,
+        text: String,
+        expected_hash: &str,
+    ) -> Result<DocWrite, AppError> {
+        match self.0.write(root, path, text, expected_hash).await? {
+            DocWrite::Written { .. } => Ok(DocWrite::Written { modified_at: None }),
+            other => Ok(other),
+        }
+    }
+}
+
+struct FixedClock(Timestamp);
+
+impl Clock for FixedClock {
+    fn now(&self) -> Timestamp {
+        self.0
     }
 }
 
@@ -596,6 +641,40 @@ async fn a_section_is_replaced_and_the_new_document_is_answered() {
     assert_eq!(headings, [("One", 1, 8), ("Two", 3, 5), ("Three", 6, 8)]);
     let read = fx.docs.read(fx.project, board, SPEC).await.unwrap();
     assert_eq!(read, written);
+}
+
+#[tokio::test]
+async fn a_written_file_without_a_modification_time_is_answered_at_the_clock() {
+    let fx = fixture().await;
+    let board = fx.ready_board().await;
+    fx.put(
+        SPEC,
+        "# One
+text
+",
+    );
+    let hash = fx.hash(board, SPEC).await;
+    let now = Timestamp::from_millis(1_800_000_000_000);
+    let docs = DocsService::new(
+        fx.boards.clone(),
+        fx.runners.clone(),
+        Arc::new(Vanishing(fx.files.clone())),
+        fx.store.clone(),
+        Arc::new(FixedClock(now)),
+        fx.signal.clone(),
+    );
+    let written = docs
+        .write_section(fx.project, board, &lines(SPEC, (2, 2), "changed", &hash))
+        .await
+        .unwrap();
+    assert_eq!(written.modified_at, now);
+    assert_eq!(
+        fx.text(SPEC),
+        "# One
+changed
+"
+    );
+    assert_eq!(fx.doc_changes().await.len(), 1);
 }
 
 #[tokio::test]

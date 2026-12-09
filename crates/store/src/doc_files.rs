@@ -5,8 +5,8 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError, TryLockError, Weak};
 use std::time::UNIX_EPOCH;
 
 use async_trait::async_trait;
+use nullradix_app::AppError;
 use nullradix_app::docs::{DocEntry, DocFiles, DocListing, DocRead, DocWrite, ListingState};
-use nullradix_app::{AppError, Clock, SystemClock};
 use nullradix_domain::doc::doc_hash;
 use nullradix_domain::{DOC_BYTES_MAX, DOC_TITLE_BYTES, DOCS_MAX, DocPath, Timestamp};
 use nullradix_os::{FolderFile, ReadText};
@@ -17,7 +17,7 @@ use crate::Store;
 #[derive(Debug, Default)]
 struct DocLocks {
     held: Mutex<HashMap<String, Weak<Mutex<()>>>>,
-    /// Tests learn from these that a writer waits for the holder of a file.
+    /// A test-only signal that a writer waits for a held lock; `run` raises it.
     #[cfg(test)]
     watchers: Mutex<HashMap<String, tokio::sync::mpsc::UnboundedSender<()>>>,
 }
@@ -41,6 +41,7 @@ impl DocLocks {
     /// Runs `work` while holding the lock of the file with this key; never held across an await.
     fn run<T>(&self, key: &str, work: impl FnOnce() -> T) -> T {
         let lock = self.of(key);
+        // try_lock before lock is the seam the lock test needs; do not fold it into a plain lock()
         let _held = match lock.try_lock() {
             Ok(held) => held,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
@@ -237,13 +238,12 @@ fn written(
     after_replace(root, path)
 }
 
-/// The text is on disk by now; the clock stands in if the file is gone again or a link.
+/// The text is on disk by now; the time is unknown if the file is gone again or a link.
 fn after_replace(root: &Path, path: &DocPath) -> Result<DocWrite, AppError> {
-    let modified_at = match nullradix_os::plain_file(root, path.as_str()).map_err(failed)? {
-        Some(file) => modified(&file),
-        None => SystemClock.now(),
-    };
-    Ok(DocWrite::Written { modified_at })
+    let file = nullradix_os::plain_file(root, path.as_str()).map_err(failed)?;
+    Ok(DocWrite::Written {
+        modified_at: file.as_ref().map(modified),
+    })
 }
 
 /// The key of a file in the lock table; folders that ignore letter case share one lock per name.
@@ -375,14 +375,13 @@ mod tests {
     }
 
     #[test]
-    fn a_file_gone_after_the_write_still_counts_as_written_at_the_clock() {
+    fn a_file_gone_after_the_write_still_counts_as_written_without_a_time() {
         let dir = tempfile::tempdir().unwrap();
         let path = DocPath::parse("docs/adr/a.md").unwrap();
-        let before = SystemClock.now();
-        let DocWrite::Written { modified_at } = after_replace(dir.path(), &path).unwrap() else {
-            panic!("the write is on disk, whatever happened to the file since");
-        };
-        assert!(modified_at >= before && modified_at <= SystemClock.now());
+        assert_eq!(
+            after_replace(dir.path(), &path).unwrap(),
+            DocWrite::Written { modified_at: None }
+        );
     }
 
     #[test]
@@ -394,7 +393,10 @@ mod tests {
         let path = DocPath::parse("docs/adr/a.md").unwrap();
         let on_disk = fs::metadata(&file).unwrap().modified().unwrap();
         let expected = on_disk.duration_since(UNIX_EPOCH).unwrap().as_millis();
-        let DocWrite::Written { modified_at } = after_replace(dir.path(), &path).unwrap() else {
+        let DocWrite::Written {
+            modified_at: Some(modified_at),
+        } = after_replace(dir.path(), &path).unwrap()
+        else {
             panic!("the file is there");
         };
         assert_eq!(

@@ -420,7 +420,12 @@ async fn a_write_puts_exactly_the_text_in_place_and_reports_the_time_of_the_file
     else {
         panic!("the written document reads");
     };
-    assert_eq!(written, DocWrite::Written { modified_at });
+    assert_eq!(
+        written,
+        DocWrite::Written {
+            modified_at: Some(modified_at)
+        }
+    );
 }
 
 #[tokio::test]
