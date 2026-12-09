@@ -10,6 +10,9 @@ export type ThemeSettingSpec = components['schemas']['ThemeSettingDto'];
 export type ThemeSettings = components['schemas']['ThemeSettingsDto'];
 export type ClaudeTheme = components['schemas']['ClaudeThemeDto'];
 
+// The built-in look every install starts with, as the daemon names it.
+export const DEFAULT_THEME = 'nullradix';
+
 export const themeKeys = {
   all: ['themes'] as const,
   list: () => [...themeKeys.all, 'list'] as const,
