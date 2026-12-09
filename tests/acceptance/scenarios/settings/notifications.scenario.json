@@ -1,0 +1,211 @@
+{
+  "title": "The notification settings start unsaved, patch field by field and let only the person change where messages go",
+  "steps": [
+    {
+      "name": "nothing is saved yet",
+      "http": { "method": "GET", "path": "/api/v1/settings/notifications" }
+    },
+    {
+      "name": "an empty patch saves nothing",
+      "http": { "method": "PATCH", "path": "/api/v1/settings/notifications", "body": {} }
+    },
+    {
+      "name": "delivery and events change and the order is the table order",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "delivery": "browser", "events": ["budget", "question", "session-waiting"] }
+      }
+    },
+    {
+      "name": "quiet hours and a channel switch change without touching the rest",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": {
+          "quietHours": { "enabled": true, "to": "06:30" },
+          "discord": { "enabled": true, "events": ["review"] }
+        }
+      }
+    },
+    {
+      "name": "the person sets the ntfy topic",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "ntfy": { "enabled": true, "topic": "alerts" } },
+        "auth": "session"
+      }
+    },
+    {
+      "name": "a token cannot change the ntfy topic",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "ntfy": { "topic": "other" } }
+      }
+    },
+    {
+      "name": "a token cannot change the ntfy server",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "ntfy": { "server": "https://ntfy.example.org" } }
+      }
+    },
+    {
+      "name": "a token cannot change the Telegram chat",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "telegram": { "chatId": "42" } }
+      }
+    },
+    {
+      "name": "a token may send the topic the person set and change the rest",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "heroImage": true, "ntfy": { "topic": "alerts", "events": ["blocked"] } }
+      }
+    },
+    {
+      "name": "an agent cannot change anything",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "delivery": "off" },
+        "headers": { "X-Nullradix-Run": "run-1" }
+      }
+    },
+    {
+      "name": "a session of an agent cannot change anything",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "delivery": "off" },
+        "headers": { "X-Nullradix-Session": "session-1" }
+      }
+    },
+    {
+      "name": "a server that is not an http address is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "ntfy": { "server": "ntfy.example.org" } },
+        "auth": "session"
+      }
+    },
+    {
+      "name": "a server with a query is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "ntfy": { "server": "https://ntfy.example.org/?auth=1" } },
+        "auth": "session"
+      }
+    },
+    {
+      "name": "a topic with a space is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "ntfy": { "topic": "my alerts" } },
+        "auth": "session"
+      }
+    },
+    {
+      "name": "a chat id that is not a number is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "telegram": { "chatId": "@alerts" } },
+        "auth": "session"
+      }
+    },
+    {
+      "name": "an unknown event is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "events": ["question", "sideways"] }
+      }
+    },
+    {
+      "name": "a repeated event is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "telegram": { "events": ["review", "review"] } }
+      }
+    },
+    {
+      "name": "equal quiet hours are refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "quietHours": { "from": "10:00", "to": "10:00" } }
+      }
+    },
+    {
+      "name": "a time that is not a time is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "quietHours": { "from": "25:00" } }
+      }
+    },
+    {
+      "name": "every refused field comes back at once",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": {
+          "events": ["sideways"],
+          "ntfy": { "events": ["review", "review"] },
+          "discord": { "events": ["Review"] }
+        }
+      }
+    },
+    {
+      "name": "a null is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "delivery": null }
+      }
+    },
+    {
+      "name": "a null inside a channel is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "ntfy": { "topic": null } }
+      }
+    },
+    {
+      "name": "a field nobody knows is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "ntfy": { "token": "secret" } }
+      }
+    },
+    {
+      "name": "an unknown delivery is refused",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "delivery": "carrier-pigeon" }
+      }
+    },
+    {
+      "name": "nothing refused changed anything",
+      "http": { "method": "GET", "path": "/api/v1/settings/notifications" }
+    },
+    {
+      "name": "the settings need a credential",
+      "http": { "method": "GET", "path": "/api/v1/settings/notifications", "auth": "none" }
+    }
+  ]
+}
