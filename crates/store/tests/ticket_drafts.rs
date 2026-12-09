@@ -9,6 +9,7 @@ mod common;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -36,17 +37,26 @@ use nullradix_app::session_detail::{
     ChangeRequest, DiffRequest, FileDiff, SessionChanges, TranscriptChunk, TranscriptRead,
     TranscriptSource, TranscriptSummary,
 };
+use nullradix_app::tickets::{
+    CardSnapshot, NewTicket, TicketFilter, TicketRead, TicketRepository, TicketScope,
+    TicketService, TicketSnapshot, TicketView, TicketWrite, WriteOptions,
+};
 use nullradix_app::usage::{AccountStatus, AccountUsage, UsageWindow};
 use nullradix_app::worktrees::{
     CreatedWorktree, EnsureWorktree, EnsuredWorktree, NewWorktree, RemoveWorktree, WorktreeRemoval,
 };
-use nullradix_app::{AppError, ChangeSignal, ErrorKind, SystemClock, UuidV7Generator};
+use nullradix_app::{
+    AppError, ChangeFeed, ChangeOp, ChangeSignal, Entity, ErrorKind, SystemClock, UuidV7Generator,
+};
+use nullradix_domain::ticket_draft::TicketDraft;
 use nullradix_domain::{
-    Account, AccountSlug, Actor, Board, ConfigDir, DispatchRun, Id, Project, Run, RunEnd, RunKind,
-    RunLabel, RunOutcome, RunProfile, RunStatus, RunTrigger,
+    Account, AccountSlug, Actor, Board, ConfigDir, DispatchRun, Id, Priority, Project, Run, RunEnd,
+    RunKind, RunLabel, RunOutcome, RunProfile, RunStatus, RunTrigger, TicketKey, TicketStatus,
 };
 use nullradix_store::Store;
 use serde_json::json;
+use sqlx::ConnectOptions;
+use sqlx::sqlite::SqliteConnectOptions;
 use tokio::sync::Notify;
 
 /// What the test decides about one run.
@@ -297,6 +307,7 @@ struct Fixture {
     config: Arc<DispatcherConfigService>,
     accounts: Arc<AccountService>,
     boards: Arc<BoardService>,
+    tickets: Arc<TicketService>,
     person: Actor,
     drafts: Arc<TicketDrafts>,
     folder: PathBuf,
@@ -362,11 +373,26 @@ fn picker(
     }))
 }
 
+fn ticket_service(
+    repository: Arc<dyn TicketRepository>,
+    store: &Arc<Store>,
+    signal: &ChangeSignal,
+) -> Arc<TicketService> {
+    Arc::new(TicketService::new(
+        repository,
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        signal.clone(),
+    ))
+}
+
 fn drafts_over(
     store: &Arc<Store>,
     config: &Arc<DispatcherConfigService>,
     accounts: &Arc<AccountService>,
     runs: &Arc<RunService>,
+    tickets: &Arc<TicketService>,
     signal: &ChangeSignal,
     folder: &std::path::Path,
 ) -> Arc<TicketDrafts> {
@@ -377,13 +403,18 @@ fn drafts_over(
         picker: picker(store, accounts, runs, signal),
         boards: store.clone(),
         projects: store.clone(),
+        tickets: tickets.clone(),
+        signal: signal.clone(),
         memory_plugin: String::from("nullradix"),
         folder: folder.to_path_buf(),
     })
 }
 
 async fn fixture() -> Fixture {
-    let store = Arc::new(Store::in_memory().await.unwrap());
+    fixture_over(Arc::new(Store::in_memory().await.unwrap())).await
+}
+
+async fn fixture_over(store: Arc<Store>) -> Fixture {
     let signal = ChangeSignal::new();
     let clock = Arc::new(SystemClock);
     let ids = Arc::new(UuidV7Generator);
@@ -431,7 +462,10 @@ async fn fixture() -> Fixture {
     ));
     let runs = run_service(&store, &runner, &signal);
     let folder = std::env::temp_dir().join("nullradix-ticket-drafts-test");
-    let drafts = drafts_over(&store, &config, &accounts, &runs, &signal, &folder);
+    let tickets = ticket_service(store.clone(), &store, &signal);
+    let drafts = drafts_over(
+        &store, &config, &accounts, &runs, &tickets, &signal, &folder,
+    );
     Fixture {
         runner,
         store,
@@ -440,6 +474,7 @@ async fn fixture() -> Fixture {
         config,
         accounts,
         boards,
+        tickets,
         person,
         drafts,
         folder,
@@ -1103,6 +1138,7 @@ async fn a_draft_survives_a_restart_of_the_daemon() {
         &fx.config,
         &fx.accounts,
         &runs,
+        &fx.tickets,
         &fx.signal,
         &fx.folder,
     );
@@ -1121,4 +1157,533 @@ async fn a_draft_survives_a_restart_of_the_daemon() {
     let read = drafts.read(view.run).await.unwrap();
     assert_eq!(read.state, DraftState::Ready);
     assert_eq!(read.drafts.len(), 3);
+}
+
+fn input(title: &str, depends_on: &[usize]) -> TicketDraft {
+    TicketDraft {
+        title: title.to_owned(),
+        description: None,
+        acceptance: None,
+        steps: Vec::new(),
+        labels: Vec::new(),
+        depends_on: depends_on.to_vec(),
+    }
+}
+
+fn keys(views: &[TicketView]) -> Vec<String> {
+    views
+        .iter()
+        .map(|view| view.ticket.key().to_string())
+        .collect()
+}
+
+fn field_names(error: &AppError) -> Vec<&str> {
+    error
+        .fields()
+        .iter()
+        .map(|field| field.field.as_str())
+        .collect()
+}
+
+impl Fixture {
+    /// A draft run that finished with the drafts of `three_drafts`.
+    async fn ready(&self) -> Id<Run> {
+        let view = self.start("text").await.unwrap();
+        self.finish(
+            view.run,
+            answered(&three_drafts()),
+            Some(RunOutcome::Succeeded),
+        )
+        .await;
+        view.run
+    }
+
+    async fn accept(
+        &self,
+        run: Id<Run>,
+        drafts: &[TicketDraft],
+    ) -> Result<Vec<TicketView>, AppError> {
+        self.drafts
+            .accept(self.project, self.board.id(), run, drafts, &self.person)
+            .await
+    }
+
+    async fn ticket_count(&self) -> usize {
+        self.tickets
+            .list(&TicketFilter::default())
+            .await
+            .unwrap()
+            .len()
+    }
+
+    async fn head(&self) -> i64 {
+        ChangeFeed::head(self.store.as_ref()).await.unwrap()
+    }
+
+    /// Fails unless no ticket exists and the change feed has not moved since `head`.
+    async fn assert_nothing_written(&self, head: i64) {
+        assert_eq!(self.ticket_count().await, 0);
+        assert_eq!(self.head().await, head);
+    }
+}
+
+#[tokio::test]
+async fn drafts_become_tickets_in_dependency_order_with_the_dependencies_between_them() {
+    let fx = fixture().await;
+    let run = fx.ready().await;
+    let drafts = [
+        TicketDraft {
+            title: String::from("  Add the login form "),
+            description: Some(String::from("Why")),
+            acceptance: Some(String::from("- works")),
+            steps: vec![String::from("Form"), String::from("Check")],
+            labels: vec![String::from("ui"), String::from("web, api")],
+            depends_on: vec![1],
+        },
+        input("Check the password", &[]),
+        input("Lock the account", &[0]),
+    ];
+    let created = fx.accept(run, &drafts).await.unwrap();
+    // draft 1 goes first, then 0, then 2; the views keep the request order
+    assert_eq!(keys(&created), ["ARC-0002", "ARC-0001", "ARC-0003"]);
+
+    let form = fx.tickets.get("ARC-2").await.unwrap();
+    let record = form.view.ticket.record();
+    assert_eq!(record.title.as_str(), "Add the login form");
+    assert_eq!(record.description, "Why");
+    assert_eq!(record.acceptance, "- works");
+    assert_eq!(record.labels, ["ui", "web", "api"]);
+    assert_eq!(record.depends_on, [TicketKey::parse("ARC-1").unwrap()]);
+    assert_eq!(form.view.created_by_name, "anna");
+    let steps: Vec<&str> = form.steps.iter().map(|step| step.text.as_str()).collect();
+    assert_eq!(steps, ["Form", "Check"]);
+    let password = fx.tickets.get("ARC-1").await.unwrap();
+    assert_eq!(
+        password.view.ticket.record().depends_on,
+        Vec::<TicketKey>::new()
+    );
+    let lock = fx.tickets.get("ARC-3").await.unwrap();
+    assert_eq!(
+        lock.view.ticket.record().depends_on,
+        [TicketKey::parse("ARC-2").unwrap()]
+    );
+    for detail in [&form, &password, &lock] {
+        let record = detail.view.ticket.record();
+        assert!(record.needs_planning, "{}", record.key);
+        assert_eq!(record.status, TicketStatus::Backlog);
+        assert_eq!(record.priority, Priority::Normal);
+        assert_eq!(record.board, fx.board.id());
+        assert_eq!(record.assignee, None);
+    }
+    assert!(
+        lock.view.ticket.record().labels.is_empty(),
+        "no autopilot label"
+    );
+
+    // the first ticket was written before its dependents, and its view knows them
+    let names = |keys: &[TicketKey]| keys.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let dependents: Vec<Vec<String>> = created.iter().map(|view| names(&view.dependents)).collect();
+    assert_eq!(dependents, [vec!["ARC-0003"], vec!["ARC-0002"], vec![]]);
+    let open: Vec<Vec<String>> = created
+        .iter()
+        .map(|view| names(&view.depends_open))
+        .collect();
+    assert_eq!(open, [vec!["ARC-0001"], vec![], vec!["ARC-0002"]]);
+}
+
+#[tokio::test]
+async fn the_change_feed_gets_every_ticket_and_the_signal_the_newest_change() {
+    let fx = fixture().await;
+    let run = fx.ready().await;
+    let before = fx.head().await;
+    let mut head = fx.signal.subscribe();
+    head.borrow_and_update();
+    fx.accept(run, &[input("One", &[]), input("Two", &[0])])
+        .await
+        .unwrap();
+    let changes = fx.store.changes_since(before, 100).await.unwrap();
+    let inserted = changes
+        .iter()
+        .filter(|change| change.entity == Entity::Ticket && change.op == ChangeOp::Insert)
+        .count();
+    assert_eq!(inserted, 2);
+    assert!(head.has_changed().unwrap());
+    assert_eq!(*head.borrow_and_update(), fx.head().await);
+}
+
+#[tokio::test]
+async fn an_open_ticket_with_a_title_refuses_the_whole_accept() {
+    let fx = fixture().await;
+    let run = fx.ready().await;
+    fx.tickets
+        .create(
+            fx.project,
+            fx.board.id(),
+            &NewTicket {
+                title: String::from("CHECK the password"),
+                ..NewTicket::default()
+            },
+            &fx.person,
+            WriteOptions::default(),
+        )
+        .await
+        .unwrap();
+    let before = fx.head().await;
+    let drafts = [input("One", &[]), input(" check the Password ", &[0])];
+    let error = fx.accept(run, &drafts).await.unwrap_err();
+    assert_eq!(code(&error), (ErrorKind::Conflict, "ticket-duplicate"));
+    assert_eq!(error.existing(), Some("ARC-0001"));
+    assert_eq!(field_names(&error), ["drafts.1.title"]);
+    assert_eq!(
+        error.fields()[0].message,
+        "draft 2 has the title of an open ticket"
+    );
+    assert_eq!(fx.ticket_count().await, 1);
+    assert_eq!(fx.head().await, before);
+}
+
+#[tokio::test]
+async fn two_drafts_with_one_title_are_refused_and_name_each_other() {
+    let fx = fixture().await;
+    let run = fx.ready().await;
+    let before = fx.head().await;
+    let drafts = [input("A", &[]), input("B", &[]), input("  a ", &[])];
+    let error = fx.accept(run, &drafts).await.unwrap_err();
+    assert_eq!(code(&error), (ErrorKind::Conflict, "ticket-duplicate"));
+    assert_eq!(field_names(&error), ["drafts.2.title"]);
+    assert_eq!(error.message(), "draft 3 has the same title as draft 1");
+    assert_eq!(error.existing(), None);
+    fx.assert_nothing_written(before).await;
+}
+
+#[tokio::test]
+async fn dependencies_in_a_circle_are_refused_and_nothing_is_written() {
+    let fx = fixture().await;
+    let run = fx.ready().await;
+    let before = fx.head().await;
+    for drafts in [
+        vec![input("A", &[1]), input("B", &[0])],
+        vec![input("A", &[2]), input("B", &[0]), input("C", &[1])],
+    ] {
+        let error = fx.accept(run, &drafts).await.unwrap_err();
+        assert_eq!(code(&error), (ErrorKind::Invalid, "ticket-draft-cycle"));
+        fx.assert_nothing_written(before).await;
+    }
+}
+
+#[tokio::test]
+async fn a_broken_field_is_a_field_error_of_its_draft_and_nothing_is_written() {
+    let fx = fixture().await;
+    let run = fx.ready().await;
+    let before = fx.head().await;
+    let mut steps = input("Two", &[]);
+    steps.steps = vec![String::from("x"); 31];
+    let drafts = [
+        input("One", &[]),
+        steps,
+        input("Three", &[1, 1]),
+        input("  ", &[7]),
+    ];
+    let error = fx.accept(run, &drafts).await.unwrap_err();
+    assert_eq!(code(&error), (ErrorKind::Invalid, "ticket-draft-invalid"));
+    assert_eq!(
+        field_names(&error),
+        [
+            "drafts.1.steps",
+            "drafts.2.dependsOn",
+            "drafts.3.title",
+            "drafts.3.dependsOn"
+        ]
+    );
+    fx.assert_nothing_written(before).await;
+    let drafts = [
+        input("A", &[]),
+        input("B", &[]),
+        input("C", &[]),
+        input("", &[]),
+    ];
+    let error = fx.accept(run, &drafts).await.unwrap_err();
+    assert_eq!(field_names(&error), ["drafts.3.title"]);
+    fx.assert_nothing_written(before).await;
+}
+
+#[tokio::test]
+async fn one_to_fifteen_drafts_are_taken_and_other_counts_refused() {
+    let fx = fixture().await;
+    let run = fx.ready().await;
+    let before = fx.head().await;
+    for count in [0, 16] {
+        let drafts: Vec<TicketDraft> = (0..count)
+            .map(|at| input(&format!("Ticket {at}"), &[]))
+            .collect();
+        let error = fx.accept(run, &drafts).await.unwrap_err();
+        assert_eq!(code(&error), (ErrorKind::Invalid, "ticket-draft-invalid"));
+        assert_eq!(field_names(&error), ["drafts"], "{count}");
+        fx.assert_nothing_written(before).await;
+    }
+    let drafts: Vec<TicketDraft> = (0..15)
+        .map(|at| input(&format!("Ticket {at}"), &[]))
+        .collect();
+    assert_eq!(fx.accept(run, &drafts).await.unwrap().len(), 15);
+}
+
+#[tokio::test]
+async fn a_draft_that_is_not_ready_creates_nothing() {
+    let fx = fixture().await;
+    let one = [input("One", &[])];
+    let running = fx.start("text").await.unwrap();
+    let error = fx.accept(running.run, &one).await.unwrap_err();
+    assert_eq!(
+        code(&error),
+        (ErrorKind::Conflict, "ticket-draft-not-ready")
+    );
+    // the state is checked before the drafts
+    let error = fx.accept(running.run, &[]).await.unwrap_err();
+    assert_eq!(error.code(), "ticket-draft-not-ready");
+    fx.finish(running.run, Vec::new(), Some(RunOutcome::Cancelled))
+        .await;
+    let error = fx.accept(running.run, &one).await.unwrap_err();
+    assert_eq!(error.code(), "ticket-draft-not-ready");
+    let failed = fx.start("text").await.unwrap();
+    fx.finish(failed.run, Vec::new(), Some(RunOutcome::Failed))
+        .await;
+    let error = fx.accept(failed.run, &one).await.unwrap_err();
+    assert_eq!(error.code(), "ticket-draft-not-ready");
+    let prose = fx.start("text").await.unwrap();
+    fx.finish(
+        prose.run,
+        answered("I cannot do that."),
+        Some(RunOutcome::Succeeded),
+    )
+    .await;
+    let error = fx.accept(prose.run, &one).await.unwrap_err();
+    assert_eq!(error.code(), "ticket-draft-not-ready");
+    assert_eq!(fx.ticket_count().await, 0);
+}
+
+#[tokio::test]
+async fn a_draft_of_another_board_or_project_or_no_draft_is_not_found() {
+    let fx = fixture().await;
+    let run = fx.ready().await;
+    let drafts = [input("One", &[])];
+    let error = fx
+        .drafts
+        .accept(fx.project, fx.other.id(), run, &drafts, &fx.person)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        code(&error),
+        (ErrorKind::NotFound, "ticket-draft-not-found")
+    );
+    let projects = ProjectService::new(
+        fx.store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        fx.signal.clone(),
+    );
+    let elsewhere = projects.create("ELS", "Elsewhere").await.unwrap();
+    let error = fx
+        .drafts
+        .accept(elsewhere.id(), fx.board.id(), run, &drafts, &fx.person)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        code(&error),
+        (ErrorKind::NotFound, "ticket-draft-not-found")
+    );
+    let unknown = Id::from_uuid(uuid::Uuid::now_v7());
+    let error = fx.accept(unknown, &drafts).await.unwrap_err();
+    assert_eq!(
+        code(&error),
+        (ErrorKind::NotFound, "ticket-draft-not-found")
+    );
+    assert_eq!(fx.ticket_count().await, 0);
+}
+
+#[tokio::test]
+async fn a_second_accept_of_the_same_drafts_is_a_duplicate_and_creates_nothing() {
+    let fx = fixture().await;
+    let run = fx.ready().await;
+    let drafts = [input("One", &[]), input("Two", &[0])];
+    fx.accept(run, &drafts).await.unwrap();
+    let before = fx.head().await;
+    let error = fx.accept(run, &drafts).await.unwrap_err();
+    assert_eq!(code(&error), (ErrorKind::Conflict, "ticket-duplicate"));
+    assert_eq!(error.existing(), Some("ARC-0001"));
+    assert_eq!(fx.ticket_count().await, 2);
+    assert_eq!(fx.head().await, before);
+}
+
+#[tokio::test]
+async fn two_accepts_at_once_create_the_tickets_once() {
+    let fx = fixture().await;
+    let run = fx.ready().await;
+    let drafts = [input("One", &[]), input("Two", &[0]), input("Three", &[])];
+    let (first, second) = tokio::join!(fx.accept(run, &drafts), fx.accept(run, &drafts));
+    let (created, refused) = match (first, second) {
+        (Ok(created), Err(refused)) | (Err(refused), Ok(created)) => (created, refused),
+        (first, second) => panic!("one must win: {first:?} {second:?}"),
+    };
+    assert_eq!(created.len(), 3);
+    assert_eq!(code(&refused), (ErrorKind::Conflict, "ticket-duplicate"));
+    assert_eq!(fx.ticket_count().await, 3);
+}
+
+/// Hands out the store's writes, but a rival acts just before the first one.
+struct Rival {
+    store: Arc<Store>,
+    service: Arc<TicketService>,
+    boards: Arc<BoardService>,
+    project: Id<Project>,
+    board: Board,
+    actor: Actor,
+    deletes_board: bool,
+    armed: AtomicBool,
+}
+
+#[async_trait]
+impl TicketRepository for Rival {
+    async fn begin(&self) -> Result<Box<dyn TicketWrite>, AppError> {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            if self.deletes_board {
+                self.boards
+                    .delete(
+                        self.project,
+                        self.board.id(),
+                        self.board.version(),
+                        true,
+                        &self.actor,
+                        false,
+                    )
+                    .await?;
+            } else {
+                let input = NewTicket {
+                    title: String::from("Two"),
+                    ..NewTicket::default()
+                };
+                self.service
+                    .create(
+                        self.project,
+                        self.board.id(),
+                        &input,
+                        &self.actor,
+                        WriteOptions::default(),
+                    )
+                    .await?;
+            }
+        }
+        TicketRepository::begin(self.store.as_ref()).await
+    }
+
+    async fn list(&self, scope: TicketScope) -> Result<TicketSnapshot, AppError> {
+        TicketRepository::list(self.store.as_ref(), scope).await
+    }
+
+    async fn get(&self, key: &TicketKey) -> Result<Option<TicketRead>, AppError> {
+        TicketRepository::get(self.store.as_ref(), key).await
+    }
+
+    async fn cards(&self, scope: TicketScope) -> Result<CardSnapshot, AppError> {
+        TicketRepository::cards(self.store.as_ref(), scope).await
+    }
+}
+
+/// Drafts whose first write is preceded by a rival.
+fn drafts_with_rival(fx: &Fixture, deletes_board: bool) -> Arc<TicketDrafts> {
+    let rival = Rival {
+        store: fx.store.clone(),
+        service: fx.tickets.clone(),
+        boards: fx.boards.clone(),
+        project: fx.project,
+        board: fx.board.clone(),
+        actor: fx.person.clone(),
+        deletes_board,
+        armed: AtomicBool::new(true),
+    };
+    let tickets = ticket_service(Arc::new(rival), &fx.store, &fx.signal);
+    drafts_over(
+        &fx.store,
+        &fx.config,
+        &fx.accounts,
+        &fx.runs,
+        &tickets,
+        &fx.signal,
+        &fx.folder,
+    )
+}
+
+#[tokio::test]
+async fn a_title_taken_after_the_draft_was_read_is_still_a_duplicate() {
+    let fx = fixture().await;
+    let run = fx.ready().await;
+    let drafts = drafts_with_rival(&fx, false);
+    let error = drafts
+        .accept(
+            fx.project,
+            fx.board.id(),
+            run,
+            &[input("One", &[]), input("Two", &[0])],
+            &fx.person,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), (ErrorKind::Conflict, "ticket-duplicate"));
+    assert_eq!(error.existing(), Some("ARC-0001"));
+    assert_eq!(field_names(&error), ["drafts.1.title"]);
+    assert_eq!(fx.ticket_count().await, 1);
+}
+
+#[tokio::test]
+async fn a_board_deleted_after_the_draft_was_read_makes_the_draft_not_found() {
+    let fx = fixture().await;
+    let run = fx.ready().await;
+    let drafts = drafts_with_rival(&fx, true);
+    let error = drafts
+        .accept(
+            fx.project,
+            fx.board.id(),
+            run,
+            &[input("One", &[])],
+            &fx.person,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        code(&error),
+        (ErrorKind::NotFound, "ticket-draft-not-found")
+    );
+    assert_eq!(fx.ticket_count().await, 0);
+}
+
+#[tokio::test]
+async fn a_failure_in_the_third_insert_leaves_no_ticket_and_takes_no_number() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nullradix.db");
+    let store = Arc::new(Store::open(&path).await.unwrap());
+    let fx = fixture_over(store).await;
+    let run = fx.ready().await;
+    // the database itself refuses the third ticket
+    let mut other = SqliteConnectOptions::new()
+        .filename(&path)
+        .connect()
+        .await
+        .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER refuse_boom BEFORE INSERT ON tickets WHEN NEW.title = 'Boom' \
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )
+    .execute(&mut other)
+    .await
+    .unwrap();
+    let before = fx.head().await;
+    let mut head = fx.signal.subscribe();
+    head.borrow_and_update();
+    let drafts = [input("One", &[]), input("Two", &[0]), input("Boom", &[])];
+    let error = fx.accept(run, &drafts).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Internal);
+    fx.assert_nothing_written(before).await;
+    assert!(!head.has_changed().unwrap(), "nothing was announced");
+    // the numbers the first two took went back with them
+    let created = fx.accept(run, &[input("One", &[])]).await.unwrap();
+    assert_eq!(keys(&created), ["ARC-0001"]);
 }

@@ -1,11 +1,12 @@
 //! Tickets from text: the prompt, the rules for the drafts of a model answer, and their order.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use crate::cycles::{Link, break_cycles};
 use crate::{
-    LABEL_MAX, STEP_MAX, TITLE_MAX, TextError, normalize_labels, required_text, utf16_len,
+    LABEL_MAX, STEP_MAX, TITLE_MAX, TextError, TicketTitle, normalize_labels, required_text,
+    utf16_len,
 };
 
 /// Drafts kept from one answer.
@@ -216,6 +217,94 @@ pub fn creation_order(drafts: &[TicketDraft]) -> Result<Vec<usize>, DraftError> 
     } else {
         Err(DraftError::Cycle)
     }
+}
+
+/// A field of the drafts a person confirmed that breaks a ticket rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftProblem {
+    /// 0-based position in the list; none for the list itself.
+    pub index: Option<usize>,
+    /// Name of the field as the API calls it.
+    pub field: &'static str,
+    pub message: String,
+}
+
+impl DraftProblem {
+    fn at(index: usize, field: &'static str, message: String) -> Self {
+        Self {
+            index: Some(index),
+            field,
+            message,
+        }
+    }
+}
+
+/// The broken rules of the confirmed drafts, one per field of a draft at most.
+#[must_use]
+pub fn check_drafts(drafts: &[TicketDraft]) -> Vec<DraftProblem> {
+    if drafts.is_empty() || drafts.len() > DRAFTS_MAX {
+        return vec![DraftProblem {
+            index: None,
+            field: "drafts",
+            message: format!("give 1 to {DRAFTS_MAX} tickets, not {}", drafts.len()),
+        }];
+    }
+    let mut problems = Vec::new();
+    for (index, draft) in drafts.iter().enumerate() {
+        if let Err(error) = required_text(&draft.title, TITLE_MAX) {
+            problems.push(DraftProblem::at(
+                index,
+                "title",
+                format!("the title {error}"),
+            ));
+        }
+        problems.extend(step_problem(index, &draft.steps));
+        if let Err(error) = normalize_labels(&draft.labels) {
+            problems.push(DraftProblem::at(index, "labels", error.to_string()));
+        }
+        problems.extend(dependency_problem(index, draft, drafts.len()));
+    }
+    problems
+}
+
+fn step_problem(index: usize, steps: &[String]) -> Option<DraftProblem> {
+    let message = if steps.len() > DRAFT_STEPS_MAX {
+        format!("at most {DRAFT_STEPS_MAX} steps, not {}", steps.len())
+    } else {
+        steps.iter().enumerate().find_map(|(at, step)| {
+            required_text(step, STEP_MAX)
+                .err()
+                .map(|error| format!("step {} {error}", at + 1))
+        })?
+    };
+    Some(DraftProblem::at(index, "steps", message))
+}
+
+fn dependency_problem(index: usize, draft: &TicketDraft, count: usize) -> Option<DraftProblem> {
+    let mut seen = HashSet::new();
+    let message = draft.depends_on.iter().find_map(|&at| {
+        if at >= count {
+            Some(format!("depends on draft {}, which does not exist", at + 1))
+        } else if at == index {
+            Some(String::from("a draft cannot depend on itself"))
+        } else if !seen.insert(at) {
+            Some(format!("depends on draft {} twice", at + 1))
+        } else {
+            None
+        }
+    })?;
+    Some(DraftProblem::at(index, "dependsOn", message))
+}
+
+/// The first repeated title as the positions of the earlier draft and the later one.
+#[must_use]
+pub fn repeated_title(drafts: &[TicketDraft]) -> Option<(usize, usize)> {
+    let mut first = HashMap::new();
+    drafts.iter().enumerate().find_map(|(index, draft)| {
+        first
+            .insert(TicketTitle::fold(draft.title.trim()), index)
+            .map(|earlier| (earlier, index))
+    })
 }
 
 fn overflow_reason(kept: usize, total: usize) -> String {
@@ -768,6 +857,126 @@ mod tests {
         assert_eq!(
             missing.unwrap_err().to_string(),
             "draft 2 depends on draft 3, which does not exist"
+        );
+    }
+
+    fn titled(title: &str) -> TicketDraft {
+        TicketDraft {
+            title: title.to_owned(),
+            ..draft(&[])
+        }
+    }
+
+    fn problems(drafts: &[TicketDraft]) -> Vec<(Option<usize>, &'static str)> {
+        check_drafts(drafts)
+            .into_iter()
+            .map(|problem| (problem.index, problem.field))
+            .collect()
+    }
+
+    #[test]
+    fn one_to_fifteen_drafts_are_accepted_and_nothing_else() {
+        assert_eq!(problems(&[]), [(None, "drafts")]);
+        assert_eq!(problems(&vec![draft(&[]); DRAFTS_MAX]), []);
+        let over = vec![draft(&[]); DRAFTS_MAX + 1];
+        let found = check_drafts(&over);
+        assert_eq!(found.len(), 1, "the count is the only problem named");
+        assert_eq!(found[0].message, "give 1 to 15 tickets, not 16");
+    }
+
+    #[test]
+    fn a_title_must_be_filled_and_at_most_the_ticket_cap() {
+        let at_cap = titled(&"x".repeat(TITLE_MAX));
+        let over = titled(&"x".repeat(TITLE_MAX + 1));
+        let wide = titled(&"\u{1f600}".repeat(TITLE_MAX / 2 + 1));
+        assert_eq!(problems(&[at_cap, titled(" \n")]), [(Some(1), "title")]);
+        assert_eq!(
+            problems(&[over, wide]),
+            [(Some(0), "title"), (Some(1), "title")]
+        );
+        assert_eq!(check_drafts(&[titled("")])[0].message, "the title is empty");
+    }
+
+    #[test]
+    fn steps_are_capped_in_number_and_length_and_may_not_be_blank() {
+        let steps = |steps: Vec<String>| TicketDraft {
+            steps,
+            ..draft(&[])
+        };
+        let many = |count: usize| steps((0..count).map(|at| format!("step {at}")).collect());
+        assert_eq!(problems(&[many(DRAFT_STEPS_MAX)]), []);
+        assert_eq!(problems(&[many(DRAFT_STEPS_MAX + 1)]), [(Some(0), "steps")]);
+        let long = steps(vec!["x".repeat(STEP_MAX), "x".repeat(STEP_MAX + 1)]);
+        let found = check_drafts(&[long]);
+        assert_eq!(found.len(), 1);
+        assert!(
+            found[0].message.starts_with("step 2 has more than"),
+            "{found:?}"
+        );
+        let blank = steps(vec![String::from("ok"), String::from(" ")]);
+        assert_eq!(check_drafts(&[blank])[0].message, "step 2 is empty");
+    }
+
+    #[test]
+    fn labels_follow_the_label_rule() {
+        let labelled = |label: String| TicketDraft {
+            labels: vec![label],
+            ..draft(&[])
+        };
+        assert_eq!(problems(&[labelled(String::from("ui, api"))]), []);
+        assert_eq!(
+            problems(&[labelled("x".repeat(LABEL_MAX + 1))]),
+            [(Some(0), "labels")]
+        );
+    }
+
+    #[test]
+    fn dependencies_must_exist_and_not_be_the_draft_itself_or_repeated() {
+        assert_eq!(problems(&[draft(&[]), draft(&[0])]), []);
+        let cases = [
+            (
+                vec![draft(&[1])],
+                "depends on draft 2, which does not exist",
+            ),
+            (vec![draft(&[0])], "a draft cannot depend on itself"),
+            (vec![draft(&[]), draft(&[0, 0])], "depends on draft 1 twice"),
+        ];
+        for (drafts, message) in cases {
+            let found = check_drafts(&drafts);
+            assert_eq!(found.len(), 1, "{message}");
+            assert_eq!(
+                (found[0].field, found[0].message.as_str()),
+                ("dependsOn", message)
+            );
+        }
+    }
+
+    #[test]
+    fn problems_name_the_draft_and_come_in_order_with_one_per_field() {
+        let mut broken = titled("");
+        broken.steps = vec![String::new(), String::new()];
+        broken.depends_on = vec![9, 9];
+        assert_eq!(
+            problems(&[draft(&[]), broken]),
+            [
+                (Some(1), "title"),
+                (Some(1), "steps"),
+                (Some(1), "dependsOn")
+            ]
+        );
+    }
+
+    #[test]
+    fn the_first_repeated_title_ignores_case_and_padding() {
+        assert_eq!(repeated_title(&[]), None);
+        assert_eq!(repeated_title(&[titled("A"), titled("B")]), None);
+        assert_eq!(
+            repeated_title(&[titled("A"), titled("B"), titled("  b "), titled("a")]),
+            Some((1, 2))
+        );
+        assert_eq!(
+            repeated_title(&[titled("One"), titled("one"), titled("ONE")]),
+            Some((0, 1))
         );
     }
 }
