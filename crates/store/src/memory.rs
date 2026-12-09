@@ -2,14 +2,15 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use nullradix_app::memory::{
-    AreaCount, MATCH_END, MATCH_START, MemoryCursor, MemoryFilter, MemoryPage, MemoryRepository,
-    MemorySummary, MemoryView, MemoryWrite, ProposalTotals, ScopeFilter, SourceFileState, missing,
+    AreaCount, GraphFilter, GraphNode, GraphRows, MATCH_END, MATCH_START, MemoryCursor,
+    MemoryFilter, MemoryPage, MemoryRepository, MemorySummary, MemoryView, MemoryWrite,
+    ProposalTotals, ScopeFilter, SourceFileState, missing,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
-    Board, EntrySource, Id, MemoryEntry, MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope,
-    MemorySource, MemoryState, Project, SOURCE_KEPT_NOTE, SourceFrontMatter, Timestamp, Validity,
-    Version, memory_summary,
+    Board, EntrySource, GraphSource, Id, MemoryEntry, MemoryKind, MemoryOrigin, MemoryRecord,
+    MemoryScope, MemorySource, MemoryState, Project, SOURCE_KEPT_NOTE, SourceFrontMatter,
+    Timestamp, Validity, Version, memory_summary,
 };
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection, Transaction};
 use uuid::Uuid;
@@ -236,6 +237,64 @@ async fn summaries(
         list,
         EXCERPT_CHARS,
         SUMMARY_HEAD_CHARS,
+    )
+    .fetch_all(&mut *connection)
+    .await?)
+}
+
+struct GraphRow {
+    id: Uuid,
+    scope: String,
+    project_id: Option<Uuid>,
+    board_id: Option<Uuid>,
+    kind: String,
+    state: String,
+    title: String,
+    tags: String,
+    always: i64,
+    source_id: Option<Uuid>,
+    source_path: Option<String>,
+    project_key: Option<String>,
+}
+
+impl GraphRow {
+    fn into_node(self) -> Result<GraphNode, StoreError> {
+        Ok(GraphNode {
+            id: Id::from_uuid(self.id),
+            scope: scope_of(&self.scope, self.project_id, self.board_id)?,
+            project_key: self.project_key,
+            kind: MemoryKind::parse(&self.kind).map_err(|_| corrupt("kind"))?,
+            state: MemoryState::parse(&self.state).map_err(|_| corrupt("state"))?,
+            title: self.title,
+            tags: tags_of(&self.tags),
+            always: self.always != 0,
+            source: match (self.source_id, self.source_path) {
+                (Some(source), Some(path)) => Some(GraphSource {
+                    source: Id::from_uuid(source),
+                    path,
+                }),
+                _ => None,
+            },
+        })
+    }
+}
+
+/// The nodes of a graph by seq, in the order given.
+async fn graph_rows(
+    connection: &mut SqliteConnection,
+    seqs: &[i64],
+) -> Result<Vec<GraphRow>, StoreError> {
+    let list = seq_list(seqs);
+    Ok(sqlx::query_as!(
+        GraphRow,
+        r#"SELECT m.id AS "id: Uuid", m.scope, m.project_id AS "project_id: Uuid",
+               m.board_id AS "board_id: Uuid", m.kind, m.state, m.title, m.tags, m.always,
+               m.source_id AS "source_id: Uuid", m.source_path, p.key AS "project_key?"
+           FROM json_each(?1) j
+           JOIN memory_entries m ON m.seq = j.value
+           LEFT JOIN projects p ON p.id = m.project_id
+           ORDER BY j.key"#,
+        list,
     )
     .fetch_all(&mut *connection)
     .await?)
@@ -974,5 +1033,80 @@ impl MemoryRepository for Store {
         }
         read.commit().await.map_err(database)?;
         Ok(loaded)
+    }
+
+    async fn graph_nodes(&self, filter: &GraphFilter, limit: usize) -> Result<GraphRows, AppError> {
+        let conditions = MemoryFilter {
+            kind: filter.kind,
+            tag: filter.tag.clone(),
+            scope: filter.scope,
+            in_force_at: filter.in_force_at,
+            ..MemoryFilter::default()
+        };
+        let mut builder =
+            QueryBuilder::<Sqlite>::new("SELECT m.seq FROM memory_entries m WHERE 1 = 1");
+        push_conditions(&mut builder, &conditions);
+        if !filter.states.is_empty() {
+            builder.push(" AND m.state IN (");
+            let mut states = builder.separated(", ");
+            for state in &filter.states {
+                states.push_bind(state.as_str());
+            }
+            states.push_unseparated(")");
+        }
+        builder
+            .push(" ORDER BY m.updated_at DESC, m.seq DESC LIMIT ")
+            .push_bind(i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX));
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let rows = builder
+            .build()
+            .fetch_all(&mut *read)
+            .await
+            .map_err(database)?;
+        let mut seqs = rows
+            .iter()
+            .map(|row| row.try_get::<i64, _>(0))
+            .collect::<Result<Vec<i64>, _>>()
+            .map_err(database)?;
+        let more = seqs.len() > limit;
+        seqs.truncate(limit);
+        let nodes = graph_rows(&mut read, &seqs).await?;
+        read.commit().await.map_err(database)?;
+        Ok(GraphRows {
+            items: nodes
+                .into_iter()
+                .map(GraphRow::into_node)
+                .collect::<Result<_, _>>()?,
+            more,
+        })
+    }
+
+    async fn bodies(
+        &self,
+        ids: &[Id<MemoryEntry>],
+    ) -> Result<Vec<(Id<MemoryEntry>, String)>, AppError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut builder =
+            QueryBuilder::<Sqlite>::new("SELECT id, body FROM memory_entries WHERE id IN (");
+        let mut wanted = builder.separated(", ");
+        for id in ids {
+            wanted.push_bind(id.as_uuid());
+        }
+        wanted.push_unseparated(")");
+        let rows = builder
+            .build()
+            .fetch_all(&self.reader)
+            .await
+            .map_err(database)?;
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    Id::from_uuid(row.try_get::<Uuid, _>(0).map_err(database)?),
+                    row.try_get::<String, _>(1).map_err(database)?,
+                ))
+            })
+            .collect()
     }
 }

@@ -1,4 +1,5 @@
 import { expect, test } from '../support/fixtures';
+import { text } from '../support/json';
 import { seedProject } from '../support/seed';
 
 test('an entry is written in a project area, found by search and archived', async ({
@@ -37,4 +38,55 @@ test('an entry is written in a project area, found by search and archived', asyn
   await article.getByRole('button', { name: 'Archive' }).click();
   await page.getByRole('tab', { name: 'Archived' }).click();
   await expect(page.getByRole('button', { name: /Ship small pull requests/ })).toBeVisible();
+});
+
+test('the entries are a graph of what their texts refer to, and a box opens its entry', async ({
+  page,
+  daemon,
+}) => {
+  const notes = text(
+    await daemon.api('POST', '/api/v1/memory', {
+      kind: 'knowledge',
+      title: 'Release notes',
+      body: 'What changed in each version.',
+      scope: 'global',
+    }),
+    'id',
+  );
+  await daemon.api('POST', '/api/v1/memory', {
+    kind: 'decision',
+    title: 'Release plan',
+    body: `Follows [[Release notes]] and the entry ${notes}.\nSee also [[Nowhere]].`,
+    scope: 'global',
+  });
+  await daemon.api('POST', '/api/v1/memory', {
+    kind: 'rule',
+    title: 'Keep PRs small',
+    body: 'Small pull requests merge faster.',
+    scope: 'global',
+  });
+
+  await page.goto('/memory');
+  await page.getByRole('radio', { name: 'Graph' }).click();
+  await expect(page).toHaveURL(/view=graph/);
+
+  const graph = page.getByRole('group', { name: 'Memory graph' });
+  await expect(graph.getByRole('button')).toHaveCount(3);
+  await expect(page.getByText('3 entries')).toBeVisible();
+  // the plan names the notes twice, as a link and as an id: one line, the link
+  await expect(page.getByText('1 reference', { exact: true })).toBeVisible();
+  await expect(page.getByText('1 link without a target')).toBeVisible();
+  await expect(page.getByText('1 entry without references')).toBeVisible();
+
+  await page.getByRole('checkbox', { name: /Hide entries without references/ }).check();
+  await expect(graph.getByRole('button')).toHaveCount(2);
+  await page.getByRole('checkbox', { name: /Hide entries without references/ }).uncheck();
+
+  await graph.getByRole('button', { name: /^Release plan,/ }).click();
+  await expect(page).toHaveURL(/entry=/);
+  await expect(page.getByRole('article', { name: /Release plan/ })).toBeVisible();
+
+  await page.getByRole('radio', { name: 'Entries' }).click();
+  await expect(page).not.toHaveURL(/view=graph/);
+  await expect(page.getByRole('button', { name: /Keep PRs small/ })).toBeVisible();
 });

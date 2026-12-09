@@ -4,14 +4,14 @@ use axum::Json;
 use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use nullradix_app::memory::{
-    AreaCount, MEMORY_PAGE_DEFAULT, MemoryActor, MemoryCursor, MemoryFilter, MemoryInput,
-    MemoryPage, MemoryPatch, MemorySummary, MemoryView, ScopeFilter, ScopeInput, memory_invalid,
-    scope_refused, tag_filter_invalid,
+    AreaCount, GraphFilter, GraphNode, MEMORY_PAGE_DEFAULT, MemoryActor, MemoryCursor,
+    MemoryFilter, MemoryGraph, MemoryInput, MemoryPage, MemoryPatch, MemorySummary, MemoryView,
+    ScopeFilter, ScopeInput, memory_invalid, scope_refused, tag_filter_invalid,
 };
 use nullradix_app::{AppError, ErrorKind};
 use nullradix_domain::{
-    Id, MemoryError, MemoryKind, MemoryOrigin, MemoryQuery, MemoryScope, MemoryState, Run, RunKind,
-    Timestamp, memory_proposer, memory_tags,
+    Id, MemoryEdge, MemoryEdgeKind, MemoryError, MemoryKind, MemoryOrigin, MemoryQuery,
+    MemoryScope, MemoryState, Run, RunKind, Timestamp, memory_proposer, memory_tags,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -268,6 +268,95 @@ pub struct MemoryCounts {
     pub items: Vec<MemoryAreaCount>,
 }
 
+/// An entry in the graph: no text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryGraphNode {
+    pub id: Uuid,
+    pub title: String,
+    pub kind: MemoryKindDto,
+    pub scope: MemoryScopeDto,
+    /// Key of the project; none for General.
+    pub project_key: Option<String>,
+    pub state: MemoryStateDto,
+    pub always: bool,
+    pub tags: Vec<String>,
+}
+
+impl From<GraphNode> for MemoryGraphNode {
+    fn from(node: GraphNode) -> Self {
+        Self {
+            id: node.id.as_uuid(),
+            title: node.title,
+            kind: node.kind.into(),
+            scope: node.scope.into(),
+            project_key: node.project_key,
+            state: node.state.into(),
+            always: node.always,
+            tags: node.tags,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum MemoryEdgeKindDto {
+    /// A wiki link or a link to a Markdown file.
+    Link,
+    /// The id of the other entry in the text.
+    Mention,
+}
+
+/// The text of entry `from` refers to entry `to`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryGraphEdge {
+    pub from: Uuid,
+    pub to: Uuid,
+    pub kind: MemoryEdgeKindDto,
+}
+
+impl From<MemoryEdge> for MemoryGraphEdge {
+    fn from(edge: MemoryEdge) -> Self {
+        Self {
+            from: edge.from.as_uuid(),
+            to: edge.to.as_uuid(),
+            kind: match edge.kind {
+                MemoryEdgeKind::Link => MemoryEdgeKindDto::Link,
+                MemoryEdgeKind::Mention => MemoryEdgeKindDto::Mention,
+            },
+        }
+    }
+}
+
+/// The entries and the references between them, derived from their text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryGraphDto {
+    /// At most 500, newest change first.
+    pub nodes: Vec<MemoryGraphNode>,
+    /// At most one per pair of entries, between the nodes only.
+    pub edges: Vec<MemoryGraphEdge>,
+    /// Links whose target is no node.
+    pub unresolved: u64,
+    /// More entries matched than the nodes hold.
+    pub truncated: bool,
+    /// References or edges were left out by a cap.
+    pub edges_truncated: bool,
+}
+
+impl From<MemoryGraph> for MemoryGraphDto {
+    fn from(graph: MemoryGraph) -> Self {
+        Self {
+            nodes: graph.nodes.into_iter().map(MemoryGraphNode::from).collect(),
+            edges: graph.edges.into_iter().map(MemoryGraphEdge::from).collect(),
+            unresolved: graph.unresolved,
+            truncated: graph.truncated,
+            edges_truncated: graph.edges_truncated,
+        }
+    }
+}
+
 /// A new entry; an agent's lands as a proposal unless it is a plain experience.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -370,6 +459,24 @@ pub(crate) struct MemoryCountsQuery {
     /// Active when left out.
     #[param(value_type = Option<MemoryStateDto>)]
     state: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct MemoryGraphQuery {
+    /// Active and proposed when left out.
+    #[param(value_type = Option<MemoryStateDto>)]
+    state: Option<String>,
+    #[param(value_type = Option<MemoryKindDto>)]
+    kind: Option<String>,
+    tag: Option<String>,
+    /// `global`, `project` with `project` or `board` with `board`.
+    #[param(value_type = Option<MemoryScopeDto>)]
+    scope: Option<String>,
+    /// Entries of this project id or key, its boards included; not together with `board`.
+    project: Option<String>,
+    /// Entries of this board id; not together with `project`.
+    board: Option<String>,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -569,6 +676,52 @@ pub(crate) async fn count_memory(
     Ok(Json(MemoryCounts {
         items: areas.into_iter().map(MemoryAreaCount::from).collect(),
     }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/memory/graph",
+    tag = "memory",
+    params(MemoryGraphQuery),
+    responses(
+        (status = 200, description = "The newest entries and the references between them; agents see only entries in force", body = MemoryGraphDto),
+        (status = 401, body = Problem),
+        (status = 422, description = "Bad filter or scope", body = Problem),
+    )
+)]
+pub(crate) async fn memory_graph(
+    State(state): State<ApiState>,
+    Extension(context): Extension<AgentContext>,
+    headers: HeaderMap,
+    ApiQuery(query): ApiQuery<MemoryGraphQuery>,
+) -> Result<Json<MemoryGraphDto>, ApiError> {
+    let states = match query.state.as_deref() {
+        Some(text) => vec![MemoryState::parse(text).map_err(|error| memory_invalid(&error))?],
+        None => vec![MemoryState::Active, MemoryState::Proposed],
+    };
+    let filter = GraphFilter {
+        kind: parse_kind(query.kind.as_deref())?,
+        states,
+        tag: match query.tag.as_deref() {
+            Some(tag) => memory_tags(&[tag])
+                .map_err(|error| tag_filter_invalid(&error))?
+                .pop(),
+            None => None,
+        },
+        scope: scope_filter_of(
+            &state,
+            query.scope.as_deref(),
+            query.project.as_deref(),
+            query.board.as_deref(),
+        )
+        .await?,
+        in_force_at: None,
+    };
+    let graph = state
+        .memory
+        .graph(&actor(&state, context, &headers).await?, &filter)
+        .await?;
+    Ok(Json(graph.into()))
 }
 
 #[utoipa::path(

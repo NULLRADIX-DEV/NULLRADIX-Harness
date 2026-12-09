@@ -1,0 +1,958 @@
+//! References between memory entries, read from their text, and the edges they make.
+
+use std::collections::{HashMap, HashSet};
+
+use percent_encoding::percent_decode_str;
+use uuid::Uuid;
+
+use crate::{Id, MemoryEntry, MemoryScope, MemorySource, SourceFrontMatter};
+
+/// Most nodes one graph holds, newest change first.
+pub const GRAPH_NODES_MAX: usize = 500;
+/// Most distinct references read from one body; the rest is left out.
+pub const GRAPH_REFERENCES_PER_ENTRY_MAX: usize = 1000;
+/// Most edges that leave one entry.
+pub const GRAPH_EDGES_PER_ENTRY_MAX: usize = 50;
+/// Most edges one graph holds.
+pub const GRAPH_EDGES_MAX: usize = 2000;
+/// Longest name of a wiki link or target of a Markdown link in bytes.
+const TARGET_MAX: usize = 300;
+/// Open brackets of one line the scanner keeps track of.
+const BRACKETS_MAX: usize = 64;
+const ID_LENGTH: usize = 36;
+
+/// What a body refers to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Reference {
+    /// `[[name]]` without alias or heading, in lower case.
+    Wiki(String),
+    /// A relative Markdown link to a `.md` file, without fragment and query.
+    Path(String),
+    /// The id of an entry in the text.
+    Mention(Uuid),
+}
+
+/// What the text of one entry refers to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BodyReferences {
+    /// The `name` of the front matter, in lower case.
+    pub name: Option<String>,
+    /// Distinct references, links before mentions, in the order of the text.
+    pub references: Vec<Reference>,
+    /// More references than [`GRAPH_REFERENCES_PER_ENTRY_MAX`] stood in the text.
+    pub cut: bool,
+}
+
+struct Collector {
+    seen: HashSet<Reference>,
+    found: Vec<Reference>,
+    cut: bool,
+}
+
+impl Collector {
+    fn add(&mut self, reference: Reference) {
+        if self.seen.contains(&reference) {
+            return;
+        }
+        if self.found.len() >= GRAPH_REFERENCES_PER_ENTRY_MAX {
+            self.cut = true;
+            return;
+        }
+        self.seen.insert(reference.clone());
+        self.found.push(reference);
+    }
+}
+
+/// The references of a body: wiki links, relative Markdown links to `.md` files and entry ids.
+///
+/// Links in fenced blocks and code spans of one line do not count; ids do. One pass per kind.
+#[must_use]
+pub fn memory_references(body: &str) -> BodyReferences {
+    let mut collector = Collector {
+        seen: HashSet::new(),
+        found: Vec::new(),
+        cut: false,
+    };
+    scan_links(&without_code(body), &mut collector);
+    scan_mentions(body.as_bytes(), &mut collector);
+    let name = SourceFrontMatter::split(body)
+        .0
+        .get("name")
+        .map(|name| name.trim().to_lowercase())
+        .filter(|name| !name.is_empty());
+    BodyReferences {
+        name,
+        references: collector.found,
+        cut: collector.cut,
+    }
+}
+
+/// The opening or closing line of a fenced block: the mark, its length and whether the rest is blank.
+fn fence_line(line: &[u8]) -> Option<(u8, usize, bool)> {
+    let indent = line.iter().take_while(|byte| **byte == b' ').count();
+    if indent > 3 {
+        return None;
+    }
+    let rest = &line[indent..];
+    let mark = *rest.first().filter(|byte| matches!(**byte, b'`' | b'~'))?;
+    let length = rest.iter().take_while(|byte| **byte == mark).count();
+    if length < 3 {
+        return None;
+    }
+    let tail = &rest[length..];
+    let blank = tail.iter().all(u8::is_ascii_whitespace);
+    // the info string of a backtick fence holds no backtick
+    if mark == b'`' && tail.contains(&b'`') {
+        return None;
+    }
+    Some((mark, length, blank))
+}
+
+/// Runs of backticks of one line: where they start and how long they are.
+fn backtick_runs(line: &[u8]) -> Vec<(usize, usize)> {
+    let mut runs = Vec::new();
+    let mut at = 0;
+    while at < line.len() {
+        if line[at] == b'`' {
+            let length = line[at..].iter().take_while(|byte| **byte == b'`').count();
+            runs.push((at, length));
+            at += length;
+        } else {
+            at += 1;
+        }
+    }
+    runs
+}
+
+/// Blanks the code spans of a line: a run of backticks and the next run of the same length.
+fn blank_spans(line: &mut [u8]) {
+    let runs = backtick_runs(line);
+    // the next run of the same length for every run, found once from the end
+    let mut next_same = vec![None; runs.len()];
+    let mut latest: HashMap<usize, usize> = HashMap::new();
+    for (index, (_, length)) in runs.iter().enumerate().rev() {
+        next_same[index] = latest.insert(*length, index);
+    }
+    let mut at = 0;
+    while at < runs.len() {
+        if let Some(close) = next_same[at] {
+            let (from, _) = runs[at];
+            let (to, length) = runs[close];
+            line[from..to + length].fill(b' ');
+            at = close + 1;
+        } else {
+            at += 1;
+        }
+    }
+}
+
+/// The text with fenced blocks and code spans replaced by spaces, so no link inside them is read.
+fn without_code(body: &str) -> Vec<u8> {
+    let mut text = body.as_bytes().to_vec();
+    let mut fence: Option<(u8, usize)> = None;
+    let mut start = 0;
+    while start < text.len() {
+        let end = text[start..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(text.len(), |at| start + at);
+        let line = &mut text[start..end];
+        let marked = fence_line(line);
+        match (fence, marked) {
+            (Some((mark, length)), Some((found, run, true))) if found == mark && run >= length => {
+                fence = None;
+                line.fill(b' ');
+            }
+            (Some(_), _) => line.fill(b' '),
+            (None, Some((mark, length, _))) => {
+                fence = Some((mark, length));
+                line.fill(b' ');
+            }
+            (None, None) => blank_spans(line),
+        }
+        start = end + 1;
+    }
+    text
+}
+
+/// Where the `]]` of a wiki link that starts at `from` stands, on the same line.
+fn wiki_end(text: &[u8], from: usize) -> Option<usize> {
+    let window = &text[from..text.len().min(from + TARGET_MAX + 2)];
+    for (at, byte) in window.iter().enumerate() {
+        match byte {
+            b'\n' => return None,
+            b']' if window.get(at + 1) == Some(&b']') => return Some(from + at),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The lower case name of a wiki link text: before an alias or a heading.
+fn wiki_name(inner: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(inner).ok()?;
+    let name = text.split(['|', '#']).next()?.trim();
+    (!name.is_empty()).then(|| name.to_lowercase())
+}
+
+/// The target of a Markdown link whose text ended before `from`, and where the link ends.
+fn link_target(text: &[u8], from: usize) -> Option<(&[u8], usize)> {
+    let window = &text[from..text.len().min(from + TARGET_MAX + 2)];
+    let start = window
+        .iter()
+        .take_while(|byte| matches!(**byte, b' ' | b'\t'))
+        .count();
+    let rest = &window[start..];
+    let (target, after) = if rest.first() == Some(&b'<') {
+        let close = rest.iter().position(|byte| *byte == b'>')?;
+        (&rest[1..close], start + close + 1)
+    } else {
+        let end = rest
+            .iter()
+            .position(|byte| byte.is_ascii_whitespace() || *byte == b')')
+            .unwrap_or(rest.len());
+        (&rest[..end], start + end)
+    };
+    // an optional title may follow; the link ends at the closing bracket of its line
+    let tail = &window[after..];
+    let close = tail
+        .iter()
+        .position(|byte| matches!(byte, b')' | b'\n'))
+        .filter(|at| tail[*at] == b')')?;
+    Some((target, from + after + close + 1))
+}
+
+/// The relative `.md` path a Markdown link target names; none for other targets.
+fn path_target(target: &[u8]) -> Option<String> {
+    let decoded = percent_decode_str(std::str::from_utf8(target).ok()?)
+        .decode_utf8()
+        .ok()?;
+    let plain = decoded.split(['#', '?']).next()?.trim().replace('\\', "/");
+    let bytes = plain.as_bytes();
+    let markdown = bytes.len() > 3 && bytes[bytes.len() - 3..].eq_ignore_ascii_case(b".md");
+    // a scheme or a drive has a colon, an absolute path a leading slash
+    (markdown && !plain.contains(':') && !plain.starts_with('/')).then_some(plain)
+}
+
+fn scan_links(text: &[u8], found: &mut Collector) {
+    // the brackets open on this line; true for the bracket of an image
+    let mut open: Vec<bool> = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        match text[at] {
+            b'\n' => {
+                open.clear();
+                at += 1;
+            }
+            b'[' => {
+                if text.get(at + 1) == Some(&b'[')
+                    && let Some(end) = wiki_end(text, at + 2)
+                {
+                    if let Some(name) = wiki_name(&text[at + 2..end]) {
+                        found.add(Reference::Wiki(name));
+                    }
+                    at = end + 2;
+                    continue;
+                }
+                if open.len() < BRACKETS_MAX {
+                    open.push(at > 0 && text[at - 1] == b'!');
+                }
+                at += 1;
+            }
+            b']' => {
+                let image = open.pop();
+                if image == Some(false)
+                    && text.get(at + 1) == Some(&b'(')
+                    && let Some((target, end)) = link_target(text, at + 2)
+                {
+                    if let Some(path) = path_target(target) {
+                        found.add(Reference::Path(path));
+                    }
+                    at = end;
+                    continue;
+                }
+                at += 1;
+            }
+            _ => at += 1,
+        }
+    }
+}
+
+fn is_word(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'-'
+}
+
+/// Whether a hyphenated id stands at `at`, not part of a longer word.
+fn id_at(text: &[u8], at: usize) -> Option<Uuid> {
+    let candidate = text.get(at..at + ID_LENGTH)?;
+    let shaped = candidate.iter().enumerate().all(|(place, byte)| {
+        if matches!(place, 8 | 13 | 18 | 23) {
+            *byte == b'-'
+        } else {
+            byte.is_ascii_hexdigit()
+        }
+    });
+    let alone = (at == 0 || !is_word(text[at - 1]))
+        && text.get(at + ID_LENGTH).is_none_or(|byte| !is_word(*byte));
+    if shaped && alone {
+        Uuid::try_parse_ascii(candidate).ok()
+    } else {
+        None
+    }
+}
+
+fn scan_mentions(text: &[u8], found: &mut Collector) {
+    let mut at = 0;
+    while at + ID_LENGTH <= text.len() {
+        if let Some(id) = id_at(text, at) {
+            found.add(Reference::Mention(id));
+            at += ID_LENGTH;
+        } else {
+            at += 1;
+        }
+    }
+}
+
+/// The file an entry comes from, as far as the graph needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphSource {
+    pub source: Id<MemorySource>,
+    /// Relative to the source, `/` between folders.
+    pub path: String,
+}
+
+/// One node of a graph with what its text refers to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphEntry {
+    pub id: Id<MemoryEntry>,
+    pub scope: MemoryScope,
+    pub title: String,
+    pub source: Option<GraphSource>,
+    pub references: BodyReferences,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MemoryEdgeKind {
+    /// A wiki link or a Markdown link.
+    Link,
+    /// The id of the other entry in the text.
+    Mention,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryEdge {
+    pub from: Id<MemoryEntry>,
+    pub to: Id<MemoryEntry>,
+    pub kind: MemoryEdgeKind,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemoryEdges {
+    /// At most one edge per pair, a link before a mention, in the order of the entries.
+    pub edges: Vec<MemoryEdge>,
+    /// Links whose target is no entry of the graph.
+    pub unresolved: u64,
+    /// References or edges were left out by a cap.
+    pub truncated: bool,
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+fn folder(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+/// A file name without its `.md`, in lower case.
+fn stem(name: &str) -> String {
+    let bytes = name.as_bytes();
+    let cut = if bytes.len() >= 3 && bytes[bytes.len() - 3..].eq_ignore_ascii_case(b".md") {
+        name.len() - 3
+    } else {
+        name.len()
+    };
+    name[..cut].to_lowercase()
+}
+
+/// The path with `.` and `..` resolved, none when it climbs out of the source.
+fn normalized(folder: &str, relative: &str) -> Option<String> {
+    let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
+    for part in relative.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// Where the entries stand, by what a reference can name them; values index into the entries.
+struct Index {
+    ids: HashMap<Uuid, usize>,
+    /// Entries of a source by file stem and front matter name, in lower case.
+    names: HashMap<(Id<MemorySource>, String), Vec<usize>>,
+    titles: HashMap<String, Vec<usize>>,
+    paths: HashMap<(Id<MemorySource>, String), usize>,
+    folded_paths: HashMap<(Id<MemorySource>, String), usize>,
+}
+
+impl Index {
+    fn of(entries: &[GraphEntry]) -> Self {
+        let mut index = Self {
+            ids: HashMap::new(),
+            names: HashMap::new(),
+            titles: HashMap::new(),
+            paths: HashMap::new(),
+            folded_paths: HashMap::new(),
+        };
+        for (at, entry) in entries.iter().enumerate() {
+            index.ids.entry(entry.id.as_uuid()).or_insert(at);
+            index
+                .titles
+                .entry(entry.title.to_lowercase())
+                .or_default()
+                .push(at);
+            let Some(source) = &entry.source else {
+                continue;
+            };
+            let mut keys = vec![stem(file_name(&source.path))];
+            if let Some(name) = &entry.references.name
+                && !keys.contains(name)
+            {
+                keys.push(name.clone());
+            }
+            for key in keys {
+                index
+                    .names
+                    .entry((source.source, key))
+                    .or_default()
+                    .push(at);
+            }
+            index
+                .paths
+                .entry((source.source, source.path.clone()))
+                .or_insert(at);
+            index
+                .folded_paths
+                .entry((source.source, source.path.to_lowercase()))
+                .or_insert(at);
+        }
+        index
+    }
+}
+
+/// The first candidate that `prefer` likes, else the first.
+fn pick(candidates: &[usize], prefer: impl Fn(usize) -> bool) -> Option<usize> {
+    candidates
+        .iter()
+        .copied()
+        .find(|candidate| prefer(*candidate))
+        .or_else(|| candidates.first().copied())
+}
+
+/// The entry a wiki link names: a file of the same source by stem or name, else a title.
+fn resolve_wiki(entries: &[GraphEntry], index: &Index, from: usize, name: &str) -> Option<usize> {
+    let entry = &entries[from];
+    if let Some(source) = &entry.source
+        && let Some(candidates) = index.names.get(&(source.source, stem(file_name(name))))
+        && let Some(found) = pick(candidates, |candidate| {
+            entries[candidate]
+                .source
+                .as_ref()
+                .is_some_and(|other| folder(&other.path) == folder(&source.path))
+        })
+    {
+        return Some(found);
+    }
+    let candidates = index.titles.get(name)?;
+    pick(candidates, |candidate| {
+        entries[candidate].scope == entry.scope
+    })
+}
+
+/// The entry a relative link names: a file of the same source below the file that links.
+fn resolve_path(
+    entries: &[GraphEntry],
+    index: &Index,
+    from: usize,
+    relative: &str,
+) -> Option<usize> {
+    let source = entries[from].source.as_ref()?;
+    let path = normalized(folder(&source.path), relative)?;
+    index
+        .paths
+        .get(&(source.source, path.clone()))
+        .or_else(|| {
+            index
+                .folded_paths
+                .get(&(source.source, path.to_lowercase()))
+        })
+        .copied()
+}
+
+/// The edges between `entries`, which stand in the order they are drawn.
+#[must_use]
+pub fn memory_edges(entries: &[GraphEntry]) -> MemoryEdges {
+    let index = Index::of(entries);
+    let mut result = MemoryEdges::default();
+    for (at, entry) in entries.iter().enumerate() {
+        result.truncated |= entry.references.cut;
+        let mut taken: HashSet<usize> = HashSet::new();
+        let mut own = 0;
+        for reference in &entry.references.references {
+            let (target, kind) = match reference {
+                Reference::Wiki(name) => (
+                    resolve_wiki(entries, &index, at, name),
+                    MemoryEdgeKind::Link,
+                ),
+                Reference::Path(path) => (
+                    resolve_path(entries, &index, at, path),
+                    MemoryEdgeKind::Link,
+                ),
+                Reference::Mention(id) => (index.ids.get(id).copied(), MemoryEdgeKind::Mention),
+            };
+            let Some(target) = target else {
+                if kind == MemoryEdgeKind::Link {
+                    result.unresolved += 1;
+                }
+                continue;
+            };
+            if target == at || !taken.insert(target) {
+                continue;
+            }
+            if own >= GRAPH_EDGES_PER_ENTRY_MAX || result.edges.len() >= GRAPH_EDGES_MAX {
+                result.truncated = true;
+                continue;
+            }
+            own += 1;
+            result.edges.push(MemoryEdge {
+                from: entry.id,
+                to: entries[target].id,
+                kind,
+            });
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wiki(name: &str) -> Reference {
+        Reference::Wiki(name.to_owned())
+    }
+
+    fn path(name: &str) -> Reference {
+        Reference::Path(name.to_owned())
+    }
+
+    fn found(body: &str) -> Vec<Reference> {
+        memory_references(body).references
+    }
+
+    const ID: &str = "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
+
+    fn mention() -> Reference {
+        Reference::Mention(Uuid::parse_str(ID).unwrap())
+    }
+
+    #[test]
+    fn wiki_links_give_their_name_without_alias_or_heading() {
+        assert_eq!(found("See [[Alpha]]."), [wiki("alpha")]);
+        assert_eq!(found("[[ Beta | the label ]]"), [wiki("beta")]);
+        assert_eq!(found("[[Gamma#Part two]]"), [wiki("gamma")]);
+        assert_eq!(found("[[a]] and [[a]] and [[b]]"), [wiki("a"), wiki("b")]);
+    }
+
+    #[test]
+    fn broken_wiki_links_give_nothing() {
+        assert_eq!(found("[[]] [[ ]] [[#only]] [[|only]]"), []);
+        assert_eq!(found("[[unclosed\nstill]]"), []);
+        assert_eq!(found("[[unclosed"), []);
+        let long = format!("[[{}]]", "a".repeat(TARGET_MAX + 1));
+        assert_eq!(found(&long), []);
+    }
+
+    #[test]
+    fn a_wiki_name_of_the_longest_size_still_counts() {
+        let name = "a".repeat(TARGET_MAX);
+        assert_eq!(found(&format!("[[{name}]]")), [wiki(&name)]);
+    }
+
+    #[test]
+    fn markdown_links_to_md_files_give_a_relative_path() {
+        assert_eq!(found("[a](notes/a.md)"), [path("notes/a.md")]);
+        assert_eq!(found("[a](./a.MD#top)"), [path("./a.MD")]);
+        assert_eq!(found("[a](a.md?x=1)"), [path("a.md")]);
+        assert_eq!(found("[a](my%20note.md)"), [path("my note.md")]);
+        assert_eq!(found("[a](<my note.md>)"), [path("my note.md")]);
+        assert_eq!(found("[a](a.md \"the title\")"), [path("a.md")]);
+        assert_eq!(found("[a](..\\up\\a.md)"), [path("../up/a.md")]);
+        assert_eq!(found("[a [b]](c.md)"), [path("c.md")]);
+    }
+
+    #[test]
+    fn other_markdown_targets_are_no_references() {
+        for text in [
+            "[a](https://x.dev/a.md)",
+            "[a](mailto:a@b.md)",
+            "[a](C:/docs/a.md)",
+            "[a](/abs/a.md)",
+            "[a](a.txt)",
+            "[a](#top)",
+            "[a](.md)",
+            "![img](a.md)",
+            "a](a.md)",
+            "[a] (a.md)",
+            "[a](a.md",
+            "[a](a.md\nb)",
+        ] {
+            assert_eq!(found(text), [], "{text}");
+        }
+        let long = format!("[a]({}.md)", "d/".repeat(TARGET_MAX));
+        assert_eq!(found(&long), []);
+    }
+
+    #[test]
+    fn links_in_code_do_not_count() {
+        assert_eq!(found("`[[a]]` and `[b](b.md)`"), []);
+        assert_eq!(found("``[[a]] ` [[a]]`` [[b]]"), [wiki("b")]);
+        assert_eq!(found("```\n[[a]]\n[b](b.md)\n```\n[[c]]"), [wiki("c")]);
+        assert_eq!(found("~~~rust\n[[a]]\n~~~\n[[c]]"), [wiki("c")]);
+        assert_eq!(found("  ```\n[[a]]\n  ```\n[[c]]"), [wiki("c")]);
+        assert_eq!(found("````\n```\n[[a]]\n````\n[[c]]"), [wiki("c")]);
+        assert_eq!(found("```\n[[a]]\n~~~\n[[b]]"), []);
+    }
+
+    #[test]
+    fn what_is_no_fence_or_closed_span_does_not_hide_links() {
+        assert_eq!(found("`one [[a]]"), [wiki("a")]);
+        assert_eq!(found("`one` `two [[a]]"), [wiki("a")]);
+        assert_eq!(found("``a` [[b]]"), [wiki("b")]);
+        assert_eq!(found("```not a fence``` [[a]]"), [wiki("a")]);
+        assert_eq!(found("    ```\n[[a]]"), [wiki("a")]);
+        assert_eq!(found("``\n[[a]]"), [wiki("a")]);
+    }
+
+    #[test]
+    fn ids_count_everywhere_even_in_code() {
+        assert_eq!(found(&format!("see {ID}")), [mention()]);
+        assert_eq!(found(&format!("see `{ID}`")), [mention()]);
+        assert_eq!(found(&format!("```\n{ID}\n```")), [mention()]);
+        assert_eq!(found(&ID.to_uppercase()), [mention()]);
+        assert_eq!(found(&format!("({ID}), {ID}.")), [mention()]);
+    }
+
+    #[test]
+    fn an_id_inside_a_longer_word_is_none() {
+        assert_eq!(found(&format!("x{ID}")), []);
+        assert_eq!(found(&format!("{ID}0")), []);
+        assert_eq!(found(&format!("{ID}-1")), []);
+        assert_eq!(found(&format!("1-{ID}")), []);
+        assert_eq!(found("0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2"), []);
+        assert_eq!(found("0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2g"), []);
+    }
+
+    #[test]
+    fn links_come_before_mentions() {
+        assert_eq!(
+            found(&format!("{ID} [[a]]")),
+            [wiki("a"), mention()],
+            "a link first, then the mention"
+        );
+    }
+
+    #[test]
+    fn the_front_matter_name_is_read() {
+        assert_eq!(
+            memory_references("---\nname: Heredoc Quoting\n---\nText").name,
+            Some(String::from("heredoc quoting"))
+        );
+        assert_eq!(memory_references("name: x\n").name, None);
+        assert_eq!(memory_references("---\nname:\n---\n").name, None);
+    }
+
+    fn many(count: usize) -> String {
+        (0..count)
+            .map(|n| format!("[[n{n}]]"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn references_stop_just_above_the_cap() {
+        let at = memory_references(&many(GRAPH_REFERENCES_PER_ENTRY_MAX));
+        assert_eq!(at.references.len(), GRAPH_REFERENCES_PER_ENTRY_MAX);
+        assert!(!at.cut);
+        let over = memory_references(&many(GRAPH_REFERENCES_PER_ENTRY_MAX + 1));
+        assert_eq!(over.references.len(), GRAPH_REFERENCES_PER_ENTRY_MAX);
+        assert!(over.cut);
+        assert_eq!(over.references[0], wiki("n0"));
+        let again = memory_references(&format!("{} [[n0]]", many(GRAPH_REFERENCES_PER_ENTRY_MAX)));
+        assert!(!again.cut, "a reference that is already there is no more");
+    }
+
+    #[test]
+    fn hostile_text_is_read_in_one_pass() {
+        // a pass that looks ahead again from every mark would not end for these
+        let size = 256 * 1024;
+        let mut texts = vec![
+            "[[".repeat(size / 2),
+            "[".repeat(size),
+            "]".repeat(size),
+            "[a](".repeat(size / 4),
+            "`".repeat(size),
+            "a0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2".repeat(size / 40),
+            "-".repeat(size),
+            format!("```\n{}", "x\n".repeat(size / 2)),
+        ];
+        let mut runs = String::new();
+        let mut length = 1;
+        while runs.len() < size {
+            runs.push_str(&"`".repeat(length));
+            runs.push(' ');
+            length += 1;
+        }
+        texts.push(runs);
+        for text in &texts {
+            let _ = memory_references(text);
+        }
+    }
+
+    fn id(n: u128) -> Id<MemoryEntry> {
+        Id::from_uuid(Uuid::from_u128(n))
+    }
+
+    fn entry(n: u128, title: &str, file: Option<(u128, &str)>, body: &str) -> GraphEntry {
+        GraphEntry {
+            id: id(n),
+            scope: MemoryScope::Global,
+            title: title.to_owned(),
+            source: file.map(|(source, path)| GraphSource {
+                source: Id::from_uuid(Uuid::from_u128(source)),
+                path: path.to_owned(),
+            }),
+            references: memory_references(body),
+        }
+    }
+
+    fn links(entries: &[GraphEntry]) -> Vec<(u128, u128, MemoryEdgeKind)> {
+        memory_edges(entries)
+            .edges
+            .iter()
+            .map(|edge| {
+                (
+                    edge.from.as_uuid().as_u128(),
+                    edge.to.as_uuid().as_u128(),
+                    edge.kind,
+                )
+            })
+            .collect()
+    }
+
+    use MemoryEdgeKind::{Link, Mention};
+
+    #[test]
+    fn a_wiki_link_finds_a_file_of_its_source_by_stem_or_name() {
+        let entries = [
+            entry(1, "One", Some((9, "one.md")), "[[two]] [[Other Name]]"),
+            entry(2, "Two", Some((9, "notes/Two.md")), ""),
+            entry(
+                3,
+                "Three",
+                Some((9, "three.md")),
+                "---\nname: other name\n---\n",
+            ),
+        ];
+        assert_eq!(links(&entries), [(1, 2, Link), (1, 3, Link)]);
+    }
+
+    #[test]
+    fn a_stem_of_another_source_is_no_target_but_a_title_is() {
+        let entries = [
+            entry(1, "One", Some((9, "one.md")), "[[two]] [[the third]]"),
+            entry(2, "Second", Some((8, "two.md")), ""),
+            entry(3, "The Third", None, ""),
+        ];
+        let edges = memory_edges(&entries);
+        // the title is no stem, so `two` of another source stays unresolved
+        assert_eq!(
+            edges.edges,
+            [MemoryEdge {
+                from: id(1),
+                to: id(3),
+                kind: Link
+            }]
+        );
+        assert_eq!(edges.unresolved, 1);
+    }
+
+    #[test]
+    fn an_entry_without_a_file_links_by_title_only() {
+        let entries = [
+            entry(1, "One", None, "[[two]] [[Three]]"),
+            entry(2, "Second", Some((9, "two.md")), ""),
+            entry(3, "three", None, ""),
+        ];
+        let edges = memory_edges(&entries);
+        assert_eq!(links(&entries), [(1, 3, Link)]);
+        assert_eq!(edges.unresolved, 1);
+    }
+
+    #[test]
+    fn a_stem_wins_over_a_title_and_the_same_folder_wins_among_stems() {
+        let entries = [
+            entry(1, "One", Some((9, "b/one.md")), "[[note]]"),
+            entry(2, "Note", None, ""),
+            entry(3, "Other", Some((9, "a/note.md")), ""),
+            entry(4, "Near", Some((9, "b/note.md")), ""),
+        ];
+        assert_eq!(links(&entries), [(1, 4, Link)]);
+    }
+
+    #[test]
+    fn a_title_in_the_same_scope_wins() {
+        let project = MemoryScope::Project(Id::from_uuid(Uuid::from_u128(77)));
+        let mut one = entry(1, "One", None, "[[shared]]");
+        one.scope = project;
+        let mut near = entry(3, "Shared", None, "");
+        near.scope = project;
+        let entries = [one, entry(2, "Shared", None, ""), near];
+        assert_eq!(links(&entries), [(1, 3, Link)]);
+    }
+
+    #[test]
+    fn a_path_link_resolves_below_the_file_that_links() {
+        let entries = [
+            entry(
+                1,
+                "One",
+                Some((9, "docs/guide/one.md")),
+                "[a](two.md) [b](../three.md#x) [c](./sub/four.md) [d](../../../out.md) [e](nope.md)",
+            ),
+            entry(2, "Two", Some((9, "docs/guide/two.md")), ""),
+            entry(3, "Three", Some((9, "docs/three.md")), ""),
+            entry(4, "Four", Some((9, "docs/guide/sub/four.md")), ""),
+        ];
+        let edges = memory_edges(&entries);
+        assert_eq!(links(&entries), [(1, 2, Link), (1, 3, Link), (1, 4, Link)]);
+        assert_eq!(edges.unresolved, 2);
+    }
+
+    #[test]
+    fn a_path_link_matches_letters_of_another_case_and_never_another_source() {
+        let entries = [
+            entry(1, "One", Some((9, "one.md")), "[a](Two.MD) [b](three.md)"),
+            entry(2, "Two", Some((9, "two.md")), ""),
+            entry(3, "Three", Some((8, "three.md")), ""),
+        ];
+        assert_eq!(links(&entries), [(1, 2, Link)]);
+        let exact = [
+            entry(1, "One", Some((9, "one.md")), "[a](Two.md)"),
+            entry(2, "Lower", Some((9, "two.md")), ""),
+            entry(3, "Exact", Some((9, "Two.md")), ""),
+        ];
+        assert_eq!(links(&exact), [(1, 3, Link)]);
+    }
+
+    #[test]
+    fn a_path_link_of_an_entry_without_a_file_is_unresolved() {
+        let entries = [
+            entry(1, "One", None, "[a](two.md)"),
+            entry(2, "Two", Some((9, "two.md")), ""),
+        ];
+        let edges = memory_edges(&entries);
+        assert_eq!(edges.edges, []);
+        assert_eq!(edges.unresolved, 1);
+    }
+
+    #[test]
+    fn ids_make_mentions_and_unknown_ids_are_ignored() {
+        let other = Uuid::from_u128(2);
+        let body = format!("{other} {ID} {}", Uuid::from_u128(1));
+        let entries = [entry(1, "One", None, &body), entry(2, "Two", None, "")];
+        let edges = memory_edges(&entries);
+        assert_eq!(links(&entries), [(1, 2, Mention)]);
+        assert_eq!(edges.unresolved, 0, "an id that names no entry is no link");
+    }
+
+    #[test]
+    fn self_links_and_duplicates_are_dropped_and_a_link_beats_a_mention() {
+        let two = Uuid::from_u128(2);
+        let body = format!("{two} [[Two]] [[two]] [[One]] {}", Uuid::from_u128(1));
+        let entries = [
+            entry(1, "One", None, &body),
+            entry(2, "Two", None, "[[one]]"),
+        ];
+        let edges = memory_edges(&entries);
+        assert_eq!(links(&entries), [(1, 2, Link), (2, 1, Link)]);
+        assert_eq!(edges.unresolved, 0);
+        assert!(!edges.truncated);
+    }
+
+    #[test]
+    fn unresolved_links_are_counted_once_per_distinct_link() {
+        let entries = [entry(1, "One", None, "[[a]] [[a]] [[b]] [c](c.md)")];
+        assert_eq!(memory_edges(&entries).unresolved, 3);
+    }
+
+    fn crowd(nodes: u128, linking: u128, per_entry: u128) -> Vec<GraphEntry> {
+        (1..=nodes)
+            .map(|n| {
+                let body = if n <= linking {
+                    (1..=nodes)
+                        .filter(|other| *other != n)
+                        .take(usize::try_from(per_entry).unwrap())
+                        .map(|other| Uuid::from_u128(other).to_string())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                } else {
+                    String::new()
+                };
+                entry(n, &format!("T{n}"), None, &body)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_entry_keeps_at_most_the_edges_of_its_cap() {
+        let per = u128::try_from(GRAPH_EDGES_PER_ENTRY_MAX).unwrap();
+        let at = memory_edges(&crowd(per + 1, 1, per));
+        assert_eq!(at.edges.len(), GRAPH_EDGES_PER_ENTRY_MAX);
+        assert!(!at.truncated);
+        let over = memory_edges(&crowd(per + 2, 1, per + 1));
+        assert_eq!(over.edges.len(), GRAPH_EDGES_PER_ENTRY_MAX);
+        assert!(over.truncated);
+        assert_eq!(over.edges[0].to, id(2), "the first references stay");
+    }
+
+    #[test]
+    fn a_graph_keeps_at_most_the_edges_of_its_cap() {
+        let per = u128::try_from(GRAPH_EDGES_PER_ENTRY_MAX).unwrap();
+        let entries_at_cap = u128::try_from(GRAPH_EDGES_MAX).unwrap() / per;
+        let at = memory_edges(&crowd(per + 1, entries_at_cap, per));
+        assert_eq!(at.edges.len(), GRAPH_EDGES_MAX);
+        assert!(!at.truncated);
+        let over = memory_edges(&crowd(per + 1, entries_at_cap + 1, per));
+        assert_eq!(over.edges.len(), GRAPH_EDGES_MAX);
+        assert!(over.truncated);
+    }
+
+    #[test]
+    fn references_cut_from_a_body_mark_the_graph_truncated() {
+        let entries = [entry(
+            1,
+            "One",
+            None,
+            &many(GRAPH_REFERENCES_PER_ENTRY_MAX + 1),
+        )];
+        let edges = memory_edges(&entries);
+        assert!(edges.truncated);
+        assert_eq!(edges.unresolved, 1000);
+    }
+}

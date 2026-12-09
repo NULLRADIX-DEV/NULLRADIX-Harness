@@ -982,7 +982,8 @@ describe('the Memory page views', () => {
     codeMapServer();
     const general = renderApp('/memory');
     expect(await screen.findByRole('button', { name: /Use pnpm/ })).toBeInTheDocument();
-    expect(screen.queryByRole('radiogroup', { name: 'Memory view' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('radio', { name: 'Graph' })).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: 'Code' })).not.toBeInTheDocument();
     general.unmount();
 
     const { router } = renderApp('/memory?project=ARC');

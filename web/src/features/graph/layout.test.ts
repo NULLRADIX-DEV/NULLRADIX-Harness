@@ -93,7 +93,12 @@ describe('layoutGraph', () => {
   });
 
   it('lays out an empty graph with no size', () => {
-    expect(layoutGraph([], [])).toEqual({ nodes: new Map(), width: 0, height: 0 });
+    expect(layoutGraph([], [])).toEqual({
+      nodes: new Map(),
+      width: 0,
+      height: 0,
+      routing: 'layered',
+    });
   });
 
   it('lays out a chain and a wide layer of 2000 tickets without overlap', () => {

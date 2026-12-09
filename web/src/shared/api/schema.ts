@@ -937,6 +937,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/memory/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["memory_graph"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/memory/import": {
         parameters: {
             query?: never;
@@ -4991,6 +5007,45 @@ export interface components {
             validUntil?: number | null;
             /** Format: int64 */
             version: number;
+        };
+        /** @enum {string} */
+        MemoryEdgeKindDto: "link" | "mention";
+        /** @description The entries and the references between them, derived from their text. */
+        MemoryGraphDto: {
+            /** @description At most one per pair of entries, between the nodes only. */
+            edges: components["schemas"]["MemoryGraphEdge"][];
+            /** @description References or edges were left out by a cap. */
+            edgesTruncated: boolean;
+            /** @description At most 500, newest change first. */
+            nodes: components["schemas"]["MemoryGraphNode"][];
+            /** @description More entries matched than the nodes hold. */
+            truncated: boolean;
+            /**
+             * Format: int64
+             * @description Links whose target is no node.
+             */
+            unresolved: number;
+        };
+        /** @description The text of entry `from` refers to entry `to`. */
+        MemoryGraphEdge: {
+            /** Format: uuid */
+            from: string;
+            kind: components["schemas"]["MemoryEdgeKindDto"];
+            /** Format: uuid */
+            to: string;
+        };
+        /** @description An entry in the graph: no text. */
+        MemoryGraphNode: {
+            always: boolean;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["MemoryKindDto"];
+            /** @description Key of the project; none for General. */
+            projectKey?: string | null;
+            scope: components["schemas"]["MemoryScopeDto"];
+            state: components["schemas"]["MemoryStateDto"];
+            tags: string[];
+            title: string;
         };
         /** @description What an import did with the entries of the document. */
         MemoryImportDto: {
@@ -10923,6 +10978,54 @@ export interface operations {
                 };
             };
             /** @description Bad scope, or `memory-export-too-large`: narrow it with the filters */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    memory_graph: {
+        parameters: {
+            query?: {
+                /** @description Active and proposed when left out. */
+                state?: components["schemas"]["MemoryStateDto"];
+                kind?: components["schemas"]["MemoryKindDto"];
+                tag?: string;
+                /** @description `global`, `project` with `project` or `board` with `board`. */
+                scope?: components["schemas"]["MemoryScopeDto"];
+                /** @description Entries of this project id or key, its boards included; not together with `board`. */
+                project?: string;
+                /** @description Entries of this board id; not together with `project`. */
+                board?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The newest entries and the references between them; agents see only entries in force */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryGraphDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Bad filter or scope */
             422: {
                 headers: {
                     [name: string]: unknown;

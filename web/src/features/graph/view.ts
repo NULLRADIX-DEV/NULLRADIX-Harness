@@ -4,6 +4,8 @@ import {
   NODE_WIDTH,
   arrowPath,
   edgePath,
+  straightArrow,
+  straightPath,
   type GraphLayout,
   type LayoutEdge,
 } from './layout';
@@ -110,8 +112,13 @@ export function edgeGroups(
     if (role) names.push(`is-${role}`);
     const className = names.join(' ');
     const group = groups.get(className) ?? { lines: [], heads: [] };
-    group.lines.push(edgePath(a, b));
-    group.heads.push(arrowPath(b));
+    if (layout.routing === 'free') {
+      group.lines.push(straightPath(a, b));
+      group.heads.push(straightArrow(a, b));
+    } else {
+      group.lines.push(edgePath(a, b));
+      group.heads.push(arrowPath(b));
+    }
     groups.set(className, group);
   }
   // highlighted edges come last and draw on top

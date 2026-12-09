@@ -4645,6 +4645,99 @@
         }
       }
     },
+    "/api/v1/memory/graph": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "memory_graph",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Active and proposed when left out.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MemoryStateDto"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MemoryKindDto"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`global`, `project` with `project` or `board` with `board`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MemoryScopeDto"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Entries of this project id or key, its boards included; not together with `board`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "board",
+            "in": "query",
+            "description": "Entries of this board id; not together with `project`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The newest entries and the references between them; agents see only entries in force",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryGraphDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Bad filter or scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/memory/import": {
       "post": {
         "tags": [
@@ -22817,6 +22910,123 @@
           "version": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "MemoryEdgeKindDto": {
+        "type": "string",
+        "enum": [
+          "link",
+          "mention"
+        ]
+      },
+      "MemoryGraphDto": {
+        "type": "object",
+        "description": "The entries and the references between them, derived from their text.",
+        "required": [
+          "nodes",
+          "edges",
+          "unresolved",
+          "truncated",
+          "edgesTruncated"
+        ],
+        "properties": {
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryGraphEdge"
+            },
+            "description": "At most one per pair of entries, between the nodes only."
+          },
+          "edgesTruncated": {
+            "type": "boolean",
+            "description": "References or edges were left out by a cap."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryGraphNode"
+            },
+            "description": "At most 500, newest change first."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "More entries matched than the nodes hold."
+          },
+          "unresolved": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Links whose target is no node.",
+            "minimum": 0
+          }
+        }
+      },
+      "MemoryGraphEdge": {
+        "type": "object",
+        "description": "The text of entry `from` refers to entry `to`.",
+        "required": [
+          "from",
+          "to",
+          "kind"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MemoryEdgeKindDto"
+          },
+          "to": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "MemoryGraphNode": {
+        "type": "object",
+        "description": "An entry in the graph: no text.",
+        "required": [
+          "id",
+          "title",
+          "kind",
+          "scope",
+          "state",
+          "always",
+          "tags"
+        ],
+        "properties": {
+          "always": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MemoryKindDto"
+          },
+          "projectKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Key of the project; none for General."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/MemoryScopeDto"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MemoryStateDto"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
