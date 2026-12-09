@@ -114,7 +114,8 @@
 
 /* Diagrams */
 .md-diagram {
-  position: relative;
+  display: flex;
+  flex-direction: column;
   margin: 0 0 var(--space-3);
   overflow-x: auto;
 }
@@ -126,9 +127,8 @@
 }
 
 .md-diagram-open {
-  position: absolute;
-  top: 0;
-  right: 0;
+  align-self: flex-end;
+  margin-bottom: var(--space-1);
 }
 
 .md-diagram-error pre {
