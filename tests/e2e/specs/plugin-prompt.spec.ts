@@ -1,13 +1,27 @@
+import { existsSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import { expect, test } from '../support/fixtures';
 import { text } from '../support/json';
 
 const TITLE = 'Install the Claude plugin';
 
+// The install runs the claude on the path, never the fake: the daemon gets a path without one.
+function pathWithoutClaude(): NodeJS.ProcessEnv {
+  const key = Object.keys(process.env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH';
+  const names = ['claude', 'claude.exe', 'claude.cmd', 'claude.bat', 'claude.com'];
+  const kept = (process.env[key] ?? '')
+    .split(delimiter)
+    .filter((dir) => dir !== '' && !names.some((name) => existsSync(join(dir, name))));
+  return { [key]: kept.join(delimiter) };
+}
+
+test.use({ daemonEnv: pathWithoutClaude() });
+
 test.beforeEach(async ({ daemon }) => {
   await daemon.api('PATCH', '/api/v1/settings/interface', { setupDismissed: true });
 });
 
-test('the prompt installs the plugin after a confirmation and ends with the reload hint', async ({
+test('the install asks for a confirmation and says when Claude Code is missing', async ({
   page,
   daemon,
 }) => {
@@ -24,15 +38,11 @@ test('the prompt installs the plugin after a confirmation and ends with the relo
   await expect(prompt.getByText('Confirmed - install now.')).toBeVisible();
   await prompt.getByRole('button', { name: 'Install', exact: true }).click();
 
-  // the install runs the Claude commands of every account, which takes a while on a busy machine
-  await expect(prompt.getByText('Type /reload-plugins in running Claude sessions.')).toBeVisible({
-    timeout: 60_000,
-  });
-  await prompt.getByRole('button', { name: 'Close' }).click();
-  await expect(prompt).toBeHidden();
-  await page.reload();
-  await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
-  await expect(page.getByRole('dialog', { name: TITLE })).toHaveCount(0);
+  await expect(
+    prompt.getByText('Claude Code was not found. Install it, then try again.'),
+  ).toBeVisible();
+  await expect(prompt.getByRole('button', { name: 'Install', exact: true })).toBeDisabled();
+  await expect(prompt.getByRole('button', { name: 'Not now' })).toBeEnabled();
 });
 
 test('Not now keeps the prompt away for the tab session', async ({ page }) => {
