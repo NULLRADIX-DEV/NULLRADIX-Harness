@@ -17,25 +17,43 @@ function main() {
 }
 
 describe('the Get started entry of the sidebar', () => {
-  it('leads the navigation with the steps done so far', async () => {
+  it('leads the navigation with the number of steps to do', async () => {
     setupServer();
     renderApp('/inbox');
     const link = await main().findByRole('link', { name: 'Get started' });
     expect(link).toHaveAttribute('href', '/setup');
-    expect(link.querySelector('.nav-count')).toHaveTextContent('0/5');
-    expect(link).toHaveAccessibleDescription('0 of 5 steps done');
+    // the count grows as the readings come in
+    await waitFor(() => {
+      expect(link.querySelector('.nav-count')).toHaveTextContent(/^5$/);
+    });
+    expect(link).toHaveAccessibleDescription('5 steps to do');
     expect(main().getAllByRole('link')[0]).toBe(link);
   });
 
-  it('counts the steps that are done or left out', async () => {
+  it('counts only the steps that are neither done nor left out', async () => {
     setupServer({ accounts: [claudeAccount()], boards: [board()] }, { setupSkipped: ['theme'] });
     renderApp('/inbox');
     const link = await main().findByRole('link', { name: 'Get started' });
     // the link shows with the first answer; the count follows the others
     await waitFor(() => {
-      expect(link.querySelector('.nav-count')).toHaveTextContent('3/5');
+      expect(link.querySelector('.nav-count')).toHaveTextContent(/^2$/);
     });
-    expect(link).toHaveAccessibleDescription('3 of 5 steps done');
+    expect(link).toHaveAccessibleDescription('2 steps to do');
+  });
+
+  it('says step in the singular for the last one', async () => {
+    const current = pluginAccount({ state: 'current', installedVersion: '0.9.0' });
+    setupServer({
+      accounts: [claudeAccount()],
+      plugin: pluginStatus(current),
+      boards: [linkedBoard()],
+    });
+    renderApp('/inbox');
+    const link = await main().findByRole('link', { name: 'Get started' });
+    await waitFor(() => {
+      expect(link).toHaveAccessibleDescription('1 step to do');
+    });
+    expect(link.querySelector('.nav-count')).toHaveTextContent(/^1$/);
   });
 
   it('opens the guide', async () => {

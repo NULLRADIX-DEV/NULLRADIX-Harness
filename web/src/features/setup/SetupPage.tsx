@@ -37,10 +37,10 @@ function Mark({ step, number }: { step: SetupStepInfo; number: number }) {
   );
 }
 
-// The install happens here, in the step, with the confirmation the settings ask for.
+// The install happens here, with the confirmation but without the switch of the check.
 function PluginStep() {
   const plugin = useQuery(pluginQuery());
-  return plugin.data === undefined ? null : <PluginInstall status={plugin.data} />;
+  return plugin.data === undefined ? null : <PluginInstall status={plugin.data} confirmOnly />;
 }
 
 function StepRow({
@@ -80,7 +80,7 @@ function StepRow({
           )}
           {step.failed && <Button onClick={onRetry}>Try again</Button>}
           {step.skip !== undefined && (
-            <Button variant="ghost" onClick={onSkip}>
+            <Button className="link setup-skip" onClick={onSkip}>
               {step.skip}
             </Button>
           )}
@@ -163,7 +163,7 @@ export function SetupPage() {
       </Panel>
       <div className="setup-foot">
         <Button
-          variant="ghost"
+          className="link setup-skip"
           onClick={() => {
             save({ setupDismissed: true }, () => {
               void navigate('/board');

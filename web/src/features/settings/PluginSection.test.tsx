@@ -231,6 +231,10 @@ describe('PluginSection', () => {
     });
     const panel = await section();
     expect(await panel.findByLabelText('Confirmation code')).toBeInTheDocument();
+    // the settings keep the switch of the check beside the code
+    expect(
+      panel.getByRole('checkbox', { name: 'Ask for a confirmation before changing commands' }),
+    ).toBeInTheDocument();
     expect(panel.queryByText(/Then save again/)).not.toBeInTheDocument();
     await userEvent.click(await panel.findByRole('button', { name: 'Install plugin' }));
     await waitFor(() => {

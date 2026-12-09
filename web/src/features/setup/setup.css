@@ -134,6 +134,15 @@
   gap: var(--space-2);
 }
 
+.setup-page .btn.setup-skip {
+  padding-block: var(--space-2);
+  color: var(--muted);
+}
+
+.setup-page .btn.setup-skip:hover:where(:not(:disabled)) {
+  color: var(--text);
+}
+
 .setup-step-actions:empty {
   display: none;
 }

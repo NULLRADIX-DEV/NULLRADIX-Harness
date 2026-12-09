@@ -315,6 +315,20 @@ describe('SetupPage', () => {
       expect(await plugin.findByText('Done')).toBeVisible();
     });
 
+    it('offers the confirmation but not the switch that turns the check off', async () => {
+      const { data } = setupServer();
+      data.plugin = pluginStatus(pluginAccount());
+      renderApp('/setup');
+      const plugin = await step(PLUGIN_STEP);
+      expect(await plugin.findByLabelText('Confirmation code')).toBeVisible();
+      expect(plugin.getByRole('button', { name: 'Confirm' })).toBeVisible();
+      // the switch is a checkbox by role; it stays in the settings
+      expect(plugin.queryByRole('checkbox')).not.toBeInTheDocument();
+      expect(
+        plugin.queryByText('Ask for a confirmation before changing commands'),
+      ).not.toBeInTheDocument();
+    });
+
     it('shows the problems of the install as the settings do', async () => {
       const { data } = setupServer(
         {},

@@ -10,7 +10,7 @@ import { Button } from '../../shared/ui/Button';
 import { FormError } from '../../shared/ui/FormError';
 import { Spinner } from '../../shared/ui/Spinner';
 import { useToast } from '../../shared/ui/Toast';
-import { StepUpPanel } from '../stepUp/StepUpPanel';
+import { StepUpConfirm, StepUpPanel } from '../stepUp/StepUpPanel';
 import { askedForConfirmation, useConfirmation } from '../stepUp/useConfirmation';
 import { PLUGIN_LABEL } from './labels';
 
@@ -83,8 +83,14 @@ function Failures({ done }: { done: PluginInstallResult }) {
   );
 }
 
-// The install button with its confirmation panel, progress and what went wrong.
-export function PluginInstall({ status }: { status: PluginStatus }) {
+// The install button with its confirmation; the guide shows no switch of the check.
+export function PluginInstall({
+  status,
+  confirmOnly = false,
+}: {
+  status: PluginStatus;
+  confirmOnly?: boolean;
+}) {
   const toast = useToast();
   // the toast belongs to the install, so it shows even when the page has moved on by then
   const install = useInstallPlugin((done) => {
@@ -102,7 +108,7 @@ export function PluginInstall({ status }: { status: PluginStatus }) {
           <p className="setting-hint">
             Installing writes into the Claude folders and needs a confirmed session.
           </p>
-          <StepUpPanel />
+          {confirmOnly ? <StepUpConfirm /> : <StepUpPanel />}
         </>
       )}
       {refused && confirmed && <p role="status">Confirmed - install now.</p>}
