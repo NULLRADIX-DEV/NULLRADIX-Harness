@@ -68,12 +68,14 @@ describe('the reference graph', () => {
     const { router } = renderApp(SELECTED);
 
     await screen.findByText('Exact references');
-    await userEvent.click(screen.getByRole('radio', { name: 'Graph' }));
+    // the page has a view switch of its own with a Graph in it
+    const views = within(screen.getByRole('radiogroup', { name: 'View' }));
+    await userEvent.click(views.getByRole('radio', { name: 'Graph' }));
 
     expect(await screen.findByRole('group', { name: 'Reference graph' })).toBeInTheDocument();
     expect(search(router).get('cv')).toBe('graph');
     expect(router.state.historyAction).toBe('REPLACE');
-    await userEvent.click(screen.getByRole('radio', { name: 'List' }));
+    await userEvent.click(views.getByRole('radio', { name: 'List' }));
     expect(await screen.findByText('Exact references')).toBeInTheDocument();
     expect(search(router).has('cv')).toBe(false);
   });

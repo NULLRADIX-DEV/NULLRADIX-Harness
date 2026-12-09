@@ -61,9 +61,7 @@ pub struct MemoryGraph {
 }
 
 impl MemoryService {
-    /// The entries of `filter`, newest change first, and what they refer to; never writes.
-    ///
-    /// Agents see only entries in force, whatever the filter asks for.
+    /// The entries of `filter` and what they refer to, as agents see them only in force; no write.
     pub async fn graph(
         &self,
         actor: &MemoryActor,

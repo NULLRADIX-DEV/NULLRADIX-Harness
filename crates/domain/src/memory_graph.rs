@@ -63,9 +63,7 @@ impl Collector {
     }
 }
 
-/// The references of a body: wiki links, relative Markdown links to `.md` files and entry ids.
-///
-/// Links in fenced blocks and code spans of one line do not count; ids do. One pass per kind.
+/// The references of a body; links in fences and code spans do not count, ids do; one pass each.
 #[must_use]
 pub fn memory_references(body: &str) -> BodyReferences {
     let mut collector = Collector {
@@ -87,7 +85,7 @@ pub fn memory_references(body: &str) -> BodyReferences {
     }
 }
 
-/// The opening or closing line of a fenced block: the mark, its length and whether the rest is blank.
+/// The opening or closing line of a fence: the mark, its length and whether the rest is blank.
 fn fence_line(line: &[u8]) -> Option<(u8, usize, bool)> {
     let indent = line.iter().take_while(|byte| **byte == b' ').count();
     if indent > 3 {

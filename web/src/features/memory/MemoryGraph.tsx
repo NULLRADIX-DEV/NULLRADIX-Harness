@@ -252,8 +252,7 @@ function GraphView({
   );
 }
 
-// The entries of the filter as a graph: a box each, a line from the entry that refers to the one
-// it refers to. The search words of the page do not apply; kind, tag, board and state do.
+// The entries of the filter as a graph, a line from each to those it refers to; no search words.
 export function MemoryGraph({
   filter,
   selectedId,

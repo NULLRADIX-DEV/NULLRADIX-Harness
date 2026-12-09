@@ -9,8 +9,7 @@ import {
   type NodeBox,
 } from './layout';
 
-// Force layout for graphs with cycles: the same input gives the same picture, in a fixed number of
-// steps. Nodes start on a spiral by index, so nothing is random.
+// Force layout for graphs with cycles: fixed steps from a spiral, so one input gives one picture.
 
 // Steps of the spring model; the cost is this many times the pairs of nodes.
 export const FORCE_STEPS = 120;
@@ -143,9 +142,7 @@ function separate(points: Point[]): void {
   }
 }
 
-// Places the nodes with edges by springs along them; edges with an unknown end or to themselves are
-// skipped, and nodes left without an edge go to a grid below. The result has no overlapping boxes
-// and straight edge routing.
+// Springs place the nodes with edges, a grid below the rest; no boxes overlap, edges run straight.
 export function forceLayout(ids: readonly string[], edges: readonly LayoutEdge[]): GraphLayout {
   const index = new Map(ids.map((id, at) => [id, at]));
   const seen = new Set<number>();

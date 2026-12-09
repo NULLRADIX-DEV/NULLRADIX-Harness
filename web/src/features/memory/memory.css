@@ -521,6 +521,11 @@
   stroke-width: 10;
 }
 
+/* Far out the lines keep their width on the screen, as the graph is fitted to a few percent */
+.mem-graph .graph-edge {
+  vector-effect: non-scaling-stroke;
+}
+
 /* A mention is dotted, a link solid */
 .mem-graph .graph-edge.is-mention {
   stroke-dasharray: 2 4;
