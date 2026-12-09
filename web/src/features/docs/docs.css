@@ -1,0 +1,375 @@
+/* Docs: the tree of a board's documents, the open one and its contents */
+.docs-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.docs-head .page-title {
+  margin: 0;
+}
+
+.docs-count {
+  font-size: var(--text-ui);
+}
+
+.docs-bar {
+  display: none;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.docs-bench {
+  --docs-tree-w: 300px;
+  --docs-tools-w: 280px;
+
+  display: grid;
+  grid-template-columns:
+    min(var(--docs-tree-w), 33vw) 7px minmax(0, 1fr) 7px
+    min(var(--docs-tools-w), 33vw);
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.docs-bench.is-bare {
+  grid-template-columns: min(var(--docs-tree-w), 33vw) minmax(0, 1fr);
+}
+
+.docs-files,
+.docs-tools {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface-alt);
+}
+
+.docs-files-head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.docs-files-head .select.board-pick {
+  max-width: 100%;
+}
+
+.docs-files-head .board-pick .select-trigger {
+  min-width: 0;
+  width: 100%;
+}
+
+.docs-filter {
+  width: 100%;
+}
+
+.docs-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.docs-chip {
+  padding: var(--space-half) var(--space-3);
+  border: 1px solid var(--line-input);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-soft);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.docs-chip:hover {
+  background: var(--nav-active-bg);
+}
+
+.docs-chip.on {
+  border-color: var(--chip-on-bg);
+  background: var(--chip-on-bg);
+  color: var(--chip-on-fg);
+}
+
+.docs-files-tree {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2);
+}
+
+.docs-note {
+  margin: var(--space-3) var(--space-2) 0;
+  font-size: var(--text-sm);
+}
+
+.docs-tree-empty {
+  margin: var(--space-3) var(--space-2);
+  font-size: var(--text-ui);
+}
+
+.docs-tree,
+.docs-tree-group {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.docs-tree-item {
+  outline: none;
+}
+
+.docs-tree-item:focus-visible > .docs-tree-row {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.docs-tree-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 28px;
+  padding-right: var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--text-soft);
+  font-size: var(--text-ui);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.docs-tree-row:hover {
+  background: var(--nav-active-bg);
+  color: var(--text);
+}
+
+.docs-tree-row.on {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  font-weight: 600;
+}
+
+.docs-chevron {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: 16px;
+  color: var(--muted);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.docs-chevron.open {
+  transform: rotate(90deg);
+}
+
+.docs-chevron svg,
+.docs-glyph {
+  width: 16px;
+  height: 16px;
+}
+
+.docs-glyph {
+  flex: none;
+  color: var(--muted);
+}
+
+.docs-tree-row.on .docs-glyph {
+  color: inherit;
+}
+
+.docs-tree-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.docs-bench .docs-resize {
+  position: relative;
+}
+
+.docs-resize::after {
+  content: '';
+  position: absolute;
+  inset: 0 3px;
+  background: var(--line);
+}
+
+.docs-resize:is(:hover, :focus-visible)::after {
+  background: var(--accent);
+}
+
+.docs-main {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-5) var(--space-6);
+}
+
+.docs-doc {
+  max-width: 900px;
+  margin: 0 auto;
+}
+
+.docs-doc-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.docs-doc-path {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.docs-tools {
+  overflow-y: auto;
+  padding: var(--space-4) var(--space-3);
+}
+
+.docs-tools-title {
+  margin: 0 0 var(--space-2);
+  padding: 0 var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.docs-tools-note {
+  margin: 0;
+  padding: 0 var(--space-2);
+  font-size: var(--text-ui);
+}
+
+.docs-contents ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.docs-contents-link {
+  display: block;
+  width: 100%;
+  padding-top: var(--space-1);
+  padding-right: var(--space-2);
+  padding-bottom: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-soft);
+  font: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--leading-ui);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.docs-contents-link:hover {
+  background: var(--nav-active-bg);
+  color: var(--text);
+}
+
+/* Wide: the page fills the window and the columns scroll on their own */
+@media (min-width: 901px) {
+  .shell-main:has(.docs-page) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .page.docs-page {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    width: 100%;
+    max-width: none;
+    min-height: 0;
+    padding: var(--space-6) var(--space-7);
+  }
+
+  .docs-bench {
+    flex: 1;
+  }
+}
+
+/* Narrow: the document alone, the tree and the tools come as drawers */
+@media (max-width: 900px) {
+  .page.docs-page {
+    padding: var(--space-4) var(--gutter);
+  }
+
+  .docs-bar {
+    display: flex;
+  }
+
+  .docs-bench,
+  .docs-bench.is-bare {
+    display: block;
+    overflow: visible;
+    border: 0;
+    background: none;
+  }
+
+  .docs-resize {
+    display: none;
+  }
+
+  .docs-main {
+    overflow: visible;
+    padding: var(--space-2) 0;
+  }
+
+  .docs-files,
+  .docs-tools {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    z-index: var(--z-sticky);
+    width: min(86vw, 360px);
+    visibility: hidden;
+    box-shadow: var(--elevation-3);
+    transition:
+      transform var(--duration-base) var(--ease-out),
+      visibility 0s linear var(--duration-base);
+  }
+
+  .docs-files {
+    left: 0;
+    border-right: 1px solid var(--line);
+    transform: translateX(-100%);
+  }
+
+  .docs-tools {
+    right: 0;
+    border-left: 1px solid var(--line);
+    transform: translateX(100%);
+  }
+
+  .docs-bench[data-panel='files'] .docs-files,
+  .docs-bench[data-panel='tools'] .docs-tools {
+    visibility: visible;
+    transform: none;
+    transition-delay: 0s;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .docs-files,
+  .docs-tools,
+  .docs-chevron {
+    transition: none;
+  }
+}
