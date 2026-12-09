@@ -34,6 +34,8 @@ pub mod login;
 pub mod memory;
 pub mod memory_sources;
 pub mod notes;
+mod notification_row;
+pub mod notification_settings;
 pub mod notifier;
 pub mod plugin;
 pub mod projects;

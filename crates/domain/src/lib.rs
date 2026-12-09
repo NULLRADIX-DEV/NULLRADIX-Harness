@@ -217,7 +217,12 @@ pub use note::{
     NoteState, Sighting, TicketRef, check_note_labels, drop_reason, note_number, note_title,
     shown_title, similar_notes,
 };
-pub use notification::RemoteChannel;
+pub use notification::{
+    CHAT_ID_DIGITS_MAX, DEFAULT_NTFY_SERVER, Delivery, DiscordPatch, DiscordSettings, LocalMinute,
+    NTFY_SERVER_MAX, NTFY_TOPIC_MAX, NotificationEvent, NotificationPatch, NotificationSettings,
+    NtfyPatch, NtfySettings, Patched, QuietHours, QuietHoursPatch, RemoteChannel, TelegramPatch,
+    TelegramSettings, is_chat_id, is_ntfy_server, is_ntfy_topic, parse_events,
+};
 pub use project::{Project, ProjectError, ProjectKey, ProjectName};
 pub use question::{
     AUTOPILOT_PREFIX, AnswerInput, Choice, Decision, DecisionError, OCCASION_MAX, OPTION_POINT_MAX,
