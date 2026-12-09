@@ -7,6 +7,7 @@ import { Select } from '../../shared/ui/Select';
 import { boardsQuery } from '../boards/queries';
 import { dispatcherConfigQuery } from '../dispatcher/queries';
 import { DispatcherIndicator } from '../dispatcher/DispatcherIndicator';
+import { BudgetBanner } from '../costs/BudgetBanner';
 import { RUNS_SECTION_ID, RunsSection } from '../runs/RunsSection';
 import { AttentionSummary } from './AttentionSummary';
 import { RunningNow } from './RunningNow';
@@ -249,6 +250,7 @@ export function DashboardPage({ today }: { today?: Date }) {
         )}
         <DispatcherIndicator />
       </header>
+      <BudgetBanner />
       <RunningNow />
       <AttentionSummary
         boardId={filter.boardId}

@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import { DispatcherOverview } from './DispatcherOverview';
@@ -101,6 +102,18 @@ export function DispatcherIndicator({ boardId = null }: { boardId?: string | nul
           >
             Overview
           </button>
+          {data.state === 'budget' && (
+            <Link
+              role="menuitem"
+              className="btn"
+              to="/costs"
+              onClick={() => {
+                setOpen(false);
+              }}
+            >
+              Costs and budgets
+            </Link>
+          )}
           <button
             type="button"
             role="menuitem"

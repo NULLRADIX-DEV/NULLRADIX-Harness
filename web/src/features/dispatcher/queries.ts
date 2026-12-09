@@ -32,6 +32,8 @@ export const dispatcherLive: ChangeRegistry = {
   'dispatcher-state': [dispatcherKeys.status(), dispatcherKeys.stats()],
   run: [dispatcherKeys.status(), dispatcherKeys.stats(), dispatcherKeys.suggestions()],
   ticket: [dispatcherKeys.status()],
+  // a budget reached or released moves the phase to or from budget
+  budget: [dispatcherKeys.status()],
   // merge jobs change with their worktree; only the overview lists them
   worktree: [dispatcherKeys.overviews()],
   setting: [dispatcherKeys.suggestions()],
