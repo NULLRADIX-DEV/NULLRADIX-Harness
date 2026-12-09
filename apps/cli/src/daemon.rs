@@ -491,6 +491,14 @@ async fn serve(
                 signal.clone(),
             ),
         ),
+        notification_settings: Arc::new(
+            nullradix_app::notification_settings::NotificationSettingsService::new(
+                Arc::new(store.clone()),
+                account_services.vault.clone(),
+                Arc::new(SystemClock),
+                signal.clone(),
+            ),
+        ),
         autostart,
         plugin,
         customizations,
@@ -845,6 +853,7 @@ fn dispatcher_prompt_service(
 /// Accounts with their secrets, usage limits and logins.
 struct AccountServices {
     accounts: Arc<AccountService>,
+    vault: Arc<SecretVault>,
     usage: Arc<UsageService>,
     logins: Arc<LoginService>,
 }
@@ -876,7 +885,7 @@ async fn start_accounts(
     let accounts = Arc::new(AccountService::new(
         Arc::new(store.clone()),
         secret_store,
-        vault,
+        vault.clone(),
         Arc::new(account_folders(config)),
         Arc::new(SystemClock),
         Arc::new(UuidV7Generator),
@@ -904,6 +913,7 @@ async fn start_accounts(
     ));
     Ok(AccountServices {
         accounts,
+        vault,
         usage,
         logins,
     })
