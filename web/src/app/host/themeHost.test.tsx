@@ -494,7 +494,12 @@ describe('openSearch', () => {
 
 describe('without theme code', () => {
   it('asks the daemon for nothing the host would need', async () => {
-    renderShell(ocean, { codeEnabled: false, path: '/sessions' });
+    // the get started entry reads the boards and more while the guide shows
+    renderShell(ocean, {
+      codeEnabled: false,
+      path: '/sessions',
+      routes: interfaceServer({ setupDismissed: true }).routes,
+    });
     await screen.findByRole('heading', { level: 1, name: 'Sessions' });
     expect(fakeCalls('GET /api/v1/boards')).toHaveLength(0);
     expect(fakeCalls('GET /api/v1/projects')).toHaveLength(0);
