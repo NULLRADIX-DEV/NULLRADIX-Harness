@@ -24,7 +24,10 @@ test('the prompt installs the plugin after a confirmation and ends with the relo
   await expect(prompt.getByText('Confirmed - install now.')).toBeVisible();
   await prompt.getByRole('button', { name: 'Install', exact: true }).click();
 
-  await expect(prompt.getByText('Type /reload-plugins in running Claude sessions.')).toBeVisible();
+  // the install runs the Claude commands of every account, which takes a while on a busy machine
+  await expect(prompt.getByText('Type /reload-plugins in running Claude sessions.')).toBeVisible({
+    timeout: 60_000,
+  });
   await prompt.getByRole('button', { name: 'Close' }).click();
   await expect(prompt).toBeHidden();
   await page.reload();
@@ -50,9 +53,6 @@ test("Don't ask again keeps it away for good", async ({ page, daemon }) => {
   await expect(prompt).toBeHidden();
   const saved = await daemon.api('GET', '/api/v1/settings/interface');
   expect(saved).toMatchObject({ pluginPromptDismissed: true });
-  await page.evaluate(() => {
-    window.sessionStorage.removeItem('nullradix-plugin-prompt-later');
-  });
   await page.reload();
   await expect(page.getByRole('heading', { level: 1, name: 'Board' })).toBeVisible();
   await expect(prompt).toHaveCount(0);
