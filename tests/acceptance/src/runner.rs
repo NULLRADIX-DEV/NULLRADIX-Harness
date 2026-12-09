@@ -435,6 +435,11 @@ fn cli_step(
         "stdout": stdout,
         "stderr": stderr,
     });
+    if !cli.keep.is_empty() {
+        let printed: Value = serde_json::from_str(&stdout)
+            .with_context(|| format!("the output is no JSON to keep from: {stdout}"))?;
+        entry["stdout"] = keep_fields(printed, &cli.keep);
+    }
     if !env.is_empty() {
         entry["env"] = json!(env);
     }

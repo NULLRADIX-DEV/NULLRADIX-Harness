@@ -1,0 +1,160 @@
+{
+  "title": "The CLI lists budgets, releases a reached one and reads the costs of the runs",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      },
+      "save": { "project": "json.id" }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": { "name": "Main" }
+      },
+      "save": { "board": "json.id" }
+    },
+    {
+      "name": "ticket",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/tickets",
+        "body": { "title": "Build the login" }
+      }
+    },
+    {
+      "name": "no budgets yet",
+      "cli": { "args": ["budget", "list"] }
+    },
+    {
+      "name": "no budgets as JSON",
+      "cli": { "args": ["budget", "list", "--json"] }
+    },
+    {
+      "name": "no runs in a range",
+      "cli": { "args": ["costs", "--by", "project", "--from", "2026-01-01", "--to", "2026-01-31"] }
+    },
+    {
+      "name": "the ticket is worked on",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/dispatcher/runs",
+        "body": {
+          "kind": "work",
+          "subjectKey": "ARC-0001",
+          "prompt": "Build the login. [fake-claude:usage]",
+          "cwd": "{{WORK}}"
+        }
+      },
+      "save": { "run": "json.id" }
+    },
+    {
+      "name": "the run ended",
+      "wait": { "path": "/api/v1/runs/{{run}}", "field": "status", "equals": "succeeded" }
+    },
+    {
+      "name": "a day budget over all runs, spent already",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/budgets",
+        "body": { "scope": "all", "period": "day", "limitUsd": 0.4 }
+      },
+      "save": { "all": "json.id" }
+    },
+    {
+      "name": "a month budget of the project, far from reached",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/budgets",
+        "body": {
+          "scope": "project",
+          "projectId": "{{project}}",
+          "period": "month",
+          "limitUsd": 100,
+          "limitTokens": 1000000
+        }
+      },
+      "save": { "projectBudget": "json.id" }
+    },
+    {
+      "name": "the budgets",
+      "cli": { "args": ["budget", "list"] }
+    },
+    {
+      "name": "the budgets as JSON",
+      "cli": {
+        "args": ["budget", "list", "--json"],
+        "keep": [
+          "0.scope",
+          "0.period",
+          "0.limitUsd",
+          "0.version",
+          "0.standing.spentUsd",
+          "0.standing.percent",
+          "0.standing.state",
+          "1.scope",
+          "1.period",
+          "1.limitUsd",
+          "1.limitTokens",
+          "1.standing.spentTokens",
+          "1.standing.percent",
+          "1.standing.state"
+        ]
+      }
+    },
+    {
+      "name": "costs by project",
+      "cli": {
+        "args": ["costs", "--by", "project", "--json"],
+        "keep": ["groupBy", "total", "items", "more"]
+      }
+    },
+    {
+      "name": "costs of the ticket by model",
+      "cli": {
+        "args": ["costs", "--ticket", "arc-1", "--by", "model", "--json"],
+        "keep": ["groupBy", "total", "items", "more"]
+      }
+    },
+    {
+      "name": "costs from a day that does not exist",
+      "cli": { "args": ["costs", "--from", "2026-02-30"] }
+    },
+    {
+      "name": "costs of a ticket that does not exist",
+      "cli": { "args": ["costs", "--ticket", "ARC-0099"] }
+    },
+    {
+      "name": "a budget that is not reached is not released",
+      "cli": { "args": ["budget", "release", "{{projectBudget}}"] }
+    },
+    {
+      "name": "a budget that does not exist",
+      "cli": { "args": ["budget", "release", "0199ffff-ffff-7fff-8fff-ffffffffffff"] }
+    },
+    {
+      "name": "an agent may not release a budget",
+      "cli": {
+        "args": ["budget", "release", "{{all}}"],
+        "env": { "NULLRADIX_RUN": "run-1" }
+      }
+    },
+    {
+      "name": "a person releases the reached budget",
+      "cli": { "args": ["budget", "release", "{{all}}"] }
+    },
+    {
+      "name": "the release shows in the list",
+      "cli": { "args": ["budget", "list"] }
+    },
+    {
+      "name": "a released budget is not released twice",
+      "cli": { "args": ["budget", "release", "{{all}}"] }
+    }
+  ]
+}
