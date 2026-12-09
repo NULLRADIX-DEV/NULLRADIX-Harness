@@ -1,0 +1,502 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "ticket",
+    "request": {
+      "body": {
+        "title": "Build the login"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-2>",
+        "branch": null,
+        "column": "backlog",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-4>",
+        "key": "ARC-0001",
+        "labels": [],
+        "needsPlanning": true,
+        "number": 1,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-1>",
+        "spec": null,
+        "specTask": null,
+        "status": "backlog",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Build the login",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0001",
+      "status": 201
+    }
+  },
+  {
+    "cli": [
+      "budget",
+      "list"
+    ],
+    "exitCode": 0,
+    "name": "no budgets yet",
+    "stderr": "",
+    "stdout": "no budgets yet, set one on the costs page of the web UI\n"
+  },
+  {
+    "cli": [
+      "budget",
+      "list",
+      "--json"
+    ],
+    "exitCode": 0,
+    "name": "no budgets as JSON",
+    "stderr": "",
+    "stdout": "[]\n"
+  },
+  {
+    "cli": [
+      "costs",
+      "--by",
+      "project",
+      "--from",
+      "2026-01-01",
+      "--to",
+      "2026-01-31"
+    ],
+    "exitCode": 0,
+    "name": "no runs in a range",
+    "stderr": "",
+    "stdout": "costs 2026-01-01 to 2026-01-31, by project\n0 runs, 0.00 USD, 0 tokens (input 0, output 0, cache write 0), cache read 0\nno runs in this range\n"
+  },
+  {
+    "name": "the ticket is worked on",
+    "request": {
+      "body": {
+        "cwd": "<WORK>",
+        "kind": "work",
+        "prompt": "Build the login. [fake-claude:usage]",
+        "subjectKey": "ARC-0001"
+      },
+      "method": "POST",
+      "path": "/api/v1/dispatcher/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": {
+          "accountId": null,
+          "configHash": "99addd3c3d25a566",
+          "kind": "work",
+          "profile": {
+            "effort": "high",
+            "id": "<ID-5>",
+            "maxTurns": 80,
+            "model": "opus",
+            "name": "medium",
+            "timeoutMinutes": 90
+          },
+          "subjectKey": "ARC-0001",
+          "trigger": "manual"
+        },
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-6>",
+        "label": "work ARC-0001",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-6>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "the run ended",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-6>"
+  },
+  {
+    "name": "a day budget over all runs, spent already",
+    "request": {
+      "body": {
+        "limitUsd": 0.4,
+        "period": "day",
+        "scope": "all"
+      },
+      "method": "POST",
+      "path": "/api/v1/budgets"
+    },
+    "response": {
+      "json": {
+        "accountId": null,
+        "accountName": null,
+        "createdAt": "<TIME>",
+        "id": "<ID-7>",
+        "limitTokens": null,
+        "limitUsd": 0.4,
+        "period": "day",
+        "projectId": null,
+        "projectKey": null,
+        "projectName": null,
+        "releasedUntil": null,
+        "scope": "all",
+        "standing": {
+          "percent": 108,
+          "periodEndsAt": "<TIME>",
+          "periodStartsAt": "<TIME>",
+          "spentTokens": 1690,
+          "spentUsd": 0.4321,
+          "state": "reached"
+        },
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/budgets/<ID-7>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a month budget of the project, far from reached",
+    "request": {
+      "body": {
+        "limitTokens": 1000000,
+        "limitUsd": 100,
+        "period": "month",
+        "projectId": "<ID-1>",
+        "scope": "project"
+      },
+      "method": "POST",
+      "path": "/api/v1/budgets"
+    },
+    "response": {
+      "json": {
+        "accountId": null,
+        "accountName": null,
+        "createdAt": "<TIME>",
+        "id": "<ID-8>",
+        "limitTokens": 1000000,
+        "limitUsd": 100.0,
+        "period": "month",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "projectName": "Arches",
+        "releasedUntil": null,
+        "scope": "project",
+        "standing": {
+          "percent": 0,
+          "periodEndsAt": "<TIME>",
+          "periodStartsAt": "<TIME>",
+          "spentTokens": 1690,
+          "spentUsd": 0.4321,
+          "state": "ok"
+        },
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/budgets/<ID-8>",
+      "status": 201
+    }
+  },
+  {
+    "cli": [
+      "budget",
+      "list"
+    ],
+    "exitCode": 0,
+    "name": "the budgets",
+    "stderr": "",
+    "stdout": "ID                                    SCOPE        PERIOD  SPENT                            PERCENT  STATE\n<ID-7>  all runs     day     0.43/0.40 USD                       108%  reached\n<ID-8>  project ARC  month   0.43/100.00 USD, 1.6K/1M tokens       0%  ok\n"
+  },
+  {
+    "cli": [
+      "budget",
+      "list",
+      "--json"
+    ],
+    "exitCode": 0,
+    "name": "the budgets as JSON",
+    "stderr": "",
+    "stdout": {
+      "0": {
+        "limitUsd": 0.4,
+        "period": "day",
+        "scope": "all",
+        "standing": {
+          "percent": 108,
+          "spentUsd": 0.4321,
+          "state": "reached"
+        },
+        "version": 1
+      },
+      "1": {
+        "limitTokens": 1000000,
+        "limitUsd": 100.0,
+        "period": "month",
+        "scope": "project",
+        "standing": {
+          "percent": 0,
+          "spentTokens": 1690,
+          "state": "ok"
+        }
+      }
+    }
+  },
+  {
+    "cli": [
+      "costs",
+      "--by",
+      "project",
+      "--json"
+    ],
+    "exitCode": 0,
+    "name": "costs by project",
+    "stderr": "",
+    "stdout": {
+      "groupBy": "project",
+      "items": [
+        {
+          "cacheReadTokens": 9000,
+          "cacheWriteTokens": 150,
+          "costUsd": 0.4321,
+          "inputTokens": 1200,
+          "key": "ARC",
+          "label": "Arches",
+          "outputTokens": 340,
+          "runs": 1,
+          "runsWithoutCost": 0
+        }
+      ],
+      "more": false,
+      "total": {
+        "cacheReadTokens": 9000,
+        "cacheWriteTokens": 150,
+        "costUsd": 0.4321,
+        "inputTokens": 1200,
+        "outputTokens": 340,
+        "runs": 1,
+        "runsWithoutCost": 0
+      }
+    }
+  },
+  {
+    "cli": [
+      "costs",
+      "--ticket",
+      "arc-1",
+      "--by",
+      "model",
+      "--json"
+    ],
+    "exitCode": 0,
+    "name": "costs of the ticket by model",
+    "stderr": "",
+    "stdout": {
+      "groupBy": "model",
+      "items": [
+        {
+          "cacheReadTokens": 9000,
+          "cacheWriteTokens": 150,
+          "costUsd": 0.4221,
+          "inputTokens": 1190,
+          "key": "fake-opus",
+          "label": "fake-opus",
+          "outputTokens": 338,
+          "runs": 1,
+          "runsWithoutCost": 0
+        },
+        {
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
+          "costUsd": 0.01,
+          "inputTokens": 10,
+          "key": "fake-haiku",
+          "label": "fake-haiku",
+          "outputTokens": 2,
+          "runs": 1,
+          "runsWithoutCost": 0
+        }
+      ],
+      "more": false,
+      "total": {
+        "cacheReadTokens": 9000,
+        "cacheWriteTokens": 150,
+        "costUsd": 0.4321,
+        "inputTokens": 1200,
+        "outputTokens": 340,
+        "runs": 1,
+        "runsWithoutCost": 0
+      }
+    }
+  },
+  {
+    "cli": [
+      "costs",
+      "--from",
+      "2026-02-30"
+    ],
+    "exitCode": 1,
+    "name": "costs from a day that does not exist",
+    "stderr": "error: the daemon refused the request: from must be a date as YYYY-MM-DD (costs-range-invalid)\n",
+    "stdout": ""
+  },
+  {
+    "cli": [
+      "costs",
+      "--ticket",
+      "ARC-0099"
+    ],
+    "exitCode": 1,
+    "name": "costs of a ticket that does not exist",
+    "stderr": "error: the daemon refused the request: ticket ARC-0099 does not exist (ticket-not-found)\n",
+    "stdout": ""
+  },
+  {
+    "cli": [
+      "budget",
+      "release",
+      "<ID-8>"
+    ],
+    "exitCode": 1,
+    "name": "a budget that is not reached is not released",
+    "stderr": "error: the daemon refused the request: budget <ID-8> has not reached its limit, so there is nothing to release (budget-not-reached)\n",
+    "stdout": ""
+  },
+  {
+    "cli": [
+      "budget",
+      "release",
+      "<ID-9>"
+    ],
+    "exitCode": 1,
+    "name": "a budget that does not exist",
+    "stderr": "error: the daemon refused the request: budget <ID-9> does not exist (budget-not-found)\n",
+    "stdout": ""
+  },
+  {
+    "cli": [
+      "budget",
+      "release",
+      "<ID-7>"
+    ],
+    "env": {
+      "NULLRADIX_RUN": "run-1"
+    },
+    "exitCode": 1,
+    "name": "an agent may not release a budget",
+    "stderr": "error: the daemon refused the request: budgets stay with the person: change them in the app or in a terminal outside the run (budget-needs-person)\n",
+    "stdout": ""
+  },
+  {
+    "cli": [
+      "budget",
+      "release",
+      "<ID-7>"
+    ],
+    "exitCode": 0,
+    "name": "a person releases the reached budget",
+    "stderr": "",
+    "stdout": "day budget of all runs is now released until <TIME>\n"
+  },
+  {
+    "cli": [
+      "budget",
+      "list"
+    ],
+    "exitCode": 0,
+    "name": "the release shows in the list",
+    "stderr": "",
+    "stdout": "ID                                    SCOPE        PERIOD  SPENT                            PERCENT  STATE\n<ID-7>  all runs     day     0.43/0.40 USD                       108%  released until <TIME>\n<ID-8>  project ARC  month   0.43/100.00 USD, 1.6K/1M tokens       0%  ok\n"
+  },
+  {
+    "cli": [
+      "budget",
+      "release",
+      "<ID-7>"
+    ],
+    "exitCode": 1,
+    "name": "a released budget is not released twice",
+    "stderr": "error: the daemon refused the request: budget <ID-7> has not reached its limit, so there is nothing to release (budget-not-reached)\n",
+    "stdout": ""
+  }
+]
