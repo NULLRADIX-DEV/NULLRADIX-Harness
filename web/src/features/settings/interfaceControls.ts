@@ -17,7 +17,7 @@ export interface InterfaceControls {
   ready: boolean;
   loadFailed: boolean;
   // saves at once on screen; a refusal puts the field back and says why
-  save: (patch: InterfacePatch) => void;
+  save: (patch: InterfacePatch, onSaved?: () => void) => void;
   errorOf: (field: keyof InterfacePatch) => string | null;
 }
 
@@ -28,7 +28,7 @@ export function useInterfaceControls(): InterfaceControls {
   const update = useUpdateInterface();
   const [errors, setErrors] = useState<Partial<Record<keyof InterfacePatch, string>>>({});
   const save = useCallback(
-    (patch: InterfacePatch) => {
+    (patch: InterfacePatch, onSaved?: () => void) => {
       const fields = Object.keys(patch) as (keyof InterfacePatch)[];
       setErrors((current) =>
         Object.fromEntries(
@@ -36,6 +36,7 @@ export function useInterfaceControls(): InterfaceControls {
         ),
       );
       update(patch, {
+        ...(onSaved && { onSuccess: onSaved }),
         onError: (error) => {
           const message = problemMessage(error, {}, FALLBACK) ?? FALLBACK;
           setErrors((current) => ({

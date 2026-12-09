@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BOARD_STORAGE_KEY } from '../../features/board/boardChoice';
 import { getThemeNotice } from '../../shared/lib/themeNotice';
 import { BOARD_ID } from '../../test/boardServer';
+import { interfaceServer } from '../../test/fakeApi';
 import { SIDE_BOARD_ID, renderShell } from '../../test/renderShell';
 import { ShellEscape } from './ShellEscape';
 
@@ -71,6 +72,9 @@ function SdkShell() {
 }
 
 const ocean = (slots: ThemeSlots) => ({ id: 'ocean', slots });
+
+// The get started entry joins the navigation; these tests count the standard entries.
+const guideHidden = () => ({ routes: interfaceServer({ setupDismissed: true }).routes });
 
 // A shell trying to change the parts it was given.
 function Tamper({ parts, nav }: ShellProps) {
@@ -157,7 +161,7 @@ describe('the slot Shell', () => {
 
 describe('the parts of the shell', () => {
   it('cannot be changed by the theme, so the built-in shell keeps them', async () => {
-    renderShell(ocean({ Shell: Tamper }));
+    renderShell(ocean({ Shell: Tamper }), guideHidden());
     const tamper = await screen.findByTestId('tamper');
     expect(tamper.dataset['refused']).toBe('2');
     expect(within(tamper).getByRole('link', { name: 'Inbox' })).toBeVisible();
@@ -242,6 +246,7 @@ describe('the way out of a theme shell', () => {
         },
         Panel: ({ children }) => <div data-themed-panel="">{children}</div>,
       }),
+      guideHidden(),
     );
     await userEvent.click(await screen.findByRole('link', { name: 'Settings' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
@@ -273,6 +278,7 @@ describe('the slot NavIcon', () => {
           return <i data-icon={name} />;
         },
       }),
+      guideHidden(),
     );
     const nav = within(await screen.findByRole('navigation', { name: 'Main navigation' }));
     expect(nav.getAllByRole('link')).toHaveLength(7);
