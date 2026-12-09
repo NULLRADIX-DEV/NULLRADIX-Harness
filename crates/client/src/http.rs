@@ -2227,6 +2227,9 @@ mod tests {
                 boards.clone(),
                 runners.clone(),
                 store.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                signal.clone(),
             )),
             boards,
             tickets,
@@ -2284,6 +2287,14 @@ mod tests {
             interface_settings: Arc::new(
                 nullradix_app::interface_settings::InterfaceSettingsService::new(
                     store.clone(),
+                    Arc::new(SystemClock),
+                    signal.clone(),
+                ),
+            ),
+            notification_settings: Arc::new(
+                nullradix_app::notification_settings::NotificationSettingsService::new(
+                    store.clone(),
+                    nullradix_app::secrets::testing::memory_vault(store.clone()),
                     Arc::new(SystemClock),
                     signal.clone(),
                 ),

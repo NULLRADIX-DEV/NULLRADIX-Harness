@@ -5,14 +5,14 @@ mod search;
 
 use std::sync::Arc;
 
-use nullradix_domain::doc::{doc_hash, normalized, sections, title};
+use nullradix_domain::doc::{DocRangeError, doc_hash, normalized, replace_lines, sections, title};
 use nullradix_domain::{Board, DOC_BYTES_MAX, DocPath, DocSection, Id, Project, Timestamp};
 
 use crate::boards::{BoardService, BoardSummary, board_repository_missing, checkout_missing};
 use crate::repositories::RunnerService;
-use crate::{AppError, FieldProblem};
+use crate::{AppError, ChangeOp, ChangeRecorder, ChangeSignal, Clock, Entity, FieldProblem};
 
-pub use files::{DocEntry, DocFiles, DocListing, DocRead, ListingState};
+pub use files::{DocEntry, DocFiles, DocListing, DocRead, DocWrite, ListingState};
 
 /// Characters a search query has at least.
 pub const SEARCH_QUERY_MIN: usize = 2;
@@ -42,6 +42,35 @@ pub fn doc_query_invalid() -> AppError {
         format!("the query has {SEARCH_QUERY_MIN} to {SEARCH_QUERY_MAX} characters after trimming");
     AppError::invalid("doc-query-invalid", message.clone()).with_fields(vec![FieldProblem {
         field: String::from("q"),
+        message,
+    }])
+}
+
+#[must_use]
+pub fn doc_not_editable() -> AppError {
+    AppError::invalid(
+        "doc-not-editable",
+        "only specs, plans and maps can be changed through the app",
+    )
+}
+
+#[must_use]
+pub fn doc_changed() -> AppError {
+    AppError::conflict(
+        "doc-changed",
+        "the document changed since it was read: read it again",
+    )
+}
+
+fn doc_range_invalid(error: DocRangeError) -> AppError {
+    let field = match error {
+        DocRangeError::StartBeforeFirst => "startLine",
+        DocRangeError::EndBeforeStart | DocRangeError::PastEnd(_) => "endLine",
+        DocRangeError::TooLarge => return doc_too_large(),
+    };
+    let message = error.to_string();
+    AppError::invalid("doc-range-invalid", message.clone()).with_fields(vec![FieldProblem {
+        field: String::from(field),
         message,
     }])
 }
@@ -117,10 +146,24 @@ enum Source {
     Root(String),
 }
 
+/// Lines of a document to replace, from 1 with the end included.
+#[derive(Debug, Clone, Copy)]
+pub struct SectionWrite<'a> {
+    pub path: &'a str,
+    pub start_line: usize,
+    pub end_line: usize,
+    pub content: &'a str,
+    /// The hash of the document the lines were taken from.
+    pub expected_hash: &'a str,
+}
+
 pub struct DocsService {
     boards: Arc<BoardService>,
     runners: Arc<RunnerService>,
     files: Arc<dyn DocFiles>,
+    recorder: Arc<dyn ChangeRecorder>,
+    clock: Arc<dyn Clock>,
+    signal: ChangeSignal,
 }
 
 impl std::fmt::Debug for DocsService {
@@ -135,11 +178,17 @@ impl DocsService {
         boards: Arc<BoardService>,
         runners: Arc<RunnerService>,
         files: Arc<dyn DocFiles>,
+        recorder: Arc<dyn ChangeRecorder>,
+        clock: Arc<dyn Clock>,
+        signal: ChangeSignal,
     ) -> Self {
         Self {
             boards,
             runners,
             files,
+            recorder,
+            clock,
+            signal,
         }
     }
 
@@ -222,11 +271,73 @@ impl DocsService {
     ) -> Result<DocFile, AppError> {
         let (root, name) = self.ready(project, board).await?;
         let path = DocPath::parse(path).map_err(|_| doc_not_found())?;
-        match self.files.read(&root, &path).await? {
-            DocRead::Text { text, modified_at } => Ok(doc_file(path, &text, modified_at)),
+        let (text, modified_at) = self.text(&root, &name, &path).await?;
+        Ok(doc_file(path, &text, modified_at))
+    }
+
+    /// The text of a document as the disk has it, and its modification time.
+    async fn text(
+        &self,
+        root: &str,
+        board_name: &str,
+        path: &DocPath,
+    ) -> Result<(String, Timestamp), AppError> {
+        match self.files.read(root, path).await? {
+            DocRead::Text { text, modified_at } => Ok((text, modified_at)),
             DocRead::TooLarge => Err(doc_too_large()),
-            DocRead::RootMissing => Err(checkout_missing(&name)),
+            DocRead::RootMissing => Err(checkout_missing(board_name)),
             DocRead::Gone => Err(doc_not_found()),
+        }
+    }
+
+    /// Replaces lines of an editable document that still has the hash the lines were taken from.
+    pub async fn write_section(
+        &self,
+        project: Id<Project>,
+        board: Id<Board>,
+        input: &SectionWrite<'_>,
+    ) -> Result<DocFile, AppError> {
+        let (root, name) = self.ready(project, board).await?;
+        let path = DocPath::parse(input.path).map_err(|_| doc_not_found())?;
+        if !path.group().editable() {
+            return Err(doc_not_editable());
+        }
+        let (text, _) = self.text(&root, &name, &path).await?;
+        let current = doc_hash(&text);
+        if input.expected_hash != current {
+            return Err(doc_changed());
+        }
+        let updated = replace_lines(&text, input.start_line, input.end_line, input.content)
+            .map_err(doc_range_invalid)?;
+        // the port compares again under its lock: another writer may have come in since the read
+        let modified_at = match self
+            .files
+            .write(&root, &path, updated.clone(), &current)
+            .await?
+        {
+            DocWrite::Written { modified_at } => modified_at.unwrap_or_else(|| self.clock.now()),
+            DocWrite::Stale => return Err(doc_changed()),
+            DocWrite::RootMissing => return Err(checkout_missing(&name)),
+            DocWrite::Gone => return Err(doc_not_found()),
+        };
+        self.record_change(board).await;
+        Ok(doc_file(path, &updated, modified_at))
+    }
+
+    /// The file is written already, so a failure here is logged and does not fail the request.
+    async fn record_change(&self, board: Id<Board>) {
+        match self
+            .recorder
+            .record(
+                Entity::Doc,
+                board.as_uuid(),
+                ChangeOp::Update,
+                self.clock.now(),
+            )
+            .await
+        {
+            Ok(change) => self.signal.notify(&change),
+            Err(error) => tracing::warn!(%error, "cannot record the change of a document"),
         }
     }
 

@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
+import { MemoryRouter, useLocation } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '../../app/providers';
 import { createQueryClient } from '../../app/queryClient';
@@ -16,12 +17,19 @@ function renderIndicator(handlers: Parameters<typeof fakeApi>[0] = {}) {
   const api = fakeApi(handlers);
   render(
     <AppProviders queryClient={createQueryClient({ retry: false })}>
-      <LateFailureProvider>
-        <DispatcherIndicator />
-      </LateFailureProvider>
+      <MemoryRouter>
+        <LateFailureProvider>
+          <DispatcherIndicator />
+        </LateFailureProvider>
+        <LocationProbe />
+      </MemoryRouter>
     </AppProviders>,
   );
   return api;
+}
+
+function LocationProbe() {
+  return <output aria-label="Address">{useLocation().pathname}</output>;
 }
 
 describe('DispatcherIndicator', () => {
@@ -40,6 +48,35 @@ describe('DispatcherIndicator', () => {
     const button = await screen.findByRole('button', { name: label });
     expect(button).toHaveAttribute('title', 'Because.');
   });
+
+  it('names the budget in the tooltip and leads to the costs page while a budget holds the runs', async () => {
+    renderIndicator({
+      'GET /api/v1/dispatcher': () =>
+        json(
+          200,
+          statusDto({
+            state: 'budget',
+            message: 'day budget of all runs reached (12.40 of 12.00 USD)',
+          }),
+        ),
+    });
+    const button = await screen.findByRole('button', { name: 'Dispatcher: Budget reached' });
+    expect(button).toHaveAttribute('title', 'day budget of all runs reached (12.40 of 12.00 USD)');
+    await userEvent.click(button);
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Costs and budgets' }));
+    expect(screen.getByRole('status', { name: 'Address' })).toHaveTextContent('/costs');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it.each<DispatcherPhase>(['off', 'idle', 'running', 'paused', 'outside-window'])(
+    'has no costs link in the %s state',
+    async (state) => {
+      renderIndicator({ 'GET /api/v1/dispatcher': () => json(200, statusDto({ state })) });
+      await userEvent.click(await screen.findByRole('button', { name: /Dispatcher:/ }));
+      expect(screen.getByRole('menuitem', { name: 'Overview' })).toBeInTheDocument();
+      expect(screen.queryByRole('menuitem', { name: 'Costs and budgets' })).not.toBeInTheDocument();
+    },
+  );
 
   it('pauses for an hour', async () => {
     const api = renderIndicator({
@@ -126,8 +163,8 @@ describe('DispatcherIndicator', () => {
 });
 
 describe('the dispatcher status live keys', () => {
-  it('refreshes the status on dispatcher state, run and ticket changes', () => {
-    for (const entity of ['dispatcher-state', 'run', 'ticket']) {
+  it('refreshes the status on dispatcher state, run, ticket and budget changes', () => {
+    for (const entity of ['dispatcher-state', 'run', 'ticket', 'budget']) {
       expect(liveRegistry[entity]).toContainEqual(dispatcherKeys.status());
     }
   });

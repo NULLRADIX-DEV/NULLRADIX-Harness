@@ -25,10 +25,14 @@ export function pluginQuery() {
   });
 }
 
-export function useInstallPlugin() {
+// `onInstalled` runs when the install ends well, even if the component that began it is gone.
+export function useInstallPlugin(onInstalled?: (done: PluginInstall) => void) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async () => unwrap(await api.POST('/api/v1/plugin/install')),
+    onSuccess: (done) => {
+      onInstalled?.(done);
+    },
     onSettled: () => queryClient.invalidateQueries({ queryKey: pluginKeys.all }),
   });
 }

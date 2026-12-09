@@ -27,7 +27,7 @@ import { CatalogSection } from '../themes/CatalogSection';
 import { THEME_LABEL } from '../themes/labels';
 import { ThemesSection } from '../themes/ThemesSection';
 import { AppearanceSection } from './AppearanceSection';
-import { AutostartSection } from './AutostartSection';
+import { GeneralSection } from './GeneralSection';
 import { DOCUMENT_ICON } from './icons';
 import { InterfaceSection } from './InterfaceSection';
 import { GENERAL_LABEL, INTERFACE_LABEL, PLUGIN_LABEL, USAGE_LABEL } from './labels';
@@ -85,10 +85,10 @@ export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = 
     id: 'general',
     group: 'app',
     title: 'General',
-    hint: 'Start NULLRADIX when you log in.',
+    hint: 'Start NULLRADIX when you log in, and the get started guide.',
     icon: 'M12 3v9M6.3 6.8a8 8 0 1 0 11.4 0',
     keywords: Object.values(GENERAL_LABEL),
-    Component: AutostartSection,
+    Component: GeneralSection,
   },
   {
     id: 'appearance',
