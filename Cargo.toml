@@ -52,7 +52,7 @@ security-framework = "3.7.0"
 semver = "1.0.28"
 url = "2.5.9"
 cssparser = "0.38.0"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 serde_yaml_ng = "0.10.0"
 sha2 = "0.11.1"
