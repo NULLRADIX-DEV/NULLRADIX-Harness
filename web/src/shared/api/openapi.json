@@ -7926,6 +7926,107 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/section": {
+      "put": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "write_doc_section",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteSection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The document as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocFileDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of the board or is gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`doc-changed` when the document no longer has `expectedHash`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`board-repository-missing`, `checkout-missing`, `doc-not-editable`, `doc-too-large`, `doc-range-invalid` with the field `startLine` or `endLine`, `input-invalid`, `path-invalid` for an id that is no UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/boards/{boardId}/known-values": {
       "get": {
         "tags": [
@@ -21524,7 +21625,8 @@
           "memory-source",
           "dispatcher-config",
           "dispatcher-state",
-          "budget"
+          "budget",
+          "doc"
         ]
       },
       "EvidenceDto": {
@@ -30844,6 +30946,42 @@
                 "type": "null"
               }
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "WriteSection": {
+        "type": "object",
+        "description": "Lines of a document to replace; they count on the content the read gave.",
+        "required": [
+          "path",
+          "startLine",
+          "endLine",
+          "content",
+          "expectedHash"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "The new text of the lines; the document after the change is at most 2 MiB."
+          },
+          "endLine": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Included; not before `startLine`, not past the last line."
+          },
+          "expectedHash": {
+            "type": "string",
+            "description": "The `hash` of the read the lines come from."
+          },
+          "path": {
+            "type": "string",
+            "description": "Relative to the checkout; only specs, plans and maps can be changed."
+          },
+          "startLine": {
+            "type": "integer",
+            "format": "int64",
+            "description": "From 1."
           }
         },
         "additionalProperties": false
