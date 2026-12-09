@@ -414,6 +414,9 @@ async fn serve(
         board.boards.clone(),
         runners.clone(),
         Arc::new(store.clone()),
+        Arc::new(store.clone()),
+        Arc::new(SystemClock),
+        signal.clone(),
     ));
     let limits = Limits::default();
     let state = ApiState {

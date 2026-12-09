@@ -4,7 +4,8 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use nullradix_app::docs::{DocFiles, DocListing, DocRead, ListingState};
+use nullradix_app::docs::{DocFiles, DocListing, DocRead, DocWrite, ListingState};
+use nullradix_domain::doc::doc_hash;
 use nullradix_domain::{DOC_BYTES_MAX, DOC_TITLE_BYTES, DOCS_MAX, DocPath};
 use nullradix_store::Store;
 
@@ -389,6 +390,184 @@ async fn a_read_gives_the_text_and_the_time_of_the_file() {
             .unwrap(),
         DocRead::Gone
     );
+}
+
+fn bytes(dir: &tempfile::TempDir, relative: &str) -> Vec<u8> {
+    fs::read(dir.path().join(relative)).unwrap()
+}
+
+#[tokio::test]
+async fn a_write_puts_exactly_the_text_in_place_and_reports_the_time_of_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    put(&dir, "docs/adr/a.md", "old");
+    put(&dir, "docs/adr/b.md", "other");
+    let store = store().await;
+    let written = DocFiles::write(
+        &store,
+        &root(&dir),
+        &doc("docs/adr/a.md"),
+        String::from("\u{feff}new\r\n"),
+        &doc_hash("old"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(bytes(&dir, "docs/adr/a.md"), "\u{feff}new\r\n".as_bytes());
+    assert_eq!(bytes(&dir, "docs/adr/b.md"), b"other");
+    let DocRead::Text { modified_at, .. } =
+        DocFiles::read(&store, &root(&dir), &doc("docs/adr/a.md"))
+            .await
+            .unwrap()
+    else {
+        panic!("the written document reads");
+    };
+    assert_eq!(
+        written,
+        DocWrite::Written {
+            modified_at: Some(modified_at)
+        }
+    );
+}
+
+#[tokio::test]
+async fn the_hash_is_over_the_text_without_bom_and_with_lf_line_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    put(&dir, "docs/adr/a.md", "\u{feff}a\r\nb\r\n");
+    let written = DocFiles::write(
+        &store().await,
+        &root(&dir),
+        &doc("docs/adr/a.md"),
+        String::from("c"),
+        &doc_hash("a\nb\n"),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(written, DocWrite::Written { .. }));
+    assert_eq!(bytes(&dir, "docs/adr/a.md"), b"c");
+}
+
+#[tokio::test]
+async fn a_write_after_the_file_changed_is_stale_and_leaves_what_the_other_writer_left() {
+    let dir = tempfile::tempdir().unwrap();
+    put(&dir, "docs/adr/a.md", "old");
+    let read = doc_hash("old");
+    put(&dir, "docs/adr/a.md", "edited elsewhere");
+    let written = DocFiles::write(
+        &store().await,
+        &root(&dir),
+        &doc("docs/adr/a.md"),
+        String::from("mine"),
+        &read,
+    )
+    .await
+    .unwrap();
+    assert_eq!(written, DocWrite::Stale);
+    assert_eq!(bytes(&dir, "docs/adr/a.md"), b"edited elsewhere");
+}
+
+#[tokio::test]
+async fn a_file_that_grew_past_the_limit_or_is_no_text_any_more_is_stale() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("docs/adr")).unwrap();
+    fs::write(
+        dir.path().join("docs/adr/big.md"),
+        "a".repeat(DOC_BYTES_MAX + 1),
+    )
+    .unwrap();
+    fs::write(dir.path().join("docs/adr/binary.md"), [0xff, 0xfe]).unwrap();
+    let store = store().await;
+    for name in ["big", "binary"] {
+        let written = DocFiles::write(
+            &store,
+            &root(&dir),
+            &doc(&format!("docs/adr/{name}.md")),
+            String::from("mine"),
+            &doc_hash("old"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(written, DocWrite::Stale, "{name}");
+    }
+    assert_eq!(bytes(&dir, "docs/adr/binary.md"), [0xff, 0xfe]);
+}
+
+#[tokio::test]
+async fn a_write_to_a_file_that_is_gone_or_a_folder_or_a_link_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    put(&outside, "adr/secret.md", "secret");
+    fs::create_dir_all(dir.path().join("docs/adr/folder.md")).unwrap();
+    fs::create_dir_all(dir.path().join("docs/superpowers")).unwrap();
+    make_dir_link(
+        &outside.path().join("adr"),
+        &dir.path().join("docs/superpowers/specs"),
+    );
+    let store = store().await;
+    for path in [
+        "docs/adr/none.md",
+        "docs/adr/folder.md",
+        "docs/superpowers/specs/secret.md",
+        "docs/clarification/none.md",
+    ] {
+        let written = DocFiles::write(
+            &store,
+            &root(&dir),
+            &doc(path),
+            String::from("mine"),
+            &doc_hash("secret"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(written, DocWrite::Gone, "{path}");
+    }
+    assert_eq!(bytes(&outside, "adr/secret.md"), b"secret");
+    assert!(!dir.path().join("docs/adr/none.md").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_write_to_a_linked_file_leaves_its_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    put(&outside, "secret.md", "secret");
+    fs::create_dir_all(dir.path().join("docs/adr")).unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("secret.md"),
+        dir.path().join("docs/adr/linked.md"),
+    )
+    .unwrap();
+    let written = DocFiles::write(
+        &store().await,
+        &root(&dir),
+        &doc("docs/adr/linked.md"),
+        String::from("mine"),
+        &doc_hash("secret"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(written, DocWrite::Gone);
+    assert_eq!(bytes(&outside, "secret.md"), b"secret");
+}
+
+#[tokio::test]
+async fn a_write_below_a_root_that_is_gone_or_a_link_is_root_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    put(&outside, "docs/adr/a.md", "old");
+    make_dir_link(outside.path(), &dir.path().join("linked"));
+    let store = store().await;
+    for name in ["nothing", "linked"] {
+        let written = DocFiles::write(
+            &store,
+            &format!("{}/{name}", root(&dir)),
+            &doc("docs/adr/a.md"),
+            String::from("mine"),
+            &doc_hash("old"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(written, DocWrite::RootMissing, "{name}");
+    }
+    assert_eq!(bytes(&outside, "docs/adr/a.md"), b"old");
 }
 
 #[tokio::test]
