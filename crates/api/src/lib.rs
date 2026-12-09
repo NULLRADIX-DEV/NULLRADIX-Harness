@@ -289,8 +289,8 @@ pub use themes::{
     ThemeOptionDto, ThemeSettingDto, ThemeSettingValueDto, ThemeSettingsDto,
 };
 pub use ticket_drafts::{
-    DraftFailureDto, DroppedDraftDto, StartTicketDraft, TicketDraftDto, TicketDraftItemDto,
-    TicketDraftStateDto,
+    AcceptTicketDrafts, DraftFailureDto, DroppedDraftDto, StartTicketDraft, TicketDraftDto,
+    TicketDraftInput, TicketDraftItemDto, TicketDraftStateDto,
 };
 pub use ticket_templates::{PutTicketTemplates, TicketTemplateDto, TicketTemplatesDto};
 pub use tickets::{
@@ -605,6 +605,7 @@ fn step_up_routes() -> OpenApiRouter<ApiState> {
 fn ticket_draft_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(ticket_drafts::start_ticket_draft))
+        .routes(routes!(ticket_drafts::accept_ticket_drafts))
         .routes(routes!(
             ticket_drafts::get_ticket_draft,
             ticket_drafts::cancel_ticket_draft
