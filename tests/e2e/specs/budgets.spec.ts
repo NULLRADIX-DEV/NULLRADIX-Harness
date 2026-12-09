@@ -63,7 +63,7 @@ test.describe('a reached budget', () => {
           method: 'POST',
           headers: { 'X-Nullradix-Key': sessionStorage.getItem('nullradix-tab-key') ?? '' },
         });
-        return (await response.json()) as unknown;
+        return response.json();
       }),
       'the start',
     );
