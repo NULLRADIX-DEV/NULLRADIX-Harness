@@ -83,6 +83,9 @@ pub(crate) struct Cli {
     /// Variables for this call only, such as `NULLRADIX_RUN` to act like an agent.
     #[serde(default)]
     pub(crate) env: BTreeMap<String, String>,
+    /// Dotted paths of the JSON on standard output to record instead of the text.
+    #[serde(default)]
+    pub(crate) keep: Vec<String>,
 }
 
 /// Writes `text` as it is, or a JSONL file with one value per line such as a transcript.
