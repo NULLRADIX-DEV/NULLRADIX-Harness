@@ -155,14 +155,20 @@ function PromptDialog({
     install.mutate();
   }
 
-  // The dialog parked the focus on itself while the buttons were locked: Not now takes it back.
+  // The buttons are back: when the lock left the focus on the dialog or the page, Not now takes it.
   const wasBusy = useRef(false);
   useEffect(() => {
     const area = actions.current;
     const form = area?.closest('form');
     const returned = wasBusy.current && !busy;
     wasBusy.current = busy;
-    if (!area || !form || !returned || document.activeElement !== form) return;
+    if (!area || !form || !returned) return;
+    const active = document.activeElement;
+    const lost =
+      active === form ||
+      active === document.body ||
+      (active instanceof HTMLElement && active.matches(':disabled'));
+    if (!lost) return;
     area.querySelector<HTMLElement>('[data-safe-focus]:not(:disabled)')?.focus();
   }, [busy]);
 

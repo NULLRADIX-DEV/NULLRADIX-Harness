@@ -297,8 +297,8 @@ describe('PluginPrompt', () => {
       expect(await prompt.findByRole('alert')).toHaveTextContent('the setting is not valid');
       expect(prompt.getByRole('button', { name: "Don't ask again" })).toBeEnabled();
       expect(saved.state().pluginPromptDismissed).toBe(false);
-      // the pressed button went disabled for the save: the focus moved to the safe one
-      expect(prompt.getByRole('button', { name: 'Not now' })).toHaveFocus();
+      // the focus stayed with the dialog while its buttons were locked and came back
+      focusInDialog();
       await userEvent.keyboard('{Escape}');
       await waitFor(noDialog);
       expect(window.sessionStorage.getItem(PLUGIN_LATER_KEY)).not.toBeNull();

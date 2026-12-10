@@ -247,4 +247,25 @@ describe('Dialog focus', () => {
       expect(screen.getByRole('dialog', { name: 'Outer' })).toHaveFocus();
     });
   });
+
+  it('does not take the focus while it rests on the page between two controls', async () => {
+    const dialog = open(
+      <>
+        <input aria-label="From" />
+        <button type="button">To</button>
+      </>,
+    );
+    act(() => {
+      screen.getByLabelText('From').focus();
+    });
+    // blur leaves the focus on the body, as the browser does until the next control has it
+    act(() => {
+      screen.getByLabelText('From').blur();
+    });
+    await Promise.resolve();
+    expect(dialog).not.toHaveFocus();
+    await waitFor(() => {
+      expect(dialog).toHaveFocus();
+    });
+  });
 });

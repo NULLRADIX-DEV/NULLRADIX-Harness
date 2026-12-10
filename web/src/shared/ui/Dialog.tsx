@@ -115,21 +115,25 @@ export function Dialog({
         target instanceof Element && (node.contains(target) || (owned && !target.closest(MODALS)));
     };
     document.addEventListener('focusin', entered);
-    const watch = new MutationObserver(keep);
+    // a task later: while the browser moves the focus between two controls it rests on the body
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const soon = () => {
+      clearTimeout(timer);
+      timer = setTimeout(keep, 0);
+    };
+    const watch = new MutationObserver(soon);
     watch.observe(node, {
       subtree: true,
       childList: true,
       attributes: true,
       attributeFilter: ['disabled'],
     });
-    const blurred = () => {
-      queueMicrotask(keep);
-    };
-    node.addEventListener('focusout', blurred);
+    node.addEventListener('focusout', soon);
     return () => {
+      clearTimeout(timer);
       watch.disconnect();
       document.removeEventListener('focusin', entered);
-      node.removeEventListener('focusout', blurred);
+      node.removeEventListener('focusout', soon);
     };
   }, []);
 

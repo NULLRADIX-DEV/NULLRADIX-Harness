@@ -29,7 +29,9 @@ test('a fresh install opens the guide, and a new board checks its step off', asy
   await expect(stepOf(page, 'Link a repository')).toContainText('To do');
 });
 
-test('hiding the guide leads the root to the board from then on', async ({ page }) => {
+test('hiding the guide leads the root to the board from then on', async ({ page, daemon }) => {
+  // the plugin prompt would cover the board once the guide is hidden
+  await daemon.api('PATCH', '/api/v1/settings/interface', { pluginPromptDismissed: true });
   await page.goto('/setup');
   await page.getByRole('button', { name: 'Hide this guide' }).click();
   await expect(page).toHaveURL(/\/board$/);
