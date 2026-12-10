@@ -340,6 +340,7 @@
           }
         ],
         "edgesTruncated": false,
+        "lookupTruncated": false,
         "nodes": [
           {
             "always": false,
@@ -415,7 +416,7 @@
           }
         ],
         "truncated": false,
-        "unresolved": 2
+        "unresolved": 1
       },
       "status": 200
     }
@@ -430,6 +431,7 @@
       "json": {
         "edges": [],
         "edgesTruncated": false,
+        "lookupTruncated": false,
         "nodes": [
           {
             "always": false,
@@ -458,6 +460,7 @@
       "json": {
         "edges": [],
         "edgesTruncated": false,
+        "lookupTruncated": false,
         "nodes": [
           {
             "always": false,
@@ -492,6 +495,7 @@
           }
         ],
         "edgesTruncated": false,
+        "lookupTruncated": false,
         "nodes": [
           {
             "always": false,
@@ -530,6 +534,7 @@
       "json": {
         "edges": [],
         "edgesTruncated": false,
+        "lookupTruncated": false,
         "nodes": [
           {
             "always": false,
@@ -545,7 +550,7 @@
           }
         ],
         "truncated": false,
-        "unresolved": 1
+        "unresolved": 0
       },
       "status": 200
     }
@@ -571,6 +576,7 @@
           }
         ],
         "edgesTruncated": false,
+        "lookupTruncated": false,
         "nodes": [
           {
             "always": false,
@@ -616,7 +622,7 @@
           }
         ],
         "truncated": false,
-        "unresolved": 2
+        "unresolved": 1
       },
       "status": 200
     }
@@ -637,6 +643,7 @@
           }
         ],
         "edgesTruncated": false,
+        "lookupTruncated": false,
         "nodes": [
           {
             "always": false,
@@ -670,7 +677,7 @@
           }
         ],
         "truncated": false,
-        "unresolved": 1
+        "unresolved": 0
       },
       "status": 200
     }
@@ -704,6 +711,7 @@
           }
         ],
         "edgesTruncated": false,
+        "lookupTruncated": false,
         "nodes": [
           {
             "always": false,

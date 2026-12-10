@@ -252,7 +252,7 @@ pub trait MemoryRepository: Send + Sync {
     async fn export_entries(&self, scope: ScopeFilter) -> Result<Vec<MemoryView>, AppError>;
     /// The newest `limit` entries of the filter without their text, and whether more matched.
     async fn graph_nodes(&self, filter: &GraphFilter, limit: usize) -> Result<GraphRows, AppError>;
-    /// Like `graph_nodes`, but only what links are looked up by: id, scope, title and file.
+    /// Like `graph_nodes`, but only id, scope, title and file; no front matter name is read.
     async fn graph_lookup(
         &self,
         filter: &GraphFilter,

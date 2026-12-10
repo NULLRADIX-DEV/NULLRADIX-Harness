@@ -97,7 +97,7 @@ function Chips({ graph, loose }: { graph: Graph; loose: number }) {
       {graph.lookupTruncated && (
         <span
           className="graph-chip is-quiet"
-          title="So many entries are visible that links to the oldest ones may show as missing"
+          title="So many entries are visible that links to the oldest ones may count as links without a target"
         >
           Links to old entries may be missing
         </span>

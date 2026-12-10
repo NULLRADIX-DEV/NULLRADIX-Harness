@@ -192,7 +192,7 @@ fn wiki_end(text: &[u8], from: usize) -> Option<usize> {
 fn wiki_name(inner: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(inner).ok()?;
     let name = text.split(['|', '#']).next()?.trim();
-    (!name.is_empty()).then(|| name.to_lowercase())
+    (!name.is_empty()).then(|| name.replace('\\', "/").to_lowercase())
 }
 
 /// The target of a Markdown link whose text ended before `from`, and where the link ends.
@@ -474,21 +474,35 @@ fn find_suffix(
     index: &Index,
     source: Id<MemorySource>,
     path: &str,
-    prefer: impl Fn(usize) -> bool,
+    from: &str,
 ) -> Option<usize> {
     let wanted = stem(path);
     let candidates = index.names.get(&(source, stem(file_name(path))))?;
-    let matching: Vec<usize> = candidates
+    let shared = |other: &str| {
+        folder(from)
+            .split('/')
+            .zip(folder(other).split('/'))
+            .take_while(|(a, b)| a == b)
+            .count()
+    };
+    // the nearest folder, then the shortest path, then the path order
+    candidates
         .iter()
         .copied()
-        .filter(|candidate| {
-            entries[*candidate].source.as_ref().is_some_and(|other| {
-                let have = stem(&other.path);
-                have == wanted || have.ends_with(&format!("/{wanted}"))
+        .filter_map(|candidate| {
+            let other = &entries[candidate].source.as_ref()?.path;
+            let have = stem(other);
+            (have == wanted || have.ends_with(&format!("/{wanted}"))).then(|| {
+                (
+                    std::cmp::Reverse(shared(other)),
+                    other.len(),
+                    other,
+                    candidate,
+                )
             })
         })
-        .collect();
-    pick(&matching, prefer)
+        .min()
+        .map(|(_, _, _, candidate)| candidate)
 }
 
 /// How near a title is to the entry that links it: none when it lies in another project.
@@ -514,26 +528,25 @@ fn resolve_wiki(entries: &[&GraphEntry], index: &Index, from: usize, name: &str)
                 .as_ref()
                 .is_some_and(|other| folder(&other.path) == folder(&source.path))
         };
-        let below = |candidate: usize| {
-            entries[candidate].source.as_ref().is_some_and(|other| {
-                let own = folder(&source.path);
-                own.is_empty() || other.path.starts_with(&format!("{own}/"))
-            })
-        };
-        let found = if name.starts_with("./") || name.starts_with("../") {
+        let last = name.rsplit('/').next().unwrap_or_default();
+        let found = if name.contains('/') && matches!(last, "" | "." | "..") {
+            // a folder is no file
+            None
+        } else if name.starts_with("./") || name.starts_with("../") {
             // a dotted name is a path from the folder of the file that links
             normalized(folder(&source.path), name)
                 .and_then(|path| find_path(index, source.source, &path))
         } else if name.contains('/') {
             // a qualified name is a path from the root, a front matter name, or the end of a path
             normalized("", name)
-                .and_then(|path| {
-                    find_path(index, source.source, &path)
-                        .or_else(|| find_suffix(entries, index, source.source, &path, below))
-                })
+                .and_then(|path| find_path(index, source.source, &path))
                 .or_else(|| {
                     let named = index.names.get(&(source.source, stem(name)))?;
                     pick(named, own_folder)
+                })
+                .or_else(|| {
+                    let path = normalized("", name)?;
+                    find_suffix(entries, index, source.source, &path, &source.path)
                 })
         } else {
             index
@@ -667,6 +680,7 @@ mod tests {
         assert_eq!(found("[[ Beta | the label ]]"), [wiki("beta")]);
         assert_eq!(found("[[Gamma#Part two]]"), [wiki("gamma")]);
         assert_eq!(found("[[a]] and [[a]] and [[b]]"), [wiki("a"), wiki("b")]);
+        assert_eq!(found("[[..\\Ref\\Next]]"), [wiki("../ref/next")]);
     }
 
     #[test]
@@ -946,19 +960,74 @@ mod tests {
                 1,
                 "One",
                 Some((9, "guide/start.md")),
-                "[[../ref/next]] [[./setup]] [[../nowhere]]",
+                "[[../ref/next]] [[./setup]] [[../nowhere]] [[./sub/deep]] [[..\\ref\\Next]]",
             ),
             entry(2, "Setup", Some((9, "guide/setup.md")), ""),
             entry(3, "Next", Some((9, "ref/next.md")), ""),
             entry(4, "Decoy", Some((9, "x/nowhere.md")), ""),
             entry(5, "Decoy setup", Some((9, "ref/setup.md")), ""),
+            entry(6, "Deep", Some((9, "guide/sub/deep.md")), ""),
+            entry(7, "Decoy deep", Some((9, "deep.md")), ""),
         ];
         let edges = memory_edges(&entries, &[]);
-        assert_eq!(links(&entries), [(1, 3, Link), (1, 2, Link)]);
+        assert_eq!(
+            links(&entries),
+            [(1, 3, Link), (1, 2, Link), (1, 6, Link)],
+            "a backslash is a slash"
+        );
         assert_eq!(
             edges.unresolved, 1,
             "a dotted name never falls back to a stem"
         );
+    }
+
+    #[test]
+    fn a_dotted_name_that_climbs_out_or_names_a_folder_is_unresolved() {
+        let entries = [
+            entry(
+                1,
+                "One",
+                Some((9, "guide/start.md")),
+                "[[../../x]] [[./]] [[../]] [[sub/.]] [[sub/..]]",
+            ),
+            entry(2, "X", Some((9, "x.md")), ""),
+            entry(3, "Sub", Some((9, "guide/sub.md")), ""),
+        ];
+        let edges = memory_edges(&entries, &[]);
+        assert_eq!(edges.edges, []);
+        assert_eq!(edges.unresolved, 5);
+    }
+
+    #[test]
+    fn an_exact_front_matter_name_wins_over_the_end_of_a_path() {
+        let named = "---
+name: api/auth
+---
+";
+        let entries = [
+            entry(1, "One", Some((9, "top.md")), "[[api/auth]]"),
+            entry(2, "Suffix", Some((9, "docs/api/auth.md")), ""),
+            entry(3, "Named", Some((9, "x/two.md")), named),
+        ];
+        assert_eq!(links(&entries), [(1, 3, Link)]);
+    }
+
+    #[test]
+    fn equal_ends_of_paths_go_to_the_nearest_then_the_shortest_then_the_path_order() {
+        let entries = [
+            entry(1, "One", Some((9, "docs/b/one.md")), "[[guide/setup]]"),
+            entry(2, "Far", Some((9, "docs/a/guide/setup.md")), ""),
+            entry(3, "Near", Some((9, "docs/b/x/guide/setup.md")), ""),
+            entry(4, "Nearer", Some((9, "docs/b/guide/setup.md")), ""),
+        ];
+        assert_eq!(links(&entries), [(1, 4, Link)]);
+        let apart = [
+            entry(1, "One", Some((9, "top.md")), "[[guide/setup]]"),
+            entry(2, "Long", Some((9, "zzz/yyy/guide/setup.md")), ""),
+            entry(3, "Later", Some((9, "b/guide/setup.md")), ""),
+            entry(4, "First", Some((9, "a/guide/setup.md")), ""),
+        ];
+        assert_eq!(links(&apart), [(1, 4, Link)], "shortest, then path order");
     }
 
     #[test]
