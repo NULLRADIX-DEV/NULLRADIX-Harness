@@ -207,6 +207,214 @@
         "method": "GET",
         "path": "/api/v1/ticket-drafts/{{plain}}"
       }
+    },
+    {
+      "name": "a second board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Other"
+        }
+      },
+      "save": {
+        "other": "json.id"
+      }
+    },
+    {
+      "name": "a cancelled draft cannot be accepted",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts/{{sleeper}}/accept",
+        "body": {
+          "drafts": [
+            {
+              "title": "Add the login form"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a plain run is no draft to accept",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts/{{plain}}/accept",
+        "body": {
+          "drafts": [
+            {
+              "title": "Add the login form"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a draft of another board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{other}}/ticket-drafts/{{draft}}/accept",
+        "body": {
+          "drafts": [
+            {
+              "title": "Add the login form"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "an agent cannot accept",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts/{{draft}}/accept",
+        "body": {
+          "drafts": [
+            {
+              "title": "Add the login form"
+            }
+          ]
+        },
+        "headers": {
+          "X-Nullradix-Run": "run-1"
+        }
+      }
+    },
+    {
+      "name": "an unknown field in a draft",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts/{{draft}}/accept",
+        "body": {
+          "drafts": [
+            {
+              "title": "Add the login form",
+              "spec": "001-login"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "no drafts",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts/{{draft}}/accept",
+        "body": {
+          "drafts": []
+        }
+      }
+    },
+    {
+      "name": "broken drafts name their fields",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts/{{draft}}/accept",
+        "body": {
+          "drafts": [
+            {
+              "title": "Add the login form",
+              "dependsOn": [0, 5]
+            },
+            {
+              "title": "   ",
+              "steps": ["Form", " "]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "dependencies in a circle",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts/{{draft}}/accept",
+        "body": {
+          "drafts": [
+            {
+              "title": "Add the login form",
+              "dependsOn": [1]
+            },
+            {
+              "title": "Check the password",
+              "dependsOn": [0]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "two drafts with one title",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts/{{draft}}/accept",
+        "body": {
+          "drafts": [
+            {
+              "title": "Add the login form"
+            },
+            {
+              "title": " add the LOGIN form "
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "nothing was created yet",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/tickets?boardId={{board}}"
+      }
+    },
+    {
+      "name": "accept the edited drafts",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts/{{draft}}/accept",
+        "body": {
+          "drafts": [
+            {
+              "title": "Add the login form",
+              "description": "People sign in with a mail and a password.",
+              "acceptance": "- the form shows both fields",
+              "steps": ["Build the form"],
+              "labels": ["ui"],
+              "dependsOn": [1]
+            },
+            {
+              "title": "Check the password",
+              "description": "Refuse a wrong password."
+            },
+            {
+              "title": "Lock the account",
+              "acceptance": "- the sixth try is refused",
+              "dependsOn": [0]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the board has the tickets with their dependencies",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/tickets?boardId={{board}}"
+      }
+    },
+    {
+      "name": "accept the same drafts again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts/{{draft}}/accept",
+        "body": {
+          "drafts": [
+            {
+              "title": "Add the login form"
+            }
+          ]
+        }
+      }
     }
   ]
 }

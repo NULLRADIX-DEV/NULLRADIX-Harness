@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BOARD_STORAGE_KEY } from '../../features/board/boardChoice';
 import { getThemeNotice } from '../../shared/lib/themeNotice';
 import { BOARD_ID } from '../../test/boardServer';
+import { interfaceServer } from '../../test/fakeApi';
 import { SIDE_BOARD_ID, renderShell } from '../../test/renderShell';
 import { ShellEscape } from './ShellEscape';
 
@@ -72,6 +73,9 @@ function SdkShell() {
 
 const ocean = (slots: ThemeSlots) => ({ id: 'ocean', slots });
 
+// The get started entry joins the navigation; these tests count the standard entries.
+const guideHidden = () => ({ routes: interfaceServer({ setupDismissed: true }).routes });
+
 // A shell trying to change the parts it was given.
 function Tamper({ parts, nav }: ShellProps) {
   let refused = 0;
@@ -110,6 +114,7 @@ describe('the slot Shell', () => {
       'Dashboard',
       'Questions',
       'Memory',
+      'Docs',
       'Sessions',
       'Settings',
     ]);
@@ -157,14 +162,14 @@ describe('the slot Shell', () => {
 
 describe('the parts of the shell', () => {
   it('cannot be changed by the theme, so the built-in shell keeps them', async () => {
-    renderShell(ocean({ Shell: Tamper }));
+    renderShell(ocean({ Shell: Tamper }), guideHidden());
     const tamper = await screen.findByTestId('tamper');
     expect(tamper.dataset['refused']).toBe('2');
     expect(within(tamper).getByRole('link', { name: 'Inbox' })).toBeVisible();
     const escape = within(screen.getByRole('navigation', { name: 'Leave theme' }));
     await userEvent.click(escape.getByRole('link', { name: 'Settings' }));
     const main = within(await screen.findByRole('navigation', { name: 'Main navigation' }));
-    expect(main.getAllByRole('link')).toHaveLength(7);
+    expect(main.getAllByRole('link')).toHaveLength(8);
     expect(screen.getByRole('button', { name: /Daemon status/ })).toBeVisible();
   });
 });
@@ -242,12 +247,13 @@ describe('the way out of a theme shell', () => {
         },
         Panel: ({ children }) => <div data-themed-panel="">{children}</div>,
       }),
+      guideHidden(),
     );
     await userEvent.click(await screen.findByRole('link', { name: 'Settings' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
     expect(icons).not.toHaveBeenCalled();
     expect(document.querySelector('[data-slot], [data-themed-panel], i[data-icon]')).toBeNull();
-    expect(document.querySelectorAll('.nav svg.nav-icon')).toHaveLength(7);
+    expect(document.querySelectorAll('.nav svg.nav-icon')).toHaveLength(8);
   });
 
   it('reloads in safe mode from the escape bar', async () => {
@@ -273,9 +279,10 @@ describe('the slot NavIcon', () => {
           return <i data-icon={name} />;
         },
       }),
+      guideHidden(),
     );
     const nav = within(await screen.findByRole('navigation', { name: 'Main navigation' }));
-    expect(nav.getAllByRole('link')).toHaveLength(7);
+    expect(nav.getAllByRole('link')).toHaveLength(8);
     expect(document.querySelector('a[href="/board"] i[data-icon="board"]')).not.toBeNull();
     expect(document.querySelector('a[href="/settings"] i[data-icon="settings"]')).not.toBeNull();
     expect(document.querySelector('svg.nav-icon')).toBeNull();
@@ -297,7 +304,7 @@ describe('the slot NavIcon', () => {
 
   it('falls back to the built-in icons when it throws', () => {
     renderShell(ocean({ NavIcon: Broken }));
-    expect(document.querySelectorAll('.nav svg.nav-icon')).toHaveLength(7);
+    expect(document.querySelectorAll('.nav svg.nav-icon')).toHaveLength(8);
     expect(getThemeNotice()?.message).toContain('"ocean"');
   });
 });

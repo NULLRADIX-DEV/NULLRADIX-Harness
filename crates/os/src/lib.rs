@@ -53,6 +53,6 @@ pub use project_settings::{
 pub use secrets::{FileSecrets, SecretBackend, SecretError, system_secrets};
 pub use source_walk::{
     FolderFile, FolderFiles, ReadText, WalkError, WalkRules, Walked, plain_file, plain_files,
-    read_file, read_markdown, read_markdown_head, walk_markdown,
+    read_file, read_markdown, read_markdown_head, replace_markdown, walk_markdown,
 };
 pub use toast::show_toast;

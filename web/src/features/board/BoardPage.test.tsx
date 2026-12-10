@@ -306,6 +306,43 @@ describe('BoardPage', () => {
     });
   });
 
+  it('opens the repository dialog of the board a link names, once, and drops the link', async () => {
+    boardServer({
+      boards: [board(), board({ id: OTHER_BOARD, name: 'Side' })],
+      entries: [entry(ticket())],
+    });
+    renderApp(`/board?board=${OTHER_BOARD}&repository=1`, { history: 'browser' });
+    const repository = await screen.findByRole('dialog', { name: 'Repository of Side' });
+    await waitFor(() => {
+      expect(window.location.search).toBe('');
+    });
+    await userEvent.click(within(repository).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(window.location.search).toBe('');
+  });
+
+  it('opens the repository dialog of the shown board by link on a page already open', async () => {
+    boardServer({ entries: [entry(ticket())] });
+    const { router } = renderApp('/board', { history: 'browser' });
+    expect(await screen.findByText('Show the board')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await act(() => router.navigate('/board?repository=1'));
+    expect(await screen.findByRole('dialog', { name: 'Repository of Main' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(window.location.search).toBe('');
+    });
+  });
+
+  it('only drops the repository link while there is no board', async () => {
+    boardServer({ boards: [] });
+    renderApp('/board?repository=1', { history: 'browser' });
+    expect(await screen.findByText('No board yet')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(window.location.search).toBe('');
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('keeps a linked dialog closed while the address still holds the link', async () => {
     boardServer({ entries: [entry(ticket())] });
     const { router } = renderApp('/board');

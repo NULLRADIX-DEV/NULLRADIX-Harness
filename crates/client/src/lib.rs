@@ -8,5 +8,5 @@ pub mod token;
 
 pub use discovery::{Discovery, DiscoveryError, DiscoveryFile, STOP_GRACE};
 pub use hold::StartHold;
-pub use http::{AgentContext, Client, ClientError};
+pub use http::{AgentContext, Client, ClientError, CostsFilter};
 pub use spool::{Spool, SpooledHook};

@@ -1,9 +1,11 @@
 import { accountsLive } from '../features/accounts/queries';
 import { machinesLive } from '../features/boards/manage';
 import { commitsLive } from '../features/board/commitQueries';
+import { budgetsLive } from '../features/costs/budgetQueries';
 import { costsLive } from '../features/costs/queries';
 import { boardsLive } from '../features/boards/queries';
 import { dispatcherLive } from '../features/dispatcher/queries';
+import { docsLive } from '../features/docs/queries';
 import { inboxLive } from '../features/inbox/queries';
 import { knownValuesLive } from '../features/knownValues/queries';
 import { memoryLive } from '../features/memory/queries';
@@ -59,6 +61,8 @@ export const liveRegistry = defineChangeRegistry(
   backupsLive,
   pluginLive,
   memorySourcesLive,
+  docsLive,
   searchLive,
   costsLive,
+  budgetsLive,
 );

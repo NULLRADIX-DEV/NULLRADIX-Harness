@@ -88,10 +88,26 @@ export function MemoryIcon() {
   );
 }
 
+export function DocsIcon() {
+  return (
+    <LineIcon>
+      <path d="M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 17h7" />
+    </LineIcon>
+  );
+}
+
 export function SessionsIcon() {
   return (
     <LineIcon>
       <path d="M4 5h16v14H4zM8 10l3 2-3 2M13 14h3" />
+    </LineIcon>
+  );
+}
+
+export function GuideIcon() {
+  return (
+    <LineIcon>
+      <path d="M10 6h10M10 12h10M10 18h10M4 5.5l1.2 1.2L7 4.8M4 11.5l1.2 1.2L7 10.8M4 17.5l1.2 1.2L7 16.8" />
     </LineIcon>
   );
 }

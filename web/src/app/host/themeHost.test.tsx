@@ -89,6 +89,7 @@ describe('nav', () => {
       { id: 'dashboard', label: 'Dashboard', href: '/dashboard', active: false },
       { id: 'questions', label: 'Questions', href: '/questions', active: false },
       { id: 'memory', label: 'Memory', href: '/memory', active: false },
+      { id: 'docs', label: 'Docs', href: '/docs', active: false },
       { id: 'sessions', label: 'Sessions', href: '/sessions', active: true },
       { id: 'settings', label: 'Settings', href: '/settings', active: false },
     ]);
@@ -494,7 +495,12 @@ describe('openSearch', () => {
 
 describe('without theme code', () => {
   it('asks the daemon for nothing the host would need', async () => {
-    renderShell(ocean, { codeEnabled: false, path: '/sessions' });
+    // the get started entry reads the boards and more while the guide shows
+    renderShell(ocean, {
+      codeEnabled: false,
+      path: '/sessions',
+      routes: interfaceServer({ setupDismissed: true }).routes,
+    });
     await screen.findByRole('heading', { level: 1, name: 'Sessions' });
     expect(fakeCalls('GET /api/v1/boards')).toHaveLength(0);
     expect(fakeCalls('GET /api/v1/projects')).toHaveLength(0);

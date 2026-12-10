@@ -4,21 +4,22 @@ use std::time::Duration;
 use nullradix_api::{
     API_PREFIX, API_VERSION, AcceptTicket, AccountDto, AccountList, AccountLoginDto,
     AccountStatusList, AddCatalogSource, AddComment, AddQuestionComment, AddStep, AnswerQuestion,
-    BACKUP_TIMEOUT, BackupDto, BackupsDto, BoardDeleted, BoardDto, BoardList, CatalogDto,
-    CatalogSourceDto, CatalogSourceListDto, ChangeStep, ChooseTheme, ClaimPlanning, ClaimSession,
-    ClaimTicket, CommentDto, CommentList, ConfirmationDto, CreateAccount, CreateAccountLogin,
-    CreateBoard, CreateCustomization, CreateNote, CreateProject, CreateQuestion, CreateTicket,
-    CustomizationDto, CustomizationList, DecideQuestion, DispatcherConfigView, DispatcherStatusDto,
-    DropNote, EffectiveDto, ExtensionPointDto, FavoriteDto, FavoriteList, FileDiffDto,
-    FinishTicket, FinishedTicket, Handoff, Health, HookEventDto, HookEventList, HookKindDto,
-    HookReplyDto, InboxList, LoginCode, LoginDto, MarkFavorite, MergeRetryDto, MoveStep,
-    MoveTicket, NextPlanning, NextPlanningClaim, NoteDto, NoteList, PassReportDto, PauseDispatcher,
-    PreviewPrompt, Problem, ProjectDto, ProjectList, PromoteNote, PromotedNote, PromptDetail,
-    PromptKindDto, PromptListDto, PromptPreviewDto, QuestionCommentDto, QuestionDetailDto,
-    QuestionList, RUN_HEADER, RebaseCustomization, ReleaseTicket, RenameBoard, RenameProject,
-    RepositoryList, RestoreBackup, RestoreStarted, RetryMerge, ReturnReview, RunDto, RunList,
-    RunOutput, RunnerList, SESSION_HEADER, SaveThemeSettings, SecretsHealth, SeenNote,
-    SessionChangesDto, SessionDetailDto, SessionDto, SessionList, SetBoardRepository, SetPrompt,
+    BACKUP_TIMEOUT, BackupDto, BackupsDto, BoardDeleted, BoardDto, BoardList, BudgetDto,
+    BudgetList, CatalogDto, CatalogSourceDto, CatalogSourceListDto, ChangeStep, ChooseTheme,
+    ClaimPlanning, ClaimSession, ClaimTicket, CommentDto, CommentList, ConfirmationDto,
+    CostReportDto, CreateAccount, CreateAccountLogin, CreateBoard, CreateCustomization, CreateNote,
+    CreateProject, CreateQuestion, CreateTicket, CustomizationDto, CustomizationList,
+    DecideQuestion, DispatcherConfigView, DispatcherStatusDto, DropNote, EffectiveDto,
+    ExtensionPointDto, FavoriteDto, FavoriteList, FileDiffDto, FinishTicket, FinishedTicket,
+    Handoff, Health, HookEventDto, HookEventList, HookKindDto, HookReplyDto, InboxList, LoginCode,
+    LoginDto, MarkFavorite, MergeRetryDto, MoveStep, MoveTicket, NextPlanning, NextPlanningClaim,
+    NoteDto, NoteList, PassReportDto, PauseDispatcher, PreviewPrompt, Problem, ProjectDto,
+    ProjectList, PromoteNote, PromotedNote, PromptDetail, PromptKindDto, PromptListDto,
+    PromptPreviewDto, QuestionCommentDto, QuestionDetailDto, QuestionList, RUN_HEADER,
+    RebaseCustomization, ReleaseBudget, ReleaseTicket, RenameBoard, RenameProject, RepositoryList,
+    RestoreBackup, RestoreStarted, RetryMerge, ReturnReview, RunDto, RunList, RunOutput,
+    RunnerList, SESSION_HEADER, SaveThemeSettings, SecretsHealth, SeenNote, SessionChangesDto,
+    SessionDetailDto, SessionDto, SessionList, SetBoardRepository, SetPrompt,
     SetQuestionDependencies, SetQuestionTickets, SetRunToken, StartLogin, StartRun, StartTicket,
     StartedTicket, StepUpCode, SubmitResearch, ThemeDto, ThemeListDto, ThemeSettingsDto,
     TicketDetailDto, TicketDto, TicketList, TranscriptPageDto, TurnOffCode, UpdateAccount,
@@ -350,6 +351,26 @@ impl Client {
 
     pub fn dispatcher_config(&self) -> Result<DispatcherConfigView, ClientError> {
         self.get_json("/dispatcher/config")
+    }
+
+    pub fn costs(&self, filter: &CostsFilter<'_>) -> Result<CostReportDto, ClientError> {
+        self.get_json(&format!("/costs{}", filter.query()))
+    }
+
+    pub fn list_budgets(&self) -> Result<BudgetList, ClientError> {
+        self.get_json("/budgets")
+    }
+
+    pub fn get_budget(&self, id: Uuid) -> Result<BudgetDto, ClientError> {
+        self.get_json(&format!("/budgets/{id}"))
+    }
+
+    pub fn release_budget(
+        &self,
+        id: Uuid,
+        input: &ReleaseBudget,
+    ) -> Result<BudgetDto, ClientError> {
+        self.post_json(&format!("/budgets/{id}/release"), input, 200)
     }
 
     pub fn dispatcher_prompts(&self) -> Result<PromptListDto, ClientError> {
@@ -1664,6 +1685,35 @@ impl Client {
     }
 }
 
+/// The filters of `GET /costs`; days are `YYYY-MM-DD` and the daemon checks them.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct CostsFilter<'a> {
+    pub from: Option<&'a str>,
+    pub to: Option<&'a str>,
+    pub group_by: Option<&'a str>,
+    pub ticket_key: Option<&'a str>,
+}
+
+impl CostsFilter<'_> {
+    /// The query string with its leading `?`, empty when nothing is set.
+    fn query(&self) -> String {
+        let pairs: Vec<String> = [
+            ("from", self.from),
+            ("to", self.to),
+            ("groupBy", self.group_by),
+            ("ticketKey", self.ticket_key),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|value| format!("{name}={}", segment(value))))
+        .collect();
+        if pairs.is_empty() {
+            String::new()
+        } else {
+            format!("?{}", pairs.join("&"))
+        }
+    }
+}
+
 /// A path segment keeping a typed value from reaching another route.
 fn customization_route(point: ExtensionPointDto, name: &str) -> String {
     let point = match point {
@@ -2177,6 +2227,9 @@ mod tests {
                 boards.clone(),
                 runners.clone(),
                 store.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                signal.clone(),
             )),
             boards,
             tickets,
@@ -2234,6 +2287,14 @@ mod tests {
             interface_settings: Arc::new(
                 nullradix_app::interface_settings::InterfaceSettingsService::new(
                     store.clone(),
+                    Arc::new(SystemClock),
+                    signal.clone(),
+                ),
+            ),
+            notification_settings: Arc::new(
+                nullradix_app::notification_settings::NotificationSettingsService::new(
+                    store.clone(),
+                    nullradix_app::secrets::testing::memory_vault(store.clone()),
                     Arc::new(SystemClock),
                     signal.clone(),
                 ),
@@ -2488,6 +2549,56 @@ mod tests {
             .with_token(daemon.token.clone())
             .stop_daemon()
             .unwrap();
+    }
+
+    #[test]
+    fn a_costs_query_names_only_what_is_set_and_escapes_it() {
+        assert_eq!(CostsFilter::default().query(), "");
+        let filter = CostsFilter {
+            from: Some("2026-12-01"),
+            to: None,
+            group_by: Some("ticket"),
+            ticket_key: Some("ARC-1&groupBy=day"),
+        };
+        assert_eq!(
+            filter.query(),
+            "?from=2026-12-01&groupBy=ticket&ticketKey=ARC-1%26groupBy%3Dday"
+        );
+    }
+
+    #[test]
+    fn reads_costs_and_budgets_and_refuses_the_release_of_a_missing_budget() {
+        let daemon = spawn_daemon();
+        let client = Client::new(daemon.address, PATIENT, PATIENT).with_token(daemon.token.clone());
+        assert_eq!(client.list_budgets().unwrap().items.len(), 0);
+        let report = client
+            .costs(&CostsFilter {
+                from: Some("2026-11-20"),
+                to: Some("2026-11-22"),
+                group_by: None,
+                ticket_key: None,
+            })
+            .unwrap();
+        assert_eq!(
+            (report.from.as_str(), report.items.len()),
+            ("2026-11-20", 3)
+        );
+        let refused = client
+            .costs(&CostsFilter {
+                group_by: Some("team"),
+                ..CostsFilter::default()
+            })
+            .unwrap_err();
+        assert!(matches!(refused, ClientError::Refused { status: 422, .. }));
+        let missing = Uuid::from_u128(7);
+        let refused = client.get_budget(missing).unwrap_err();
+        assert!(matches!(refused, ClientError::Refused { status: 404, .. }));
+        let refused = client
+            .release_budget(missing, &ReleaseBudget { version: 1 })
+            .unwrap_err();
+        assert!(
+            matches!(&refused, ClientError::Refused { status: 404, code, .. } if code == "budget-not-found")
+        );
     }
 
     #[test]
