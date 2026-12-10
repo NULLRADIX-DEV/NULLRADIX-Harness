@@ -39,7 +39,7 @@
       }
     },
     {
-      "name": "an agent proposal is exported too",
+      "name": "an agent entry is exported too",
       "http": {
         "method": "POST",
         "path": "/api/v1/memory",

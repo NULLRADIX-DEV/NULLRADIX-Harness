@@ -11,13 +11,17 @@ use nullradix_app::memory::{
 use nullradix_app::{AppError, ErrorKind};
 use nullradix_domain::{
     Id, MemoryEdge, MemoryEdgeKind, MemoryError, MemoryKind, MemoryOrigin, MemoryQuery,
-    MemoryScope, MemoryState, Run, RunKind, Timestamp, memory_proposer, memory_tags,
+    MemoryScope, MemoryState, Run, RunKind, Timestamp, claude_code_writer, memory_tags,
+    memory_writer,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::auth::{AgentContext, RUN_HEADER, SESSION_HEADER};
+use crate::auth::{
+    AgentContext, CLAUDE_CODE_CLIENT, CLIENT_HEADER, CWD_HEADER, RUN_HEADER, SESSION_HEADER,
+    folder_of_header,
+};
 use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -47,7 +51,7 @@ impl From<MemoryKind> for MemoryKindDto {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum MemoryStateDto {
-    /// Waits for the person.
+    /// Left over from before agents wrote at once: waits for the person.
     Proposed,
     Active,
     Rejected,
@@ -123,7 +127,7 @@ pub struct MemoryDto {
     /// Goes into every run prompt of its scope.
     pub always: bool,
     pub origin: MemoryOriginDto,
-    /// `run:<id>` or `session:<id>` for entries an agent proposed.
+    /// `run:<id>`, `session:<id>` or `claude-code:<key or none>` for entries an agent wrote.
     pub proposed_by: Option<String>,
     /// The file of a sync source the entry comes from, relative to the source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -360,7 +364,7 @@ impl From<MemoryGraph> for MemoryGraphDto {
     }
 }
 
-/// A new entry; an agent's lands as a proposal unless it is a plain experience.
+/// A new entry; one of an agent or a Claude Code session is active at once, `always` included.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateMemory {
@@ -413,7 +417,7 @@ pub struct UpdateMemory {
     pub version: i64,
 }
 
-/// A decision on a proposal.
+/// A decision on a proposal left from before agents wrote at once.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DecideMemory {
@@ -500,8 +504,8 @@ fn header_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|value| value.to_str().ok())
 }
 
-/// Whether the run a header names is a running work or merge run; only those may propose.
-async fn proposing_run(state: &ApiState, text: &str) -> Result<bool, AppError> {
+/// Whether the run a header names is a running work or merge run; only those may write.
+async fn writing_run(state: &ApiState, text: &str) -> Result<bool, AppError> {
     let Ok(id) = text.trim().parse::<Id<Run>>() else {
         return Ok(false);
     };
@@ -516,16 +520,52 @@ async fn proposing_run(state: &ApiState, text: &str) -> Result<bool, AppError> {
     }
 }
 
-/// The agent the headers name; a run proposes only if the daemon knows it as a work or merge run.
+/// The agent the headers name; a run writes only if the daemon knows it as a work or merge run.
 pub(crate) async fn agent(state: &ApiState, headers: &HeaderMap) -> Result<MemoryActor, AppError> {
     let run = header_value(headers, RUN_HEADER);
     if let Some(run) = run.filter(|run| !run.trim().is_empty())
-        && !proposing_run(state, run).await?
+        && !writing_run(state, run).await?
     {
-        return Ok(MemoryActor::Agent { proposer: None });
+        return Ok(MemoryActor::Agent { writer: None });
     }
     Ok(MemoryActor::Agent {
-        proposer: memory_proposer(run, header_value(headers, SESSION_HEADER)),
+        writer: memory_writer(run, header_value(headers, SESSION_HEADER)),
+    })
+}
+
+/// Whether the headers name an interactive Claude Code session: the client, no run or session.
+fn claude_code_session(headers: &HeaderMap) -> bool {
+    !headers.contains_key(RUN_HEADER)
+        && !headers.contains_key(SESSION_HEADER)
+        && header_value(headers, CLIENT_HEADER)
+            .is_some_and(|client| client.trim().eq_ignore_ascii_case(CLAUDE_CODE_CLIENT))
+}
+
+/// Whether `actor`, as the headers name it, may write entries.
+pub(crate) fn may_write(actor: &MemoryActor, headers: &HeaderMap) -> bool {
+    matches!(actor, MemoryActor::Agent { writer: Some(_) }) || claude_code_session(headers)
+}
+
+/// The agent as `agent` names it; a Claude Code session is named by the project of its folder.
+pub(crate) async fn writing_agent(
+    state: &ApiState,
+    headers: &HeaderMap,
+) -> Result<MemoryActor, AppError> {
+    let actor = agent(state, headers).await?;
+    if !claude_code_session(headers) {
+        return Ok(actor);
+    }
+    let project = match header_value(headers, CWD_HEADER).and_then(folder_of_header) {
+        Some(folder) => {
+            state
+                .boards
+                .project_key_at(state.runners.local().id(), &folder)
+                .await?
+        }
+        None => None,
+    };
+    Ok(MemoryActor::Agent {
+        writer: Some(claude_code_writer(project.as_deref())),
     })
 }
 
@@ -537,6 +577,19 @@ pub(crate) async fn actor(
 ) -> Result<MemoryActor, AppError> {
     if context.is_agent() {
         agent(state, headers).await
+    } else {
+        Ok(MemoryActor::Person)
+    }
+}
+
+/// Like `actor`, for a request that writes an entry.
+async fn writing_actor(
+    state: &ApiState,
+    context: AgentContext,
+    headers: &HeaderMap,
+) -> Result<MemoryActor, AppError> {
+    if context.is_agent() {
+        writing_agent(state, headers).await
     } else {
         Ok(MemoryActor::Person)
     }
@@ -736,8 +789,8 @@ pub(crate) async fn memory_graph(
         (status = 201, body = MemoryDto,
             headers(("Location" = String, description = "URL of the entry"))),
         (status = 401, body = Problem),
-        (status = 403, description = "`memory-proposer-unknown`: an agent names no run or session", body = Problem),
-        (status = 409, description = "`memory-proposal-limit`: the run or session proposed too much", body = Problem),
+        (status = 403, description = "`memory-writer-unknown`: an agent names no run, session or Claude Code client", body = Problem),
+        (status = 409, description = "`memory-write-limit`: the run, session or Claude Code project wrote too much in the last day", body = Problem),
         (status = 422, description = "Bad field or scope", body = Problem),
     )
 )]
@@ -763,7 +816,7 @@ pub(crate) async fn create_memory(
     };
     let view = state
         .memory
-        .create(&actor(&state, context, &headers).await?, &input)
+        .create(&writing_actor(&state, context, &headers).await?, &input)
         .await?;
     let dto = MemoryDto::from(view);
     let mut response = HeaderMap::new();

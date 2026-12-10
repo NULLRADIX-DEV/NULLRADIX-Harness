@@ -11,7 +11,7 @@ use nullradix_domain::{
 use crate::projects::{self, ProjectRepository};
 use crate::repositories::{BranchCreation, RunnerService, refusal_on};
 use crate::tickets::{self, TicketRepository};
-use crate::{AppError, Change, ChangeSignal, Clock, IdGenerator};
+use crate::{AppError, Change, ChangeSignal, Clock, ErrorKind, IdGenerator};
 
 #[async_trait]
 pub trait ActorRepository: Send + Sync {
@@ -373,6 +373,24 @@ impl BoardService {
             Some(key) => self.repository.list_by_checkout(runner, &key).await,
             None => Ok(Vec::new()),
         }
+    }
+
+    /// Key of the one project whose boards claim the repository holding `path` on `runner`.
+    pub async fn project_key_at(
+        &self,
+        runner: Id<Runner>,
+        path: &str,
+    ) -> Result<Option<String>, AppError> {
+        let boards = match self.list_by_checkout(runner, path).await {
+            Ok(boards) => boards,
+            Err(error) if error.kind() == ErrorKind::Invalid => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let mut keys = boards.into_iter().map(|summary| summary.project_key);
+        let Some(first) = keys.next() else {
+            return Ok(None);
+        };
+        Ok(keys.all(|key| key == first).then_some(first))
     }
 
     /// Deletes the board with its tickets; open ones only with `delete_open`, as in legacy.

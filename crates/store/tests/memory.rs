@@ -10,9 +10,12 @@ use nullradix_app::memory::{
     MemoryView, ScopeFilter, ScopeInput,
 };
 use nullradix_app::projects::ProjectService;
-use nullradix_app::{ChangeFeed, ChangeOp, ChangeSignal, Entity, SystemClock, UuidV7Generator};
+use nullradix_app::{
+    ChangeFeed, ChangeOp, ChangeSignal, Clock, Entity, SystemClock, UuidV7Generator,
+};
 use nullradix_domain::{
-    Board, Id, MemoryKind, MemoryOrigin, MemoryQuery, MemoryScope, MemoryState, Project, Timestamp,
+    Board, Id, MemoryDraft, MemoryEntry, MemoryKind, MemoryOrigin, MemoryQuery, MemoryScope,
+    MemoryState, Project, Timestamp, Validity,
 };
 use nullradix_store::Store;
 
@@ -99,6 +102,29 @@ fn filter(query: &str) -> MemoryFilter {
     }
 }
 
+/// Stores a global rule as agents proposed them before they wrote at once.
+async fn leave_a_proposal(fx: &Fixture, title: &str) -> Id<MemoryEntry> {
+    let draft = MemoryDraft::new(
+        MemoryScope::Global,
+        MemoryKind::Rule,
+        title,
+        "x",
+        &[] as &[&str],
+        false,
+        Validity::default(),
+    )
+    .unwrap();
+    let id = Id::from_uuid(uuid::Uuid::now_v7());
+    let mut record = MemoryEntry::by_agent(id, draft, String::from("run:wish"), SystemClock.now())
+        .record()
+        .clone();
+    record.state = MemoryState::Proposed;
+    let mut write = MemoryRepository::begin(fx.store.as_ref()).await.unwrap();
+    write.insert(&MemoryEntry::restore(record)).await.unwrap();
+    write.commit().await.unwrap();
+    id
+}
+
 async fn titles(fx: &Fixture, filter: &MemoryFilter) -> Vec<String> {
     fx.memory
         .list(&MemoryActor::Person, filter)
@@ -123,7 +149,7 @@ async fn an_entry_round_trips_with_every_field_and_feeds_changes() {
         .memory
         .create(
             &MemoryActor::Agent {
-                proposer: Some(String::from("run:r1")),
+                writer: Some(String::from("run:r1")),
             },
             &entry,
         )
@@ -136,15 +162,11 @@ async fn an_entry_round_trips_with_every_field_and_feeds_changes() {
     assert_eq!(record.scope, MemoryScope::Project(fx.project));
     assert_eq!(read.project_key.as_deref(), Some("ARC"));
     assert_eq!(record.tags, ["sqlite", "store"]);
-    assert_eq!(record.state, MemoryState::Proposed);
+    assert_eq!(record.state, MemoryState::Active);
+    assert!(record.always);
     assert_eq!(record.origin, MemoryOrigin::Agent);
+    assert_eq!(record.proposed_by.as_deref(), Some("run:r1"));
     assert_eq!(record.validity.from, Some(Timestamp::from_millis(10)));
-    let confirmed = fx
-        .memory
-        .confirm(&MemoryActor::Person, &id, Some("good"), record.version)
-        .await
-        .unwrap();
-    assert_eq!(confirmed.entry.record().state, MemoryState::Active);
     let edited = fx
         .memory
         .update(
@@ -154,7 +176,7 @@ async fn an_entry_round_trips_with_every_field_and_feeds_changes() {
                 title: Some(String::from("Keep WAL")),
                 ..MemoryPatch::default()
             },
-            confirmed.entry.record().version,
+            read.entry.record().version,
         )
         .await
         .unwrap();
@@ -189,15 +211,7 @@ async fn an_entry_round_trips_with_every_field_and_feeds_changes() {
         .filter(|change| change.entity == Entity::Memory)
         .map(|change| change.op)
         .collect();
-    assert_eq!(
-        ops,
-        [
-            ChangeOp::Insert,
-            ChangeOp::Update,
-            ChangeOp::Update,
-            ChangeOp::Delete
-        ]
-    );
+    assert_eq!(ops, [ChangeOp::Insert, ChangeOp::Update, ChangeOp::Delete]);
 }
 
 #[tokio::test]
@@ -497,12 +511,7 @@ async fn filters_narrow_by_kind_state_tag_scope_and_force() {
     let mut expired = input("global", "Expired", "x");
     expired.valid_until = Some(5);
     fx.memory.create(&person, &expired).await.unwrap();
-    let agent = MemoryActor::Agent {
-        proposer: Some(String::from("run:wish")),
-    };
-    let mut wish = input("global", "Wish", "x");
-    wish.kind = String::from("rule");
-    fx.memory.create(&agent, &wish).await.unwrap();
+    leave_a_proposal(&fx, "Wish").await;
 
     let mut by = filter("");
     by.kind = Some(MemoryKind::Rule);
@@ -934,13 +943,13 @@ async fn lists_carry_a_summary_from_the_front_matter() {
 }
 
 #[tokio::test]
-async fn parallel_proposals_of_one_run_stop_at_the_limit() {
+async fn parallel_writes_of_one_run_stop_at_the_limit() {
     let fx = Arc::new(fixture().await);
     let agent = MemoryActor::Agent {
-        proposer: Some(String::from("run:busy")),
+        writer: Some(String::from("run:busy")),
     };
-    let limit = usize::try_from(nullradix_app::memory::MEMORY_PROPOSALS_MAX).unwrap();
-    // every proposal waits here: all of them reach the store together
+    let limit = usize::try_from(nullradix_app::memory::MEMORY_WRITES_MAX).unwrap();
+    // every write waits here: all of them reach the store together
     let gate = Arc::new(tokio::sync::Barrier::new(limit + 10));
     let mut tasks = Vec::new();
     for n in 0..limit + 10 {
@@ -948,7 +957,7 @@ async fn parallel_proposals_of_one_run_stop_at_the_limit() {
         let agent = agent.clone();
         let gate = gate.clone();
         tasks.push(tokio::spawn(async move {
-            let mut entry = input("global", &format!("Proposal {n}"), "x");
+            let mut entry = input("global", &format!("Note {n}"), "x");
             entry.kind = String::from("rule");
             gate.wait().await;
             fx.memory.create(&agent, &entry).await
@@ -960,7 +969,7 @@ async fn parallel_proposals_of_one_run_stop_at_the_limit() {
         match task.await.unwrap() {
             Ok(_) => stored += 1,
             Err(error) => {
-                assert_eq!(error.code(), "memory-proposal-limit");
+                assert_eq!(error.code(), "memory-write-limit");
                 refused += 1;
             }
         }
@@ -1029,4 +1038,79 @@ async fn counts_entries_per_area() {
         [(Some(String::from("ARC")), 1)]
     );
     assert_eq!(counts(&fx, MemoryState::Proposed).await, []);
+}
+
+/// Stores a rule written by `writer` at `created_at`, in `state`.
+async fn store_written(fx: &Fixture, writer: &str, created_at: i64, state: MemoryState) {
+    let draft = MemoryDraft::new(
+        MemoryScope::Global,
+        MemoryKind::Rule,
+        "Written",
+        "twelve bytes",
+        &[] as &[&str],
+        false,
+        Validity::default(),
+    )
+    .unwrap();
+    let id = Id::from_uuid(uuid::Uuid::now_v7());
+    let mut record = MemoryEntry::by_agent(
+        id,
+        draft,
+        writer.to_owned(),
+        Timestamp::from_millis(created_at),
+    )
+    .record()
+    .clone();
+    record.state = state;
+    let mut write = MemoryRepository::begin(fx.store.as_ref()).await.unwrap();
+    write.insert(&MemoryEntry::restore(record)).await.unwrap();
+    write.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_written_totals_count_one_writer_after_the_window_start_whatever_became_of_the_entries()
+{
+    let fx = fixture().await;
+    store_written(&fx, "run:a", 100, MemoryState::Active).await;
+    store_written(&fx, "run:a", 101, MemoryState::Archived).await;
+    store_written(&fx, "run:a", 102, MemoryState::Rejected).await;
+    store_written(&fx, "run:a", 103, MemoryState::Proposed).await;
+    store_written(&fx, "run:b", 200, MemoryState::Active).await;
+    fx.memory
+        .create(&MemoryActor::Person, &input("global", "By the person", "x"))
+        .await
+        .unwrap();
+    let mut write = MemoryRepository::begin(fx.store.as_ref()).await.unwrap();
+    let since = |millis| Timestamp::from_millis(millis);
+    let all = write.written_by("run:a", since(99)).await.unwrap();
+    assert_eq!((all.count, all.bytes), (4, 4 * 12));
+    // an entry written exactly at the window start has left the window
+    let later = write.written_by("run:a", since(100)).await.unwrap();
+    assert_eq!((later.count, later.bytes), (3, 3 * 12));
+    let none = write.written_by("run:a", since(103)).await.unwrap();
+    assert_eq!(none.count, 0);
+    let other = write.written_by("run:b", since(0)).await.unwrap();
+    assert_eq!(other.count, 1);
+    let nobody = write.written_by("run:c", since(0)).await.unwrap();
+    assert_eq!((nobody.count, nobody.bytes), (0, 0));
+}
+
+#[tokio::test]
+async fn a_write_of_the_day_before_does_not_hold_a_writer() {
+    let fx = fixture().await;
+    let now = nullradix_app::Clock::now(&SystemClock).as_millis();
+    let day = nullradix_app::memory::MEMORY_WRITE_WINDOW_MILLIS;
+    let limit = nullradix_app::memory::MEMORY_WRITES_MAX;
+    for _ in 0..limit {
+        store_written(&fx, "run:old", now - day - 60_000, MemoryState::Active).await;
+    }
+    let agent = MemoryActor::Agent {
+        writer: Some(String::from("run:old")),
+    };
+    let first = fx
+        .memory
+        .create(&agent, &input("global", "Fresh", "x"))
+        .await
+        .unwrap();
+    assert_eq!(first.entry.record().state, MemoryState::Active);
 }

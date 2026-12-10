@@ -4064,7 +4064,7 @@ export interface components {
             name: string;
             point: components["schemas"]["ExtensionPointDto"];
         };
-        /** @description A new entry; an agent's lands as a proposal unless it is a plain experience. */
+        /** @description A new entry; one of an agent or a Claude Code session is active at once, `always` included. */
         CreateMemory: {
             always?: boolean;
             /** @description Board id, for board scopes. */
@@ -4209,7 +4209,7 @@ export interface components {
             /** @description Skills first, then output styles, each by name. */
             items: components["schemas"]["CustomizationDto"][];
         };
-        /** @description A decision on a proposal. */
+        /** @description A decision on a proposal left from before agents wrote at once. */
         DecideMemory: {
             /** @description Why, at most 1000 characters. */
             note?: string | null;
@@ -5069,7 +5069,7 @@ export interface components {
             /** Format: uuid */
             projectId?: string | null;
             projectKey?: string | null;
-            /** @description `run:<id>` or `session:<id>` for entries an agent proposed. */
+            /** @description `run:<id>`, `session:<id>` or `claude-code:<key or none>` for entries an agent wrote. */
             proposedBy?: string | null;
             scope: components["schemas"]["MemoryScopeDto"];
             /** @description The file of a sync source the entry comes from, relative to the source. */
@@ -11073,7 +11073,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `memory-proposer-unknown`: an agent names no run or session */
+            /** @description `memory-writer-unknown`: an agent names no run, session or Claude Code client */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -11082,7 +11082,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `memory-proposal-limit`: the run or session proposed too much */
+            /** @description `memory-write-limit`: the run, session or Claude Code project wrote too much in the last day */
             409: {
                 headers: {
                     [name: string]: unknown;

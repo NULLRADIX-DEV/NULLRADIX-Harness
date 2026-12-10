@@ -13,7 +13,7 @@ import { useBoardName } from './useScopeLabel';
 
 const EMPTY_HINTS = {
   active: 'Add one with New entry.',
-  proposed: 'Proposals of agents wait here for your decision.',
+  proposed: 'Proposals from before agents wrote at once wait here for your decision.',
   archived: 'Archived entries stay out of the prompts.',
   rejected: 'Rejected proposals are kept here.',
 } as const;

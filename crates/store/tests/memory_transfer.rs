@@ -7,17 +7,19 @@ use std::sync::Arc;
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::memory::{
     IMPORT_MAX, IMPORT_NAME_MAX, ImportOptions, MemoryActor, MemoryFilter, MemoryInput,
-    MemoryService, MemorySummary, ScopeFilter, ScopeInput,
+    MemoryRepository, MemoryService, MemorySummary, ScopeFilter, ScopeInput,
 };
 use nullradix_app::projects::ProjectService;
-use nullradix_app::{ChangeSignal, SystemClock, UuidV7Generator};
+use nullradix_app::{ChangeSignal, Clock, SystemClock, UuidV7Generator};
 use nullradix_domain::{
-    Board, Id, MEMORY_BODY_MAX, MemoryKind, MemoryOrigin, MemoryState, Project,
+    Board, Id, MEMORY_BODY_MAX, MemoryDraft, MemoryEntry, MemoryKind, MemoryOrigin, MemoryScope,
+    MemoryState, Project, Validity,
 };
 use nullradix_store::Store;
 
 struct Fixture {
     memory: MemoryService,
+    store: Arc<Store>,
     project: Id<Project>,
     board: Id<Board>,
     _dir: tempfile::TempDir,
@@ -56,6 +58,7 @@ async fn fixture() -> Fixture {
             Arc::new(UuidV7Generator),
             signal,
         ),
+        store,
         project: project.id(),
         board: board.board.id(),
         _dir: dir,
@@ -63,6 +66,30 @@ async fn fixture() -> Fixture {
 }
 
 const PERSON: MemoryActor = MemoryActor::Person;
+
+/// Stores a global rule as agents proposed them before they wrote at once.
+async fn leave_a_proposal(fx: &Fixture, title: &str, body: &str) -> MemoryEntry {
+    let draft = MemoryDraft::new(
+        MemoryScope::Global,
+        MemoryKind::Rule,
+        title,
+        body,
+        &[] as &[&str],
+        false,
+        Validity::default(),
+    )
+    .unwrap();
+    let id = Id::from_uuid(uuid::Uuid::now_v7());
+    let mut record = MemoryEntry::by_agent(id, draft, String::from("run:old"), SystemClock.now())
+        .record()
+        .clone();
+    record.state = MemoryState::Proposed;
+    let proposal = MemoryEntry::restore(record);
+    let mut write = MemoryRepository::begin(fx.store.as_ref()).await.unwrap();
+    write.insert(&proposal).await.unwrap();
+    write.commit().await.unwrap();
+    proposal
+}
 
 fn entry(scope: &str, kind: &str, title: &str, body: &str) -> MemoryInput {
     MemoryInput {
@@ -251,9 +278,6 @@ async fn an_import_updates_by_id_adds_the_rest_and_counts_each() {
 #[tokio::test]
 async fn export_holds_every_entry_but_rejected_ones_and_import_keeps_states() {
     let fx = fixture().await;
-    let agent = MemoryActor::Agent {
-        proposer: Some(String::from("run:r1")),
-    };
     let active = create(&fx, &entry("global", "rule", "Active one", "a")).await;
     let archived = create(&fx, &entry("global", "rule", "Archived one", "b")).await;
     let version = fx
@@ -268,23 +292,14 @@ async fn export_holds_every_entry_but_rejected_ones_and_import_keeps_states() {
         .archive(&PERSON, &archived, version)
         .await
         .unwrap();
-    let proposed = fx
-        .memory
-        .create(&agent, &entry("global", "rule", "Proposed one", "c"))
-        .await
-        .unwrap();
-    assert_eq!(proposed.entry.record().state, MemoryState::Proposed);
-    let rejected = fx
-        .memory
-        .create(&agent, &entry("global", "rule", "Rejected one", "d"))
-        .await
-        .unwrap();
+    let proposed = leave_a_proposal(&fx, "Proposed one", "c").await;
+    let rejected = leave_a_proposal(&fx, "Rejected one", "d").await;
     fx.memory
         .reject(
             &PERSON,
-            &rejected.entry.id().to_string(),
+            &rejected.id().to_string(),
             None,
-            rejected.entry.record().version,
+            rejected.record().version,
         )
         .await
         .unwrap();
@@ -302,7 +317,7 @@ async fn export_holds_every_entry_but_rejected_ones_and_import_keeps_states() {
     assert_eq!(state(active).await, MemoryState::Active);
     assert_eq!(state(archived).await, MemoryState::Archived);
     assert_eq!(
-        state(proposed.entry.id().to_string()).await,
+        state(proposed.id().to_string()).await,
         MemoryState::Proposed
     );
 }
@@ -310,17 +325,10 @@ async fn export_holds_every_entry_but_rejected_ones_and_import_keeps_states() {
 #[tokio::test]
 async fn a_rejected_entry_named_by_a_block_is_skipped_and_stays_as_it_is() {
     let fx = fixture().await;
-    let agent = MemoryActor::Agent {
-        proposer: Some(String::from("run:r1")),
-    };
-    let rejected = fx
-        .memory
-        .create(&agent, &entry("global", "rule", "Rejected one", "d"))
-        .await
-        .unwrap();
-    let id = rejected.entry.id().to_string();
+    let rejected = leave_a_proposal(&fx, "Rejected one", "d").await;
+    let id = rejected.id().to_string();
     fx.memory
-        .reject(&PERSON, &id, None, rejected.entry.record().version)
+        .reject(&PERSON, &id, None, rejected.record().version)
         .await
         .unwrap();
     let doc = format!(
@@ -995,17 +1003,10 @@ async fn of_two_blocks_with_one_id_the_last_is_written() {
 #[tokio::test]
 async fn a_rejected_original_is_skipped_also_when_a_target_asks_for_a_copy() {
     let fx = fixture().await;
-    let agent = MemoryActor::Agent {
-        proposer: Some(String::from("run:r1")),
-    };
-    let rejected = fx
-        .memory
-        .create(&agent, &entry("global", "rule", "No", "d"))
-        .await
-        .unwrap();
-    let id = rejected.entry.id().to_string();
+    let rejected = leave_a_proposal(&fx, "No", "d").await;
+    let id = rejected.id().to_string();
     fx.memory
-        .reject(&PERSON, &id, None, rejected.entry.record().version)
+        .reject(&PERSON, &id, None, rejected.record().version)
         .await
         .unwrap();
     let doc = block(&id, EVERYWHERE, "No", "d");
