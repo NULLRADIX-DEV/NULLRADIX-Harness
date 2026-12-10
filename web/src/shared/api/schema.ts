@@ -12271,7 +12271,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `notification-channel-not-ready`: the channel is off, lacks a setting or a secret, or does not exist on this machine; the detail says which */
+            /** @description `notification-channel-not-ready`: the channel is off, lacks a setting or a secret, or does not exist on this machine; the detail says which. `vault-changed` when the secret vault changed meanwhile */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12291,6 +12291,15 @@ export interface operations {
             };
             /** @description `notification-failed`: the channel did not take the notice; the detail holds its answer */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The secret store did not answer: `secret-store-failed` */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

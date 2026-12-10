@@ -6067,7 +6067,7 @@
             }
           },
           "409": {
-            "description": "`notification-channel-not-ready`: the channel is off, lacks a setting or a secret, or does not exist on this machine; the detail says which",
+            "description": "`notification-channel-not-ready`: the channel is off, lacks a setting or a secret, or does not exist on this machine; the detail says which. `vault-changed` when the secret vault changed meanwhile",
             "content": {
               "application/json": {
                 "schema": {
@@ -6088,6 +6088,16 @@
           },
           "502": {
             "description": "`notification-failed`: the channel did not take the notice; the detail holds its answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The secret store did not answer: `secret-store-failed`",
             "content": {
               "application/json": {
                 "schema": {

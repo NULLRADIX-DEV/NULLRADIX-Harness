@@ -49,9 +49,10 @@ pub struct TestNotification {
         (status = 204, description = "The channel took the test notice"),
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person` for a run or session of an agent", body = Problem),
-        (status = 409, description = "`notification-channel-not-ready`: the channel is off, lacks a setting or a secret, or does not exist on this machine; the detail says which", body = Problem),
+        (status = 409, description = "`notification-channel-not-ready`: the channel is off, lacks a setting or a secret, or does not exist on this machine; the detail says which. `vault-changed` when the secret vault changed meanwhile", body = Problem),
         (status = 422, description = "`input-invalid`: the channel is not one of desktop, browser, ntfy, telegram or discord", body = Problem),
         (status = 502, description = "`notification-failed`: the channel did not take the notice; the detail holds its answer", body = Problem),
+        (status = 503, description = "The secret store did not answer: `secret-store-failed`", body = Problem),
     )
 )]
 pub(crate) async fn test_notification(
