@@ -97,16 +97,20 @@ export function Dialog({
   useEffect(() => {
     const node = ref.current;
     if (!node) return;
-    // a control of this dialog that went disabled or away leaves the focus on the page behind it
+    // only the dialog that held the focus takes it back, never one behind another
+    let owned = node.contains(document.activeElement);
     function keep() {
       if (!node?.isConnected) return;
       const active = document.activeElement;
-      const lost =
-        !active ||
-        active === document.body ||
-        (active instanceof HTMLElement && active.matches(':disabled'));
-      if (lost) node.focus();
+      const stranded =
+        active instanceof HTMLElement && node.contains(active) && active.matches(':disabled');
+      const dropped = owned && (!active || active === document.body);
+      if (stranded || dropped) node.focus();
     }
+    const entered = (event: FocusEvent) => {
+      owned = event.target instanceof Node && node.contains(event.target);
+    };
+    document.addEventListener('focusin', entered);
     const watch = new MutationObserver(keep);
     watch.observe(node, {
       subtree: true,
@@ -120,6 +124,7 @@ export function Dialog({
     node.addEventListener('focusout', blurred);
     return () => {
       watch.disconnect();
+      document.removeEventListener('focusin', entered);
       node.removeEventListener('focusout', blurred);
     };
   }, []);

@@ -98,15 +98,71 @@ describe('Dialog focus', () => {
     });
   });
 
-  it('leaves the focus of the dialog opened from it alone', async () => {
-    open(
-      <Dialog labelledBy="inner" onEscape={vi.fn()} onSubmit={vi.fn()} plain>
-        <h2 id="inner">Inner</h2>
-        <Locks />
-      </Dialog>,
-    );
+  it('lets only the dialog in front take the focus back', async () => {
+    const outerEscape = vi.fn();
+    const innerEscape = vi.fn();
+    function Pair() {
+      const [locked, setLocked] = useState(false);
+      return (
+        <>
+          <Dialog labelledBy="outer" onEscape={outerEscape} onSubmit={vi.fn()} plain>
+            <h2 id="outer">Outer</h2>
+            {locked && <p>changed</p>}
+          </Dialog>
+          <Dialog labelledBy="inner" onEscape={innerEscape} onSubmit={vi.fn()} plain>
+            <h2 id="inner">Inner</h2>
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => {
+                setLocked(true);
+              }}
+            >
+              Lock
+            </button>
+          </Dialog>
+        </>
+      );
+    }
+    render(<Pair />);
     const inner = screen.getByRole('dialog', { name: 'Inner' });
     await userEvent.click(screen.getByRole('button', { name: 'Lock' }));
+    await screen.findByText('changed');
+    await waitFor(() => {
+      expect(inner).toHaveFocus();
+    });
+    await userEvent.keyboard('{Escape}');
+    expect(innerEscape).toHaveBeenCalledTimes(1);
+    expect(outerEscape).not.toHaveBeenCalled();
+  });
+
+  it('does not take the focus a dialog in front dropped to the page', async () => {
+    function Pair() {
+      const [gone, setGone] = useState(false);
+      return (
+        <>
+          <Dialog labelledBy="outer" onEscape={vi.fn()} onSubmit={vi.fn()} plain>
+            <h2 id="outer">Outer</h2>
+            {gone && <p>changed</p>}
+          </Dialog>
+          <Dialog labelledBy="inner" onEscape={vi.fn()} onSubmit={vi.fn()} plain>
+            <h2 id="inner">Inner</h2>
+            {!gone && (
+              <input
+                aria-label="Field"
+                onChange={() => {
+                  setGone(true);
+                }}
+              />
+            )}
+          </Dialog>
+        </>
+      );
+    }
+    render(<Pair />);
+    const inner = screen.getByRole('dialog', { name: 'Inner' });
+    await userEvent.type(screen.getByLabelText('Field'), 'a');
+    await screen.findByText('changed');
     await waitFor(() => {
       expect(inner).toHaveFocus();
     });
