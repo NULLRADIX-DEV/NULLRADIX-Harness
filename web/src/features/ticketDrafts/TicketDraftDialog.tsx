@@ -4,7 +4,7 @@ import { ApiProblemError } from '../../shared/api/errors';
 import { Dialog } from '../../shared/ui/Dialog';
 import { useToast } from '../../shared/ui/Toast';
 import type { Board } from '../boards/queries';
-import { ReviewStep } from './DraftReview';
+import { ReviewStep, type Leaving } from './DraftReview';
 import {
   FailedStep,
   LoadFailedStep,
@@ -13,7 +13,7 @@ import {
   WaitingStep,
   textLength,
 } from './DraftSteps';
-import { TEXT_MAX, inputOf, rowsOf, type DraftRow } from './draftModel';
+import { TEXT_MAX, canCreate, inputOf, isEdited, rowsOf, type DraftRow } from './draftModel';
 import { forgetDraft, storedDraft } from './draftStore';
 import {
   acceptProblem,
@@ -22,6 +22,7 @@ import {
   rowProblems,
   startProblem,
   textProblem,
+  type RowProblems,
 } from './messages';
 import {
   ticketDraftQuery,
@@ -42,6 +43,8 @@ function isOver(error: unknown): boolean {
   );
 }
 
+const NO_REFUSAL: RowProblems = new Map();
+
 interface Edit {
   runId: string;
   rows: DraftRow[];
@@ -55,6 +58,9 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
   const [runId, setRunId] = useState<string | null>(() => storedDraft(board.id));
   const [text, setText] = useState('');
   const [edit, setEdit] = useState<Edit | null>(null);
+  const [leaving, setLeaving] = useState<Leaving | null>(null);
+  // what the last Create was refused for, by the id of the draft
+  const [refused, setRefused] = useState<RowProblems>(NO_REFUSAL);
   const start = useStartTicketDraft();
   const cancel = useCancelTicketDraft();
   const accept = useAcceptTicketDrafts();
@@ -77,8 +83,12 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
     setEdit({ runId: shown.runId, rows: rowsOf(shown.drafts) });
   }
   const rows = shown?.state === 'ready' && edit?.runId === shown.runId ? edit.rows : [];
-  const removed = shown?.state === 'ready' && rows.length !== shown.drafts.length;
+  const edited = shown?.state === 'ready' && isEdited(rows, shown.drafts);
   const pending = start.isPending || cancel.isPending || accept.isPending;
+  // the question belongs to the review: a run that went away takes it along
+  if (leaving !== null && shown?.state !== 'ready') setLeaving(null);
+  // the first refused draft that is still there
+  const refusedAt = rows.findIndex((row) => refused.has(row.id));
 
   function toText() {
     if (runId !== null) forgetDraft(board.id, runId);
@@ -86,6 +96,18 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
     start.reset();
     cancel.reset();
     accept.reset();
+    setRefused(NO_REFUSAL);
+    setLeaving(null);
+  }
+
+  function close() {
+    if (!pending) leave(shown?.state === 'failed');
+  }
+
+  // edited drafts are not thrown away without asking
+  function ask(kind: Leaving, go: () => void) {
+    if (edited) setLeaving(kind);
+    else go();
   }
 
   function leave(forget: boolean) {
@@ -115,14 +137,20 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
         onError: (error) => {
           if (!(error instanceof ApiProblemError) || error.code !== 'ticket-draft-running') return;
           const other = storedDraft(board.id);
-          if (other !== null) setRunId(other);
+          if (other === null) return;
+          setRunId(other);
+          // the refusal is answered: it must not show again when the text comes back
+          start.reset();
         },
       },
     );
   }
 
   function create() {
-    if (shown?.state !== 'ready' || rows.length === 0) return;
+    if (shown?.state !== 'ready' || !canCreate(rows)) return;
+    // the refusal names drafts by their place in this request
+    const sent = rows.map((row) => row.id);
+    setRefused(NO_REFUSAL);
     accept.mutate(
       {
         projectId: board.projectId,
@@ -135,13 +163,16 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
           toast({ message: createdMessage(created.map((ticket) => ticket.key)), tone: 'success' });
           onClose();
         },
+        onError: (error) => {
+          setRefused(rowProblems(error, sent));
+        },
       },
     );
   }
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || leaving !== null) return;
     if (active === null) {
       const length = textLength(text);
       if (length > 0 && length <= TEXT_MAX) generate();
@@ -206,20 +237,31 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
       case 'ready':
         return (
           <ReviewStep
+            board={board}
             rows={rows}
             onRows={(next) => {
-              // the refused rows were named by their old positions
-              accept.reset();
               setEdit({ runId: shown.runId, rows: next });
             }}
             dropped={shown.dropped}
-            problem={acceptProblem(accept.error)}
-            rowProblems={rowProblems(accept.error)}
+            problem={acceptProblem(accept.error, refused, refusedAt < 0 ? null : refusedAt)}
+            refused={refused}
             pending={accept.isPending}
+            leaving={leaving}
             onDiscard={() => {
-              leave(true);
+              ask('discard', () => {
+                leave(true);
+              });
             }}
-            onRetry={toText}
+            onRetry={() => {
+              ask('retry', toText);
+            }}
+            onLeave={() => {
+              if (leaving === 'retry') toText();
+              else leave(leaving === 'discard');
+            }}
+            onKeep={() => {
+              setLeaving(null);
+            }}
           />
         );
       case 'cancelled':
@@ -230,12 +272,19 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
   return (
     <Dialog
       labelledBy={titleId}
-      className="panel db-modal draft-dialog"
+      className={
+        shown?.state === 'ready'
+          ? 'panel db-modal draft-dialog is-review'
+          : 'panel db-modal draft-dialog'
+      }
       onSubmit={submit}
       onEscape={() => {
-        if (!pending) leave(shown?.state === 'failed');
+        if (pending) return;
+        if (leaving !== null) setLeaving(null);
+        else ask('close', close);
       }}
-      backdropDirty={(active === null && text.trim() !== '') || removed}
+      onBackdrop={close}
+      backdropDirty={(active === null && text.trim() !== '') || edited}
       backdropPending={pending}
     >
       <h2 id={titleId}>Tickets from text</h2>

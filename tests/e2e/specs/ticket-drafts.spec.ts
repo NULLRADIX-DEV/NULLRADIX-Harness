@@ -57,19 +57,37 @@ test.describe('a reply of Claude', () => {
     await expect(dialog.getByRole('heading', { name: 'Review the tickets' })).toBeVisible();
     await expect(rows).toHaveCount(3);
 
+    // the second tile is selected, then removed with the button of its detail
+    await rows.nth(1).getByRole('button').click();
     await dialog.getByRole('button', { name: 'Remove draft #2' }).click();
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(1)).toContainText('after #1');
+
+    // the draft that took its place is selected: its fields are edited before Create
+    await dialog.getByRole('textbox', { name: 'Title' }).fill('Lock the account after five tries');
+    await dialog.getByRole('button', { name: 'Add step' }).click();
+    await page.keyboard.type('Count the wrong tries');
+    const labels = dialog.getByRole('combobox', { name: 'Labels' });
+    await labels.fill('security');
+    await labels.press('Enter');
+    await expect(dialog.getByRole('list', { name: 'Labels of this ticket' })).toContainText(
+      'security',
+    );
     await dialog.getByRole('button', { name: 'Create 2 tickets' }).click();
 
     await expect(page.getByText('Created 2 tickets: ARC-0001, ARC-0002')).toBeVisible();
     await expect(dialog).toBeHidden();
     const created = await cards(daemon, seed.boardId);
     expect(created.map((card) => card['title'])).toEqual(
-      expect.arrayContaining(['Add the login form', 'Lock the account']),
+      expect.arrayContaining(['Add the login form', 'Lock the account after five tries']),
     );
     const lock = record(await daemon.api('GET', '/api/v1/tickets/ARC-0002'), 'the ticket');
-    expect(record(lock['ticket'], 'ticket')['dependsOn']).toEqual(['ARC-0001']);
+    const ticket = record(lock['ticket'], 'ticket');
+    expect(ticket['dependsOn']).toEqual(['ARC-0001']);
+    expect(ticket['labels']).toEqual(['security']);
+    expect(list(lock, 'steps').map((step) => text(step, 'text'))).toEqual([
+      'Count the wrong tries',
+    ]);
 
     // Create forgot the run: the dialog starts at the text again
     const again = await openDialog(page);
