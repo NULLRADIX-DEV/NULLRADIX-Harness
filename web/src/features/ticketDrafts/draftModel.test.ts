@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   afterText,
-  draftIndexOf,
+  canCreate,
+  draftFieldOf,
+  emptyRow,
   firstCriterion,
   inputOf,
-  removeDraft,
+  isEdited,
   rowsOf,
+  trimText,
+  type DraftRow,
 } from './draftModel';
 import type { DraftItem } from './queries';
 
@@ -13,21 +17,18 @@ function item(title: string, dependsOn: number[] = []): DraftItem {
   return { title, steps: [], labels: [], dependsOn };
 }
 
-describe('removeDraft', () => {
-  it('drops the draft, the dependencies on it and moves later positions up', () => {
-    const rows = rowsOf([item('a'), item('b', [0]), item('c', [0, 1]), item('d', [2, 1])]);
-    const left = removeDraft(rows, 1);
-    expect(left.map((row) => row.title)).toEqual(['a', 'c', 'd']);
-    expect(left.map((row) => row.dependsOn)).toEqual([[], [0], [1]]);
-  });
+function titled(count: number): DraftRow[] {
+  return rowsOf(Array.from({ length: count }, (_, at) => item(`t${String(at)}`)));
+}
 
-  it('keeps the identity of the rows that stay', () => {
-    const rows = rowsOf([item('a'), item('b'), item('c')]);
-    expect(removeDraft(rows, 0).map((row) => row.id)).toEqual([1, 2]);
-  });
-
-  it('removes the last draft and leaves nothing', () => {
-    expect(removeDraft(rowsOf([item('a')]), 0)).toEqual([]);
+describe('rowsOf', () => {
+  it('numbers rows and steps so a reorder keeps their identity', () => {
+    const rows = rowsOf([{ ...item('a'), steps: ['one', 'two'] }, item('b')]);
+    expect(rows.map((row) => row.id)).toEqual([0, 1]);
+    expect(rows[0]?.steps).toEqual([
+      { id: 0, text: 'one' },
+      { id: 1, text: 'two' },
+    ]);
   });
 });
 
@@ -42,6 +43,73 @@ describe('inputOf', () => {
       labels: [],
       dependsOn: [],
     });
+  });
+
+  it('trims the title and the steps and leaves blank steps out', () => {
+    const row = {
+      ...emptyRow(0),
+      title: '  Build it \n',
+      steps: [
+        { id: 0, text: ' first ' },
+        { id: 1, text: '   ' },
+        { id: 2, text: 'second' },
+      ],
+    };
+    expect(inputOf(row)).toMatchObject({ title: 'Build it', steps: ['first', 'second'] });
+  });
+});
+
+describe('trimText', () => {
+  it('trims what the daemon trims, where String.trim differs', () => {
+    expect(trimText('\u0085 a \u0085')).toBe('a');
+    const wide = String.fromCharCode(0x2003, 0x3000);
+    expect(trimText(`${wide}a${String.fromCharCode(0xa0)}`)).toBe('a');
+    const bom = String.fromCharCode(0xfeff);
+    expect(trimText(bom)).toBe(bom);
+  });
+
+  it('keeps inner space and handles text of only space', () => {
+    expect(trimText(' a  b ')).toBe('a  b');
+    expect(trimText(' \t\n ')).toBe('');
+    expect(trimText('')).toBe('');
+  });
+});
+
+describe('isEdited', () => {
+  const items = [item('a'), item('b', [0])];
+
+  function pair(): [DraftRow, DraftRow] {
+    const [first, second] = rowsOf(items);
+    if (first === undefined || second === undefined) throw new Error('no rows');
+    return [first, second];
+  }
+
+  it('is false for the drafts as written, and for whitespace only', () => {
+    expect(isEdited(rowsOf(items), items)).toBe(false);
+    const [first, second] = pair();
+    const spaced = [{ ...first, title: 'a ', steps: [{ id: 0, text: ' ' }] }, second];
+    expect(isEdited(spaced, items)).toBe(false);
+  });
+
+  it.each<[string, (first: DraftRow, second: DraftRow) => DraftRow[]]>([
+    ['a title', (first, second) => [{ ...first, title: 'x' }, second]],
+    ['a draft left out', (first) => [first]],
+    ['a draft added', (first, second) => [first, second, emptyRow(2)]],
+    ['a dependency', (first, second) => [first, { ...second, dependsOn: [] }]],
+    ['a label', (first, second) => [{ ...first, labels: ['ui'] }, second]],
+  ])('is true for %s', (_name, change) => {
+    expect(isEdited(change(...pair()), items)).toBe(true);
+  });
+});
+
+describe('canCreate', () => {
+  it('needs 1 to 15 drafts that all have a title', () => {
+    expect(canCreate([])).toBe(false);
+    expect(canCreate(titled(1))).toBe(true);
+    expect(canCreate(titled(15))).toBe(true);
+    expect(canCreate(titled(16))).toBe(false);
+    expect(canCreate([...titled(2), emptyRow(9)])).toBe(false);
+    expect(canCreate(rowsOf([item('\u0085 ')]))).toBe(false);
   });
 });
 
@@ -64,16 +132,16 @@ describe('afterText', () => {
   });
 });
 
-describe('draftIndexOf', () => {
-  it('reads the position of a draft field', () => {
-    expect(draftIndexOf('drafts.12.title')).toBe(12);
-    expect(draftIndexOf('drafts.0.steps')).toBe(0);
+describe('draftFieldOf', () => {
+  it('reads the position and the field of a draft field', () => {
+    expect(draftFieldOf('drafts.12.title')).toEqual({ index: 12, name: 'title' });
+    expect(draftFieldOf('drafts.0.dependsOn')).toEqual({ index: 0, name: 'dependsOn' });
   });
 
   it('refuses other fields', () => {
-    expect(draftIndexOf('drafts')).toBeNull();
-    expect(draftIndexOf('text')).toBeNull();
-    expect(draftIndexOf('drafts.x.title')).toBeNull();
-    expect(draftIndexOf('drafts.1.steps.2')).toBeNull();
+    expect(draftFieldOf('drafts')).toBeNull();
+    expect(draftFieldOf('text')).toBeNull();
+    expect(draftFieldOf('drafts.x.title')).toBeNull();
+    expect(draftFieldOf('drafts.1.steps.2')).toBeNull();
   });
 });

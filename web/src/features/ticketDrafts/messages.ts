@@ -1,7 +1,7 @@
 import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage, type ProblemMessages } from '../../shared/api/problemMessage';
 import { ticketCount } from '../board/boardMessages';
-import { TEXT_MAX, draftIndexOf } from './draftModel';
+import { TEXT_MAX, draftFieldOf } from './draftModel';
 
 export const RUNNING_MESSAGE = 'A draft is already being written for this board.';
 export const NO_ACCOUNT_MESSAGE = 'No account is free. Add or free one in Settings > Accounts.';
@@ -35,25 +35,38 @@ export function cancelProblem(error: unknown): string | null {
   return problemMessage(error, COMMON, 'Could not cancel the draft. Try again.');
 }
 
-// The messages of the rows an accept refused, by 0-based draft position.
-export function rowProblems(error: unknown): ReadonlyMap<number, string> {
-  const found = new Map<number, string>();
+// What an accept refused: the first message of each field, by draft id, which outlives edits.
+export type RowProblems = ReadonlyMap<number, ReadonlyMap<string, string>>;
+
+// `sent` holds the id of each draft in the order of the request.
+export function rowProblems(error: unknown, sent: readonly number[]): RowProblems {
+  const found = new Map<number, Map<string, string>>();
   if (!(error instanceof ApiProblemError)) return found;
   for (const issue of error.fields) {
-    const index = draftIndexOf(issue.field);
-    if (index !== null && !found.has(index)) found.set(index, issue.message);
+    const at = draftFieldOf(issue.field);
+    const id = at === null ? undefined : sent[at.index];
+    if (at === null || id === undefined) continue;
+    const fields = found.get(id) ?? new Map<string, string>();
+    if (!fields.has(at.name)) fields.set(at.name, issue.message);
+    found.set(id, fields);
   }
   return found;
 }
 
-export function acceptProblem(error: unknown): string | null {
-  if (error instanceof ApiProblemError) {
-    const [first] = rowProblems(error).keys();
-    if (error.code === 'ticket-duplicate' && first !== undefined && error.existing !== null) {
-      return `An open ticket already has the title of draft #${String(first + 1)}.`;
-    }
-    if (error.code === 'ticket-draft-invalid' && first !== undefined) {
-      return 'Some drafts are not valid. The marked drafts say why.';
+// `at` is the position of the first refused draft that is still there, null once all are gone.
+export function acceptProblem(
+  error: unknown,
+  refused: RowProblems,
+  at: number | null,
+): string | null {
+  if (error instanceof ApiProblemError && refused.size > 0) {
+    const duplicate = error.code === 'ticket-duplicate' && error.existing !== null;
+    if (duplicate || error.code === 'ticket-draft-invalid') {
+      // the drafts it was about are gone
+      if (at === null) return null;
+      return duplicate
+        ? `An open ticket already has the title of draft #${String(at + 1)}.`
+        : 'Some drafts are not valid. The marked drafts say why.';
     }
   }
   return problemMessage(error, COMMON, 'Could not create the tickets. Try again.');

@@ -4,7 +4,7 @@ import { Button } from '../../shared/ui/Button';
 import { FieldError, FormError } from '../../shared/ui/FormError';
 import { Input } from '../../shared/ui/Input';
 import { Elapsed } from '../runs/RunningRow';
-import { TEXT_MAX } from './draftModel';
+import { TEXT_MAX, trimText } from './draftModel';
 
 // The heading of a step takes the focus when the step shows, so the keyboard follows the dialog.
 export function StepHeading({ children }: { children: ReactNode }) {
@@ -21,7 +21,7 @@ export function StepHeading({ children }: { children: ReactNode }) {
 
 // UTF-16 units after trimming, as the daemon counts them.
 export function textLength(text: string): number {
-  return text.trim().length;
+  return trimText(text).length;
 }
 
 export function TextStep({
