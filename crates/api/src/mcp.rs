@@ -19,6 +19,7 @@ use strum::VariantArray as _;
 
 use crate::auth::{RUN_HEADER, SESSION_HEADER, require_token};
 use crate::mcp_code::{self, Origin};
+use crate::mcp_docs;
 use crate::memory::agent;
 use crate::{ApiError, ApiState, Problem};
 
@@ -39,7 +40,8 @@ const INSTRUCTIONS: &str = "Memory of NULLRADIX: rules, constraints, decisions, 
     and experiences the person keeps. Search before you decide something the person may have \
     settled and read hits with memory_get. The code of the project is mapped: code_overview, \
     code_find, code_outline and code_deps tell where things are defined and who uses them, so \
-    ask them before you search or read many files.";
+    ask them before you search or read many files. doc_comments lists what people commented on \
+    in specs, plans and other documents; doc_comment_resolve settles one.";
 const PROPOSE_INSTRUCTIONS: &str = " Propose what you learn with memory_propose. Rules, \
     constraints, decisions, knowledge and docs wait for the person; a plain experience counts \
     at once.";
@@ -140,6 +142,9 @@ fn tools(actor: &MemoryActor) -> Value {
     }
     if let (Some(list), Value::Array(code)) = (tools.as_array_mut(), mcp_code::tools()) {
         list.extend(code);
+    }
+    if let (Some(list), Value::Array(docs)) = (tools.as_array_mut(), mcp_docs::tools()) {
+        list.extend(docs);
     }
     tools
 }
@@ -442,6 +447,13 @@ async fn call(
                 data: answer.data,
                 failed: false,
             }),
+        docs if mcp_docs::is_doc_tool(docs) => mcp_docs::call(state, origin, docs, arguments)
+            .await
+            .map(|answer| Outcome {
+                text: answer.text,
+                data: answer.data,
+                failed: false,
+            }),
         other => return error(id, INVALID_PARAMS, &format!("there is no tool {other}")),
     };
     let outcome = outcome.unwrap_or_else(|problem| Outcome::refused(&problem));
@@ -574,13 +586,15 @@ mod tests {
     use crate::tests::{TestApi, as_person, bearer, open_session, send, test_api};
 
     /// What a caller who cannot propose is offered.
-    const MEMORY_AND_CODE: [&str; 6] = [
+    const MEMORY_AND_CODE: [&str; 8] = [
         "memory_search",
         "memory_get",
         "code_overview",
         "code_find",
         "code_outline",
         "code_deps",
+        "doc_comments",
+        "doc_comment_resolve",
     ];
 
     /// A test daemon with a work run whose agent may propose.
@@ -736,7 +750,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_memory_and_code_tools_are_listed_and_none_decides() {
+    async fn the_memory_code_and_comment_tools_are_listed_and_none_decides() {
         let api = mcp_api().await;
         let tools = rpc(&api, "tools/list", Value::Null).await["result"]["tools"].clone();
         let names: Vec<&str> = tools
@@ -754,7 +768,9 @@ mod tests {
                 "code_overview",
                 "code_find",
                 "code_outline",
-                "code_deps"
+                "code_deps",
+                "doc_comments",
+                "doc_comment_resolve"
             ]
         );
         for tool in tools.as_array().unwrap() {
@@ -821,7 +837,7 @@ mod tests {
         let work = Some(api.run.as_str());
         let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
         let (_, answer) = post_as(&api, list.to_string(), work).await;
-        assert_eq!(answer["result"]["tools"].as_array().unwrap().len(), 7);
+        assert_eq!(answer["result"]["tools"].as_array().unwrap().len(), 9);
     }
 
     #[tokio::test]

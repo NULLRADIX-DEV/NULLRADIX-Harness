@@ -17,6 +17,7 @@ mod database_backups;
 mod desktop;
 mod dispatcher;
 mod dispatcher_prompt;
+mod doc;
 mod hook;
 mod image_files;
 mod inbox;
@@ -131,6 +132,9 @@ enum Command {
     /// Keep findings for later tickets: add, count, list, promote and drop notes
     #[command(subcommand)]
     Note(note::NoteCommand),
+    /// Read the comments people left on documents and resolve them
+    #[command(subcommand)]
+    Doc(doc::DocCommand),
     /// What waits for you on the boards: failed merges, questions, acceptances, notes
     #[command(after_help = inbox::INBOX_AFTER)]
     Inbox(inbox::InboxArgs),
@@ -207,22 +211,24 @@ fn choice(profile: Profile, home: Option<&Path>) -> anyhow::Result<BoardChoice> 
     ))
 }
 
+fn serve(args: ServeArgs, profile: Profile, home: Option<&Path>) -> anyhow::Result<ExitCode> {
+    let overrides = Overrides {
+        bind: args.bind,
+        port: args.port,
+        log: args.log,
+        web_dir: args.web_dir,
+        theme_catalog_local: args.theme_catalog_local,
+        no_default_theme_catalog: args.no_default_theme_catalog,
+    };
+    let config = Config::load(profile, home, overrides)?;
+    daemon::run(&config)?;
+    Ok(ExitCode::SUCCESS)
+}
+
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     let profile = cli.profile.unwrap_or_else(Profile::of_build);
     match cli.command {
-        Command::Serve(args) => {
-            let overrides = Overrides {
-                bind: args.bind,
-                port: args.port,
-                log: args.log,
-                web_dir: args.web_dir,
-                theme_catalog_local: args.theme_catalog_local,
-                no_default_theme_catalog: args.no_default_theme_catalog,
-            };
-            let config = Config::load(profile, cli.home.as_deref(), overrides)?;
-            daemon::run(&config)?;
-            Ok(ExitCode::SUCCESS)
-        }
+        Command::Serve(args) => serve(args, profile, cli.home.as_deref()),
         Command::Status => status::run(profile, cli.home.as_deref()),
         Command::Mcp => mcp::run(profile, cli.home.as_deref()),
         Command::Stop(args) => stop::run(&args, profile, cli.home.as_deref()),
@@ -261,6 +267,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Note(command) => {
             let client = connect::connect(profile, cli.home.as_deref())?;
             note::run(command, &client, &choice(profile, cli.home.as_deref())?)
+        }
+        Command::Doc(command) => {
+            let client = connect::connect(profile, cli.home.as_deref())?;
+            doc::run(command, &client, &choice(profile, cli.home.as_deref())?)
         }
         Command::Question(command) => {
             let client = connect::connect(profile, cli.home.as_deref())?;

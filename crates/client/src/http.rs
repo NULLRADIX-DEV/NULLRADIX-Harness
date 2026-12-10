@@ -9,21 +9,22 @@ use nullradix_api::{
     ClaimPlanning, ClaimSession, ClaimTicket, CommentDto, CommentList, ConfirmationDto,
     CostReportDto, CreateAccount, CreateAccountLogin, CreateBoard, CreateCustomization, CreateNote,
     CreateProject, CreateQuestion, CreateTicket, CustomizationDto, CustomizationList,
-    DecideQuestion, DispatcherConfigView, DispatcherStatusDto, DocListDto, DropNote, EffectiveDto,
-    ExtensionPointDto, FavoriteDto, FavoriteList, FileDiffDto, FinishTicket, FinishedTicket,
-    Handoff, Health, HookEventDto, HookEventList, HookKindDto, HookReplyDto, InboxList, LoginCode,
-    LoginDto, MarkFavorite, MergeRetryDto, MoveStep, MoveTicket, NextPlanning, NextPlanningClaim,
-    NoteDto, NoteList, PassReportDto, PauseDispatcher, PreviewPrompt, Problem, ProjectDto,
-    ProjectList, PromoteNote, PromotedNote, PromptDetail, PromptKindDto, PromptListDto,
-    PromptPreviewDto, QuestionCommentDto, QuestionDetailDto, QuestionList, RUN_HEADER,
-    RebaseCustomization, ReleaseBudget, ReleaseTicket, RenameBoard, RenameProject, RepositoryList,
-    RestoreBackup, RestoreStarted, RetryMerge, ReturnReview, RunDto, RunList, RunOutput,
-    RunnerList, SESSION_HEADER, SaveThemeSettings, SecretsHealth, SeenNote, SessionChangesDto,
-    SessionDetailDto, SessionDto, SessionList, SetBoardRepository, SetPrompt,
-    SetQuestionDependencies, SetQuestionTickets, SetRunToken, StartLogin, StartRun, StartTicket,
-    StartedTicket, StepUpCode, SubmitResearch, ThemeDto, ThemeListDto, ThemeSettingsDto,
-    TicketDetailDto, TicketDto, TicketList, TranscriptPageDto, TurnOffCode, UpdateAccount,
-    UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig, UpdateTicket, WritePlan,
+    DecideQuestion, DispatcherConfigView, DispatcherStatusDto, DocCommentDto, DocCommentListDto,
+    DocListDto, DropNote, EffectiveDto, ExtensionPointDto, FavoriteDto, FavoriteList, FileDiffDto,
+    FinishTicket, FinishedTicket, Handoff, Health, HookEventDto, HookEventList, HookKindDto,
+    HookReplyDto, InboxList, LoginCode, LoginDto, MarkFavorite, MergeRetryDto, MoveStep,
+    MoveTicket, NextPlanning, NextPlanningClaim, NoteDto, NoteList, PassReportDto, PauseDispatcher,
+    PreviewPrompt, Problem, ProjectDto, ProjectList, PromoteNote, PromotedNote, PromptDetail,
+    PromptKindDto, PromptListDto, PromptPreviewDto, QuestionCommentDto, QuestionDetailDto,
+    QuestionList, RUN_HEADER, RebaseCustomization, ReleaseBudget, ReleaseTicket, RenameBoard,
+    RenameProject, RepositoryList, ResolveDocComment, RestoreBackup, RestoreStarted, RetryMerge,
+    ReturnReview, RunDto, RunList, RunOutput, RunnerList, SESSION_HEADER, SaveThemeSettings,
+    SecretsHealth, SeenNote, SessionChangesDto, SessionDetailDto, SessionDto, SessionList,
+    SetBoardRepository, SetPrompt, SetQuestionDependencies, SetQuestionTickets, SetRunToken,
+    StartLogin, StartRun, StartTicket, StartedTicket, StepUpCode, SubmitResearch, ThemeDto,
+    ThemeListDto, ThemeSettingsDto, TicketDetailDto, TicketDto, TicketList, TranscriptPageDto,
+    TurnOffCode, UpdateAccount, UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig,
+    UpdateTicket, WritePlan,
 };
 use nullradix_app::auth::Secret;
 use serde::de::DeserializeOwned;
@@ -559,6 +560,63 @@ impl Client {
     /// The documents of the board and where they come from.
     pub fn docs(&self, project: Uuid, board: Uuid) -> Result<DocListDto, ClientError> {
         self.get_json(&format!("/projects/{project}/boards/{board}/docs"))
+    }
+
+    /// Comments of one document or of the board; `status` is open, resolved or all.
+    pub fn doc_comments(
+        &self,
+        project: Uuid,
+        board: Uuid,
+        path: Option<&str>,
+        status: &str,
+    ) -> Result<DocCommentListDto, ClientError> {
+        let route = format!("/projects/{project}/boards/{board}/docs/comments");
+        let mut request = self
+            .agent
+            .get(&self.url(&route))
+            .header("Authorization", &self.authorization()?)
+            .query("status", status);
+        if let Some(path) = path {
+            request = request.query("path", path);
+        }
+        let mut response = request.call().map_err(|source| self.unreachable(source))?;
+        decode(&mut response, 200)
+    }
+
+    /// `id` goes into the path as typed; the daemon checks it.
+    pub fn doc_comment(
+        &self,
+        project: Uuid,
+        board: Uuid,
+        id: &str,
+    ) -> Result<DocCommentDto, ClientError> {
+        self.get_json(&format!(
+            "/projects/{project}/boards/{board}/docs/comments/{}",
+            segment(id)
+        ))
+    }
+
+    /// Resolves the comment as read at `version`; an agent's run and session go along.
+    pub fn resolve_doc_comment(
+        &self,
+        project: Uuid,
+        board: Uuid,
+        id: &str,
+        version: i64,
+        resolution: &str,
+    ) -> Result<DocCommentDto, ClientError> {
+        let input = ResolveDocComment {
+            version,
+            resolution: Some(resolution.to_owned()),
+        };
+        self.post_json(
+            &format!(
+                "/projects/{project}/boards/{board}/docs/comments/{}/resolve",
+                segment(id)
+            ),
+            &input,
+            200,
+        )
     }
 
     pub fn create_board(
@@ -2579,6 +2637,105 @@ mod tests {
         let refused = client.docs(project.id, Uuid::from_u128(7)).unwrap_err();
         assert!(
             matches!(&refused, ClientError::Refused { status: 404, code, .. } if code == "board-not-found")
+        );
+    }
+
+    #[test]
+    fn reads_and_resolves_the_comments_of_a_document() {
+        let daemon = spawn_daemon();
+        let client = Client::new(daemon.address, PATIENT, PATIENT).with_token(daemon.token.clone());
+        let project = client
+            .create_project(&CreateProject {
+                key: String::from("DOC"),
+                name: String::from("Docs"),
+            })
+            .unwrap();
+        let board = client
+            .create_board(
+                project.id,
+                &CreateBoard {
+                    name: String::from("Specs"),
+                },
+            )
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir.path())
+            .status()
+            .unwrap();
+        assert!(init.success());
+        let specs = dir.path().join("docs/superpowers/specs");
+        std::fs::create_dir_all(&specs).unwrap();
+        std::fs::write(specs.join("a.md"), "# One\ntext\n").unwrap();
+        let comments = r#"{"comments":[{"id":"K-0000a001","status":"open","text":"Why?","createdAt":"2026-01-02T03:04:05.000Z","quote":"text","heading":"One","lines":[2,2],"resolution":null}]}"#;
+        std::fs::write(specs.join("a.comments.json"), comments).unwrap();
+        let runner = client
+            .list_runners()
+            .unwrap()
+            .items
+            .into_iter()
+            .find(|runner| runner.local)
+            .unwrap();
+        client
+            .set_board_repository(
+                project.id,
+                board.id,
+                &SetBoardRepository {
+                    runner_id: runner.id,
+                    path: dir.path().to_string_lossy().into_owned(),
+                    version: board.version,
+                },
+            )
+            .unwrap();
+
+        let path = "docs/superpowers/specs/a.md";
+        let open = client
+            .doc_comments(project.id, board.id, Some(path), "open")
+            .unwrap();
+        assert_eq!(open.items.len(), 1);
+        assert_eq!(open.items[0].id, "K-0000a001");
+        let all = client
+            .doc_comments(project.id, board.id, None, "all")
+            .unwrap();
+        assert_eq!(all.items, open.items);
+        let read = client
+            .doc_comment(project.id, board.id, "K-0000a001")
+            .unwrap();
+        assert_eq!(read.version, 1);
+
+        let stale = client
+            .resolve_doc_comment(project.id, board.id, "K-0000a001", 7, "Done.")
+            .unwrap_err();
+        assert!(
+            matches!(&stale, ClientError::Refused { status: 409, code, .. } if code == "version-conflict")
+        );
+        let done = client
+            .resolve_doc_comment(project.id, board.id, "K-0000a001", read.version, "Done.")
+            .unwrap();
+        assert_eq!(done.resolution.as_deref(), Some("Done."));
+        assert_eq!(done.version, 2);
+        let left = client
+            .doc_comments(project.id, board.id, None, "open")
+            .unwrap();
+        assert_eq!(left.items, []);
+
+        let ghost = client
+            .doc_comment(project.id, board.id, "K-0000a001/resolve")
+            .unwrap_err();
+        assert!(
+            matches!(&ghost, ClientError::Refused { status: 404, code, .. } if code == "doc-comment-not-found")
+        );
+        let missing = client
+            .doc_comments(
+                project.id,
+                board.id,
+                Some("docs/superpowers/specs/none.md"),
+                "open",
+            )
+            .unwrap_err();
+        assert!(
+            matches!(&missing, ClientError::Refused { status: 404, code, .. } if code == "doc-not-found")
         );
     }
 

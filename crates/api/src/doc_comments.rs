@@ -1,5 +1,7 @@
 //! Comments on passages of documents: listed, added, answered and removed.
 
+use std::fmt::Write as _;
+
 use axum::extract::{FromRequestParts, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -135,6 +137,64 @@ impl From<CommentList> for DocCommentListDto {
     }
 }
 
+/// What to say when a list holds no comment.
+#[must_use]
+pub const fn no_comments(filter: DocCommentFilterDto) -> &'static str {
+    match filter {
+        DocCommentFilterDto::Open => "No open comments.",
+        DocCommentFilterDto::Resolved => "No resolved comments.",
+        DocCommentFilterDto::All => "No comments.",
+    }
+}
+
+/// Text on one line, without control characters.
+fn one_line(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_whitespace() || !c.is_control())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A labelled text; later lines are indented, control characters other than tab are dropped.
+fn labelled(label: &str, text: &str) -> String {
+    let clean: String = text
+        .chars()
+        .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
+        .collect();
+    format!("  {label}: {}", clean.trim().replace('\n', "\n    "))
+}
+
+/// One comment as the CLI and the MCP list it; a resolved one also gives its answer.
+#[must_use]
+pub fn comment_text(comment: &DocCommentDto) -> String {
+    let mut text = format!("{}  {}", comment.id, comment.path);
+    let heading = one_line(comment.heading.as_deref().unwrap_or_default());
+    if !heading.is_empty() {
+        let _ = write!(text, "  section \"{heading}\"");
+    }
+    if let Some(line) = comment.start_line {
+        let _ = write!(text, "  line {line}");
+    }
+    if comment.status == DocCommentStatusDto::Resolved {
+        text.push_str("  resolved");
+    }
+    let quote = one_line(&comment.quote);
+    if !quote.is_empty() {
+        let _ = write!(text, "\n  Quote: \"{quote}\"");
+    }
+    let _ = write!(text, "\n{}", labelled("Comment", &comment.text));
+    if let Some(answer) = comment
+        .resolution
+        .as_deref()
+        .filter(|answer| !answer.trim().is_empty())
+    {
+        let _ = write!(text, "\n{}", labelled("Answer", answer));
+    }
+    text
+}
+
 /// A new comment; text and quote are trimmed.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -165,7 +225,7 @@ pub struct EditDocComment {
     pub text: String,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolveDocComment {
     /// The version the change is based on.
@@ -279,8 +339,13 @@ impl<S: Send + Sync> FromRequestParts<S> for Person {
 async fn agent_name(state: &ApiState, headers: &HeaderMap) -> Result<String, AppError> {
     let run = headers
         .get(RUN_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|text| text.trim().parse::<Id<Run>>().ok());
+        .and_then(|value| value.to_str().ok());
+    agent_label(state, run).await
+}
+
+/// The name of the agent that works in the run `run` names, else `claude`.
+pub(crate) async fn agent_label(state: &ApiState, run: Option<&str>) -> Result<String, AppError> {
+    let run = run.and_then(|text| text.trim().parse::<Id<Run>>().ok());
     if let Some(run) = run {
         match state.runs.get(run).await {
             Ok(run) => {
