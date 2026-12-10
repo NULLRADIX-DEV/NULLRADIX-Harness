@@ -37,9 +37,10 @@ function field(dialog: Scope, name: string): HTMLElement {
   return detailOf(dialog).getByRole('textbox', { name });
 }
 
+// one input event per field instead of one per key; each key rerenders the whole review
 async function replace(element: HTMLElement, text: string) {
   await userEvent.clear(element);
-  if (text !== '') await userEvent.type(element, text);
+  if (text !== '') await userEvent.paste(text);
 }
 
 function marks(dialog: Scope): (string | null)[] {

@@ -71,7 +71,18 @@ function sourceTitle(source: DocSource): string {
 }
 
 // Tree, document and tools of one board; narrow windows show the tree and the tools as drawers.
-export function DocsBench({ board, boards }: { board: Board; boards: readonly Board[] }) {
+export function DocsBench({
+  board,
+  boards,
+  shellRefused,
+  onShellRefused,
+}: {
+  board: Board;
+  boards: readonly Board[];
+  // the desktop shell turned a call to open a document down; the menu stays away for the visit
+  shellRefused: boolean;
+  onShellRefused: () => void;
+}) {
   const [params, setParams] = useSearchParams();
   const path = params.get('path');
   const location = useLocation();
@@ -232,6 +243,16 @@ export function DocsBench({ board, boards }: { board: Board; boards: readonly Bo
         item={item}
         file={file}
         articleRef={article}
+        opener={{
+          projectId: board.projectId,
+          boardId: board.id,
+          available: !shellRefused,
+          onUnavailable: () => {
+            // the menu holding the focus goes away; the document takes it, not the page
+            article.current?.focus();
+            onShellRefused();
+          },
+        }}
         term={marked}
         jump={location.key}
         onEdit={(next) => {

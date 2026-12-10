@@ -3,6 +3,7 @@ fn main() {
     let manifest = tauri_build::AppManifest::new().commands(&[
         "pick_folder",
         "open_worktree",
+        "open_doc",
         "update_notice",
         "install_update",
         "dismiss_update",

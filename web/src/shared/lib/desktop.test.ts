@@ -9,10 +9,14 @@ import {
   updateNotice,
   FolderPickError,
   FolderUnavailableError,
+  DocOpenError,
+  DocOpenUnavailableError,
   WorktreeOpenError,
   WorktreeUnavailableError,
+  canOpenDoc,
   canOpenWorktree,
   canPickFolder,
+  openDoc,
   openWorktree,
   pickFolder,
 } from './desktop';
@@ -108,6 +112,45 @@ describe('opening a worktree through the desktop shell', () => {
   it('reads a refusal without a code as the window not being allowed to ask', async () => {
     shellReplies(vi.fn().mockRejectedValue('open_worktree not allowed on window main'));
     await expect(openWorktree('ARC-0001', 'code')).rejects.toThrow(WorktreeUnavailableError);
+  });
+});
+
+describe('opening a document through the desktop shell', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
+  });
+
+  it('is not there in a plain browser', async () => {
+    expect(canOpenDoc()).toBe(false);
+    await expect(openDoc('p', 'b', 'GLOSSARY.md', 'code')).rejects.toThrow(DocOpenUnavailableError);
+  });
+
+  it('names the board, the path and the place, never a folder', async () => {
+    const invoke = vi.fn(() => Promise.resolve(null));
+    shellReplies(invoke);
+    expect(canOpenDoc()).toBe(true);
+    await openDoc('p-1', 'b-1', 'docs/adr/0001-a.md', 'folder');
+    expect(invoke).toHaveBeenCalledWith('open_doc', {
+      project: 'p-1',
+      board: 'b-1',
+      path: 'docs/adr/0001-a.md',
+      target: 'folder',
+    });
+  });
+
+  it('passes on the message the shell gives with its code', async () => {
+    shellReplies(
+      vi.fn().mockRejectedValue({ code: 'not-opened', message: 'The document is gone.' }),
+    );
+    const failure = await openDoc('p', 'b', 'GLOSSARY.md', 'code').catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(DocOpenError);
+    expect(failure).not.toBeInstanceOf(DocOpenUnavailableError);
+    expect(failure).toHaveProperty('message', 'The document is gone.');
+  });
+
+  it('reads a refusal without a code as the window not being allowed to ask', async () => {
+    shellReplies(vi.fn().mockRejectedValue('open_doc not allowed on window main'));
+    await expect(openDoc('p', 'b', 'GLOSSARY.md', 'code')).rejects.toThrow(DocOpenUnavailableError);
   });
 });
 
