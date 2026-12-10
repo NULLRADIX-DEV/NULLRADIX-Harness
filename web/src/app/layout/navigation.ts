@@ -3,6 +3,8 @@ import type { ComponentType } from 'react';
 import {
   BoardIcon,
   DashboardIcon,
+  DocsIcon,
+  GuideIcon,
   InboxIcon,
   MemoryIcon,
   QuestionsIcon,
@@ -23,6 +25,15 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { id: 'dashboard', path: '/dashboard', label: 'Dashboard', Icon: DashboardIcon },
   { id: 'questions', path: '/questions', label: 'Questions', Icon: QuestionsIcon },
   { id: 'memory', path: '/memory', label: 'Memory', Icon: MemoryIcon },
+  { id: 'docs', path: '/docs', label: 'Docs', Icon: DocsIcon },
   { id: 'sessions', path: '/sessions', label: 'Sessions', Icon: SessionsIcon },
   { id: 'settings', path: '/settings', label: 'Settings', Icon: SettingsIcon },
 ];
+
+// Shown only while the get started guide has steps to do; the link decides that itself.
+export const SETUP_NAV_ITEM: NavItem = {
+  id: 'guide',
+  path: '/setup',
+  label: 'Get started',
+  Icon: GuideIcon,
+};

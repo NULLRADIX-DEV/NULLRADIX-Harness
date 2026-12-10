@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use nullradix_app::auth::decision_needs_person;
+use nullradix_app::auth::{Principal, decision_needs_person};
 use nullradix_app::dispatch::drafts::{DraftFailure, DraftState, TicketDraftView};
 use nullradix_domain::Id;
 use nullradix_domain::ticket_draft::{DroppedDraft, TicketDraft};
@@ -12,6 +12,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::auth::{AgentContext, refuse_agent};
+use crate::tickets::{TicketDto, TicketList, author_without_ticket};
 use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiState, Problem};
 
 /// How far a draft run has come.
@@ -143,6 +144,57 @@ pub struct StartTicketDraft {
     pub text: String,
 }
 
+/// One ticket to create, as the person left it after editing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TicketDraftInput {
+    pub title: String,
+    pub description: Option<String>,
+    pub acceptance: Option<String>,
+    #[serde(default)]
+    pub steps: Vec<String>,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    /// 0-based positions in this list of the drafts that must be done first.
+    #[serde(default)]
+    pub depends_on: Vec<usize>,
+}
+
+impl From<TicketDraftInput> for TicketDraft {
+    fn from(input: TicketDraftInput) -> Self {
+        Self {
+            title: input.title,
+            description: input.description,
+            acceptance: input.acceptance,
+            steps: input.steps,
+            labels: input.labels,
+            depends_on: input.depends_on,
+        }
+    }
+}
+
+/// The drafts to turn into tickets, 1 to 15.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AcceptTicketDrafts {
+    pub drafts: Vec<TicketDraftInput>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Path, rename_all = "camelCase")]
+pub(crate) struct AcceptPath {
+    /// Project id.
+    #[serde(rename = "projectId")]
+    project: Uuid,
+    /// Board id.
+    #[serde(rename = "boardId")]
+    board: Uuid,
+    /// Id of the draft run.
+    #[serde(rename = "runId")]
+    run: Uuid,
+}
+
 #[derive(Debug, Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Path, rename_all = "camelCase")]
@@ -249,6 +301,54 @@ pub(crate) async fn cancel_ticket_draft(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[utoipa::path(
+    post,
+    path = "/projects/{projectId}/boards/{boardId}/ticket-drafts/{runId}/accept",
+    tag = "tickets",
+    params(AcceptPath),
+    request_body = AcceptTicketDrafts,
+    responses(
+        (status = 201, description = "The created tickets in the order of the request", body = TicketList,
+            headers(("Location" = String, description = "URL of the tickets of the board"))),
+        (status = 401, body = Problem),
+        (status = 403, description = "`decision-needs-person` for a run or session of an agent", body = Problem),
+        (status = 404, description = "`ticket-draft-not-found`: no such draft, one of another board, or one whose board is gone", body = Problem),
+        (status = 409, description = "`ticket-draft-not-ready`: the draft is not `ready`; `ticket-duplicate`: an open ticket or another draft has a title, nothing is created", body = Problem),
+        (status = 422, description = "`ticket-draft-invalid` with fields `drafts.<i>.<field>`: a draft breaks a ticket rule, or there are not 1 to 15; `ticket-draft-cycle`: the dependencies run in a circle; `input-invalid`: an unknown field or a body that is not the expected JSON", body = Problem),
+    )
+)]
+pub(crate) async fn accept_ticket_drafts(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<Principal>,
+    Extension(context): Extension<AgentContext>,
+    ApiPath(path): ApiPath<AcceptPath>,
+    ApiJson(input): ApiJson<AcceptTicketDrafts>,
+) -> Result<(StatusCode, HeaderMap, Json<TicketList>), ApiError> {
+    refuse_agent(context, || {
+        decision_needs_person("creating tickets from a draft")
+    })?;
+    let actor = author_without_ticket(&state, &principal, context, None, None).await?;
+    let drafts: Vec<TicketDraft> = input.drafts.into_iter().map(TicketDraft::from).collect();
+    let created = state
+        .drafts
+        .accept(
+            Id::from_uuid(path.project),
+            Id::from_uuid(path.board),
+            Id::from_uuid(path.run),
+            &drafts,
+            &actor,
+        )
+        .await?;
+    let mut headers = HeaderMap::new();
+    if let Ok(value) =
+        HeaderValue::from_str(&format!("{API_PREFIX}/tickets?boardId={}", path.board))
+    {
+        headers.insert(header::LOCATION, value);
+    }
+    let items = created.into_iter().map(TicketDto::from).collect();
+    Ok((StatusCode::CREATED, headers, Json(TicketList { items })))
+}
+
 #[cfg(test)]
 mod tests {
     use axum::body::Body;
@@ -317,6 +417,46 @@ mod tests {
             );
         }
         let (_, list) = call(Request::get("/api/v1/runs"), &api, None).await;
+        assert_eq!(list["items"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn agents_cannot_accept_a_draft_and_the_body_and_the_draft_are_checked() {
+        let api = test_api().await;
+        let (path, _) = board_paths(&api).await;
+        let accept = format!("{path}/{}/accept", uuid::Uuid::now_v7());
+        let body = json!({ "drafts": [{ "title": "One" }] });
+        for context in [in_run, in_session] {
+            let (status, problem) = call(
+                context(Request::post(accept.as_str())),
+                &api,
+                Some(body.clone()),
+            )
+            .await;
+            assert_eq!(
+                (status, problem["code"].as_str()),
+                (403, Some("decision-needs-person"))
+            );
+        }
+        let (status, problem) =
+            call(Request::post(accept.as_str()), &api, Some(body.clone())).await;
+        assert_eq!(
+            (status, problem["code"].as_str()),
+            (404, Some("ticket-draft-not-found"))
+        );
+        for bad in [
+            json!({ "drafts": [{ "title": "One", "extra": 1 }] }),
+            json!({ "drafts": [], "extra": 1 }),
+            json!({ "drafts": [{ "description": "no title" }] }),
+        ] {
+            let (status, problem) = call(Request::post(accept.as_str()), &api, Some(bad)).await;
+            assert_eq!(
+                (status, problem["code"].as_str()),
+                (422, Some("input-invalid")),
+                "{problem}"
+            );
+        }
+        let (_, list) = call(Request::get("/api/v1/tickets"), &api, None).await;
         assert_eq!(list["items"], json!([]));
     }
 

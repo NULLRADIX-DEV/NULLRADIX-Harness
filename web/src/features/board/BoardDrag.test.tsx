@@ -30,10 +30,10 @@ async function setup(overrides: Partial<Ticket> = {}) {
   const server = boardServer({
     entries: [entry(ticket({ number: 1, title: 'Drag me', ...overrides }))],
   });
-  renderApp('/board');
+  const { router } = renderApp('/board');
   const card = (await screen.findByText('Drag me')).closest<HTMLElement>('article');
   if (card === null) throw new Error('no card');
-  return { server, card };
+  return { server, card, router };
 }
 
 async function toasted(text: string) {
@@ -192,6 +192,30 @@ describe('moves that start a run', () => {
     drag(card, region('In planning'));
     expect(await screen.findByRole('alert')).toHaveTextContent('Set the repository of the board');
     await inColumn('Backlog');
+  });
+
+  it('leads a start without a free account to the accounts', async () => {
+    const { server, card, router } = await setup();
+    server.api.set(MOVE, () => problem(409, 'dispatch-no-account', 'the start was refused'));
+    drag(card, region('In planning'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Open accounts' }));
+    expect(router.state.location).toMatchObject({ pathname: '/settings', hash: '#accounts' });
+  });
+
+  it('leads a planning without a repository to the repository of its board', async () => {
+    const { server, card } = await setup();
+    server.api.set(MOVE, () => problem(422, 'plan-no-repo', 'ARC-0001 is not on a board'));
+    drag(card, region('In planning'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Link a repository' }));
+    expect(await screen.findByRole('dialog', { name: 'Repository of Main' })).toBeInTheDocument();
+  });
+
+  it('offers no fix for a refusal that has none', async () => {
+    const { server, card } = await setup();
+    server.api.set(MOVE, () => problem(409, 'dispatch-paused', 'the start was refused'));
+    drag(card, region('In planning'));
+    await screen.findByRole('alert');
+    expect(screen.queryByRole('button', { name: 'Open accounts' })).toBeNull();
   });
 
   it('prefixes the other refusals of a planning start with their detail', async () => {

@@ -50,6 +50,7 @@ const defaults: Record<string, Handler> = {
   'GET /api/v1/auth/me': signedIn,
   'GET /api/v1/settings/step-up': () => json(200, { required: true }),
   'GET /api/v1/search': () => json(200, { items: [], more: [] }),
+  'GET /api/v1/budgets': () => json(200, { items: [] }),
   'GET /api/v1/costs': () =>
     json(200, {
       from: '2026-12-01',

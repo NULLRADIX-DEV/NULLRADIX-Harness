@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use nullradix_app::notification_settings::NOTIFICATIONS_KEY;
 use nullradix_app::secrets::repository::{
     ChannelSecretWrite, LegacyToken, NOTIFICATIONS_FEED_ID, SecretRepository, SecretWrite,
     StoredSecret, VaultInit, VaultRecord, VaultReset,
@@ -118,9 +119,6 @@ async fn any_secret(connection: &mut SqliteConnection) -> Result<bool, AppError>
     .map_err(database)?;
     Ok(found.is_some())
 }
-
-/// Key of the notification settings row in the settings table.
-const NOTIFICATIONS_KEY: &str = "notifications";
 
 /// Whether the `notifications` settings row stands at `expected`; none for no row.
 async fn settings_at(

@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../../shared/ui/Toast';
+import { useProblemToast } from '../../shared/ui/useProblemToast';
 import {
   ticketQuery,
   useMoveTicket,
@@ -17,6 +18,7 @@ export function useCardMove(boardId: string, onOpen: (key: string) => void) {
   const queryClient = useQueryClient();
   const { mutateAsync } = useMoveTicket();
   const toast = useToast();
+  const problemToast = useProblemToast();
   const { listKey, cardOf, put } = cardCache(queryClient, boardId);
 
   async function apply(key: string, status: TicketStatus, undoing: boolean): Promise<boolean> {
@@ -28,12 +30,10 @@ export function useCardMove(boardId: string, onOpen: (key: string) => void) {
       await mutateAsync({ key, version: card.version, status });
     } catch (error) {
       put(card);
-      toast({
-        message: undoing
-          ? `Could not undo the change of ${key}.`
-          : (ticketProblem(error, card) ?? `Could not move ${key}.`),
-        tone: 'danger',
-      });
+      if (undoing) toast({ message: `Could not undo the change of ${key}.`, tone: 'danger' });
+      else {
+        problemToast(ticketProblem(error, card) ?? `Could not move ${key}.`, error, { boardId });
+      }
       return false;
     }
     const { message, undo } = movedToast(key, status, card.status);

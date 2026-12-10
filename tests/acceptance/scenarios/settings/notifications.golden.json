@@ -1,0 +1,1018 @@
+[
+  {
+    "name": "nothing is saved yet",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "delivery": "desktop",
+        "discord": {
+          "enabled": false,
+          "events": [
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "budget"
+          ],
+          "hasWebhook": false,
+          "ready": false
+        },
+        "events": [
+          "session-waiting",
+          "session-ready",
+          "question",
+          "research",
+          "review",
+          "blocked",
+          "merge-waiting",
+          "merged",
+          "paused",
+          "budget"
+        ],
+        "heroImage": false,
+        "ntfy": {
+          "enabled": false,
+          "events": [
+            "session-waiting",
+            "session-ready",
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "merged",
+            "paused",
+            "budget"
+          ],
+          "hasToken": false,
+          "ready": false,
+          "server": "https://ntfy.sh",
+          "topic": ""
+        },
+        "quietHours": {
+          "enabled": false,
+          "from": "22:00",
+          "to": "07:00"
+        },
+        "saved": false,
+        "telegram": {
+          "chatId": "",
+          "enabled": false,
+          "events": [
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "budget"
+          ],
+          "hasToken": false,
+          "ready": false
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an empty patch saves nothing",
+    "request": {
+      "body": {},
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "delivery": "desktop",
+        "discord": {
+          "enabled": false,
+          "events": [
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "budget"
+          ],
+          "hasWebhook": false,
+          "ready": false
+        },
+        "events": [
+          "session-waiting",
+          "session-ready",
+          "question",
+          "research",
+          "review",
+          "blocked",
+          "merge-waiting",
+          "merged",
+          "paused",
+          "budget"
+        ],
+        "heroImage": false,
+        "ntfy": {
+          "enabled": false,
+          "events": [
+            "session-waiting",
+            "session-ready",
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "merged",
+            "paused",
+            "budget"
+          ],
+          "hasToken": false,
+          "ready": false,
+          "server": "https://ntfy.sh",
+          "topic": ""
+        },
+        "quietHours": {
+          "enabled": false,
+          "from": "22:00",
+          "to": "07:00"
+        },
+        "saved": false,
+        "telegram": {
+          "chatId": "",
+          "enabled": false,
+          "events": [
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "budget"
+          ],
+          "hasToken": false,
+          "ready": false
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "delivery and events change and the order is the table order",
+    "request": {
+      "body": {
+        "delivery": "browser",
+        "events": [
+          "budget",
+          "question",
+          "session-waiting"
+        ]
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "delivery": "browser",
+        "discord": {
+          "enabled": false,
+          "events": [
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "budget"
+          ],
+          "hasWebhook": false,
+          "ready": false
+        },
+        "events": [
+          "session-waiting",
+          "question",
+          "budget"
+        ],
+        "heroImage": false,
+        "ntfy": {
+          "enabled": false,
+          "events": [
+            "session-waiting",
+            "session-ready",
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "merged",
+            "paused",
+            "budget"
+          ],
+          "hasToken": false,
+          "ready": false,
+          "server": "https://ntfy.sh",
+          "topic": ""
+        },
+        "quietHours": {
+          "enabled": false,
+          "from": "22:00",
+          "to": "07:00"
+        },
+        "saved": true,
+        "telegram": {
+          "chatId": "",
+          "enabled": false,
+          "events": [
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "budget"
+          ],
+          "hasToken": false,
+          "ready": false
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "quiet hours and a channel switch change without touching the rest",
+    "request": {
+      "body": {
+        "discord": {
+          "enabled": true,
+          "events": [
+            "review"
+          ]
+        },
+        "quietHours": {
+          "enabled": true,
+          "to": "06:30"
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "delivery": "browser",
+        "discord": {
+          "enabled": true,
+          "events": [
+            "review"
+          ],
+          "hasWebhook": false,
+          "ready": false
+        },
+        "events": [
+          "session-waiting",
+          "question",
+          "budget"
+        ],
+        "heroImage": false,
+        "ntfy": {
+          "enabled": false,
+          "events": [
+            "session-waiting",
+            "session-ready",
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "merged",
+            "paused",
+            "budget"
+          ],
+          "hasToken": false,
+          "ready": false,
+          "server": "https://ntfy.sh",
+          "topic": ""
+        },
+        "quietHours": {
+          "enabled": true,
+          "from": "22:00",
+          "to": "06:30"
+        },
+        "saved": true,
+        "telegram": {
+          "chatId": "",
+          "enabled": false,
+          "events": [
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "budget"
+          ],
+          "hasToken": false,
+          "ready": false
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the person sets the ntfy topic",
+    "request": {
+      "auth": "session",
+      "body": {
+        "ntfy": {
+          "enabled": true,
+          "topic": "alerts"
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "delivery": "browser",
+        "discord": {
+          "enabled": true,
+          "events": [
+            "review"
+          ],
+          "hasWebhook": false,
+          "ready": false
+        },
+        "events": [
+          "session-waiting",
+          "question",
+          "budget"
+        ],
+        "heroImage": false,
+        "ntfy": {
+          "enabled": true,
+          "events": [
+            "session-waiting",
+            "session-ready",
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "merged",
+            "paused",
+            "budget"
+          ],
+          "hasToken": false,
+          "ready": true,
+          "server": "https://ntfy.sh",
+          "topic": "alerts"
+        },
+        "quietHours": {
+          "enabled": true,
+          "from": "22:00",
+          "to": "06:30"
+        },
+        "saved": true,
+        "telegram": {
+          "chatId": "",
+          "enabled": false,
+          "events": [
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "budget"
+          ],
+          "hasToken": false,
+          "ready": false
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a token cannot change the ntfy topic",
+    "request": {
+      "body": {
+        "ntfy": {
+          "topic": "other"
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "notification-target-needs-person",
+        "detail": "only the person in the app can change the ntfy server or topic or the Telegram chat",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:notification-target-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a token cannot change the ntfy server",
+    "request": {
+      "body": {
+        "ntfy": {
+          "server": "https://ntfy.example.org"
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "notification-target-needs-person",
+        "detail": "only the person in the app can change the ntfy server or topic or the Telegram chat",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:notification-target-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a token cannot change the Telegram chat",
+    "request": {
+      "body": {
+        "telegram": {
+          "chatId": "42"
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "notification-target-needs-person",
+        "detail": "only the person in the app can change the ntfy server or topic or the Telegram chat",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:notification-target-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a token may send the topic the person set and change the rest",
+    "request": {
+      "body": {
+        "heroImage": true,
+        "ntfy": {
+          "events": [
+            "blocked"
+          ],
+          "topic": "alerts"
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "delivery": "browser",
+        "discord": {
+          "enabled": true,
+          "events": [
+            "review"
+          ],
+          "hasWebhook": false,
+          "ready": false
+        },
+        "events": [
+          "session-waiting",
+          "question",
+          "budget"
+        ],
+        "heroImage": true,
+        "ntfy": {
+          "enabled": true,
+          "events": [
+            "blocked"
+          ],
+          "hasToken": false,
+          "ready": true,
+          "server": "https://ntfy.sh",
+          "topic": "alerts"
+        },
+        "quietHours": {
+          "enabled": true,
+          "from": "22:00",
+          "to": "06:30"
+        },
+        "saved": true,
+        "telegram": {
+          "chatId": "",
+          "enabled": false,
+          "events": [
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "budget"
+          ],
+          "hasToken": false,
+          "ready": false
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an agent cannot change anything",
+    "request": {
+      "body": {
+        "delivery": "off"
+      },
+      "headers": {
+        "X-Nullradix-Run": "run-1"
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "changing the notification settings stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a session of an agent cannot change anything",
+    "request": {
+      "body": {
+        "delivery": "off"
+      },
+      "headers": {
+        "X-Nullradix-Session": "session-1"
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "changing the notification settings stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a server that is not an http address is refused",
+    "request": {
+      "auth": "session",
+      "body": {
+        "ntfy": {
+          "server": "ntfy.example.org"
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the notification settings are not valid",
+        "errors": [
+          {
+            "field": "ntfy.server",
+            "message": "must be http or https, a host, an optional port and an optional path"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a server with a query is refused",
+    "request": {
+      "auth": "session",
+      "body": {
+        "ntfy": {
+          "server": "https://ntfy.example.org/?auth=1"
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the notification settings are not valid",
+        "errors": [
+          {
+            "field": "ntfy.server",
+            "message": "must be http or https, a host, an optional port and an optional path"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a topic with a space is refused",
+    "request": {
+      "auth": "session",
+      "body": {
+        "ntfy": {
+          "topic": "my alerts"
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the notification settings are not valid",
+        "errors": [
+          {
+            "field": "ntfy.topic",
+            "message": "must be empty or 1 to 64 letters, digits, - or _"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a chat id that is not a number is refused",
+    "request": {
+      "auth": "session",
+      "body": {
+        "telegram": {
+          "chatId": "@alerts"
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the notification settings are not valid",
+        "errors": [
+          {
+            "field": "telegram.chatId",
+            "message": "must be empty or a number of up to 20 digits, negative for groups"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown event is refused",
+    "request": {
+      "body": {
+        "events": [
+          "question",
+          "sideways"
+        ]
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the notification settings are not valid",
+        "errors": [
+          {
+            "field": "events",
+            "message": "`sideways` is not a notification event"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a repeated event is refused",
+    "request": {
+      "body": {
+        "telegram": {
+          "events": [
+            "review",
+            "review"
+          ]
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the notification settings are not valid",
+        "errors": [
+          {
+            "field": "telegram.events",
+            "message": "`review` is listed twice"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "equal quiet hours are refused",
+    "request": {
+      "body": {
+        "quietHours": {
+          "from": "10:00",
+          "to": "10:00"
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the notification settings are not valid",
+        "errors": [
+          {
+            "field": "quietHours.to",
+            "message": "must differ from the other end of the quiet hours"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a time that is not a time is refused",
+    "request": {
+      "body": {
+        "quietHours": {
+          "from": "25:00"
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the notification settings are not valid",
+        "errors": [
+          {
+            "field": "quietHours.from",
+            "message": "must be a time as HH:MM, 00:00 to 23:59"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "every refused field comes back at once",
+    "request": {
+      "body": {
+        "discord": {
+          "events": [
+            "Review"
+          ]
+        },
+        "events": [
+          "sideways"
+        ],
+        "ntfy": {
+          "events": [
+            "review",
+            "review"
+          ]
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the notification settings are not valid",
+        "errors": [
+          {
+            "field": "events",
+            "message": "`sideways` is not a notification event"
+          },
+          {
+            "field": "ntfy.events",
+            "message": "`review` is listed twice"
+          },
+          {
+            "field": "discord.events",
+            "message": "`Review` is not a notification event"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a null is refused",
+    "request": {
+      "body": {
+        "delivery": null
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the notification settings are not valid",
+        "errors": [
+          {
+            "field": "delivery",
+            "message": "must not be null; leave the field out to keep it"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a null inside a channel is refused",
+    "request": {
+      "body": {
+        "ntfy": {
+          "topic": null
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "settings-invalid",
+        "detail": "the notification settings are not valid",
+        "errors": [
+          {
+            "field": "ntfy.topic",
+            "message": "must not be null; leave the field out to keep it"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:settings-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a field nobody knows is refused",
+    "request": {
+      "body": {
+        "ntfy": {
+          "token": "secret"
+        }
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "input-invalid",
+        "detail": "Failed to deserialize the JSON body into the target type: ntfy.token: unknown field `token`, expected one of `enabled`, `server`, `topic`, `events` at line 3 column 11",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:input-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown delivery is refused",
+    "request": {
+      "body": {
+        "delivery": "carrier-pigeon"
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "input-invalid",
+        "detail": "Failed to deserialize the JSON body into the target type: delivery: unknown variant `carrier-pigeon`, expected one of `off`, `desktop`, `browser` at line 2 column 30",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:input-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "nothing refused changed anything",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "delivery": "browser",
+        "discord": {
+          "enabled": true,
+          "events": [
+            "review"
+          ],
+          "hasWebhook": false,
+          "ready": false
+        },
+        "events": [
+          "session-waiting",
+          "question",
+          "budget"
+        ],
+        "heroImage": true,
+        "ntfy": {
+          "enabled": true,
+          "events": [
+            "blocked"
+          ],
+          "hasToken": false,
+          "ready": true,
+          "server": "https://ntfy.sh",
+          "topic": "alerts"
+        },
+        "quietHours": {
+          "enabled": true,
+          "from": "22:00",
+          "to": "06:30"
+        },
+        "saved": true,
+        "telegram": {
+          "chatId": "",
+          "enabled": false,
+          "events": [
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "budget"
+          ],
+          "hasToken": false,
+          "ready": false
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the settings need a credential",
+    "request": {
+      "auth": "none",
+      "method": "GET",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "code": "credentials-missing",
+        "detail": "this route needs a token or a session",
+        "status": 401,
+        "title": "Unauthorized",
+        "type": "urn:nullradix:problem:credentials-missing"
+      },
+      "status": 401
+    }
+  }
+]

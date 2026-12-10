@@ -14,6 +14,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { problemFix } from '../../shared/api/problemFixes';
 import { ConflictChoice } from '../../shared/ui/ConflictChoice';
 import { FormError } from '../../shared/ui/FormError';
 import { inPopover } from '../../shared/ui/popover';
@@ -419,7 +420,10 @@ function TicketView({
               onMoved={moved}
             />
           )}
-          <FormError message={loadError ?? ticketProblem(actions.failure, ticket)} />
+          <FormError
+            message={loadError ?? ticketProblem(actions.failure, ticket)}
+            fix={loadError ? null : problemFix(actions.failure, { boardId: ticket.boardId })}
+          />
           <TicketTabs
             detail={detail}
             actions={actions}

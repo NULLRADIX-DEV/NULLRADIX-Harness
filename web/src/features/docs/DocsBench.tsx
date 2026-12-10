@@ -1,0 +1,377 @@
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router';
+import { Alert } from '../../shared/ui/Alert';
+import { Button } from '../../shared/ui/Button';
+import { EmptyState } from '../../shared/ui/EmptyState';
+import { isModalOpen } from '../../shared/ui/Dialog';
+import { inPopover } from '../../shared/ui/popover';
+import { ResizeHandle } from '../../shared/ui/ResizeHandle';
+import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
+import { BoardManagerDialog } from '../board/BoardManagerDialog';
+import { BoardPicker } from '../board/BoardPicker';
+import { chooseBoardId } from '../board/useBoardChoice';
+import type { Board } from '../boards/queries';
+import { DocContents } from './DocContents';
+import { DocTree } from './DocTree';
+import { DocViewer } from './DocViewer';
+import type { Editing } from './editTarget';
+import {
+  GROUPS,
+  GROUP_LABELS,
+  NO_FILTER,
+  countLabel,
+  filterDocs,
+  groupsOf,
+  type DocFilter,
+} from './docTreeModel';
+import { TOOLS_MAX, TOOLS_MIN, TREE_MAX, TREE_MIN, docsWidthsSetting } from './docsStorage';
+import { docFileQuery, docsQuery, type DocSource } from './queries';
+import { SectionEditor } from './SectionEditor';
+
+type Panel = 'none' | 'files' | 'tools';
+
+const NO_DOCUMENTS =
+  'Specs and plans go to docs/superpowers, maps to docs/clarification, ADRs to docs/adr, terms to GLOSSARY.md.';
+
+function sourceTitle(source: DocSource): string {
+  switch (source.state) {
+    case 'no-repository':
+      return 'This board has no repository.';
+    case 'no-checkout':
+      return 'The repository of this board has no checkout on this machine.';
+    case 'checkout-gone':
+      return source.root
+        ? `The checkout folder of this board is missing: ${source.root}.`
+        : 'The checkout folder of this board is missing.';
+    case 'ready':
+      return 'No documents yet.';
+  }
+}
+
+// Tree, document and tools of one board; narrow windows show the tree and the tools as drawers.
+export function DocsBench({ board, boards }: { board: Board; boards: readonly Board[] }) {
+  const [params, setParams] = useSearchParams();
+  const path = params.get('path');
+  const list = useQuery(docsQuery(board.projectId, board.id));
+  const items = useMemo(() => list.data?.items ?? [], [list.data]);
+  const ready = list.data?.source.state === 'ready';
+  const item = items.find((candidate) => candidate.path === path);
+  const file = useQuery({
+    ...docFileQuery(board.projectId, board.id, path ?? '', item?.modifiedAt ?? 0),
+    enabled: ready && path !== null && item?.tooLarge !== true,
+  });
+  const [filter, setFilter] = useState<DocFilter>(NO_FILTER);
+  const [panel, setPanel] = useState<Panel>('none');
+  const [managing, setManaging] = useState(false);
+  // kept here, not in the viewer, so the typed text outlives a view that goes away
+  const [editing, setEditing] = useState<(Editing & { projectId: string; boardId: string }) | null>(
+    null,
+  );
+  const widths = docsWidthsSetting.use();
+  const bench = useRef<HTMLDivElement>(null);
+  const files = useRef<HTMLElement>(null);
+  const tools = useRef<HTMLElement>(null);
+  const article = useRef<HTMLElement>(null);
+  const groups = groupsOf(items);
+  const shown = filterDocs(items, filter).length;
+  const hasDocuments = ready && items.length > 0;
+
+  function href(docPath: string): string {
+    const next = new URLSearchParams(params);
+    next.set('path', docPath);
+    return `?${next.toString()}`;
+  }
+
+  // another board has other documents, so what was open here ends
+  function pick(boardId: string) {
+    chooseBoardId(boardId);
+    setParams((previous) => {
+      const next = new URLSearchParams(previous);
+      for (const name of ['board', 'path', 'q']) next.delete(name);
+      return next;
+    });
+  }
+
+  const closeFor = useEffectEvent((event: Event) => {
+    if (event instanceof KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const bar = document.querySelector<HTMLElement>(`[data-panel-button="${panel}"]`);
+      setPanel('none');
+      bar?.focus();
+      return;
+    }
+    const inside = event.target instanceof Element && event.target.closest('.docs-drawer-scope');
+    if (inside || inPopover(event) || isModalOpen()) return;
+    setPanel('none');
+  });
+  useEffect(() => {
+    if (panel === 'none') return undefined;
+    const listener = (event: Event) => {
+      closeFor(event);
+    };
+    document.addEventListener('keydown', listener);
+    document.addEventListener('pointerdown', listener);
+    return () => {
+      document.removeEventListener('keydown', listener);
+      document.removeEventListener('pointerdown', listener);
+    };
+  }, [panel]);
+
+  function togglePanel(which: 'files' | 'tools') {
+    setPanel(panel === which ? 'none' : which);
+  }
+
+  function setWidth(name: 'tree' | 'tools', px: number | null) {
+    docsWidthsSetting.set({ ...widths, [name]: px });
+  }
+
+  function live(name: '--docs-tree-w' | '--docs-tools-w', px: number | null) {
+    if (px === null) bench.current?.style.removeProperty(name);
+    else bench.current?.style.setProperty(name, `${String(px)}px`);
+  }
+
+  const style: Record<string, string> = {};
+  if (widths.tree !== null) style['--docs-tree-w'] = `${String(widths.tree)}px`;
+  if (widths.tools !== null) style['--docs-tools-w'] = `${String(widths.tools)}px`;
+
+  function main() {
+    if (list.isPending) {
+      return (
+        <SkeletonGroup label="the documents" className="skeleton-stack">
+          <Skeleton variant="block" height="56px" />
+          <Skeleton variant="block" height="160px" />
+        </SkeletonGroup>
+      );
+    }
+    if (list.isError) {
+      return (
+        <Alert
+          tone="danger"
+          title="Could not load the documents."
+          onRetry={() => {
+            void list.refetch();
+          }}
+        />
+      );
+    }
+    const { source } = list.data;
+    if (source.state === 'no-repository') {
+      return (
+        <EmptyState
+          title={sourceTitle(source)}
+          action={
+            <Button
+              onClick={() => {
+                setManaging(true);
+              }}
+            >
+              Manage boards
+            </Button>
+          }
+        />
+      );
+    }
+    if (!ready) return <EmptyState title={sourceTitle(source)} />;
+    if (items.length === 0) return <EmptyState title="No documents yet." hint={NO_DOCUMENTS} />;
+    if (path === null) return <EmptyState title="Choose a document to read." />;
+    return (
+      <DocViewer
+        key={path}
+        path={path}
+        item={item}
+        file={file}
+        articleRef={article}
+        onEdit={(next) => {
+          setEditing({ ...next, projectId: board.projectId, boardId: board.id });
+        }}
+      />
+    );
+  }
+
+  return (
+    <>
+      <div className="docs-head">
+        <h1 className="page-title">Docs</h1>
+        {hasDocuments && (
+          <span className="docs-count muted">{countLabel(items.length, shown)}</span>
+        )}
+        <div className="docs-bar docs-drawer-scope">
+          <Button
+            className="small"
+            data-panel-button="files"
+            aria-pressed={panel === 'files'}
+            onClick={() => {
+              togglePanel('files');
+            }}
+          >
+            Files
+          </Button>
+          {hasDocuments && (
+            <Button
+              className="small"
+              data-panel-button="tools"
+              aria-pressed={panel === 'tools'}
+              onClick={() => {
+                togglePanel('tools');
+              }}
+            >
+              Tools
+            </Button>
+          )}
+        </div>
+      </div>
+      <div
+        ref={bench}
+        className={hasDocuments ? 'docs-bench' : 'docs-bench is-bare'}
+        data-panel={panel}
+        style={style}
+      >
+        <aside ref={files} className="docs-files docs-drawer-scope" aria-label="Files">
+          <div className="docs-files-head">
+            <BoardPicker boards={boards} value={board.id} onChange={pick} />
+            {hasDocuments && (
+              <>
+                <input
+                  type="search"
+                  className="docs-filter"
+                  aria-label="Filter documents"
+                  placeholder="Filter by name or title"
+                  value={filter.text}
+                  onChange={(event) => {
+                    setFilter({ ...filter, text: event.target.value });
+                  }}
+                />
+                {groups.length > 1 && (
+                  <div role="group" aria-label="Kind" className="docs-chips">
+                    <GroupChip
+                      label="All"
+                      on={filter.group === null}
+                      onClick={() => {
+                        setFilter({ ...filter, group: null });
+                      }}
+                    />
+                    {GROUPS.filter((group) => groups.includes(group)).map((group) => (
+                      <GroupChip
+                        key={group}
+                        label={GROUP_LABELS[group]}
+                        on={filter.group === group}
+                        onClick={() => {
+                          setFilter({ ...filter, group });
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+          {hasDocuments && (
+            <div className="docs-files-tree">
+              <DocTree
+                boardId={board.id}
+                docs={items}
+                filter={filter}
+                currentPath={path}
+                href={href}
+                onNavigate={() => {
+                  setPanel('none');
+                }}
+              />
+              {list.data?.truncated === true && (
+                <p className="muted docs-note">Only the first 500 documents are shown.</p>
+              )}
+            </div>
+          )}
+        </aside>
+        {hasDocuments && (
+          <ResizeHandle
+            className="docs-resize docs-resize-tree"
+            label="Resize the file tree"
+            grow={1}
+            value={widths.tree}
+            bounds={() => ({ min: TREE_MIN, max: TREE_MAX })}
+            measure={() => files.current?.getBoundingClientRect().width ?? TREE_MIN}
+            onLive={(px) => {
+              live('--docs-tree-w', px);
+            }}
+            onCommit={(px) => {
+              setWidth('tree', px);
+            }}
+          />
+        )}
+        <section className="docs-main" aria-label="Document">
+          {main()}
+        </section>
+        {hasDocuments && (
+          <>
+            <ResizeHandle
+              className="docs-resize docs-resize-tools"
+              label="Resize the tools"
+              grow={-1}
+              value={widths.tools}
+              bounds={() => ({ min: TOOLS_MIN, max: TOOLS_MAX })}
+              measure={() => tools.current?.getBoundingClientRect().width ?? TOOLS_MIN}
+              onLive={(px) => {
+                live('--docs-tools-w', px);
+              }}
+              onCommit={(px) => {
+                setWidth('tools', px);
+              }}
+            />
+            <aside ref={tools} className="docs-tools docs-drawer-scope" aria-label="Tools">
+              {file.data === undefined ? (
+                <>
+                  <h2 className="docs-tools-title">Contents</h2>
+                  {path === null && (
+                    <p className="muted docs-tools-note">Open a document to see its contents.</p>
+                  )}
+                </>
+              ) : (
+                <DocContents
+                  sections={file.data.sections}
+                  articleRef={article}
+                  onJump={() => {
+                    setPanel('none');
+                  }}
+                />
+              )}
+            </aside>
+          </>
+        )}
+      </div>
+      {editing !== null && (
+        <SectionEditor
+          projectId={editing.projectId}
+          boardId={editing.boardId}
+          path={editing.path}
+          start={editing.start}
+          target={editing.target}
+          onClose={() => {
+            setEditing(null);
+          }}
+        />
+      )}
+      {managing && (
+        <BoardManagerDialog
+          onClose={() => {
+            setManaging(false);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function GroupChip({ label, on, onClick }: { label: string; on: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className={on ? 'docs-chip on' : 'docs-chip'}
+      aria-pressed={on}
+      onClick={onClick}
+    >
+      {label}
+    </button>
+  );
+}

@@ -45,7 +45,18 @@ export const NEW_PARAM = 'new';
 // Open the new board dialog and the dispatcher overview the same way.
 export const NEW_BOARD_PARAM = 'newBoard';
 export const OVERVIEW_PARAM = 'overview';
-const DIALOG_PARAMS = [NEW_PARAM, NOTES_PARAM, NEW_BOARD_PARAM, OVERVIEW_PARAM] as const;
+// Opens the repository dialog of the shown board the same way.
+export const REPOSITORY_PARAM = 'repository';
+// Opens the tickets from text dialog of the shown board the same way.
+export const FROM_TEXT_PARAM = 'fromText';
+const DIALOG_PARAMS = [
+  NEW_PARAM,
+  NOTES_PARAM,
+  NEW_BOARD_PARAM,
+  OVERVIEW_PARAM,
+  REPOSITORY_PARAM,
+  FROM_TEXT_PARAM,
+] as const;
 export const NO_BOARD_NOTICE = 'A ticket needs a board; create a board first.';
 export const NEW_WITHOUT_BOARDS_NOTICE =
   'The boards could not be loaded, so no new ticket was started. Try again.';
@@ -146,6 +157,8 @@ export function BoardPage() {
     }
     if (asked(NEW_BOARD_PARAM)) setDialog({ kind: 'new', projectId: board?.projectId ?? null });
     if (asked(OVERVIEW_PARAM)) setOverview(true);
+    if (asked(REPOSITORY_PARAM) && board) setDialog({ kind: 'repository', boardId: board.id });
+    if (asked(FROM_TEXT_PARAM) && board) setDialog({ kind: 'drafts', boardId: board.id });
   }
   const newFailed = searchParams.get(NEW_PARAM) === '1' && boards.status === 'error';
   if (newFailed && notice !== NEW_WITHOUT_BOARDS_NOTICE) setNotice(NEW_WITHOUT_BOARDS_NOTICE);

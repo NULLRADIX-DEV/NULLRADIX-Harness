@@ -1,6 +1,8 @@
 // Texts of the general settings: shown there and found by the filter.
 export const GENERAL_LABEL = {
   autostart: 'Start NULLRADIX when I log in',
+  guide: 'Get started guide',
+  showGuide: 'Show the get started guide',
 } as const;
 
 // Texts of the interface settings: shown there and found by the filter.

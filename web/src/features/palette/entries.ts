@@ -3,6 +3,7 @@ import { keyNumberMatch, matchWord, type Range } from '../../shared/lib/fuzzy';
 import {
   BOARD_PARAM,
   NEW_BOARD_PARAM,
+  FROM_TEXT_PARAM,
   NEW_PARAM,
   NOTES_PARAM,
   OVERVIEW_PARAM,
@@ -124,8 +125,17 @@ export function actionEntries(
   status: DispatcherStatus | undefined,
 ): PaletteEntry[] {
   const entries: PaletteEntry[] = [];
-  if (hasBoard)
-    entries.push(action('new-ticket', 'New ticket', 'create add', go(boardLink(NEW_PARAM))));
+  if (hasBoard) {
+    entries.push(
+      action('new-ticket', 'New ticket', 'create add', go(boardLink(NEW_PARAM))),
+      action(
+        'from-text',
+        'Tickets from text',
+        'create generate describe write',
+        go(boardLink(FROM_TEXT_PARAM)),
+      ),
+    );
+  }
   entries.push(
     action('new-board', 'New board', 'create add project', go(boardLink(NEW_BOARD_PARAM))),
   );
@@ -138,6 +148,7 @@ export function actionEntries(
       'workers log suggestions',
       go(boardLink(OVERVIEW_PARAM)),
     ),
+    action('get-started', 'Get started', 'guide setup checklist first steps', go('/setup')),
   );
   if (status) {
     entries.push(

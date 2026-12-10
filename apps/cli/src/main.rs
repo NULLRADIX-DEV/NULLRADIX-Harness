@@ -3,12 +3,14 @@
 mod account;
 mod backup;
 mod board;
+mod budget;
 mod claude;
 mod claude_slots;
 mod comment;
 mod config;
 mod confirm;
 mod connect;
+mod costs;
 mod customize;
 mod daemon;
 mod database_backups;
@@ -40,6 +42,7 @@ mod status;
 mod step;
 mod stop;
 mod stop_signal;
+mod table;
 mod theme;
 mod theme_assets;
 mod theme_catalog;
@@ -99,6 +102,11 @@ enum Command {
     /// Configure the ticket-starting dispatcher
     #[command(subcommand)]
     Dispatcher(dispatcher::DispatcherCommand),
+    /// Show what the runs cost in dollars and tokens, by day, project, account, model or ticket
+    Costs(costs::CostsArgs),
+    /// List the spending limits and release a reached one
+    #[command(subcommand)]
+    Budget(budget::BudgetCommand),
     /// Manage projects
     #[command(subcommand)]
     Project(project::ProjectCommand),
@@ -229,6 +237,14 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Dispatcher(command) => {
             let client = connect::connect(profile, cli.home.as_deref())?;
             dispatcher::run(command, &client)
+        }
+        Command::Costs(args) => {
+            let client = connect::connect(profile, cli.home.as_deref())?;
+            costs::run(&args, &client)
+        }
+        Command::Budget(command) => {
+            let client = connect::connect(profile, cli.home.as_deref())?;
+            budget::run(&command, &client)
         }
         Command::Project(command) => {
             let client = connect::connect(profile, cli.home.as_deref())?;

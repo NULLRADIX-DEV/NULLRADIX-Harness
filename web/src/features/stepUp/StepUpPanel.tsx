@@ -36,42 +36,98 @@ function untilText(until: number): string {
   return new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-// Confirmation state of this session and the switch for asking before commands change.
-export function StepUpPanel() {
-  const session = useQuery(sessionQuery());
-  const setting = useQuery(stepUpSettingQuery());
-  const set = useSetStepUp();
-  const redeem = useRedeemStepUp();
+// The field for a code from the terminal; Enter enters it and must not submit a form around it.
+function CodeEntry({
+  disabled,
+  action,
+  onEnter,
+  onCancel,
+}: {
+  disabled: boolean;
+  action: string;
+  onEnter: (code: string, done: () => void) => void;
+  onCancel?: () => void;
+}) {
   const [code, setCode] = useState('');
-  const [turningOff, setTurningOff] = useState(false);
-  const until = session.data?.elevatedUntil ?? null;
-  const now = useNow(until !== null);
-  const confirmed = until !== null && until > now;
-  const required = setting.data?.required ?? true;
-  const asking = turningOff || !confirmed;
-
-  // Enter confirms here and must not submit a form around the panel
   function submit() {
     const trimmed = code.trim();
     if (trimmed === '') return;
-    if (turningOff) {
-      set.mutate(
-        { required: false, code: trimmed },
-        {
-          onSuccess: () => {
-            setCode('');
-            setTurningOff(false);
-          },
-        },
-      );
-      return;
-    }
-    redeem.mutate(trimmed, {
-      onSuccess: () => {
-        setCode('');
-      },
+    onEnter(trimmed, () => {
+      setCode('');
     });
   }
+  return (
+    <div className="step-up-code-row">
+      <input
+        aria-label={STEP_UP_CODE_LABEL}
+        placeholder={STEP_UP_CODE_LABEL}
+        className="mono"
+        value={code}
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(event) => {
+          setCode(event.target.value);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter') return;
+          event.preventDefault();
+          submit();
+        }}
+      />
+      <Button type="button" disabled={disabled || code.trim() === ''} onClick={submit}>
+        {action}
+      </Button>
+      {onCancel && (
+        <Button
+          type="button"
+          onClick={() => {
+            setCode('');
+            onCancel();
+          }}
+        >
+          Cancel
+        </Button>
+      )}
+    </div>
+  );
+}
+
+// Whether this session is confirmed, and the way to confirm it with a code from the terminal.
+export function StepUpConfirm() {
+  const session = useQuery(sessionQuery());
+  const redeem = useRedeemStepUp();
+  const until = session.data?.elevatedUntil ?? null;
+  const now = useNow(until !== null);
+  const confirmed = until !== null && until > now;
+  return (
+    <div className="step-up-panel">
+      {confirmed ? (
+        <p>Confirmed until {untilText(until)}. Command fields may change.</p>
+      ) : (
+        <>
+          <p className="muted">
+            Not confirmed. {STEP_UP_HOW.replace(' Then save again.', '')} Or enter its code here.
+          </p>
+          <CodeEntry
+            disabled={redeem.isPending}
+            action="Confirm"
+            onEnter={(code, done) => {
+              redeem.mutate(code, { onSuccess: done });
+            }}
+          />
+        </>
+      )}
+      <FormError message={problemMessage(redeem.error, REDEEM_MESSAGES, 'Could not confirm.')} />
+    </div>
+  );
+}
+
+// Confirmation state of this session and the switch for asking before commands change.
+export function StepUpPanel() {
+  const setting = useQuery(stepUpSettingQuery());
+  const set = useSetStepUp();
+  const [turningOff, setTurningOff] = useState(false);
+  const required = setting.data?.required ?? true;
 
   return (
     <div className="step-up-panel">
@@ -92,56 +148,29 @@ export function StepUpPanel() {
       />
       {turningOff && <p className="muted">{TURN_OFF_HOW}</p>}
       <FormError message={problemMessage(set.error, MESSAGES, 'Could not change the setting.')} />
-      {confirmed && !turningOff && (
-        <p>Confirmed until {untilText(until)}. Command fields may change.</p>
-      )}
-      {asking && (
-        <>
-          {!turningOff && (
-            <p className="muted">
-              Not confirmed. {STEP_UP_HOW.replace(' Then save again.', '')} Or enter its code here.
-            </p>
-          )}
-          <div className="step-up-code-row">
-            <input
-              aria-label={STEP_UP_CODE_LABEL}
-              placeholder={STEP_UP_CODE_LABEL}
-              className="mono"
-              value={code}
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(event) => {
-                setCode(event.target.value);
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== 'Enter') return;
-                event.preventDefault();
-                submit();
-              }}
-            />
-            <Button
-              type="button"
-              disabled={redeem.isPending || set.isPending || code.trim() === ''}
-              onClick={submit}
-            >
-              {turningOff ? 'Turn off' : 'Confirm'}
-            </Button>
-            {turningOff && (
-              <Button
-                type="button"
-                onClick={() => {
+      {turningOff ? (
+        <CodeEntry
+          disabled={set.isPending}
+          action="Turn off"
+          onEnter={(code, done) => {
+            set.mutate(
+              { required: false, code },
+              {
+                onSuccess: () => {
+                  done();
                   setTurningOff(false);
-                  setCode('');
-                  set.reset();
-                }}
-              >
-                Cancel
-              </Button>
-            )}
-          </div>
-        </>
+                },
+              },
+            );
+          }}
+          onCancel={() => {
+            setTurningOff(false);
+            set.reset();
+          }}
+        />
+      ) : (
+        <StepUpConfirm />
       )}
-      <FormError message={problemMessage(redeem.error, REDEEM_MESSAGES, 'Could not confirm.')} />
     </div>
   );
 }

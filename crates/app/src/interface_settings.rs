@@ -12,7 +12,8 @@ use nullradix_domain::{
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem};
+use crate::settings_problems as problems;
+use crate::{AppError, Change, ChangeSignal, Clock};
 
 /// Entity id of the row in the change feed; the feed takes only UUIDs.
 pub const INTERFACE_FEED_ID: Uuid = Uuid::from_u128(0x6e75_6c6c_7261_6469_7800_6966_6163_6500);
@@ -57,35 +58,16 @@ pub fn usage_needs_person() -> AppError {
     )
 }
 
-fn settings_invalid(fields: Vec<FieldProblem>) -> AppError {
-    AppError::invalid("settings-invalid", "the interface settings are not valid")
-        .with_fields(fields)
-}
+const INVALID: &str = "the interface settings are not valid";
 
 /// A present `null` is refused: a field is set or left out.
 #[must_use]
 pub fn null_refused(fields: &[&str]) -> AppError {
-    settings_invalid(
-        fields
-            .iter()
-            .map(|field| FieldProblem {
-                field: (*field).to_owned(),
-                message: String::from("must not be null; leave the field out to keep it"),
-            })
-            .collect(),
-    )
+    problems::null_refused(INVALID, fields)
 }
 
 fn refused(errors: Vec<FieldError>) -> AppError {
-    settings_invalid(
-        errors
-            .into_iter()
-            .map(|error| FieldProblem {
-                field: error.field,
-                message: error.message,
-            })
-            .collect(),
-    )
+    problems::refused(INVALID, errors)
 }
 
 fn choice<T: FromStr + Default>(map: &Map<String, Value>, key: &str) -> T {
