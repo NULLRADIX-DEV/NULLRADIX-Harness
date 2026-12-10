@@ -24,7 +24,14 @@ function node(id: string, overrides: Partial<MemoryGraphNode> = {}): MemoryGraph
 }
 
 function graph(nodes: MemoryGraphNode[], edges: MemoryGraph['edges'] = []): MemoryGraph {
-  return { nodes, edges, unresolved: 0, truncated: false, edgesTruncated: false };
+  return {
+    nodes,
+    edges,
+    unresolved: 0,
+    truncated: false,
+    edgesTruncated: false,
+    lookupTruncated: false,
+  };
 }
 
 describe('shownGraph', () => {

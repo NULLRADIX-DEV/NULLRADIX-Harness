@@ -5078,6 +5078,8 @@ export interface components {
             edges: components["schemas"]["MemoryGraphEdge"][];
             /** @description References or edges were left out by a cap. */
             edgesTruncated: boolean;
+            /** @description More entries are visible than the lookup of link targets holds. */
+            lookupTruncated: boolean;
             /** @description At most 500, newest change first. */
             nodes: components["schemas"]["MemoryGraphNode"][];
             /** @description More entries matched than the nodes hold. */

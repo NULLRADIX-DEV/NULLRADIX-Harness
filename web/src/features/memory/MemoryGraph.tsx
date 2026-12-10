@@ -94,6 +94,14 @@ function Chips({ graph, loose }: { graph: Graph; loose: number }) {
           Some references left out
         </span>
       )}
+      {graph.lookupTruncated && (
+        <span
+          className="graph-chip is-quiet"
+          title="So many entries are visible that links to the oldest ones may show as missing"
+        >
+          Links to old entries may be missing
+        </span>
+      )}
     </div>
   );
 }

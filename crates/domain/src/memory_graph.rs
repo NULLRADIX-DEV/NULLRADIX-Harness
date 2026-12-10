@@ -468,6 +468,29 @@ fn find_path(index: &Index, source: Id<MemorySource>, path: &str) -> Option<usiz
         })
 }
 
+/// A file of the source whose path ends with `path`, with or without the `.md`.
+fn find_suffix(
+    entries: &[&GraphEntry],
+    index: &Index,
+    source: Id<MemorySource>,
+    path: &str,
+    prefer: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    let wanted = stem(path);
+    let candidates = index.names.get(&(source, stem(file_name(path))))?;
+    let matching: Vec<usize> = candidates
+        .iter()
+        .copied()
+        .filter(|candidate| {
+            entries[*candidate].source.as_ref().is_some_and(|other| {
+                let have = stem(&other.path);
+                have == wanted || have.ends_with(&format!("/{wanted}"))
+            })
+        })
+        .collect();
+    pick(&matching, prefer)
+}
+
 /// How near a title is to the entry that links it: none when it lies in another project.
 fn title_rank(from: MemoryScope, other: MemoryScope) -> Option<u8> {
     if from == other {
@@ -485,37 +508,70 @@ fn title_rank(from: MemoryScope, other: MemoryScope) -> Option<u8> {
 fn resolve_wiki(entries: &[&GraphEntry], index: &Index, from: usize, name: &str) -> Option<usize> {
     let entry = &entries[from];
     if let Some(source) = &entry.source {
-        if name.contains('/') {
-            // a qualified name is a path from the root of the source, never a bare stem
-            if let Some(path) = normalized("", name)
-                && let Some(found) = find_path(index, source.source, &path)
-            {
-                return Some(found);
-            }
-        }
-        if let Some(candidates) = index.names.get(&(source.source, stem(name)))
-            && let Some(found) = pick(candidates, |candidate| {
-                entries[candidate]
-                    .source
-                    .as_ref()
-                    .is_some_and(|other| folder(&other.path) == folder(&source.path))
+        let own_folder = |candidate: usize| {
+            entries[candidate]
+                .source
+                .as_ref()
+                .is_some_and(|other| folder(&other.path) == folder(&source.path))
+        };
+        let below = |candidate: usize| {
+            entries[candidate].source.as_ref().is_some_and(|other| {
+                let own = folder(&source.path);
+                own.is_empty() || other.path.starts_with(&format!("{own}/"))
             })
-        {
-            return Some(found);
+        };
+        let found = if name.starts_with("./") || name.starts_with("../") {
+            // a dotted name is a path from the folder of the file that links
+            normalized(folder(&source.path), name)
+                .and_then(|path| find_path(index, source.source, &path))
+        } else if name.contains('/') {
+            // a qualified name is a path from the root, a front matter name, or the end of a path
+            normalized("", name)
+                .and_then(|path| {
+                    find_path(index, source.source, &path)
+                        .or_else(|| find_suffix(entries, index, source.source, &path, below))
+                })
+                .or_else(|| {
+                    let named = index.names.get(&(source.source, stem(name)))?;
+                    pick(named, own_folder)
+                })
+        } else {
+            index
+                .names
+                .get(&(source.source, stem(name)))
+                .and_then(|candidates| pick(candidates, own_folder))
+        };
+        if found.is_some() {
+            return found;
         }
     }
-    let candidates = index.titles.get(name)?;
-    candidates
+    let ranked: Vec<(u8, usize)> = index
+        .titles
+        .get(name)?
         .iter()
-        .copied()
         .filter_map(|candidate| {
             Some((
-                title_rank(entry.scope, entries[candidate].scope)?,
-                candidate,
+                title_rank(entry.scope, entries[*candidate].scope)?,
+                *candidate,
             ))
         })
-        .min_by_key(|(rank, _)| *rank)
-        .map(|(_, candidate)| candidate)
+        .collect();
+    let best = ranked.iter().map(|(rank, _)| *rank).min()?;
+    let nearest: Vec<usize> = ranked
+        .iter()
+        .filter(|(rank, _)| *rank == best)
+        .map(|(_, candidate)| *candidate)
+        .collect();
+    let first = *nearest.first()?;
+    // a general entry has no reason to prefer one project over another: no link at all
+    let project = entries[first].scope.project();
+    let split = nearest
+        .iter()
+        .any(|candidate| entries[*candidate].scope.project() != project);
+    if best > 1 && entry.scope.project().is_none() && split {
+        return None;
+    }
+    Some(first)
 }
 
 /// The entry a relative link names: a file of the same source below the file that links.
@@ -881,6 +937,75 @@ mod tests {
         let edges = memory_edges(&missing, &[]);
         assert_eq!(edges.edges, [], "no bare stem stands in for a path");
         assert_eq!(edges.unresolved, 1);
+    }
+
+    #[test]
+    fn relative_wiki_links_start_at_the_folder_of_the_file_that_links() {
+        let entries = [
+            entry(
+                1,
+                "One",
+                Some((9, "guide/start.md")),
+                "[[../ref/next]] [[./setup]] [[../nowhere]]",
+            ),
+            entry(2, "Setup", Some((9, "guide/setup.md")), ""),
+            entry(3, "Next", Some((9, "ref/next.md")), ""),
+            entry(4, "Decoy", Some((9, "x/nowhere.md")), ""),
+            entry(5, "Decoy setup", Some((9, "ref/setup.md")), ""),
+        ];
+        let edges = memory_edges(&entries, &[]);
+        assert_eq!(links(&entries), [(1, 3, Link), (1, 2, Link)]);
+        assert_eq!(
+            edges.unresolved, 1,
+            "a dotted name never falls back to a stem"
+        );
+    }
+
+    #[test]
+    fn a_partial_path_matches_the_end_of_a_path_and_prefers_the_nearest() {
+        let entries = [
+            entry(
+                1,
+                "One",
+                Some((9, "docs/b/one.md")),
+                "[[guide/setup]] [[guide/other.md]] [[ide/setup]]",
+            ),
+            entry(2, "Far", Some((9, "docs/a/guide/setup.md")), ""),
+            entry(3, "Near", Some((9, "docs/b/guide/setup.md")), ""),
+            entry(4, "Other", Some((9, "docs/a/guide/other.md")), ""),
+            entry(5, "Root", Some((9, "top.md")), "[[docs/b/guide/setup]]"),
+        ];
+        let edges = memory_edges(&entries, &[]);
+        assert_eq!(
+            links(&entries),
+            [(1, 3, Link), (1, 4, Link), (5, 3, Link)],
+            "the end of a path counts whole folder names, nearest first"
+        );
+        assert_eq!(edges.unresolved, 1, "`ide/setup` is no end of a path");
+    }
+
+    #[test]
+    fn a_general_entry_links_no_title_that_several_projects_share() {
+        let scope = |n: u128| MemoryScope::Project(Id::from_uuid(Uuid::from_u128(n)));
+        let titled = |n: u128, at: MemoryScope| {
+            let mut each = entry(n, "Deploy", None, "");
+            each.scope = at;
+            each
+        };
+        let one = entry(1, "One", None, "[[deploy]]");
+        let two_projects = [one.clone(), titled(2, scope(71)), titled(3, scope(72))];
+        let edges = memory_edges(&two_projects, &[]);
+        assert_eq!(edges.edges, []);
+        assert_eq!(edges.unresolved, 1);
+        let one_project = [one.clone(), titled(2, scope(71)), titled(3, scope(71))];
+        assert_eq!(links(&one_project), [(1, 2, Link)]);
+        let with_general = [
+            one,
+            titled(2, scope(71)),
+            titled(3, scope(72)),
+            titled(4, MemoryScope::Global),
+        ];
+        assert_eq!(links(&with_general), [(1, 4, Link)]);
     }
 
     #[test]

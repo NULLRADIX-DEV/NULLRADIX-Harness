@@ -23286,7 +23286,8 @@
           "edges",
           "unresolved",
           "truncated",
-          "edgesTruncated"
+          "edgesTruncated",
+          "lookupTruncated"
         ],
         "properties": {
           "edges": {
@@ -23299,6 +23300,10 @@
           "edgesTruncated": {
             "type": "boolean",
             "description": "References or edges were left out by a cap."
+          },
+          "lookupTruncated": {
+            "type": "boolean",
+            "description": "More entries are visible than the lookup of link targets holds."
           },
           "nodes": {
             "type": "array",

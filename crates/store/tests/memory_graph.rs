@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use async_trait::async_trait;
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::memory::{
-    AreaCount, GraphFilter, GraphRows, MemoryActor, MemoryFilter, MemoryGraph, MemoryInput,
-    MemoryPage, MemoryRepository, MemoryService, MemoryView, MemoryWrite, ScopeFilter, ScopeInput,
-    SourceFileState,
+    AreaCount, GraphFilter, GraphLookup, GraphRows, MemoryActor, MemoryFilter, MemoryGraph,
+    MemoryInput, MemoryPage, MemoryRepository, MemoryService, MemoryView, MemoryWrite, ScopeFilter,
+    ScopeInput, SourceFileState,
 };
 use nullradix_app::memory_sources::{MemorySourceRepository, MemorySourceService};
 use nullradix_app::projects::ProjectService;
@@ -241,6 +241,56 @@ async fn an_agent_sees_only_entries_in_force_whatever_the_filter_asks_for() {
 }
 
 #[tokio::test]
+async fn links_to_what_an_agent_may_not_see_are_broken_for_it_and_fine_for_the_person() {
+    let fx = fixture().await;
+    create(&fx, "One", "See [[Draft]] and [[Expired]] and [[Fine]].").await;
+    create(&fx, "Fine", "Plain.").await;
+    fx.memory
+        .create(&agent(), &entry("rule", "Draft", "Plain."))
+        .await
+        .unwrap();
+    let mut expired = entry("knowledge", "Expired", "Plain.");
+    expired.valid_until = Some(1);
+    fx.memory.create(&PERSON, &expired).await.unwrap();
+    let asking = GraphFilter {
+        states: vec![MemoryState::Active],
+        ..GraphFilter::default()
+    };
+
+    let seen = fx.memory.graph(&agent(), &asking).await.unwrap();
+    assert_eq!(seen.edges.len(), 1, "only Fine is in reach");
+    assert_eq!(seen.unresolved, 2, "a proposal and an entry out of force");
+    let person = fx.memory.graph(&PERSON, &asking).await.unwrap();
+    assert_eq!(person.unresolved, 0, "the person sees every entry");
+}
+
+#[tokio::test]
+async fn a_lookup_cut_by_its_cap_is_said_apart_from_a_cut_of_references() {
+    let fx = fixture().await;
+    create(&fx, "One", "See [[Two]].").await;
+    create(&fx, "Two", "Plain.").await;
+    let plain = fx.memory.graph(&PERSON, &actives()).await.unwrap();
+    assert!(!plain.lookup_truncated);
+    let racing = MemoryService::new(
+        Arc::new(Racing {
+            inner: fx.store.clone(),
+            victim: Id::from_uuid(UuidV7Generator.next_uuid()),
+            armed: AtomicBool::new(false),
+            more_visible: true,
+        }),
+        fx.store.clone(),
+        fx.store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        fx.signal.clone(),
+    );
+    let cut = racing.graph(&PERSON, &actives()).await.unwrap();
+    assert!(cut.lookup_truncated);
+    assert!(!cut.edges_truncated);
+    assert_eq!(cut.edges.len(), 1);
+}
+
+#[tokio::test]
 async fn reading_the_graph_writes_nothing() {
     let fx = fixture().await;
     create(&fx, "One", "See [[Two]].").await;
@@ -433,6 +483,8 @@ struct Racing {
     inner: Arc<Store>,
     victim: Id<MemoryEntry>,
     armed: AtomicBool,
+    // the lookup says more entries are visible than it holds
+    more_visible: bool,
 }
 
 #[async_trait]
@@ -477,6 +529,16 @@ impl MemoryRepository for Racing {
         MemoryRepository::graph_nodes(self.inner.as_ref(), filter, limit).await
     }
 
+    async fn graph_lookup(
+        &self,
+        filter: &GraphFilter,
+        limit: usize,
+    ) -> Result<GraphLookup, AppError> {
+        let mut lookup = MemoryRepository::graph_lookup(self.inner.as_ref(), filter, limit).await?;
+        lookup.more |= self.more_visible;
+        Ok(lookup)
+    }
+
     async fn bodies(
         &self,
         ids: &[Id<MemoryEntry>],
@@ -503,6 +565,7 @@ async fn an_entry_deleted_while_the_graph_is_read_stays_a_node_without_reference
             inner: fx.store.clone(),
             victim,
             armed: AtomicBool::new(true),
+            more_visible: false,
         }),
         fx.store.clone(),
         fx.store.clone(),

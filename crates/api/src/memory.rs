@@ -343,6 +343,8 @@ pub struct MemoryGraphDto {
     pub truncated: bool,
     /// References or edges were left out by a cap.
     pub edges_truncated: bool,
+    /// More entries are visible than the lookup of link targets holds.
+    pub lookup_truncated: bool,
 }
 
 impl From<MemoryGraph> for MemoryGraphDto {
@@ -353,6 +355,7 @@ impl From<MemoryGraph> for MemoryGraphDto {
             unresolved: graph.unresolved,
             truncated: graph.truncated,
             edges_truncated: graph.edges_truncated,
+            lookup_truncated: graph.lookup_truncated,
         }
     }
 }

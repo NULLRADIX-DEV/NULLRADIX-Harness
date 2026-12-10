@@ -356,6 +356,15 @@ describe('the memory graph', () => {
 
     expect(screen.getByText('Newest 1 shown')).toBeInTheDocument();
     expect(screen.getByText('Some references left out')).toBeInTheDocument();
+    expect(screen.queryByText(/Links to old entries/)).not.toBeInTheDocument();
+  });
+
+  it('says apart that the lookup of link targets left old entries out', async () => {
+    serve(graphOf({ lookupTruncated: true }));
+    await openGraph();
+
+    expect(screen.getByText('Links to old entries may be missing')).toBeInTheDocument();
+    expect(screen.queryByText('Some references left out')).not.toBeInTheDocument();
   });
 
   it('names the singular, and no unresolved links when all have a target', async () => {

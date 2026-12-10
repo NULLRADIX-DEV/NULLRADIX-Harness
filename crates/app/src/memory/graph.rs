@@ -48,6 +48,15 @@ pub struct GraphRows {
     pub more: bool,
 }
 
+/// What links are looked up in: the newest entries of a filter, without text or tags.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphLookup {
+    /// At most the limit asked for.
+    pub items: Vec<GraphEntry>,
+    /// More entries matched than the limit.
+    pub more: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryGraph {
     pub nodes: Vec<GraphNode>,
@@ -58,6 +67,8 @@ pub struct MemoryGraph {
     pub truncated: bool,
     /// References or edges were left out by a cap.
     pub edges_truncated: bool,
+    /// So many entries are visible that the lookup of link targets left the oldest out.
+    pub lookup_truncated: bool,
 }
 
 impl MemoryService {
@@ -114,21 +125,14 @@ impl MemoryService {
         };
         let known = self
             .repository
-            .graph_nodes(&lookup, GRAPH_LOOKUP_MAX.saturating_add(entries.len()))
+            .graph_lookup(&lookup, GRAPH_LOOKUP_MAX.saturating_add(entries.len()))
             .await?;
         let shown: HashSet<Id<MemoryEntry>> = entries.iter().map(|entry| entry.id).collect();
         let others: Vec<GraphEntry> = known
             .items
             .into_iter()
-            .filter(|node| !shown.contains(&node.id))
+            .filter(|entry| !shown.contains(&entry.id))
             .take(GRAPH_LOOKUP_MAX)
-            .map(|node| GraphEntry {
-                id: node.id,
-                scope: node.scope,
-                title: node.title,
-                source: node.source,
-                references: BodyReferences::default(),
-            })
             .collect();
         let edges = tokio::task::spawn_blocking(move || memory_edges(&entries, &others))
             .await
@@ -138,7 +142,8 @@ impl MemoryService {
             edges: edges.edges,
             unresolved: edges.unresolved,
             truncated: rows.more,
-            edges_truncated: edges.truncated || known.more,
+            edges_truncated: edges.truncated,
+            lookup_truncated: known.more,
         })
     }
 }

@@ -2,15 +2,15 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use nullradix_app::memory::{
-    AreaCount, GraphFilter, GraphNode, GraphRows, MATCH_END, MATCH_START, MemoryCursor,
-    MemoryFilter, MemoryPage, MemoryRepository, MemorySummary, MemoryView, MemoryWrite,
-    ProposalTotals, ScopeFilter, SourceFileState, missing,
+    AreaCount, GraphFilter, GraphLookup, GraphNode, GraphRows, MATCH_END, MATCH_START,
+    MemoryCursor, MemoryFilter, MemoryPage, MemoryRepository, MemorySummary, MemoryView,
+    MemoryWrite, ProposalTotals, ScopeFilter, SourceFileState, missing,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
-    Board, EntrySource, GraphSource, Id, MemoryEntry, MemoryKind, MemoryOrigin, MemoryRecord,
-    MemoryScope, MemorySource, MemoryState, Project, SOURCE_KEPT_NOTE, SourceFrontMatter,
-    Timestamp, Validity, Version, memory_summary,
+    Board, BodyReferences, EntrySource, GraphEntry, GraphSource, Id, MemoryEntry, MemoryKind,
+    MemoryOrigin, MemoryRecord, MemoryScope, MemorySource, MemoryState, Project, SOURCE_KEPT_NOTE,
+    SourceFrontMatter, Timestamp, Validity, Version, memory_summary,
 };
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection, Transaction};
 use uuid::Uuid;
@@ -240,6 +240,95 @@ async fn summaries(
     )
     .fetch_all(&mut *connection)
     .await?)
+}
+
+struct LookupRow {
+    id: Uuid,
+    scope: String,
+    project_id: Option<Uuid>,
+    board_id: Option<Uuid>,
+    title: String,
+    source_id: Option<Uuid>,
+    source_path: Option<String>,
+}
+
+impl LookupRow {
+    fn into_entry(self) -> Result<GraphEntry, StoreError> {
+        Ok(GraphEntry {
+            id: Id::from_uuid(self.id),
+            scope: scope_of(&self.scope, self.project_id, self.board_id)?,
+            title: self.title,
+            source: match (self.source_id, self.source_path) {
+                (Some(source), Some(path)) => Some(GraphSource {
+                    source: Id::from_uuid(source),
+                    path,
+                }),
+                _ => None,
+            },
+            references: BodyReferences::default(),
+        })
+    }
+}
+
+/// The lookup entries by seq, in the order given.
+async fn lookup_rows(
+    connection: &mut SqliteConnection,
+    seqs: &[i64],
+) -> Result<Vec<LookupRow>, StoreError> {
+    let list = seq_list(seqs);
+    Ok(sqlx::query_as!(
+        LookupRow,
+        r#"SELECT m.id AS "id: Uuid", m.scope, m.project_id AS "project_id: Uuid",
+               m.board_id AS "board_id: Uuid", m.title,
+               m.source_id AS "source_id: Uuid", m.source_path
+           FROM json_each(?1) j
+           JOIN memory_entries m ON m.seq = j.value
+           ORDER BY j.key"#,
+        list,
+    )
+    .fetch_all(&mut *connection)
+    .await?)
+}
+
+/// The seqs of the newest `limit` entries of the filter, and whether more matched.
+async fn graph_seqs(
+    connection: &mut SqliteConnection,
+    filter: &GraphFilter,
+    limit: usize,
+) -> Result<(Vec<i64>, bool), AppError> {
+    let conditions = MemoryFilter {
+        kind: filter.kind,
+        tag: filter.tag.clone(),
+        scope: filter.scope,
+        in_force_at: filter.in_force_at,
+        ..MemoryFilter::default()
+    };
+    let mut builder = QueryBuilder::<Sqlite>::new("SELECT m.seq FROM memory_entries m WHERE 1 = 1");
+    push_conditions(&mut builder, &conditions);
+    if !filter.states.is_empty() {
+        builder.push(" AND m.state IN (");
+        let mut states = builder.separated(", ");
+        for state in &filter.states {
+            states.push_bind(state.as_str());
+        }
+        states.push_unseparated(")");
+    }
+    builder
+        .push(" ORDER BY m.updated_at DESC, m.seq DESC LIMIT ")
+        .push_bind(i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX));
+    let rows = builder
+        .build()
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(database)?;
+    let mut seqs = rows
+        .iter()
+        .map(|row| row.try_get::<i64, _>(0))
+        .collect::<Result<Vec<i64>, _>>()
+        .map_err(database)?;
+    let more = seqs.len() > limit;
+    seqs.truncate(limit);
+    Ok((seqs, more))
 }
 
 struct GraphRow {
@@ -1036,46 +1125,32 @@ impl MemoryRepository for Store {
     }
 
     async fn graph_nodes(&self, filter: &GraphFilter, limit: usize) -> Result<GraphRows, AppError> {
-        let conditions = MemoryFilter {
-            kind: filter.kind,
-            tag: filter.tag.clone(),
-            scope: filter.scope,
-            in_force_at: filter.in_force_at,
-            ..MemoryFilter::default()
-        };
-        let mut builder =
-            QueryBuilder::<Sqlite>::new("SELECT m.seq FROM memory_entries m WHERE 1 = 1");
-        push_conditions(&mut builder, &conditions);
-        if !filter.states.is_empty() {
-            builder.push(" AND m.state IN (");
-            let mut states = builder.separated(", ");
-            for state in &filter.states {
-                states.push_bind(state.as_str());
-            }
-            states.push_unseparated(")");
-        }
-        builder
-            .push(" ORDER BY m.updated_at DESC, m.seq DESC LIMIT ")
-            .push_bind(i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX));
         let mut read = self.reader.begin().await.map_err(database)?;
-        let rows = builder
-            .build()
-            .fetch_all(&mut *read)
-            .await
-            .map_err(database)?;
-        let mut seqs = rows
-            .iter()
-            .map(|row| row.try_get::<i64, _>(0))
-            .collect::<Result<Vec<i64>, _>>()
-            .map_err(database)?;
-        let more = seqs.len() > limit;
-        seqs.truncate(limit);
+        let (seqs, more) = graph_seqs(&mut read, filter, limit).await?;
         let nodes = graph_rows(&mut read, &seqs).await?;
         read.commit().await.map_err(database)?;
         Ok(GraphRows {
             items: nodes
                 .into_iter()
                 .map(GraphRow::into_node)
+                .collect::<Result<_, _>>()?,
+            more,
+        })
+    }
+
+    async fn graph_lookup(
+        &self,
+        filter: &GraphFilter,
+        limit: usize,
+    ) -> Result<GraphLookup, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let (seqs, more) = graph_seqs(&mut read, filter, limit).await?;
+        let rows = lookup_rows(&mut read, &seqs).await?;
+        read.commit().await.map_err(database)?;
+        Ok(GraphLookup {
+            items: rows
+                .into_iter()
+                .map(LookupRow::into_entry)
                 .collect::<Result<_, _>>()?,
             more,
         })

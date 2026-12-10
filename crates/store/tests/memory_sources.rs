@@ -11,8 +11,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::memory::{
-    AreaCount, GraphFilter, GraphRows, MemoryActor, MemoryFilter, MemoryPage, MemoryPatch,
-    MemoryRepository, MemoryService, MemoryView, MemoryWrite, ScopeFilter, ScopeInput,
+    AreaCount, GraphFilter, GraphLookup, GraphRows, MemoryActor, MemoryFilter, MemoryPage,
+    MemoryPatch, MemoryRepository, MemoryService, MemoryView, MemoryWrite, ScopeFilter, ScopeInput,
     SourceFileState,
 };
 use nullradix_app::memory_sources::{
@@ -1562,6 +1562,14 @@ impl MemoryRepository for Counting {
 
     async fn graph_nodes(&self, filter: &GraphFilter, limit: usize) -> Result<GraphRows, AppError> {
         MemoryRepository::graph_nodes(self.inner.as_ref(), filter, limit).await
+    }
+
+    async fn graph_lookup(
+        &self,
+        filter: &GraphFilter,
+        limit: usize,
+    ) -> Result<GraphLookup, AppError> {
+        MemoryRepository::graph_lookup(self.inner.as_ref(), filter, limit).await
     }
 
     async fn bodies(

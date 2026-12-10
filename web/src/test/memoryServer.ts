@@ -66,6 +66,7 @@ export function graphOf(overrides: Partial<MemoryGraph> = {}): MemoryGraph {
     unresolved: 0,
     truncated: false,
     edgesTruncated: false,
+    lookupTruncated: false,
     ...overrides,
   };
 }
