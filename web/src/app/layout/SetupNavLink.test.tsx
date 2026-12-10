@@ -74,7 +74,8 @@ describe('the Get started entry of the sidebar', () => {
   });
 
   it('is not there once the guide was hidden, and the guide reads nothing', async () => {
-    const { api } = setupServer({}, { setupDismissed: true });
+    // the plugin prompt reads the plugin on its own unless it was switched off
+    const { api } = setupServer({}, { setupDismissed: true, pluginPromptDismissed: true });
     renderApp('/inbox');
     expect(await screen.findByRole('heading', { level: 1, name: 'Inbox' })).toBeVisible();
     await main().findByRole('link', { name: 'Settings' });
