@@ -104,10 +104,20 @@ export function SessionsIcon() {
   );
 }
 
-export function GuideIcon() {
+// The checklist of the get started entry.
+export function SetupIcon() {
   return (
     <LineIcon>
       <path d="M10 6h10M10 12h10M10 18h10M4 5.5l1.2 1.2L7 4.8M4 11.5l1.2 1.2L7 10.8M4 17.5l1.2 1.2L7 16.8" />
+    </LineIcon>
+  );
+}
+
+// An open book.
+export function GuideIcon() {
+  return (
+    <LineIcon>
+      <path d="M12 6C10.5 4.7 8.3 4 5 4v13c3.3 0 5.5.7 7 2 1.5-1.3 3.7-2 7-2V4c-3.3 0-5.5.7-7 2zM12 6v13" />
     </LineIcon>
   );
 }

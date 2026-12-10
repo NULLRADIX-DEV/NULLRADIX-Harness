@@ -30,6 +30,16 @@ describe('the Get started entry of the sidebar', () => {
     expect(main().getAllByRole('link')[0]).toBe(link);
   });
 
+  it('stands beside the Guide entry, each with its own link', async () => {
+    setupServer();
+    renderApp('/inbox');
+    const setup = await main().findByRole('link', { name: 'Get started' });
+    const guide = main().getByRole('link', { name: 'Guide' });
+    expect(setup).toHaveAttribute('href', '/setup');
+    expect(guide).toHaveAttribute('href', '/guide');
+    expect(main().getAllByRole('link', { name: /^Get started|^Guide$/ })).toHaveLength(2);
+  });
+
   it('counts only the steps that are neither done nor left out', async () => {
     setupServer({ accounts: [claudeAccount()], boards: [board()] }, { setupSkipped: ['theme'] });
     renderApp('/inbox');

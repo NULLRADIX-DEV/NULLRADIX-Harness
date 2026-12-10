@@ -23,6 +23,7 @@ describe('AppLayout', () => {
       'Memory',
       'Docs',
       'Sessions',
+      'Guide',
       'Settings',
     ]);
   });

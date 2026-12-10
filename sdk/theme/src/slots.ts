@@ -12,6 +12,7 @@ export type NavIconName =
   | 'docs'
   | 'search'
   | 'guide'
+  | 'setup'
   | 'settings';
 
 /** Names of other core icons a theme can replace through the slot Icon (since SDK 1.2.0) */
