@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use nullradix_app::boards::{BoardRepository, BoardService, BoardSummary, local_person};
 use nullradix_app::docs::{
     DocFiles, DocListing, DocRead, DocWrite, DocsService, SEARCH_HITS_MAX, SectionWrite,
-    SourceState,
+    SidecarRead, SidecarScan, SidecarWrite, SourceState,
 };
 use nullradix_app::projects::ProjectService;
 use nullradix_app::repositories::{CheckoutRepository, RunnerRepository, RunnerService};
@@ -63,6 +63,32 @@ impl DocFiles for Mapped {
         self.roots.lock().unwrap().push(root.to_owned());
         DocFiles::write(self.inner.as_ref(), &self.real, path, text, expected_hash).await
     }
+
+    async fn read_sidecar(&self, root: &str, path: &DocPath) -> Result<SidecarRead, AppError> {
+        self.roots.lock().unwrap().push(root.to_owned());
+        DocFiles::read_sidecar(self.inner.as_ref(), &self.real, path).await
+    }
+
+    async fn read_sidecars(
+        &self,
+        root: &str,
+        paths: Vec<DocPath>,
+        budget: u64,
+    ) -> Result<SidecarScan, AppError> {
+        self.roots.lock().unwrap().push(root.to_owned());
+        DocFiles::read_sidecars(self.inner.as_ref(), &self.real, paths, budget).await
+    }
+
+    async fn write_sidecar(
+        &self,
+        root: &str,
+        path: &DocPath,
+        text: String,
+        expected: Option<&str>,
+    ) -> Result<SidecarWrite, AppError> {
+        self.roots.lock().unwrap().push(root.to_owned());
+        DocFiles::write_sidecar(self.inner.as_ref(), &self.real, path, text, expected).await
+    }
 }
 
 /// Writes like `Mapped` but reports that the file was gone again by the time its time was read.
@@ -97,6 +123,29 @@ impl DocFiles for Vanishing {
             DocWrite::Written { .. } => Ok(DocWrite::Written { modified_at: None }),
             other => Ok(other),
         }
+    }
+
+    async fn read_sidecar(&self, root: &str, path: &DocPath) -> Result<SidecarRead, AppError> {
+        self.0.read_sidecar(root, path).await
+    }
+
+    async fn read_sidecars(
+        &self,
+        root: &str,
+        paths: Vec<DocPath>,
+        budget: u64,
+    ) -> Result<SidecarScan, AppError> {
+        self.0.read_sidecars(root, paths, budget).await
+    }
+
+    async fn write_sidecar(
+        &self,
+        root: &str,
+        path: &DocPath,
+        text: String,
+        expected: Option<&str>,
+    ) -> Result<SidecarWrite, AppError> {
+        self.0.write_sidecar(root, path, text, expected).await
     }
 }
 
@@ -977,6 +1026,29 @@ impl DocFiles for Gated {
         expected_hash: &str,
     ) -> Result<DocWrite, AppError> {
         self.inner.write(root, path, text, expected_hash).await
+    }
+
+    async fn read_sidecar(&self, root: &str, path: &DocPath) -> Result<SidecarRead, AppError> {
+        self.inner.read_sidecar(root, path).await
+    }
+
+    async fn read_sidecars(
+        &self,
+        root: &str,
+        paths: Vec<DocPath>,
+        budget: u64,
+    ) -> Result<SidecarScan, AppError> {
+        self.inner.read_sidecars(root, paths, budget).await
+    }
+
+    async fn write_sidecar(
+        &self,
+        root: &str,
+        path: &DocPath,
+        text: String,
+        expected: Option<&str>,
+    ) -> Result<SidecarWrite, AppError> {
+        self.inner.write_sidecar(root, path, text, expected).await
     }
 }
 
