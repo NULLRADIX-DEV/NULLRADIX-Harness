@@ -151,6 +151,7 @@ describe('actionEntries', () => {
   it('offers the board actions only with a board, as their buttons do', () => {
     expect(actions(true)).toEqual([
       'New ticket',
+      'Tickets from text',
       'New board',
       'Open notes',
       'Open the dispatcher overview',
@@ -176,6 +177,7 @@ describe('actionEntries', () => {
     const targets = actionEntries(true, undefined).map((entry) => entry.target);
     expect(targets).toEqual([
       { kind: 'go', to: '/board?new=1' },
+      { kind: 'go', to: '/board?fromText=1' },
       { kind: 'go', to: '/board?newBoard=1' },
       { kind: 'go', to: '/board?notes=1' },
       { kind: 'go', to: '/board?overview=1' },

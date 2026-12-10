@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Button } from '../../shared/ui/Button';
 
-export type BoardAction = 'new' | 'rename' | 'repository' | 'fetch' | 'delete' | 'manage';
+export type BoardAction =
+  'new' | 'rename' | 'repository' | 'fetch' | 'drafts' | 'delete' | 'manage';
 
 const ITEMS: readonly {
   action: BoardAction;
@@ -18,6 +19,7 @@ const ITEMS: readonly {
     needsBoard: true,
     needsSource: true,
   },
+  { action: 'drafts', label: 'Tickets from text', needsBoard: true },
   { action: 'delete', label: 'Delete board', needsBoard: true },
   { action: 'manage', label: 'All boards', needsBoard: false },
 ];

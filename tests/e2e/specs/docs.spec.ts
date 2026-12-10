@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, test } from '../support/fixtures';
 import { seedProject } from '../support/seed';
@@ -50,4 +50,42 @@ test('a board without a repository says so', async ({ page, daemon }) => {
   await seedProject(daemon);
   await page.goto('/docs');
   await expect(page.getByText('This board has no repository.')).toBeVisible();
+});
+
+test('a section is edited in place, and a change on disk meanwhile asks first', async ({
+  page,
+  daemon,
+}) => {
+  const seed = await seedProject(daemon, { repository: true });
+  const file = join(seed.repository, SPEC);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, DOCS[SPEC] ?? '');
+
+  await page.goto(`/docs?path=${encodeURIComponent(SPEC)}`);
+  await page.getByRole('button', { name: 'Edit section: Goals' }).click();
+  const editor = page.getByRole('textbox', { name: 'Markdown' });
+  await expect(editor).toHaveValue('## Goals\n\nShort sign in.\n');
+  await editor.fill('## Goals\n\nSign in with one click.\n');
+  await page.getByRole('button', { name: 'Save' }).click();
+  // while the save runs the read-only editor still holds the same text
+  await expect(editor).toHaveCount(0);
+  await expect(page.getByText('Sign in with one click.')).toBeVisible();
+  expect(await readFile(file, 'utf8')).toBe(
+    '# Login design\n\nHow people sign in.\n\n## Goals\n\nSign in with one click.\n\n## Risks\n\nNone.\n',
+  );
+
+  await page.getByRole('button', { name: 'Edit section: Risks' }).click();
+  const text = await readFile(file, 'utf8');
+  await writeFile(file, text.replace('None.', 'Few.'));
+  await editor.fill('## Risks\n\nMany.\n');
+  await page.getByRole('button', { name: 'Save' }).click();
+  const choice = page.getByRole('alertdialog', { name: 'Save conflict' });
+  await expect(choice.getByText('The document changed meanwhile.')).toBeVisible();
+  await expect(editor).toHaveValue('## Risks\n\nMany.\n');
+  expect(await readFile(file, 'utf8')).toContain('Few.');
+
+  await choice.getByRole('button', { name: 'Reload document' }).click();
+  await page.getByRole('button', { name: 'Discard' }).click();
+  await expect(editor).toHaveValue('## Risks\n\nFew.\n');
+  await expect(choice).toHaveCount(0);
 });

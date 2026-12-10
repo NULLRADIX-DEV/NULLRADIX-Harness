@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { boardServer, entry, ticket } from '../../test/boardServer';
+import { BOARD_ID, boardServer, entry, ticket } from '../../test/boardServer';
 import { json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import type { Run } from '../runs/queries';
@@ -115,6 +115,52 @@ describe('TicketPlanning', () => {
     const alert = await panel.findByRole('alert');
     expect(alert).toHaveTextContent(text);
     expect(alert).not.toHaveTextContent(/paused or no/);
+  });
+
+  async function failedPlanning(status: number, code: string) {
+    const { api } = server();
+    api.set(`POST ${START}`, () => problem(status, code, 'held back'));
+    renderApp('/board');
+
+    const panel = await openPlanning();
+    const button = await panel.findByRole('button', { name: 'Plan' });
+    await vi.waitFor(() => {
+      expect(button).toBeEnabled();
+    });
+    await userEvent.click(button);
+    await panel.findByRole('alert');
+    return panel;
+  }
+
+  it.each(['plan-no-repo', 'board-repo-missing'])(
+    'leads %s to the repository of the board of the ticket',
+    async (code) => {
+      const panel = await failedPlanning(422, code);
+      await userEvent.click(panel.getByRole('link', { name: 'Link a repository' }));
+      expect(await screen.findByRole('dialog', { name: 'Repository of Main' })).toBeVisible();
+    },
+  );
+
+  it('names the board of the ticket in the address of the repository link', async () => {
+    const panel = await failedPlanning(422, 'plan-no-repo');
+    expect(panel.getByRole('link', { name: 'Link a repository' })).toHaveAttribute(
+      'href',
+      `/board?board=${BOARD_ID}&repository=1`,
+    );
+  });
+
+  it.each([
+    [409, 'dispatch-no-account', 'Open accounts', '/settings#accounts'],
+    [409, 'account-unavailable', 'Open accounts', '/settings#accounts'],
+    [422, 'dispatch-profile-unknown', 'Open profiles', '/settings#dispatcher/profiles'],
+  ])('leads %s %s to the settings', async (status, code, label, href) => {
+    const panel = await failedPlanning(status, code);
+    expect(panel.getByRole('link', { name: label })).toHaveAttribute('href', href);
+  });
+
+  it('offers no fix for a refusal that has none', async () => {
+    const panel = await failedPlanning(409, 'dispatch-paused');
+    expect(panel.queryByRole('link')).toBeNull();
   });
 
   it('offers no planning on a ticket that is worked on or done', async () => {

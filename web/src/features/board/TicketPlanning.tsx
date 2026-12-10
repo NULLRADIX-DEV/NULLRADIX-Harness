@@ -1,11 +1,13 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '../../shared/api/client';
 import { unwrap } from '../../shared/api/errors';
+import { problemFix } from '../../shared/api/problemFixes';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { useInvalidate } from '../../shared/query/useInvalidate';
 import { isActive, runKeys, type Run } from '../runs/queries';
 import { ticketKeys, type Ticket } from '../tickets/queries';
 import { Button } from '../../shared/ui/Button';
+import { FormError } from '../../shared/ui/FormError';
 import { PLANNING_MESSAGES } from './messages';
 
 // Plan runs of one ticket, newest first; run changes refetch them through the runs keys.
@@ -66,11 +68,7 @@ export function TicketPlanning({ ticket }: { ticket: Ticket }) {
         >
           {planning || start.isPending ? 'Planning...' : 'Plan'}
         </Button>
-        {error !== null && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
+        <FormError message={error} fix={problemFix(start.error, { boardId: ticket.boardId })} />
       </div>
     </section>
   );

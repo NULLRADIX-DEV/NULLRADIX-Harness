@@ -1,4 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router';
+import { problemFix, type ProblemFix } from '../../shared/api/problemFixes';
 import { runLimited } from '../../shared/lib/runLimited';
 import { useToast } from '../../shared/ui/Toast';
 import { useActiveWork } from '../runs/activeWork';
@@ -41,7 +43,17 @@ const UNCHANGED: Op = { patch: (card) => card, call: (card) => Promise.resolve(c
 
 type Outcome =
   | { key: string; kind: 'ok'; previous: TicketCard }
-  | { key: string; kind: 'failed' | 'skipped'; note?: string };
+  | { key: string; kind: 'failed' | 'skipped'; note?: string; error?: unknown };
+
+// The one fix that every failed ticket shares, else null.
+function sharedFix(outcomes: readonly Outcome[], boardId: string): ProblemFix | null {
+  const fixes = outcomes.flatMap((outcome) =>
+    outcome.kind === 'failed' ? [problemFix(outcome.error, { boardId })] : [],
+  );
+  const [first] = fixes;
+  if (!first || fixes.some((fix) => fix?.to !== first.to)) return null;
+  return first;
+}
 
 function tallyOf(outcomes: readonly Outcome[]): Tally {
   const keysOf = (kind: Outcome['kind']) =>
@@ -64,6 +76,7 @@ export function useBulk(boardId: string) {
   const update = useUpdateTicket();
   const scheduleDelete = useScheduleDelete();
   const toast = useToast();
+  const navigate = useNavigate();
   const { listKey, cardOf, put } = cardCache(queryClient, boardId);
   // the runs that hold a card, as of the last render
   const { shown } = useActiveWork();
@@ -109,7 +122,7 @@ export function useBulk(boardId: string) {
     } catch (error) {
       put(card);
       const note = op.explain ? ticketProblem(error, card) : null;
-      return { key, kind: 'failed', ...(note === null ? {} : { note }) };
+      return { key, kind: 'failed', error, ...(note === null ? {} : { note }) };
     }
     return { key, kind: 'ok', previous: card };
   }
@@ -149,6 +162,7 @@ export function useBulk(boardId: string) {
   ) {
     const tally = tallyOf(outcomes);
     const clean = tally.failed.length === 0 && tally.skipped.length === 0;
+    const fix = tally.ok === 0 ? sharedFix(outcomes, boardId) : null;
     const action =
       undo !== undefined && tally.ok > 0
         ? {
@@ -157,7 +171,14 @@ export function useBulk(boardId: string) {
               void undo();
             },
           }
-        : undefined;
+        : fix
+          ? {
+              label: fix.label,
+              onAction: () => {
+                void navigate(fix.to);
+              },
+            }
+          : undefined;
     toast({
       message: clean ? done : partialMessage(partial, tally, moved),
       ...(tally.failed.length > 0 ? { tone: 'danger' as const } : {}),
