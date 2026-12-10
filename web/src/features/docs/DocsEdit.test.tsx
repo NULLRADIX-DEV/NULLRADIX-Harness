@@ -1,9 +1,10 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { LIST, doc, docsServer, file, sectionsOf } from '../../test/docsServer';
+import { BOARD_ID, FILE, LIST, doc, docsServer, file, sectionsOf } from '../../test/docsServer';
 import { json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
+import { docKeys } from './queries';
 
 // the document view loads lazily; a cold load must not eat the first test's wait
 beforeAll(async () => {
@@ -181,6 +182,44 @@ describe('saving a section', () => {
     expect(await screen.findByText('Some.')).toBeInTheDocument();
   });
 
+  it('keeps the text box read only while the save runs', async () => {
+    const api = server();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.set(`PUT ${SECTION}`, async () => {
+      await gate;
+      return json(200, file(SPEC, TEXT, { hash: 'b'.repeat(64) }));
+    });
+    renderApp(at(SPEC));
+    await openEditor('Goals');
+    expect(textarea().readOnly).toBe(false);
+    fireEvent.change(textarea(), { target: { value: 'my text' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(textarea().readOnly).toBe(true);
+    });
+    release();
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Edit section: Goals' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('uploads no image that is pasted, since the text goes into a repository file', async () => {
+    const api = server();
+    api.set('POST /api/v1/images', () => json(200, { url: '/images/x.png' }));
+    renderApp(at(SPEC));
+    await openEditor('Goals');
+    const image = new File(['x'], 'shot.png', { type: 'image/png' });
+    fireEvent.paste(textarea(), { clipboardData: { files: [image], getData: () => '' } });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(textarea().value).toBe(GOALS);
+    expect(api.requests('POST /api/v1/images')).toHaveLength(0);
+  });
+
   it('closes without a request when nothing changed', async () => {
     const api = server();
     renderApp(at(SPEC));
@@ -287,6 +326,36 @@ describe('a document that changed meanwhile', () => {
     });
   });
 
+  it('answers the discard question on Escape without asking a second one', async () => {
+    const api = server();
+    renderApp(at(SPEC));
+    await openEditor('Goals');
+    changeElsewhere(api);
+    fireEvent.change(textarea(), { target: { value: 'my text' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Reload document' }));
+    await screen.findByText('Discard the input?');
+    await userEvent.keyboard('{Escape}');
+    expect(screen.getByRole('alertdialog', { name: 'Save conflict' })).toBeInTheDocument();
+    expect(screen.queryByText('Discard the input?')).not.toBeInTheDocument();
+    expect(textarea().value).toBe('my text');
+  });
+
+  it('shows the detail when the document cannot be reloaded', async () => {
+    const api = server();
+    renderApp(at(SPEC));
+    await openEditor('Goals');
+    changeElsewhere(api);
+    fireEvent.change(textarea(), { target: { value: 'my text' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByRole('alertdialog', { name: 'Save conflict' });
+    api.set(`GET ${FILE}`, () => problem(404, 'doc-not-found', 'The file was removed.'));
+    await userEvent.click(screen.getByRole('button', { name: 'Reload document' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    expect(await screen.findByText('The file was removed.')).toBeInTheDocument();
+    expect(textarea().value).toBe('my text');
+  });
+
   it('keeps the text when Keep editing answers the question', async () => {
     const api = server();
     renderApp(at(SPEC));
@@ -314,6 +383,44 @@ describe('a document that changed meanwhile', () => {
         'That part is not in the new text any more. Copy your text before closing.',
       ),
     ).toBeInTheDocument();
+    expect(textarea().value).toBe('my text');
+  });
+});
+
+describe('an editor while the page changes under it', () => {
+  async function typeInEditor() {
+    const { queryClient } = renderApp(at(SPEC));
+    await openEditor('Goals');
+    fireEvent.change(textarea(), { target: { value: 'my text' } });
+    const refetch = async () => {
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: docKeys.list(BOARD_ID) });
+      });
+    };
+    return refetch;
+  }
+
+  it('keeps the typed text when the document leaves the list, and says why a save fails', async () => {
+    const api = server();
+    const refetch = await typeInEditor();
+    api.state.files.delete(SPEC);
+    api.state.items = [doc('GLOSSARY.md', { title: 'Glossary' })];
+    await refetch();
+    await waitFor(() => {
+      expect(document.querySelector('article.docs-doc')).toBeNull();
+    });
+    expect(textarea().value).toBe('my text');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('not a document')).toBeInTheDocument();
+    expect(textarea().value).toBe('my text');
+  });
+
+  it('keeps the typed text when the list cannot be loaded', async () => {
+    const api = server();
+    const refetch = await typeInEditor();
+    api.set(`GET ${LIST}`, () => problem(500, 'internal', 'down'));
+    await refetch();
+    expect(await screen.findByText('Could not load the documents.')).toBeInTheDocument();
     expect(textarea().value).toBe('my text');
   });
 });
@@ -379,6 +486,66 @@ describe('the selection popover', () => {
     });
   });
 
+  it('finds the heading above a selection that starts between elements', async () => {
+    server();
+    renderApp(at(SPEC));
+    const paragraph = await screen.findByText('More.');
+    const parent = paragraph.parentElement;
+    if (parent === null) throw new Error('no parent');
+    const place = Array.from(parent.childNodes).indexOf(paragraph);
+    const range = document.createRange();
+    range.setStart(parent, place);
+    range.setEnd(parent, place + 1);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    fireEvent.mouseUp(screen.getByRole('article'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    expect(
+      await screen.findByRole('dialog', { name: 'Edit passage: Details' }),
+    ).toBeInTheDocument();
+  });
+
+  it('does not come back after Escape while the selection stays', async () => {
+    server();
+    renderApp(at(SPEC));
+    select(await screen.findByText('More.'));
+    await screen.findByRole('toolbar', { name: 'Selection' });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.keyUp(screen.getByRole('article'), { key: 'Escape' });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole('toolbar', { name: 'Selection' })).not.toBeInTheDocument();
+  });
+
+  it('goes away when a newer text of the document arrives', async () => {
+    const api = server();
+    const { queryClient } = renderApp(at(SPEC));
+    select(await screen.findByText('Sign in.'));
+    await screen.findByRole('toolbar', { name: 'Selection' });
+    api.state.files.set(SPEC, file(SPEC, TEXT, { title: 'Login design', hash: 'b'.repeat(64) }));
+    api.state.items = [doc(SPEC, { title: 'Login design', modifiedAt: 2000 })];
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: docKeys.list(BOARD_ID) });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('toolbar', { name: 'Selection' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('stays inside the window for a selection near its top', async () => {
+    server();
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ top: 3, left: 100, width: 40, height: 10 }),
+    });
+    renderApp(at(SPEC));
+    select(await screen.findByText('More.'));
+    const toolbar = await screen.findByRole('toolbar', { name: 'Selection' });
+    expect(toolbar.style.top).toBe('48px');
+    Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect');
+  });
+
   it('is not shown for a read-only document', async () => {
     server();
     renderApp(at('GLOSSARY.md'));
@@ -392,6 +559,21 @@ describe('the selection popover', () => {
       await Promise.resolve();
     });
     expect(screen.queryByRole('toolbar', { name: 'Selection' })).not.toBeInTheDocument();
+  });
+
+  it('is not shown when headings and sections differ in text, not in number', async () => {
+    const api = server();
+    const shifted = sectionsOf(TEXT).map((section, at) =>
+      at === 1 ? { ...section, heading: 'Other' } : section,
+    );
+    api.state.files.set(SPEC, file(SPEC, TEXT, { hash: HASH, sections: shifted }));
+    renderApp(at(SPEC));
+    select(await screen.findByText('More.'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole('toolbar', { name: 'Selection' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Edit section/ })).not.toBeInTheDocument();
   });
 
   it('is not shown when the headings cannot be matched to the sections', async () => {

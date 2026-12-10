@@ -387,13 +387,7 @@
   position: absolute;
   right: 0;
   transform: translateY(-50%);
-  opacity: 0.55;
   user-select: none;
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-
-.docs-heading-edit:is(:hover, :focus-within) {
-  opacity: 1;
 }
 
 .docs-popover {
@@ -416,10 +410,4 @@
 .docs-popover svg {
   width: 16px;
   height: 16px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .docs-heading-edit {
-    transition: none;
-  }
 }

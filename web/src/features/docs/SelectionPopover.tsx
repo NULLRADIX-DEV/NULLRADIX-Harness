@@ -6,6 +6,9 @@ import { POPOVER_CLASS } from '../../shared/ui/popover';
 import { ThemeIcon } from '../../shared/ui/ThemeIcon';
 import type { Anchor } from './docSelection';
 
+// The room the popover needs above its anchor, so it stays inside the window.
+const HEIGHT = 48;
+
 // The actions for the selected text above it; there is nothing to show when none is on offer.
 export function SelectionPopover({
   anchor,
@@ -48,7 +51,10 @@ export function SelectionPopover({
       role="toolbar"
       aria-label="Selection"
       className={`docs-popover ${POPOVER_CLASS}`}
-      style={{ top: anchor.top, left: Math.min(Math.max(anchor.left, 60), window.innerWidth - 60) }}
+      style={{
+        top: Math.max(anchor.top, HEIGHT),
+        left: Math.min(Math.max(anchor.left, 60), window.innerWidth - 60),
+      }}
       onMouseDown={(event) => {
         // the selection stays while a button is pressed
         event.preventDefault();

@@ -66,6 +66,8 @@ export function MarkdownEditor({
   kind = 'markdown',
   diagramTitle,
   showPreview = true,
+  images = true,
+  readOnly = false,
   onUploadsChange,
 }: {
   value: string;
@@ -80,6 +82,9 @@ export function MarkdownEditor({
   kind?: 'markdown' | 'diagram';
   diagramTitle?: string | undefined;
   showPreview?: boolean;
+  // false for text that is saved outside the app: no image is uploaded
+  images?: boolean;
+  readOnly?: boolean;
   // the number of images still uploading; their placeholders must not be saved
   onUploadsChange?: (pending: number) => void;
 }) {
@@ -210,7 +215,7 @@ export function MarkdownEditor({
   }
 
   function onPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
-    if (kind !== 'markdown') return;
+    if (kind !== 'markdown' || !images) return;
     const files = imageFiles(event.clipboardData);
     if (files.length === 0) return;
     event.preventDefault();
@@ -228,7 +233,9 @@ export function MarkdownEditor({
     if (kind !== 'markdown') return;
     const files = imageFiles(event.dataTransfer);
     if (files.length === 0) return;
+    // the browser would open the file in place of the page
     event.preventDefault();
+    if (!images) return;
     const at = dropOffset(event.currentTarget, event.clientX, event.clientY);
     insert(files, '', at, at);
   }
@@ -245,6 +252,7 @@ export function MarkdownEditor({
           spellCheck={false}
           placeholder={placeholder}
           value={value}
+          readOnly={readOnly}
           autoFocus={autoFocus}
           aria-autocomplete={kind === 'markdown' ? 'list' : undefined}
           aria-controls={open ? listId : undefined}

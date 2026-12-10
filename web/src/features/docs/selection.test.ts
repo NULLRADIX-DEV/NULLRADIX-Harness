@@ -139,6 +139,13 @@ describe('startOf', () => {
     ).toBeNull();
   });
 
+  it('gives nothing for the text above the first heading when it is gone', () => {
+    const before = `Preface.\n\n${TEXT}`;
+    const target = targetOf(sectionsOf(before), null, 'Preface.');
+    const newer = '# Login design\n\n## Risks\n';
+    expect(startOf({ content: newer, sections: sectionsOf(newer), hash: 'h2' }, target)).toBeNull();
+  });
+
   it('starts a passage edit with the block around the selection', () => {
     const start = startOf(file, targetOf(SECTIONS, 1, 'Sign in with'));
     expect(start?.range).toEqual({ startLine: 9, endLine: 10 });

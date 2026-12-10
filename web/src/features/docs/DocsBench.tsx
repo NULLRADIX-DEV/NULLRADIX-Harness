@@ -15,6 +15,7 @@ import type { Board } from '../boards/queries';
 import { DocContents } from './DocContents';
 import { DocTree } from './DocTree';
 import { DocViewer } from './DocViewer';
+import type { Editing } from './editTarget';
 import {
   GROUPS,
   GROUP_LABELS,
@@ -26,6 +27,7 @@ import {
 } from './docTreeModel';
 import { TOOLS_MAX, TOOLS_MIN, TREE_MAX, TREE_MIN, docsWidthsSetting } from './docsStorage';
 import { docFileQuery, docsQuery, type DocSource } from './queries';
+import { SectionEditor } from './SectionEditor';
 
 type Panel = 'none' | 'files' | 'tools';
 
@@ -62,6 +64,10 @@ export function DocsBench({ board, boards }: { board: Board; boards: readonly Bo
   const [filter, setFilter] = useState<DocFilter>(NO_FILTER);
   const [panel, setPanel] = useState<Panel>('none');
   const [managing, setManaging] = useState(false);
+  // kept here, not in the viewer, so the typed text outlives a view that goes away
+  const [editing, setEditing] = useState<(Editing & { projectId: string; boardId: string }) | null>(
+    null,
+  );
   const widths = docsWidthsSetting.use();
   const bench = useRef<HTMLDivElement>(null);
   const files = useRef<HTMLElement>(null);
@@ -172,12 +178,13 @@ export function DocsBench({ board, boards }: { board: Board; boards: readonly Bo
     return (
       <DocViewer
         key={path}
-        projectId={board.projectId}
-        boardId={board.id}
         path={path}
         item={item}
         file={file}
         articleRef={article}
+        onEdit={(next) => {
+          setEditing({ ...next, projectId: board.projectId, boardId: board.id });
+        }}
       />
     );
   }
@@ -333,6 +340,18 @@ export function DocsBench({ board, boards }: { board: Board; boards: readonly Bo
           </>
         )}
       </div>
+      {editing !== null && (
+        <SectionEditor
+          projectId={editing.projectId}
+          boardId={editing.boardId}
+          path={editing.path}
+          start={editing.start}
+          target={editing.target}
+          onClose={() => {
+            setEditing(null);
+          }}
+        />
+      )}
       {managing && (
         <BoardManagerDialog
           onClose={() => {

@@ -1,4 +1,5 @@
-import { markedHeadings } from './docHeadings';
+import { headingsMatch, markedHeadings } from './docHeadings';
+import type { DocSection } from './queries';
 
 // Where a popover for a selection goes, in window coordinates.
 export interface Anchor {
@@ -11,7 +12,7 @@ export interface Picked {
   text: string;
   // the heading above the selection by position; null above the first heading
   index: number | null;
-  // whether every rendered heading has its section, so the position can be trusted
+  // whether every rendered heading is its section, so the position can be trusted
   mapped: boolean;
   anchor: Anchor;
 }
@@ -24,7 +25,10 @@ function boxOf(range: Range): DOMRect | null {
 }
 
 // The selection inside the rendered text of the article, or null when there is none.
-export function pickSelection(article: HTMLElement, sections: number): Picked | null {
+export function pickSelection(
+  article: HTMLElement,
+  sections: readonly DocSection[],
+): Picked | null {
   const body = article.querySelector('.docs-md');
   const selection = window.getSelection();
   if (body === null || selection === null || selection.rangeCount === 0 || selection.isCollapsed) {
@@ -35,16 +39,15 @@ export function pickSelection(article: HTMLElement, sections: number): Picked | 
   const text = selection.toString().replace(/\s+/g, ' ').trim();
   if (text === '') return null;
   const headings = markedHeadings(article);
+  // boundary points, since a selection can start on an element between its children
+  const probe = document.createRange();
   let index: number | null = null;
   for (const [at, heading] of headings.entries()) {
-    const before =
-      heading === range.startContainer ||
-      (heading.compareDocumentPosition(range.startContainer) & Node.DOCUMENT_POSITION_FOLLOWING) !==
-        0;
-    if (before) index = at;
+    probe.setStartBefore(heading);
+    if (range.compareBoundaryPoints(Range.START_TO_START, probe) >= 0) index = at;
   }
   const box = boxOf(range);
   const anchor =
     box === null ? { top: 80, left: 80 } : { top: box.top - 8, left: box.left + box.width / 2 };
-  return { text, index, mapped: headings.length === sections, anchor };
+  return { text, index, mapped: headingsMatch(headings, sections), anchor };
 }

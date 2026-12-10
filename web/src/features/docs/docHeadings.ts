@@ -40,3 +40,19 @@ export function headingFor(
   const turn = sections.slice(0, index).filter((other) => plain(other.heading) === text).length;
   return headings.filter((heading) => plain(heading.textContent) === text)[turn] ?? null;
 }
+
+// Letters and digits only; a link keeps its text and loses its target.
+function key(text: string): string {
+  return text.replace(/\]\([^)]*\)/g, ']').replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+// Whether every rendered heading is the one of the section at its position.
+export function headingsMatch(
+  headings: readonly HTMLElement[],
+  sections: readonly DocSection[],
+): boolean {
+  return (
+    headings.length === sections.length &&
+    headings.every((heading, at) => key(heading.textContent) === key(sections[at]?.heading ?? ''))
+  );
+}

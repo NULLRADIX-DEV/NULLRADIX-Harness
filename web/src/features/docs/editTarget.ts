@@ -21,6 +21,13 @@ export interface EditStart {
   title: string;
 }
 
+// An editor to show: the document, where it came from and the lines it starts on.
+export interface Editing {
+  path: string;
+  start: EditStart;
+  target: EditTarget;
+}
+
 type Source = Pick<DocFile, 'content' | 'sections' | 'hash'>;
 
 export function targetOf(
@@ -40,6 +47,8 @@ export function targetOf(
 // The editor start for the target in this text; null when its heading is not there any more.
 export function startOf(source: Source, target: EditTarget): EditStart | null {
   let index: number | null = null;
+  // a heading on line 1 means the text above the first heading is gone
+  if (target.heading === null && source.sections[0]?.startLine === 1) return null;
   if (target.heading !== null) {
     const name = plain(target.heading);
     const same = source.sections.flatMap((section, at) =>

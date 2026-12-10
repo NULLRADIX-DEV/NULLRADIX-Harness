@@ -6,9 +6,8 @@ import { Badge } from '../../shared/ui/Badge';
 import { EmptyState } from '../../shared/ui/EmptyState';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { pickSelection, type Picked } from './docSelection';
-import { startOf, targetOf, type EditStart, type EditTarget } from './editTarget';
+import { startOf, targetOf, type EditTarget, type Editing } from './editTarget';
 import type { DocFile, DocItem } from './queries';
-import { SectionEditor } from './SectionEditor';
 import { SelectionPopover } from './SelectionPopover';
 
 // marked, DOMPurify and Mermaid load with the first document, not with the page.
@@ -22,26 +21,20 @@ function problemCode(error: unknown): string | null {
   return error instanceof ApiProblemError ? error.code : null;
 }
 
-interface Editing {
-  start: EditStart;
-  target: EditTarget;
-}
-
 // The open document: its path, a note when it is read only, and the rendered text.
 export function DocViewer({
-  projectId,
-  boardId,
   path,
   item,
   file,
   articleRef,
+  onEdit,
 }: {
-  projectId: string;
-  boardId: string;
   path: string;
   item: DocItem | undefined;
   file: UseQueryResult<DocFile>;
   articleRef: RefObject<HTMLElement | null>;
+  // an editor is wanted; the page keeps it, whatever this view shows next
+  onEdit: (editing: Editing) => void;
 }) {
   if (item?.tooLarge === true) return <EmptyState title={TOO_LARGE} />;
   if (file.isError) {
@@ -68,35 +61,24 @@ export function DocViewer({
       </SkeletonGroup>
     );
   }
-  return (
-    <LoadedDoc
-      projectId={projectId}
-      boardId={boardId}
-      path={path}
-      data={file.data}
-      articleRef={articleRef}
-    />
-  );
+  return <LoadedDoc path={path} data={file.data} articleRef={articleRef} onEdit={onEdit} />;
 }
 
 // A document that is read: headings and selections open the section editor where it may be edited.
 function LoadedDoc({
-  projectId,
-  boardId,
   path,
   data,
   articleRef,
+  onEdit,
 }: {
-  projectId: string;
-  boardId: string;
   path: string;
   data: DocFile;
   articleRef: RefObject<HTMLElement | null>;
+  onEdit: (editing: Editing) => void;
 }) {
   // the text it was made on, so a newer text of the document drops it
   const [made, setMade] = useState<{ picked: Picked; hash: string } | null>(null);
   const picked = made?.hash === data.hash ? made.picked : null;
-  const [editing, setEditing] = useState<Editing | null>(null);
   const closePopover = useCallback(() => {
     setMade(null);
   }, []);
@@ -105,12 +87,12 @@ function LoadedDoc({
     const start = startOf(data, target);
     if (start === null) return;
     setMade(null);
-    setEditing({ start, target });
+    onEdit({ path, start, target });
   }
 
   function capture() {
     const article = articleRef.current;
-    const found = article === null ? null : pickSelection(article, data.sections.length);
+    const found = article === null ? null : pickSelection(article, data.sections);
     setMade(found === null ? null : { picked: found, hash: data.hash });
   }
 
@@ -121,7 +103,10 @@ function LoadedDoc({
         className="docs-doc"
         aria-label={data.title}
         onMouseUp={capture}
-        onKeyUp={capture}
+        onKeyUp={(event) => {
+          // Escape closes the popover, and the selection is still there
+          if (event.key !== 'Escape') capture();
+        }}
       >
         <header className="docs-doc-head">
           <span className="docs-doc-path mono">{path}</span>
@@ -154,18 +139,6 @@ function LoadedDoc({
               : undefined
           }
           onClose={closePopover}
-        />
-      )}
-      {editing !== null && (
-        <SectionEditor
-          projectId={projectId}
-          boardId={boardId}
-          path={path}
-          start={editing.start}
-          target={editing.target}
-          onClose={() => {
-            setEditing(null);
-          }}
         />
       )}
     </>

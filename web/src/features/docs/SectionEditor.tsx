@@ -90,8 +90,8 @@ export function SectionEditor({
       setText(next.text);
       setAsking(false);
       write.reset();
-    } catch {
-      setReloadProblem('Could not reload the document.');
+    } catch (error) {
+      setReloadProblem(problemMessage(error, {}, 'Could not reload the document.'));
       setAsking(false);
     } finally {
       setReloading(false);
@@ -123,38 +123,52 @@ export function SectionEditor({
         value={text}
         rows={14}
         autoFocus
+        images={false}
+        readOnly={write.isPending}
         onChange={setText}
         onKeyDown={keys}
       />
-      {conflict &&
-        (asking ? (
-          <DiscardPrompt
-            onDiscard={() => {
-              void reload();
-            }}
-            onKeep={() => {
+      {conflict && (
+        <div
+          role="presentation"
+          onKeyDown={(event) => {
+            // Escape answers the question; the dialog must not ask its own
+            if (event.key === 'Escape' && asking) {
+              event.stopPropagation();
               setAsking(false);
-            }}
-          />
-        ) : (
-          <ConflictChoice
-            label="Save conflict"
-            message={CHANGED}
-            reloadLabel="Reload document"
-            busy={write.isPending || reloading}
-            loaded
-            autoFocus
-            onReload={() => {
-              if (dirty) setAsking(true);
-              else void reload();
-            }}
-            extra={
-              <Button type="button" className="small" onClick={copy}>
-                Copy text
-              </Button>
             }
-          />
-        ))}
+          }}
+        >
+          {asking ? (
+            <DiscardPrompt
+              onDiscard={() => {
+                void reload();
+              }}
+              onKeep={() => {
+                setAsking(false);
+              }}
+            />
+          ) : (
+            <ConflictChoice
+              label="Save conflict"
+              message={CHANGED}
+              reloadLabel="Reload document"
+              busy={write.isPending || reloading}
+              loaded
+              autoFocus
+              onReload={() => {
+                if (dirty) setAsking(true);
+                else void reload();
+              }}
+              extra={
+                <Button type="button" className="small" onClick={copy}>
+                  Copy text
+                </Button>
+              }
+            />
+          )}
+        </div>
+      )}
       <FormError message={reloadProblem ?? problem} />
     </FormDialog>
   );

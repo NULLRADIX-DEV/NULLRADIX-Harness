@@ -4,7 +4,7 @@ import { EditIcon } from '../../shared/ui/icons';
 import { ThemeIcon } from '../../shared/ui/ThemeIcon';
 import { Tooltip } from '../../shared/ui/Tooltip';
 import { MarkdownView } from '../markdown/MarkdownView';
-import { headingLabel, markHeadings, markedHeadings } from './docHeadings';
+import { headingLabel, headingsMatch, markHeadings, markedHeadings } from './docHeadings';
 import type { DocSection } from './queries';
 
 interface Spot {
@@ -41,7 +41,7 @@ export function DocMarkdown({
     if (node === null) return;
     const headings = markedHeadings(node);
     const next: Spot[] = [];
-    if (editable && headings.length === sections.length) {
+    if (editable && headingsMatch(headings, sections)) {
       const top = node.getBoundingClientRect().top;
       for (const [index, heading] of headings.entries()) {
         const section = sections[index];
