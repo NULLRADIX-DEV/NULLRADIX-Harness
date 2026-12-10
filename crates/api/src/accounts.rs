@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::auth::{AgentContext, command_writer};
 use crate::tickets::present;
-use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
+use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem, SecretJson};
 
 /// Provider an account belongs to; fixed when the account is created.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -375,12 +375,17 @@ pub(crate) async fn set_run_token(
     Extension(principal): Extension<Principal>,
     Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<AccountPath>,
-    ApiJson(input): ApiJson<SetRunToken>,
+    body: SecretJson<SetRunToken>,
 ) -> Result<Json<AccountDto>, ApiError> {
     let refusal = state
         .auth
         .command_refusal(command_writer(&principal, context))
         .await?;
+    let input = body.open(
+        refusal,
+        "token",
+        "an object with the string field `token` and the number field `version`",
+    )?;
     let account = state
         .accounts
         .set_token(
@@ -938,6 +943,56 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(cleared["hasRunToken"], false);
         assert_eq!(cleared["version"], 3);
+    }
+
+    #[tokio::test]
+    async fn a_run_token_body_that_does_not_parse_is_refused_without_quoting_it() {
+        let api = test_api().await;
+        let id = max(&api).await;
+        let cookie = confirmed(&api).await;
+        for body in [
+            json!(TOKEN),
+            json!({ "token": 987_654_321, "version": 1 }),
+            json!({ "token": TOKEN, "version": TOKEN }),
+            json!({ "token": TOKEN, "version": 1, "extra": "sk-ant-oat01-extra" }),
+        ] {
+            let (status, json) = person_call(
+                &api,
+                &cookie,
+                Request::put(format!("/api/v1/accounts/{id}/run-token")),
+                Some(body.clone()),
+            )
+            .await;
+            assert_eq!(problem(status, &json), (422, "input-invalid"), "{body}");
+            assert_eq!(
+                json["detail"],
+                "the body must be an object with the string field `token` and the number field `version`",
+                "{body}"
+            );
+            for secret in ["sk-ant-oat01", "987654321"] {
+                assert!(!json.to_string().contains(secret), "{json}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_caller_who_may_not_set_a_token_is_refused_before_its_body_is_read() {
+        let api = test_api().await;
+        let id = max(&api).await;
+        let cookie = confirmed(&api).await;
+        let unconfirmed = open_session(&api).await;
+        let put = || Request::put(format!("/api/v1/accounts/{id}/run-token"));
+        let (status, json) = call(&api, put(), Some(json!({}))).await;
+        assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
+        let request = in_run(as_person(put(), &cookie))
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
+            .unwrap();
+        let (status, _, json) = send(&api.router, request).await;
+        assert_eq!(problem(status, &json), (403, "command-change-needs-person"));
+        let (status, json) = person_call(&api, &unconfirmed, put(), Some(json!({}))).await;
+        assert_eq!(problem(status, &json), (403, "step-up-required"));
+        assert_eq!(json["errors"][0]["field"], "token");
     }
 
     #[tokio::test]
