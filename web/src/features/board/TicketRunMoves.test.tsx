@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { boardServer, entry, ticket } from '../../test/boardServer';
-import { json } from '../../test/fakeApi';
+import { json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import { choose } from '../../test/select';
 import { dispatchRun } from '../../test/runFixtures';
@@ -58,5 +58,14 @@ describe('moves of the panel and run columns', () => {
       await screen.findByText(`${KEY} is held by run "ARC-0001 work"; the move was not undone.`),
     ).toBeInTheDocument();
     expect(fake.api.requests(MOVE)).toHaveLength(1);
+  });
+
+  it('leads a refused move into planning to the repository from the panel', async () => {
+    const { fake, panel } = await openIn('Backlog');
+    fake.api.set(MOVE, () => problem(422, 'plan-no-repo', 'ARC-0001 is not on a board'));
+    await choose(panel.getByRole('combobox', { name: 'Status' }), 'In planning');
+
+    await userEvent.click(await panel.findByRole('link', { name: 'Link a repository' }));
+    expect(await screen.findByRole('dialog', { name: 'Repository of Main' })).toBeVisible();
   });
 });

@@ -1,5 +1,6 @@
 import { ApiProblemError } from '../../shared/api/errors';
-import { problemMessage } from '../../shared/api/problemMessage';
+import { problemFix } from '../../shared/api/problemFixes';
+import { CLAUDE_NOT_FOUND_MESSAGE, problemMessage } from '../../shared/api/problemMessage';
 import {
   useInstallPlugin,
   type PluginInstall as PluginInstallResult,
@@ -15,7 +16,7 @@ import { askedForConfirmation, useConfirmation } from '../stepUp/useConfirmation
 import { PLUGIN_LABEL } from './labels';
 
 const MESSAGES = {
-  'claude-not-found': 'Claude Code was not found. Install it, then try again.',
+  'claude-not-found': CLAUDE_NOT_FOUND_MESSAGE,
   'claude-failed': 'Claude Code did not answer. The daemon log says why.',
   'command-change-needs-person': 'Only the person in the app can install the plugin.',
   'decision-needs-person': 'Only the person in the app can install the plugin.',
@@ -163,7 +164,7 @@ export function PluginInstall({
         </Button>
         {install.isPending && <Spinner label="Installing the plugin" />}
       </div>
-      <FormError message={error} />
+      <FormError message={error} fix={problemFix(install.error)} />
       {install.data && <Failures done={install.data} />}
     </>
   );

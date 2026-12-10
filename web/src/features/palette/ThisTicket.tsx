@@ -11,8 +11,9 @@ import {
 import { useLocation, useSearchParams } from 'react-router';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { useToast } from '../../shared/ui/Toast';
+import { useProblemToast } from '../../shared/ui/useProblemToast';
 import { TICKET_PARAM } from '../board/BoardPage';
-import { PLANNING_MESSAGES } from '../board/messages';
+import { PLANNING_MESSAGES, ticketProblem } from '../board/messages';
 import { useStartPlanning } from '../board/TicketPlanning';
 import { useTicketActions } from '../board/useTicketActions';
 import { ticketQuery, type Ticket } from '../tickets/queries';
@@ -45,6 +46,7 @@ function TicketRunner({
   const actions = useTicketActions(ticket, pending);
   const startPlanning = useStartPlanning();
   const toast = useToast();
+  const problemToast = useProblemToast();
   useEffect(() => {
     runnerRef.current = async (action) => {
       const { key } = ticket;
@@ -53,7 +55,12 @@ function TicketRunner({
           action.type === 'move'
             ? await actions.move(action.status)
             : await actions.setPriority(action.priority);
-        if (!done) toast({ message: `Could not change ${key}.`, tone: 'danger' });
+        if (!done) {
+          // a refused change keeps the earlier error
+          const error = actions.lastFailure();
+          const message = ticketProblem(error, ticket) ?? `Could not change ${key}.`;
+          problemToast(message, error, { boardId: ticket.boardId });
+        }
       } else if (action.type === 'copy') {
         try {
           await navigator.clipboard.writeText(key);
@@ -67,7 +74,9 @@ function TicketRunner({
           toast({ message: `Planning of ${key} started` });
         } catch (error) {
           const message = problemMessage(error, PLANNING_MESSAGES, 'Could not start the planning.');
-          toast({ message: message ?? 'Could not start the planning.', tone: 'danger' });
+          problemToast(message ?? 'Could not start the planning.', error, {
+            boardId: ticket.boardId,
+          });
         }
       }
     };
