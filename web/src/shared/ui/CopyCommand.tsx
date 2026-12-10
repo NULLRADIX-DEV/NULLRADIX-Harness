@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Button } from './Button';
 import './copyCommand.css';
 
@@ -13,12 +13,16 @@ const LABELS: Readonly<Record<Copy, string>> = {
 // A command to paste into a terminal, with a copy button.
 export function CopyCommand({ command }: { command: string }) {
   const [copy, setCopy] = useState<Copy>('idle');
+  const commandId = useId();
   return (
     <div className="copy-command">
-      <code className="mono">{command}</code>
+      <code id={commandId} className="mono">
+        {command}
+      </code>
       <Button
         type="button"
         className="small"
+        aria-describedby={commandId}
         onClick={() => {
           navigator.clipboard.writeText(command).then(
             () => {

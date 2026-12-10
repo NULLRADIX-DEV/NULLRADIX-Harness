@@ -6,7 +6,7 @@ export const HIGHLIGHT_NAME = 'docs-search';
 export const MARKS_MAX = 1000;
 
 // The CSS Custom Highlight API is missing in older browsers and in jsdom.
-function canHighlight(): boolean {
+export function canHighlight(): boolean {
   return typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined';
 }
 

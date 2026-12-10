@@ -3,6 +3,7 @@ import { BoardPage } from '../features/board/BoardPage';
 import { CostsPage } from '../features/costs/CostsPage';
 import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { DocsPage } from '../features/docs/DocsPage';
+import { GuidePage } from '../features/guide/GuidePage';
 import { InboxPage } from '../features/inbox/InboxPage';
 import { MemoryPage } from '../features/memory/MemoryPage';
 import { OpenLinkPage } from '../features/open/OpenLinkPage';
@@ -37,6 +38,7 @@ export const routes: RouteObject[] = [
       { path: 'memory', element: <MemoryPage /> },
       { path: 'docs', element: <DocsPage /> },
       { path: 'search', element: <SearchPage /> },
+      { path: 'guide', element: <GuidePage /> },
       { path: 'sessions', element: <SessionsPage /> },
       { path: 'sessions/:sessionId', element: <SessionDetailPage /> },
       { path: 'settings', element: <SettingsPage /> },

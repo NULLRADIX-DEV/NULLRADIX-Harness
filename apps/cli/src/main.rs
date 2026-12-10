@@ -317,3 +317,125 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
     }
 }
+
+#[cfg(test)]
+mod guide_commands {
+    use std::path::PathBuf;
+
+    use clap::Parser;
+    use serde::Deserialize;
+
+    use super::Cli;
+
+    const COMMANDS: &str = include_str!("../../../web/src/features/guide/commands.json");
+    // commands of Claude Code itself, which no plugin file defines
+    const CLAUDE_CODE_COMMANDS: [&str; 1] = ["/reload-plugins"];
+
+    #[derive(Deserialize)]
+    struct GuideCommand {
+        id: String,
+        command: String,
+    }
+
+    fn guide_commands() -> Vec<GuideCommand> {
+        serde_json::from_str(COMMANDS).expect("commands.json lists id and command")
+    }
+
+    fn plugin_dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugin")
+    }
+
+    /// The words of a shell line; double quotes keep spaces in one word.
+    fn words(line: &str) -> Vec<String> {
+        let mut words = Vec::new();
+        let mut word = String::new();
+        let mut started = false;
+        let mut quoted = false;
+        for letter in line.chars() {
+            match letter {
+                '"' => {
+                    quoted = !quoted;
+                    started = true;
+                }
+                letter if letter.is_whitespace() && !quoted => {
+                    if started {
+                        words.push(std::mem::take(&mut word));
+                        started = false;
+                    }
+                }
+                letter => {
+                    word.push(letter);
+                    started = true;
+                }
+            }
+        }
+        assert!(!quoted, "a quote is not closed in {line}");
+        if started {
+            words.push(word);
+        }
+        words
+    }
+
+    #[test]
+    fn guide_words_keep_quoted_spaces_together() {
+        assert_eq!(
+            words(r#"nullradix ticket return ARC-7 --feedback "What to change" "" end"#),
+            [
+                "nullradix",
+                "ticket",
+                "return",
+                "ARC-7",
+                "--feedback",
+                "What to change",
+                "",
+                "end"
+            ]
+        );
+    }
+
+    #[test]
+    fn guide_commands_are_shell_or_slash_commands() {
+        for GuideCommand { id, command } in guide_commands() {
+            assert!(
+                command.starts_with("nullradix ") || command.starts_with('/'),
+                "{id}: {command} is neither a nullradix command nor a slash command"
+            );
+        }
+    }
+
+    #[test]
+    fn guide_shell_commands_parse() {
+        for GuideCommand { id, command } in guide_commands() {
+            if !command.starts_with("nullradix ") {
+                continue;
+            }
+            if let Err(error) = Cli::try_parse_from(words(&command)) {
+                panic!("{id}: `{command}` is not a nullradix command: {error}");
+            }
+        }
+    }
+
+    #[test]
+    fn guide_slash_commands_name_a_skill_of_the_plugin() {
+        let manifest = std::fs::read_to_string(plugin_dir().join(".claude-plugin/plugin.json"))
+            .expect("the plugin manifest");
+        let manifest: serde_json::Value = serde_json::from_str(&manifest).expect("manifest JSON");
+        let plugin = manifest["name"].as_str().expect("the plugin name");
+        for GuideCommand { id, command } in guide_commands() {
+            if !command.starts_with('/') {
+                continue;
+            }
+            let name = command.split_whitespace().next().unwrap_or_default();
+            if CLAUDE_CODE_COMMANDS.contains(&name) {
+                continue;
+            }
+            let skill = name
+                .strip_prefix('/')
+                .and_then(|rest| rest.strip_prefix(plugin))
+                .and_then(|rest| rest.strip_prefix(':'))
+                .unwrap_or_else(|| panic!("{id}: {command} is not a /{plugin}: command"));
+            let file = plugin_dir().join("skills").join(skill).join("SKILL.md");
+            assert!(file.is_file(), "{id}: {command} has no {}", file.display());
+        }
+    }
+}
