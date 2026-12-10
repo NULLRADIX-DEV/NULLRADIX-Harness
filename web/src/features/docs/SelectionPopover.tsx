@@ -1,7 +1,7 @@
 import { useEffect, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '../../shared/ui/Button';
-import { EditIcon } from '../../shared/ui/icons';
+import { CommentIcon, EditIcon } from '../../shared/ui/icons';
 import { POPOVER_CLASS } from '../../shared/ui/popover';
 import { ThemeIcon } from '../../shared/ui/ThemeIcon';
 import type { Anchor } from './docSelection';
@@ -14,6 +14,7 @@ export function SelectionPopover({
   anchor,
   article,
   onEdit,
+  onComment,
   onClose,
 }: {
   anchor: Anchor;
@@ -21,6 +22,7 @@ export function SelectionPopover({
   article: RefObject<HTMLElement | null>;
   // left out where the document or the selection cannot be edited
   onEdit?: (() => void) | undefined;
+  onComment?: (() => void) | undefined;
   onClose: () => void;
 }) {
   useEffect(() => {
@@ -45,7 +47,7 @@ export function SelectionPopover({
     };
   }, [article, onClose]);
 
-  if (onEdit === undefined) return null;
+  if (onEdit === undefined && onComment === undefined) return null;
   return createPortal(
     <div
       role="toolbar"
@@ -60,12 +62,22 @@ export function SelectionPopover({
         event.preventDefault();
       }}
     >
-      <Button type="button" className="small" onClick={onEdit}>
-        <ThemeIcon name="edit">
-          <EditIcon />
-        </ThemeIcon>
-        Edit
-      </Button>
+      {onEdit !== undefined && (
+        <Button type="button" className="small" onClick={onEdit}>
+          <ThemeIcon name="edit">
+            <EditIcon />
+          </ThemeIcon>
+          Edit
+        </Button>
+      )}
+      {onComment !== undefined && (
+        <Button type="button" className="small" onClick={onComment}>
+          <ThemeIcon name="comment">
+            <CommentIcon />
+          </ThemeIcon>
+          Comment
+        </Button>
+      )}
     </div>,
     document.body,
   );

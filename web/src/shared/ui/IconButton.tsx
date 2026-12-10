@@ -5,6 +5,7 @@ import {
   AddIcon,
   ArrowDownIcon,
   ArrowUpIcon,
+  CheckIcon,
   ChevronDownIcon,
   CloseIcon,
   EditIcon,
@@ -19,6 +20,7 @@ import {
 const icons = {
   add: <AddIcon />,
   edit: <EditIcon />,
+  check: <CheckIcon />,
   download: (
     <StrokeIcon>
       <path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" />

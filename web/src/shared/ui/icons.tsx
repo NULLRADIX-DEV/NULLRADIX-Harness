@@ -48,6 +48,15 @@ export function EditIcon() {
   );
 }
 
+// A speech bubble for a button; a theme keeps it as it is no navigation icon.
+export function CommentIcon() {
+  return (
+    <StrokeIcon>
+      <path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" />
+    </StrokeIcon>
+  );
+}
+
 export function BoardIcon() {
   return (
     <LineIcon>

@@ -546,7 +546,7 @@ describe('the selection popover', () => {
     Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect');
   });
 
-  it('is not shown for a read-only document', async () => {
+  it('offers no Edit for a read-only document', async () => {
     server();
     renderApp(at('GLOSSARY.md'));
     const words = await screen.findByText('Words.');
@@ -554,14 +554,13 @@ describe('the selection popover', () => {
     range.selectNodeContents(words);
     window.getSelection()?.removeAllRanges();
     window.getSelection()?.addRange(range);
-    await act(async () => {
-      fireEvent.mouseUp(screen.getByRole('article'));
-      await Promise.resolve();
-    });
-    expect(screen.queryByRole('toolbar', { name: 'Selection' })).not.toBeInTheDocument();
+    fireEvent.mouseUp(screen.getByRole('article'));
+    const toolbar = await screen.findByRole('toolbar', { name: 'Selection' });
+    expect(within(toolbar).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(within(toolbar).getByRole('button', { name: 'Comment' })).toBeInTheDocument();
   });
 
-  it('is not shown when headings and sections differ in text, not in number', async () => {
+  it('offers no Edit when headings and sections differ in text, not in number', async () => {
     const api = server();
     const shifted = sectionsOf(TEXT).map((section, at) =>
       at === 1 ? { ...section, heading: 'Other' } : section,
@@ -569,14 +568,13 @@ describe('the selection popover', () => {
     api.state.files.set(SPEC, file(SPEC, TEXT, { hash: HASH, sections: shifted }));
     renderApp(at(SPEC));
     select(await screen.findByText('More.'));
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(screen.queryByRole('toolbar', { name: 'Selection' })).not.toBeInTheDocument();
+    const toolbar = await screen.findByRole('toolbar', { name: 'Selection' });
+    expect(within(toolbar).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(within(toolbar).getByRole('button', { name: 'Comment' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Edit section/ })).not.toBeInTheDocument();
   });
 
-  it('is not shown when the headings cannot be matched to the sections', async () => {
+  it('offers no Edit when the headings cannot be matched to the sections', async () => {
     const api = server();
     api.state.files.set(
       SPEC,
@@ -584,9 +582,8 @@ describe('the selection popover', () => {
     );
     renderApp(at(SPEC));
     select(await screen.findByText('More.'));
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(screen.queryByRole('toolbar', { name: 'Selection' })).not.toBeInTheDocument();
+    const toolbar = await screen.findByRole('toolbar', { name: 'Selection' });
+    expect(within(toolbar).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(within(toolbar).getByRole('button', { name: 'Comment' })).toBeInTheDocument();
   });
 });
