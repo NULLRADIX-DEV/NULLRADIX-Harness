@@ -16,13 +16,18 @@ export interface PluginPromptInput {
   pluginStep: StepState | undefined;
 }
 
+// The guide page covers the plugin itself.
+export function onSetupPage(pathname: string): boolean {
+  return pathname === '/setup' || pathname === '/setup/';
+}
+
 // Whether the prompt offers the plugin now.
 export function shouldPromptPlugin(input: PluginPromptInput): boolean {
   const { settings, plugin, later, pathname, pluginStep } = input;
   if (settings === undefined || plugin === undefined) return false;
   if (settings.pluginPromptDismissed || later) return false;
   // the guide has its own plugin step
-  if (pathname === '/setup' || pathname === '/setup/') return false;
+  if (onSetupPage(pathname)) return false;
   const covered = !settings.setupDismissed && pluginStep !== 'done' && pluginStep !== 'skipped';
   if (covered) return false;
   return plugin.accounts.some(

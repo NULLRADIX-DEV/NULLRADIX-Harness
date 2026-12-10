@@ -24,7 +24,12 @@ import {
 import { stateBadge } from '../settings/PluginSection';
 import '../settings/listRows.css';
 import '../settings/settings.css';
-import { readPluginLater, rememberPluginLater, shouldPromptPlugin } from './pluginPromptRule';
+import {
+  onSetupPage,
+  readPluginLater,
+  rememberPluginLater,
+  shouldPromptPlugin,
+} from './pluginPromptRule';
 import { useSetupSteps } from './steps';
 import './setup.css';
 
@@ -150,20 +155,16 @@ function PromptDialog({
     install.mutate();
   }
 
-  // A button that turns disabled or a field that goes away leaves the focus on the page behind.
+  // The dialog parked the focus on itself while the buttons were locked: Not now takes it back.
+  const wasBusy = useRef(false);
   useEffect(() => {
     const area = actions.current;
     const form = area?.closest('form');
-    if (!area || !form) return;
-    const active = document.activeElement;
-    const stranded =
-      active === form ||
-      !form.contains(active) ||
-      (active instanceof HTMLElement && active.matches(':disabled'));
-    if (!stranded) return;
-    // Not now when it can act, else the dialog itself, which still takes Escape and Tab
-    (area.querySelector<HTMLElement>('[data-safe-focus]:not(:disabled)') ?? form).focus();
-  });
+    const returned = wasBusy.current && !busy;
+    wasBusy.current = busy;
+    if (!area || !form || !returned || document.activeElement !== form) return;
+    area.querySelector<HTMLElement>('[data-safe-focus]:not(:disabled)')?.focus();
+  }, [busy]);
 
   function leave() {
     if (busy) return;
@@ -221,7 +222,7 @@ function PromptDialog({
   );
 }
 
-// deciding: the first answers are not in; open: shown; off: settled for this page load
+// deciding: no answer yet, or still on the guide page; open: shown; off: settled for this page load
 type Phase = 'deciding' | 'open' | 'off';
 
 // Decided once per page load as in legacy; the plan's live prompt could open over Settings.
@@ -246,7 +247,7 @@ export function PluginPrompt() {
       (settings.setupDismissed || (pluginStep !== undefined && pluginStep !== 'loading'));
     if (dismissed || (plugin.isError && plugin.data === undefined)) {
       setPhase('off');
-    } else if (answered) {
+    } else if (answered && !onSetupPage(pathname)) {
       // open stays open, so an install that makes the plugin current keeps its result on screen
       const should = shouldPromptPlugin({
         settings,

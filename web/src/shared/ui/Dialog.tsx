@@ -94,6 +94,36 @@ export function Dialog({
     };
   }, [opener]);
 
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    // a control of this dialog that went disabled or away leaves the focus on the page behind it
+    function keep() {
+      if (!node?.isConnected) return;
+      const active = document.activeElement;
+      const lost =
+        !active ||
+        active === document.body ||
+        (active instanceof HTMLElement && active.matches(':disabled'));
+      if (lost) node.focus();
+    }
+    const watch = new MutationObserver(keep);
+    watch.observe(node, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['disabled'],
+    });
+    const blurred = () => {
+      queueMicrotask(keep);
+    };
+    node.addEventListener('focusout', blurred);
+    return () => {
+      watch.disconnect();
+      node.removeEventListener('focusout', blurred);
+    };
+  }, []);
+
   function dismissBackdrop() {
     if (backdropPending || confirming) return;
     if (!backdropDirty) {

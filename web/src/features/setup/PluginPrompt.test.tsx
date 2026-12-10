@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { QueryClient } from '@tanstack/react-query';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
@@ -114,6 +114,18 @@ describe('PluginPrompt', () => {
       expect(prompt.getByRole('button', { name: 'Not now' })).toHaveFocus();
     });
 
+    it('leaves the focus where a click put it when the dialog renders again', async () => {
+      serve();
+      const { queryClient } = renderApp('/costs');
+      const prompt = await dialog();
+      await userEvent.click(prompt.getByText(/needs its plugin in each Claude account folder/));
+      const form = screen.getByRole('dialog', { name: INSTALL_TITLE });
+      expect(form).toHaveFocus();
+      queryClient.setQueryData(pluginKeys.all, pluginStatus(pluginAccount({ problem: 'changed' })));
+      await prompt.findByText('changed');
+      expect(form).toHaveFocus();
+    });
+
     it('offers the update for an outdated plugin with its version', async () => {
       serve({
         plugin: pluginStatus(pluginAccount({ state: 'outdated', installedVersion: '0.8.1' })),
@@ -183,17 +195,18 @@ describe('PluginPrompt', () => {
   });
 
   describe('decided once per page load', () => {
-    // the cache takes what a live update would read; no query of the prompt reads it again
+    // the Settings plugin section shows the cache, so its new row proves the update was read
+    async function pluginSection() {
+      return within(await screen.findByRole('region', { name: 'Claude plugin' }));
+    }
+
     it('does not open later when an account comes without the plugin', async () => {
-      const { api } = serve({
+      serve({
         plugin: pluginStatus(pluginAccount({ state: 'current', installedVersion: '0.9.0' })),
       });
-      const { queryClient } = renderApp('/costs');
-      await pageLoaded();
-      await waitFor(() => {
-        expect(queryClient.getQueryData(pluginKeys.all)).toBeDefined();
-      });
-      expect(api.requests(PLUGIN)).toHaveLength(1);
+      const { queryClient } = renderApp('/settings#plugin');
+      const section = await pluginSection();
+      expect(await section.findByText('Max')).toBeVisible();
       queryClient.setQueryData(
         pluginKeys.all,
         pluginStatus(
@@ -201,20 +214,32 @@ describe('PluginPrompt', () => {
           pluginAccount({ name: 'New', folder: '/accounts/new' }),
         ),
       );
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(await section.findByText('New')).toBeVisible();
       noDialog();
     });
 
     it('does not open later after the plugin state could not be read at load', async () => {
       serve({}, {}, { [PLUGIN]: () => problem(500, 'internal', 'cannot read') });
-      const { queryClient } = renderApp('/costs');
-      await pageLoaded();
+      const { queryClient } = renderApp('/settings#plugin');
+      await pluginSection();
       await waitFor(() => {
         expect(queryClient.getQueryState(pluginKeys.all)?.status).toBe('error');
       });
       queryClient.setQueryData(pluginKeys.all, pluginStatus(pluginAccount()));
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(await (await pluginSection()).findByText('Max')).toBeVisible();
       noDialog();
+    });
+
+    it('decides on the first page after the guide when it was loaded on the guide', async () => {
+      serve({}, { setupDismissed: false, setupSkipped: ['plugin'] });
+      const { router } = renderApp('/setup');
+      await screen.findByRole('heading', { level: 1, name: 'Get started' });
+      expect(await screen.findByText('2 of 5 done')).toBeVisible();
+      noDialog();
+      await act(async () => {
+        await router.navigate('/costs');
+      });
+      expect(await screen.findByRole('dialog', { name: INSTALL_TITLE })).toBeVisible();
     });
   });
 
@@ -659,6 +684,42 @@ describe('PluginPrompt', () => {
       expect(await prompt.findByRole('button', { name: 'Close' })).toBeVisible();
       expect(prompt.getByText('Type /reload-plugins in running Claude sessions.')).toBeVisible();
       expect(api.requests(INSTALL)).toHaveLength(2);
+    });
+
+    it('keeps the focus in the dialog after a wrong code, so Escape is Not now', async () => {
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      serve(
+        {},
+        {},
+        {
+          'GET /api/v1/auth/me': () => json(200, { kind: 'session', elevatedUntil: null }),
+          'POST /api/v1/auth/step-up': async () => {
+            await gate;
+            return problem(422, 'step-up-code-invalid', 'the code is unknown');
+          },
+        },
+      );
+      renderApp('/costs');
+      const prompt = await dialog();
+      await userEvent.type(await prompt.findByLabelText('Confirmation code'), 'WRONG1');
+      const confirm = prompt.getByRole('button', { name: 'Confirm' });
+      await userEvent.click(confirm);
+      await waitFor(() => {
+        expect(confirm).toBeDisabled();
+      });
+      // the disabled button no longer holds the focus: the dialog does
+      await waitFor(() => {
+        expect(screen.getByRole('dialog', { name: INSTALL_TITLE })).toHaveFocus();
+      });
+      release();
+      await prompt.findByRole('alert');
+      focusInDialog();
+      await userEvent.keyboard('{Escape}');
+      await waitFor(noDialog);
+      expect(window.sessionStorage.getItem(PLUGIN_LATER_KEY)).not.toBeNull();
     });
 
     it('shows no code field to a confirmed session', async () => {
