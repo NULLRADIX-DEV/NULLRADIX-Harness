@@ -1,0 +1,166 @@
+{
+  "title": "The memory graph shows entries and the references in their text, as many as the asking person or agent may list",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      }
+    },
+    {
+      "name": "a doc that links by name and by relative path",
+      "file": {
+        "path": "{{WORK}}/docs/guide/start.md",
+        "text": "# Start\nSee [[Setup]] and [the next one](../ref/next.md#top).\n"
+      }
+    },
+    {
+      "name": "a doc whose link has no target",
+      "file": {
+        "path": "{{WORK}}/docs/guide/setup.md",
+        "text": "# Setup\nSee [[Nowhere]].\n"
+      }
+    },
+    {
+      "name": "a doc that nothing links to",
+      "file": { "path": "{{WORK}}/docs/ref/next.md", "text": "# Next\nPlain.\n" }
+    },
+    {
+      "name": "a doc repo for the project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources",
+        "body": {
+          "kind": "doc-repo",
+          "path": "{{WORK}}/docs",
+          "scope": "project",
+          "project": "arc"
+        }
+      }
+    },
+    {
+      "name": "the source finishes its first sync",
+      "wait": { "path": "/api/v1/memory/sources", "field": "items.0.lastSyncedAt", "notNull": true }
+    },
+    {
+      "name": "a global rule",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": { "kind": "rule", "title": "Use WAL", "body": "The database runs in WAL mode." }
+      },
+      "save": { "wal": "json.id" }
+    },
+    {
+      "name": "a project fact that links by title and names the rule by id, once in code",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "project",
+          "project": "arc",
+          "kind": "knowledge",
+          "title": "Ports",
+          "tags": ["store"],
+          "body": "Needs [[use wal]] and `{{wal}}`. Not `[[Skipped]]`.\n```\n[[Fenced]]\n```\n"
+        }
+      }
+    },
+    {
+      "name": "an agent proposal that names the rule by id",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": { "kind": "rule", "title": "Agent rule", "body": "Builds on {{wal}}." },
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "a note that is archived afterwards",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": { "kind": "knowledge", "title": "Old note", "body": "Gone soon." }
+      },
+      "save": { "old": "json.id" }
+    },
+    {
+      "name": "a note that links to the archived one",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": { "kind": "knowledge", "title": "Late note", "body": "See [[Old note]]." }
+      }
+    },
+    {
+      "name": "archive the old note",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{old}}/archive",
+        "body": { "version": 1 }
+      }
+    },
+    {
+      "name": "the active and proposed entries and what they refer to",
+      "http": { "method": "GET", "path": "/api/v1/memory/graph" }
+    },
+    {
+      "name": "only the archived entries",
+      "http": { "method": "GET", "path": "/api/v1/memory/graph?state=archived" }
+    },
+    {
+      "name": "only the proposals",
+      "http": { "method": "GET", "path": "/api/v1/memory/graph?state=proposed" }
+    },
+    {
+      "name": "only rules",
+      "http": { "method": "GET", "path": "/api/v1/memory/graph?kind=rule" }
+    },
+    {
+      "name": "only entries with a tag",
+      "http": { "method": "GET", "path": "/api/v1/memory/graph?tag=store" }
+    },
+    {
+      "name": "only the entries of the project",
+      "http": { "method": "GET", "path": "/api/v1/memory/graph?project=arc" }
+    },
+    {
+      "name": "only the global entries",
+      "http": { "method": "GET", "path": "/api/v1/memory/graph?scope=global" }
+    },
+    {
+      "name": "an agent sees only what is in force, whatever it asks for",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/graph?state=proposed",
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "a state nobody knows is refused",
+      "http": { "method": "GET", "path": "/api/v1/memory/graph?state=gone" }
+    },
+    {
+      "name": "a kind nobody knows is refused",
+      "http": { "method": "GET", "path": "/api/v1/memory/graph?kind=idea" }
+    },
+    {
+      "name": "a tag with bad letters is refused",
+      "http": { "method": "GET", "path": "/api/v1/memory/graph?tag=Bad%20Tag" }
+    },
+    {
+      "name": "a scope nobody knows is refused",
+      "http": { "method": "GET", "path": "/api/v1/memory/graph?scope=team" }
+    },
+    {
+      "name": "a project that does not exist is refused",
+      "http": { "method": "GET", "path": "/api/v1/memory/graph?project=nope" }
+    },
+    {
+      "name": "a project and a board together are refused",
+      "http": { "method": "GET", "path": "/api/v1/memory/graph?project=arc&board=x" }
+    }
+  ]
+}

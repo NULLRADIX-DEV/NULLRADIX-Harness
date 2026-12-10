@@ -2,10 +2,10 @@ import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
 import { CODE_PARAMS, ENTRY_PARAM, readFilter, writeFilter, type MemoryFilter } from './filter';
 
-export type MemoryView = 'entries' | 'code';
+export type MemoryView = 'entries' | 'graph' | 'code';
 
 export interface MemoryRoute {
-  // the entries of the area, or the code map of the project it is
+  // the entries of the area as a list or a graph, or the code map of the project it is
   view: MemoryView;
   setView: (view: MemoryView) => void;
   filter: MemoryFilter;
@@ -21,8 +21,10 @@ export function useMemoryRoute(): MemoryRoute {
   const [params, setParams] = useSearchParams();
   const filter = useMemo(() => readFilter(params), [params]);
   const entryId = params.get(ENTRY_PARAM);
+  const asked = params.get('view');
+  // the code map belongs to a project; the graph to every area
   const view: MemoryView =
-    filter.project !== '' && params.get('view') === 'code' ? 'code' : 'entries';
+    asked === 'graph' ? 'graph' : filter.project !== '' && asked === 'code' ? 'code' : 'entries';
   const setView = useCallback(
     (next: MemoryView) => {
       setParams(
@@ -30,7 +32,7 @@ export function useMemoryRoute(): MemoryRoute {
           const params = new URLSearchParams(prev);
           for (const name of CODE_PARAMS) params.delete(name);
           params.delete(ENTRY_PARAM);
-          if (next === 'code') params.set('view', 'code');
+          if (next !== 'entries') params.set('view', next);
           return params;
         },
         { replace: true },
@@ -52,7 +54,7 @@ export function useMemoryRoute(): MemoryRoute {
         // another project is another code map, and General has none
         if (withFilter !== undefined && withFilter.project !== readFilter(prev).project) {
           for (const name of CODE_PARAMS) if (name !== 'view') next.delete(name);
-          if (withFilter.project === '') next.delete('view');
+          if (withFilter.project === '' && next.get('view') === 'code') next.delete('view');
         }
         if (id === null) next.delete(ENTRY_PARAM);
         else next.set(ENTRY_PARAM, id);

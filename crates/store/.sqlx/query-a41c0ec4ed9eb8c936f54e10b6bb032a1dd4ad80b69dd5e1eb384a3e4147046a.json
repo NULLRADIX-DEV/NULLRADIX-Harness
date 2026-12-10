@@ -1,0 +1,158 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT m.id AS \"id: Uuid\", m.scope, m.project_id AS \"project_id: Uuid\",\n               m.board_id AS \"board_id: Uuid\", m.kind, m.state, m.title, m.tags, m.always,\n               m.source_id AS \"source_id: Uuid\", m.source_path, p.key AS \"project_key?\"\n           FROM json_each(?1) j\n           JOIN memory_entries m ON m.seq = j.value\n           LEFT JOIN projects p ON p.id = m.project_id\n           ORDER BY j.key",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "scope",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "scope"
+          }
+        }
+      },
+      {
+        "name": "project_id: Uuid",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "board_id: Uuid",
+        "ordinal": 3,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "board_id"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "tags",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "tags"
+          }
+        }
+      },
+      {
+        "name": "always",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "always"
+          }
+        }
+      },
+      {
+        "name": "source_id: Uuid",
+        "ordinal": 9,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "source_id"
+          }
+        }
+      },
+      {
+        "name": "source_path",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "source_path"
+          }
+        }
+      },
+      {
+        "name": "project_key?",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "a41c0ec4ed9eb8c936f54e10b6bb032a1dd4ad80b69dd5e1eb384a3e4147046a"
+}

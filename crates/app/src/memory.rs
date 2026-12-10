@@ -15,8 +15,10 @@ use crate::boards::BoardRepository;
 use crate::projects::ProjectRepository;
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
+mod graph;
 mod transfer;
 
+pub use graph::{GraphFilter, GraphLookup, GraphNode, GraphRows, MemoryGraph};
 pub use transfer::{
     IMPORT_MAX, IMPORT_NAME_MAX, ImportOptions, ImportReport, export_too_large, import_too_large,
 };
@@ -248,6 +250,19 @@ pub trait MemoryRepository: Send + Sync {
     ) -> Result<Vec<SourceFileState>, AppError>;
     /// Every entry of `scope` that is not rejected, oldest first, for the Markdown export.
     async fn export_entries(&self, scope: ScopeFilter) -> Result<Vec<MemoryView>, AppError>;
+    /// The newest `limit` entries of the filter without their text, and whether more matched.
+    async fn graph_nodes(&self, filter: &GraphFilter, limit: usize) -> Result<GraphRows, AppError>;
+    /// Like `graph_nodes`, but only id, scope, title and file; no front matter name is read.
+    async fn graph_lookup(
+        &self,
+        filter: &GraphFilter,
+        limit: usize,
+    ) -> Result<GraphLookup, AppError>;
+    /// The bodies of the entries; one that is gone is left out.
+    async fn bodies(
+        &self,
+        ids: &[Id<MemoryEntry>],
+    ) -> Result<Vec<(Id<MemoryEntry>, String)>, AppError>;
 }
 
 /// Who writes: the person, or an agent whose writes are proposals.
@@ -1077,6 +1092,29 @@ mod tests {
         }
 
         async fn export_entries(&self, _scope: ScopeFilter) -> Result<Vec<MemoryView>, AppError> {
+            unreachable!()
+        }
+
+        async fn graph_nodes(
+            &self,
+            _filter: &GraphFilter,
+            _limit: usize,
+        ) -> Result<GraphRows, AppError> {
+            unreachable!()
+        }
+
+        async fn graph_lookup(
+            &self,
+            _filter: &GraphFilter,
+            _limit: usize,
+        ) -> Result<GraphLookup, AppError> {
+            unreachable!()
+        }
+
+        async fn bodies(
+            &self,
+            _ids: &[Id<MemoryEntry>],
+        ) -> Result<Vec<(Id<MemoryEntry>, String)>, AppError> {
             unreachable!()
         }
     }

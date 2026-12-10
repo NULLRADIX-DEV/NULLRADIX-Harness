@@ -16,6 +16,8 @@ export interface GraphLayout {
   nodes: ReadonlyMap<string, NodeBox>;
   width: number;
   height: number;
+  // layered: curves from the right of a node to the left of the next; free: straight lines
+  routing: 'layered' | 'free';
 }
 
 export const NODE_WIDTH = 230;
@@ -70,6 +72,7 @@ export function layoutGraph(ids: readonly string[], edges: readonly LayoutEdge[]
     nodes,
     width: rows.length ? 2 * PADDING + rows.length * NODE_WIDTH + (rows.length - 1) * GAP_X : 0,
     height: tallest ? 2 * PADDING + tallest * NODE_HEIGHT + (tallest - 1) * GAP_Y : 0,
+    routing: 'layered',
   };
 }
 
@@ -88,6 +91,49 @@ export function arrowPath(to: NodeBox): string {
   const x = to.x;
   const y = to.y + NODE_HEIGHT / 2;
   return `M ${String(x)} ${String(y)} L ${String(x - 8)} ${String(y - 4)} L ${String(x - 8)} ${String(y + 4)} Z`;
+}
+
+const ARROW_LENGTH = 8;
+const ARROW_HALF_WIDTH = 4;
+
+function round(value: number): string {
+  return String(Math.round(value * 10) / 10);
+}
+
+// Where the line from the middle of `box` towards `other` leaves the box.
+function borderPoint(box: NodeBox, other: NodeBox): { x: number; y: number } {
+  const cx = box.x + NODE_WIDTH / 2;
+  const cy = box.y + NODE_HEIGHT / 2;
+  const dx = other.x + NODE_WIDTH / 2 - cx;
+  const dy = other.y + NODE_HEIGHT / 2 - cy;
+  const reach = Math.min(
+    dx === 0 ? Infinity : NODE_WIDTH / 2 / Math.abs(dx),
+    dy === 0 ? Infinity : NODE_HEIGHT / 2 / Math.abs(dy),
+  );
+  // two boxes on one spot have no direction; the line stays in the middle
+  return Number.isFinite(reach) ? { x: cx + dx * reach, y: cy + dy * reach } : { x: cx, y: cy };
+}
+
+// Straight line between the borders of two boxes, for a graph without layers.
+export function straightPath(from: NodeBox, to: NodeBox): string {
+  const a = borderPoint(from, to);
+  const b = borderPoint(to, from);
+  return `M ${round(a.x)} ${round(a.y)} L ${round(b.x)} ${round(b.y)}`;
+}
+
+// Arrow head on the border of `to`, along the line from `from`.
+export function straightArrow(from: NodeBox, to: NodeBox): string {
+  const tip = borderPoint(to, from);
+  const start = borderPoint(from, to);
+  const dx = tip.x - start.x;
+  const dy = tip.y - start.y;
+  const length = Math.hypot(dx, dy);
+  if (length === 0) return '';
+  const ux = dx / length;
+  const uy = dy / length;
+  const bx = tip.x - ux * ARROW_LENGTH;
+  const by = tip.y - uy * ARROW_LENGTH;
+  return `M ${round(tip.x)} ${round(tip.y)} L ${round(bx - uy * ARROW_HALF_WIDTH)} ${round(by + ux * ARROW_HALF_WIDTH)} L ${round(bx + uy * ARROW_HALF_WIDTH)} ${round(by - ux * ARROW_HALF_WIDTH)} Z`;
 }
 
 // Longest path from a source in topological order; nodes left in a cycle stay at 0.

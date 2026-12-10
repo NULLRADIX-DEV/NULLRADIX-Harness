@@ -20,6 +20,7 @@ import {
 import { MemoryAreas } from './MemoryAreas';
 import { MemoryDetail } from './MemoryDetail';
 import { MemoryFilters } from './MemoryFilters';
+import { MemoryGraph } from './MemoryGraph';
 import { MemoryList } from './MemoryList';
 import { proposedInQuery, type MemoryState } from './queries';
 import { useMemoryRoute, type MemoryView } from './route';
@@ -28,6 +29,11 @@ import './memory.css';
 // Memory for the prompts of runs: an area per General and project, filters, list and open entry.
 const VIEWS: readonly SegmentedOption<MemoryView>[] = [
   { value: 'entries', label: 'Entries' },
+  { value: 'graph', label: 'Graph' },
+];
+// only a project has a code map
+const VIEWS_OF_PROJECT: readonly SegmentedOption<MemoryView>[] = [
+  ...VIEWS,
   { value: 'code', label: 'Code' },
 ];
 
@@ -146,9 +152,12 @@ export function MemoryPage() {
     <div className="page mem-page">
       <div className="mem-head">
         <h1 className="page-title">Memory</h1>
-        {project !== undefined && (
-          <Segmented label="Memory view" value={view} options={VIEWS} onChange={setView} />
-        )}
+        <Segmented
+          label="Memory view"
+          value={view}
+          options={project === undefined ? VIEWS : VIEWS_OF_PROJECT}
+          onChange={setView}
+        />
         <IconButton
           icon="add"
           label="New entry"
@@ -162,7 +171,8 @@ export function MemoryPage() {
       </div>
       <div className="mem-body">
         <MemoryAreas
-          project={searchesAllAreas(filter) ? null : filter.project}
+          // the graph has no search over every area
+          project={view !== 'graph' && searchesAllAreas(filter) ? null : filter.project}
           state={filter.state}
           onChoose={chooseArea}
         />
@@ -171,13 +181,26 @@ export function MemoryPage() {
             <CodePanel key={project.id} project={project} />
           ) : (
             <>
-              <MemoryFilters filter={filter} onChange={setFilter} onEnterList={enterList} />
-              <div className={entryId === null ? 'mem-layout' : 'mem-layout has-detail'}>
+              <MemoryFilters
+                filter={filter}
+                onChange={setFilter}
+                onEnterList={enterList}
+                searchable={view !== 'graph'}
+              />
+              <div
+                className={[
+                  'mem-layout',
+                  view === 'graph' ? 'is-graph' : '',
+                  entryId === null ? '' : 'has-detail',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+              >
                 <section
                   ref={list}
                   tabIndex={-1}
                   className="mem-list"
-                  aria-label="Memory list"
+                  aria-label={view === 'graph' ? 'Memory entries' : 'Memory list'}
                   onKeyDown={onListKeyDown}
                 >
                   <Tabs
@@ -189,7 +212,11 @@ export function MemoryPage() {
                     }}
                     panelClassName="mem-list-panel"
                   >
-                    <MemoryList filter={filter} selectedId={entryId} onOpen={openEntry} />
+                    {view === 'graph' ? (
+                      <MemoryGraph filter={filter} selectedId={entryId} onOpen={openEntry} />
+                    ) : (
+                      <MemoryList filter={filter} selectedId={entryId} onOpen={openEntry} />
+                    )}
                   </Tabs>
                 </section>
                 {entryId !== null && (

@@ -1,6 +1,11 @@
 import { BOARD_ID, PROJECT_ID, board } from './boardServer';
 import { fakeApi, json, type Handler } from './fakeApi';
-import type { Memory, MemorySummary } from '../features/memory/queries';
+import type {
+  Memory,
+  MemoryGraph,
+  MemoryGraphNode,
+  MemorySummary,
+} from '../features/memory/queries';
 
 export const ENTRY_ID = '0190a0b0-0000-7000-8000-00000000aa01';
 export const OTHER_ID = '0190a0b0-0000-7000-8000-00000000aa02';
@@ -41,7 +46,33 @@ export function entry(overrides: Partial<Memory> = {}): Memory {
   };
 }
 
+export function graphNode(overrides: Partial<MemoryGraphNode> = {}): MemoryGraphNode {
+  return {
+    id: ENTRY_ID,
+    title: 'Use pnpm',
+    kind: 'rule',
+    scope: 'global',
+    state: 'active',
+    always: false,
+    tags: [],
+    ...overrides,
+  };
+}
+
+export function graphOf(overrides: Partial<MemoryGraph> = {}): MemoryGraph {
+  return {
+    nodes: [graphNode()],
+    edges: [],
+    unresolved: 0,
+    truncated: false,
+    edgesTruncated: false,
+    lookupTruncated: false,
+    ...overrides,
+  };
+}
+
 export const LIST = '/api/v1/memory';
+export const GRAPH = '/api/v1/memory/graph';
 export const DETAIL = `/api/v1/memory/${ENTRY_ID}`;
 export const COUNTS = '/api/v1/memory/counts';
 
@@ -61,6 +92,7 @@ export function memoryServer(routes: Record<string, Handler> = {}) {
     'GET /api/v1/boards': () => json(200, { items: [board()] }),
     [`GET ${LIST}`]: () => page([summary()]),
     [`GET ${COUNTS}`]: () => json(200, { items: [] }),
+    [`GET ${GRAPH}`]: () => json(200, graphOf()),
     [`GET ${DETAIL}`]: () => json(200, entry()),
     ...routes,
   });

@@ -225,9 +225,9 @@ pub use login::{
 };
 pub use mcp::MCP_MESSAGE_MAX;
 pub use memory::{
-    CreateMemory, DecideMemory, MemoryAreaCount, MemoryCounts, MemoryDto, MemoryKindDto,
-    MemoryList, MemoryOriginDto, MemoryScopeDto, MemoryStateDto, MemorySummaryDto, MemoryVersion,
-    UpdateMemory, ValidityDto,
+    CreateMemory, DecideMemory, MemoryAreaCount, MemoryCounts, MemoryDto, MemoryEdgeKindDto,
+    MemoryGraphDto, MemoryGraphEdge, MemoryGraphNode, MemoryKindDto, MemoryList, MemoryOriginDto,
+    MemoryScopeDto, MemoryStateDto, MemorySummaryDto, MemoryVersion, UpdateMemory, ValidityDto,
 };
 pub use memory_sources::{
     CreateMemorySource, MemoryImportDto, MemorySourceDto, MemorySourceKindDto, MemorySourceList,
@@ -508,6 +508,7 @@ fn memory_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(memory::list_memory, memory::create_memory))
         .routes(routes!(memory::count_memory))
+        .routes(routes!(memory::memory_graph))
         .routes(routes!(
             memory::get_memory,
             memory::update_memory,

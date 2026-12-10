@@ -24,6 +24,10 @@ export const PAGE_SIZE = 500;
 const COUNT_LIMIT = 100;
 
 type ListRequest = ReturnType<typeof listQuery>;
+type GraphRequest = ReturnType<typeof graphRequest>;
+export type MemoryGraph = components['schemas']['MemoryGraphDto'];
+export type MemoryGraphNode = components['schemas']['MemoryGraphNode'];
+export type MemoryGraphEdge = components['schemas']['MemoryGraphEdge'];
 
 export const memoryKeys = {
   all: ['memory'] as const,
@@ -31,6 +35,7 @@ export const memoryKeys = {
   // the request the daemon gets, so filters that ask the same thing share one list
   list: (request: ListRequest) => [...memoryKeys.lists(), request] as const,
   counts: (state: MemoryState) => [...memoryKeys.all, 'counts', state] as const,
+  graph: (request: GraphRequest) => [...memoryKeys.all, 'graph', request] as const,
   detail: (id: string) => [...memoryKeys.all, 'detail', id] as const,
   proposed: () => [...memoryKeys.all, 'proposed'] as const,
   proposedIn: (project: string, board: string) =>
@@ -46,13 +51,19 @@ export const memoryLive: ChangeRegistry = {
 
 // The filter as the daemon takes it: General is global scope; a search in all areas names none.
 function listQuery(filter: MemoryFilter, limit: number) {
-  const tag = filter.tag.trim().toLowerCase();
   const q = filter.q.trim();
-  const everywhere = searchesAllAreas(filter);
   return {
-    state: filter.state,
     limit,
     ...(q === '' ? {} : { q }),
+    ...narrowing(filter, searchesAllAreas(filter)),
+  };
+}
+
+// What narrows the entries besides search words: state, kind, tag and the area.
+function narrowing(filter: MemoryFilter, everywhere: boolean) {
+  const tag = filter.tag.trim().toLowerCase();
+  return {
+    state: filter.state,
     ...(filter.kind === '' ? {} : { kind: filter.kind }),
     ...(tag === '' ? {} : { tag }),
     ...(!everywhere && filter.project === '' ? { scope: 'global' as const } : {}),
@@ -61,6 +72,21 @@ function listQuery(filter: MemoryFilter, limit: number) {
       : {}),
     ...(!everywhere && filter.project !== '' && filter.board !== '' ? { board: filter.board } : {}),
   };
+}
+
+// The graph takes the area, state, kind and tag of the page; it has no search words.
+function graphRequest(filter: MemoryFilter) {
+  return narrowing(filter, false);
+}
+
+// The entries of an area and what their texts refer to, newest change first.
+export function memoryGraphQuery(filter: MemoryFilter) {
+  const request = graphRequest(filter);
+  return queryOptions({
+    queryKey: memoryKeys.graph(request),
+    queryFn: async () =>
+      unwrap(await api.GET('/api/v1/memory/graph', { params: { query: request } })),
+  });
 }
 
 // Pages follow the `next` cursor of the page before; no `next` ends the list.

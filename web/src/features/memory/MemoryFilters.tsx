@@ -21,9 +21,12 @@ export function MemoryFilters({
   filter,
   onChange,
   onEnterList,
+  searchable = true,
 }: {
   filter: MemoryFilter;
   onChange: (filter: MemoryFilter) => void;
+  // false where search words do not apply, such as the graph
+  searchable?: boolean;
   // Down in the search box goes to the list; false when the list has no row to go to
   onEnterList: () => boolean;
 }) {
@@ -50,44 +53,48 @@ export function MemoryFilters({
     .map((board) => ({ value: board.id, label: board.name }));
   return (
     <div className="mem-filters" role="search" aria-label="Memory filter">
-      <label className="mem-search">
-        <SearchIcon />
-        <input
-          ref={search}
-          type="search"
-          aria-label="Search memory"
-          placeholder="Search memory"
-          value={q}
-          onChange={(event) => {
-            setQ(event.target.value);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && q !== '') {
-              event.stopPropagation();
-              setQ('');
-            } else if (
-              event.key === 'ArrowDown' &&
-              !event.altKey &&
-              !event.ctrlKey &&
-              !event.metaKey &&
-              !event.shiftKey &&
-              onEnterList()
-            ) {
-              event.preventDefault();
-            }
-          }}
-        />
-      </label>
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={filter.all}
-          onChange={(event) => {
-            onChange({ ...filter, all: event.target.checked });
-          }}
-        />
-        <span>All areas</span>
-      </label>
+      {searchable && (
+        <>
+          <label className="mem-search">
+            <SearchIcon />
+            <input
+              ref={search}
+              type="search"
+              aria-label="Search memory"
+              placeholder="Search memory"
+              value={q}
+              onChange={(event) => {
+                setQ(event.target.value);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && q !== '') {
+                  event.stopPropagation();
+                  setQ('');
+                } else if (
+                  event.key === 'ArrowDown' &&
+                  !event.altKey &&
+                  !event.ctrlKey &&
+                  !event.metaKey &&
+                  !event.shiftKey &&
+                  onEnterList()
+                ) {
+                  event.preventDefault();
+                }
+              }}
+            />
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={filter.all}
+              onChange={(event) => {
+                onChange({ ...filter, all: event.target.checked });
+              }}
+            />
+            <span>All areas</span>
+          </label>
+        </>
+      )}
       <Select
         aria-label="Kind"
         value={filter.kind}
@@ -103,7 +110,7 @@ export function MemoryFilters({
         <Select
           aria-label="Board"
           // a board narrows one area; a search over every area has none
-          disabled={searchesAllAreas(filter)}
+          disabled={searchable && searchesAllAreas(filter)}
           value={filter.board}
           options={[{ value: '', label: 'Board: all' }, ...boardOptions]}
           onChange={(board) => {

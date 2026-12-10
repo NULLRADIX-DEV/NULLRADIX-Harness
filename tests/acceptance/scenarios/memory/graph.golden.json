@@ -1,0 +1,923 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "file": "<WORK>/docs/guide/start.md",
+    "lines": 0,
+    "name": "a doc that links by name and by relative path"
+  },
+  {
+    "file": "<WORK>/docs/guide/setup.md",
+    "lines": 0,
+    "name": "a doc whose link has no target"
+  },
+  {
+    "file": "<WORK>/docs/ref/next.md",
+    "lines": 0,
+    "name": "a doc that nothing links to"
+  },
+  {
+    "name": "a doc repo for the project",
+    "request": {
+      "body": {
+        "kind": "doc-repo",
+        "path": "<WORK>/docs",
+        "project": "arc",
+        "scope": "project"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "boardId": null,
+        "createdAt": "<TIME>",
+        "id": "<ID-2>",
+        "kind": "doc-repo",
+        "lastError": null,
+        "lastSyncedAt": null,
+        "path": "<WORK>/docs",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "scope": "project",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/memory/sources/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "field": "items.0.lastSyncedAt",
+    "name": "the source finishes its first sync",
+    "reached": null,
+    "wait": "/api/v1/memory/sources"
+  },
+  {
+    "name": "a global rule",
+    "request": {
+      "body": {
+        "body": "The database runs in WAL mode.",
+        "kind": "rule",
+        "title": "Use WAL"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "The database runs in WAL mode.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-3>",
+        "kind": "rule",
+        "origin": "person",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": null,
+        "scope": "global",
+        "state": "active",
+        "tags": [],
+        "title": "Use WAL",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-3>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a project fact that links by title and names the rule by id, once in code",
+    "request": {
+      "body": {
+        "body": "Needs [[use wal]] and `<ID-3>`. Not `[[Skipped]]`.\n```\n[[Fenced]]\n```\n",
+        "kind": "knowledge",
+        "project": "arc",
+        "scope": "project",
+        "tags": [
+          "store"
+        ],
+        "title": "Ports"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "Needs [[use wal]] and `<ID-3>`. Not `[[Skipped]]`.\n```\n[[Fenced]]\n```\n",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-4>",
+        "kind": "knowledge",
+        "origin": "person",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "proposedBy": null,
+        "scope": "project",
+        "state": "active",
+        "tags": [
+          "store"
+        ],
+        "title": "Ports",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "name": "an agent proposal that names the rule by id",
+    "request": {
+      "body": {
+        "body": "Builds on <ID-3>.",
+        "kind": "rule",
+        "title": "Agent rule"
+      },
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "Builds on <ID-3>.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-5>",
+        "kind": "rule",
+        "origin": "agent",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": "session:s-1",
+        "scope": "global",
+        "state": "proposed",
+        "tags": [],
+        "title": "Agent rule",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a note that is archived afterwards",
+    "request": {
+      "body": {
+        "body": "Gone soon.",
+        "kind": "knowledge",
+        "title": "Old note"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "Gone soon.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-6>",
+        "kind": "knowledge",
+        "origin": "person",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": null,
+        "scope": "global",
+        "state": "active",
+        "tags": [],
+        "title": "Old note",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-6>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a note that links to the archived one",
+    "request": {
+      "body": {
+        "body": "See [[Old note]].",
+        "kind": "knowledge",
+        "title": "Late note"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "See [[Old note]].",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-7>",
+        "kind": "knowledge",
+        "origin": "person",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": null,
+        "scope": "global",
+        "state": "active",
+        "tags": [],
+        "title": "Late note",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-7>",
+      "status": 201
+    }
+  },
+  {
+    "name": "archive the old note",
+    "request": {
+      "body": {
+        "version": 1
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-6>/archive"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "Gone soon.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-6>",
+        "kind": "knowledge",
+        "origin": "person",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": null,
+        "scope": "global",
+        "state": "archived",
+        "tags": [],
+        "title": "Old note",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the active and proposed entries and what they refer to",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/graph"
+    },
+    "response": {
+      "json": {
+        "edges": [
+          {
+            "from": "<ID-5>",
+            "kind": "mention",
+            "to": "<ID-3>"
+          },
+          {
+            "from": "<ID-4>",
+            "kind": "link",
+            "to": "<ID-3>"
+          },
+          {
+            "from": "<ID-8>",
+            "kind": "link",
+            "to": "<ID-9>"
+          },
+          {
+            "from": "<ID-8>",
+            "kind": "link",
+            "to": "<ID-10>"
+          }
+        ],
+        "edgesTruncated": false,
+        "lookupTruncated": false,
+        "nodes": [
+          {
+            "always": false,
+            "id": "<ID-7>",
+            "kind": "knowledge",
+            "projectKey": null,
+            "scope": "global",
+            "state": "active",
+            "tags": [],
+            "title": "Late note"
+          },
+          {
+            "always": false,
+            "id": "<ID-5>",
+            "kind": "rule",
+            "projectKey": null,
+            "scope": "global",
+            "state": "proposed",
+            "tags": [],
+            "title": "Agent rule"
+          },
+          {
+            "always": false,
+            "id": "<ID-4>",
+            "kind": "knowledge",
+            "projectKey": "ARC",
+            "scope": "project",
+            "state": "active",
+            "tags": [
+              "store"
+            ],
+            "title": "Ports"
+          },
+          {
+            "always": false,
+            "id": "<ID-3>",
+            "kind": "rule",
+            "projectKey": null,
+            "scope": "global",
+            "state": "active",
+            "tags": [],
+            "title": "Use WAL"
+          },
+          {
+            "always": false,
+            "id": "<ID-10>",
+            "kind": "doc",
+            "projectKey": "ARC",
+            "scope": "project",
+            "state": "active",
+            "tags": [],
+            "title": "Next"
+          },
+          {
+            "always": false,
+            "id": "<ID-8>",
+            "kind": "doc",
+            "projectKey": "ARC",
+            "scope": "project",
+            "state": "active",
+            "tags": [],
+            "title": "Start"
+          },
+          {
+            "always": false,
+            "id": "<ID-9>",
+            "kind": "doc",
+            "projectKey": "ARC",
+            "scope": "project",
+            "state": "active",
+            "tags": [],
+            "title": "Setup"
+          }
+        ],
+        "truncated": false,
+        "unresolved": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "only the archived entries",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/graph?state=archived"
+    },
+    "response": {
+      "json": {
+        "edges": [],
+        "edgesTruncated": false,
+        "lookupTruncated": false,
+        "nodes": [
+          {
+            "always": false,
+            "id": "<ID-6>",
+            "kind": "knowledge",
+            "projectKey": null,
+            "scope": "global",
+            "state": "archived",
+            "tags": [],
+            "title": "Old note"
+          }
+        ],
+        "truncated": false,
+        "unresolved": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "only the proposals",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/graph?state=proposed"
+    },
+    "response": {
+      "json": {
+        "edges": [],
+        "edgesTruncated": false,
+        "lookupTruncated": false,
+        "nodes": [
+          {
+            "always": false,
+            "id": "<ID-5>",
+            "kind": "rule",
+            "projectKey": null,
+            "scope": "global",
+            "state": "proposed",
+            "tags": [],
+            "title": "Agent rule"
+          }
+        ],
+        "truncated": false,
+        "unresolved": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "only rules",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/graph?kind=rule"
+    },
+    "response": {
+      "json": {
+        "edges": [
+          {
+            "from": "<ID-5>",
+            "kind": "mention",
+            "to": "<ID-3>"
+          }
+        ],
+        "edgesTruncated": false,
+        "lookupTruncated": false,
+        "nodes": [
+          {
+            "always": false,
+            "id": "<ID-5>",
+            "kind": "rule",
+            "projectKey": null,
+            "scope": "global",
+            "state": "proposed",
+            "tags": [],
+            "title": "Agent rule"
+          },
+          {
+            "always": false,
+            "id": "<ID-3>",
+            "kind": "rule",
+            "projectKey": null,
+            "scope": "global",
+            "state": "active",
+            "tags": [],
+            "title": "Use WAL"
+          }
+        ],
+        "truncated": false,
+        "unresolved": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "only entries with a tag",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/graph?tag=store"
+    },
+    "response": {
+      "json": {
+        "edges": [],
+        "edgesTruncated": false,
+        "lookupTruncated": false,
+        "nodes": [
+          {
+            "always": false,
+            "id": "<ID-4>",
+            "kind": "knowledge",
+            "projectKey": "ARC",
+            "scope": "project",
+            "state": "active",
+            "tags": [
+              "store"
+            ],
+            "title": "Ports"
+          }
+        ],
+        "truncated": false,
+        "unresolved": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "only the entries of the project",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/graph?project=arc"
+    },
+    "response": {
+      "json": {
+        "edges": [
+          {
+            "from": "<ID-8>",
+            "kind": "link",
+            "to": "<ID-9>"
+          },
+          {
+            "from": "<ID-8>",
+            "kind": "link",
+            "to": "<ID-10>"
+          }
+        ],
+        "edgesTruncated": false,
+        "lookupTruncated": false,
+        "nodes": [
+          {
+            "always": false,
+            "id": "<ID-4>",
+            "kind": "knowledge",
+            "projectKey": "ARC",
+            "scope": "project",
+            "state": "active",
+            "tags": [
+              "store"
+            ],
+            "title": "Ports"
+          },
+          {
+            "always": false,
+            "id": "<ID-10>",
+            "kind": "doc",
+            "projectKey": "ARC",
+            "scope": "project",
+            "state": "active",
+            "tags": [],
+            "title": "Next"
+          },
+          {
+            "always": false,
+            "id": "<ID-8>",
+            "kind": "doc",
+            "projectKey": "ARC",
+            "scope": "project",
+            "state": "active",
+            "tags": [],
+            "title": "Start"
+          },
+          {
+            "always": false,
+            "id": "<ID-9>",
+            "kind": "doc",
+            "projectKey": "ARC",
+            "scope": "project",
+            "state": "active",
+            "tags": [],
+            "title": "Setup"
+          }
+        ],
+        "truncated": false,
+        "unresolved": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "only the global entries",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/graph?scope=global"
+    },
+    "response": {
+      "json": {
+        "edges": [
+          {
+            "from": "<ID-5>",
+            "kind": "mention",
+            "to": "<ID-3>"
+          }
+        ],
+        "edgesTruncated": false,
+        "lookupTruncated": false,
+        "nodes": [
+          {
+            "always": false,
+            "id": "<ID-7>",
+            "kind": "knowledge",
+            "projectKey": null,
+            "scope": "global",
+            "state": "active",
+            "tags": [],
+            "title": "Late note"
+          },
+          {
+            "always": false,
+            "id": "<ID-5>",
+            "kind": "rule",
+            "projectKey": null,
+            "scope": "global",
+            "state": "proposed",
+            "tags": [],
+            "title": "Agent rule"
+          },
+          {
+            "always": false,
+            "id": "<ID-3>",
+            "kind": "rule",
+            "projectKey": null,
+            "scope": "global",
+            "state": "active",
+            "tags": [],
+            "title": "Use WAL"
+          }
+        ],
+        "truncated": false,
+        "unresolved": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an agent sees only what is in force, whatever it asks for",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "GET",
+      "path": "/api/v1/memory/graph?state=proposed"
+    },
+    "response": {
+      "json": {
+        "edges": [
+          {
+            "from": "<ID-4>",
+            "kind": "link",
+            "to": "<ID-3>"
+          },
+          {
+            "from": "<ID-8>",
+            "kind": "link",
+            "to": "<ID-9>"
+          },
+          {
+            "from": "<ID-8>",
+            "kind": "link",
+            "to": "<ID-10>"
+          }
+        ],
+        "edgesTruncated": false,
+        "lookupTruncated": false,
+        "nodes": [
+          {
+            "always": false,
+            "id": "<ID-7>",
+            "kind": "knowledge",
+            "projectKey": null,
+            "scope": "global",
+            "state": "active",
+            "tags": [],
+            "title": "Late note"
+          },
+          {
+            "always": false,
+            "id": "<ID-4>",
+            "kind": "knowledge",
+            "projectKey": "ARC",
+            "scope": "project",
+            "state": "active",
+            "tags": [
+              "store"
+            ],
+            "title": "Ports"
+          },
+          {
+            "always": false,
+            "id": "<ID-3>",
+            "kind": "rule",
+            "projectKey": null,
+            "scope": "global",
+            "state": "active",
+            "tags": [],
+            "title": "Use WAL"
+          },
+          {
+            "always": false,
+            "id": "<ID-10>",
+            "kind": "doc",
+            "projectKey": "ARC",
+            "scope": "project",
+            "state": "active",
+            "tags": [],
+            "title": "Next"
+          },
+          {
+            "always": false,
+            "id": "<ID-8>",
+            "kind": "doc",
+            "projectKey": "ARC",
+            "scope": "project",
+            "state": "active",
+            "tags": [],
+            "title": "Start"
+          },
+          {
+            "always": false,
+            "id": "<ID-9>",
+            "kind": "doc",
+            "projectKey": "ARC",
+            "scope": "project",
+            "state": "active",
+            "tags": [],
+            "title": "Setup"
+          }
+        ],
+        "truncated": false,
+        "unresolved": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a state nobody knows is refused",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/graph?state=gone"
+    },
+    "response": {
+      "json": {
+        "code": "memory-state-invalid",
+        "detail": "state gone is invalid; allowed: proposed, active, rejected, archived",
+        "errors": [
+          {
+            "field": "state",
+            "message": "state gone is invalid; allowed: proposed, active, rejected, archived"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-state-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a kind nobody knows is refused",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/graph?kind=idea"
+    },
+    "response": {
+      "json": {
+        "code": "memory-kind-invalid",
+        "detail": "kind idea is invalid; allowed: rule, constraint, decision, knowledge, doc, experience",
+        "errors": [
+          {
+            "field": "kind",
+            "message": "kind idea is invalid; allowed: rule, constraint, decision, knowledge, doc, experience"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-kind-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a tag with bad letters is refused",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/graph?tag=Bad%20Tag"
+    },
+    "response": {
+      "json": {
+        "code": "memory-tags-invalid",
+        "detail": "the tag \"bad tag\" is invalid: 1 to 40 characters from a-z, 0-9 and - _ . : /",
+        "errors": [
+          {
+            "field": "tag",
+            "message": "the tag \"bad tag\" is invalid: 1 to 40 characters from a-z, 0-9 and - _ . : /"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-tags-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a scope nobody knows is refused",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/graph?scope=team"
+    },
+    "response": {
+      "json": {
+        "code": "memory-scope-invalid",
+        "detail": "scope team is invalid; allowed: global, project, board",
+        "errors": [
+          {
+            "field": "scope",
+            "message": "scope team is invalid; allowed: global, project, board"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-scope-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a project that does not exist is refused",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/graph?project=nope"
+    },
+    "response": {
+      "json": {
+        "code": "memory-scope-invalid",
+        "detail": "there is no project nope",
+        "errors": [
+          {
+            "field": "project",
+            "message": "there is no project nope"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-scope-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a project and a board together are refused",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/graph?project=arc&board=x"
+    },
+    "response": {
+      "json": {
+        "code": "memory-scope-invalid",
+        "detail": "filter by a project or by a board, not both",
+        "errors": [
+          {
+            "field": "board",
+            "message": "filter by a project or by a board, not both"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-scope-invalid"
+      },
+      "status": 422
+    }
+  }
+]

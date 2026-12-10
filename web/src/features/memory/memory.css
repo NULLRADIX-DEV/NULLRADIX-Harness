@@ -406,3 +406,159 @@
 .mem-fold-count {
   font-weight: 400;
 }
+
+/* The graph view: it takes the width of the page, the open entry beside it */
+.mem-layout.is-graph:not(.has-detail) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.mem-layout.is-graph.has-detail {
+  grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr);
+}
+
+@media (max-width: 1200px) {
+  .mem-layout.is-graph.has-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.mem-graph {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.mem-graph-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.mem-graph .graph-stage {
+  flex: none;
+  height: clamp(360px, 65vh, 760px);
+}
+
+/* The color of a kind reaches the stripe of a box, the far out dot and the legend */
+.mem-graph [data-status] {
+  --node-status: var(--status-backlog);
+}
+
+.mem-graph [data-status='rule'] {
+  --node-status: var(--status-planned);
+}
+
+.mem-graph [data-status='constraint'] {
+  --node-status: var(--status-blocked);
+}
+
+.mem-graph [data-status='decision'] {
+  --node-status: var(--status-in-planning);
+}
+
+.mem-graph [data-status='knowledge'] {
+  --node-status: var(--status-done);
+}
+
+.mem-graph [data-status='doc'] {
+  --node-status: var(--status-backlog);
+}
+
+.mem-graph [data-status='experience'] {
+  --node-status: var(--status-waiting);
+}
+
+.mem-graph-stripe {
+  fill: var(--node-status);
+}
+
+.mem-graph-title {
+  fill: var(--text);
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+
+.mem-graph-meta {
+  fill: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.mem-graph-always {
+  fill: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+/* Proposed entries are dashed, always entries tinted, the open entry framed */
+.mem-graph .graph-node.mem-proposed .graph-box {
+  stroke-dasharray: 6 4;
+}
+
+.mem-graph .graph-dot.mem-proposed {
+  fill-opacity: 0.4;
+  stroke-dasharray: 12 8;
+}
+
+.mem-graph .graph-node.mem-always .graph-box {
+  fill: var(--accent-soft);
+}
+
+.mem-graph .graph-dot.mem-always {
+  stroke: var(--accent);
+  stroke-width: 6;
+}
+
+.mem-graph .graph-node.is-selected .graph-box {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+
+.mem-graph .graph-dot.is-selected {
+  stroke: var(--accent);
+  stroke-width: 10;
+}
+
+/* Far out the lines keep their width on the screen, as the graph is fitted to a few percent */
+.mem-graph .graph-edge {
+  vector-effect: non-scaling-stroke;
+}
+
+/* A mention is dotted, a link solid */
+.mem-graph .graph-edge.is-mention {
+  stroke-dasharray: 2 4;
+}
+
+.mem-graph .graph-legend .legend-mention::before {
+  border-top-style: dotted;
+}
+
+.mem-legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-full);
+  background: var(--node-status);
+}
+
+.mem-graph .graph-legend .mem-legend-proposed::before,
+.mem-graph .graph-legend .mem-legend-always::before {
+  content: '';
+  width: 16px;
+  height: 10px;
+  border-radius: var(--radius-sm);
+}
+
+.mem-graph .graph-legend .mem-legend-proposed::before {
+  border: 2px dashed var(--line-strong);
+}
+
+.mem-graph .graph-legend .mem-legend-always::before {
+  border: 2px solid var(--accent);
+  background: var(--accent-soft);
+}
+
+.mem-graph-loose {
+  align-self: flex-start;
+}

@@ -31,6 +31,7 @@ mod image;
 mod inbox;
 mod interface_settings;
 mod memory;
+mod memory_graph;
 mod memory_source;
 mod memory_summary;
 mod merge;
@@ -192,6 +193,11 @@ pub use memory::{
     MemoryOrigin, MemoryQuery, MemoryRecord, MemoryScope, MemoryState, SectionEntry, Validity,
     memory_body, memory_denied_tools, memory_note, memory_proposer, memory_section, memory_tags,
     memory_title, memory_tools,
+};
+pub use memory_graph::{
+    BodyReferences, GRAPH_EDGES_MAX, GRAPH_EDGES_PER_ENTRY_MAX, GRAPH_LOOKUP_MAX, GRAPH_NODES_MAX,
+    GRAPH_REFERENCES_PER_ENTRY_MAX, GraphEntry, GraphSource, MemoryEdge, MemoryEdgeKind,
+    MemoryEdges, Reference, memory_edges, memory_references,
 };
 pub use memory_source::{
     EntrySource, FolderRules, MemorySource, MemorySourceChanges, MemorySourceKind,

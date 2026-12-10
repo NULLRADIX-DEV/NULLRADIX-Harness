@@ -11,8 +11,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::memory::{
-    AreaCount, MemoryActor, MemoryFilter, MemoryPage, MemoryPatch, MemoryRepository, MemoryService,
-    MemoryView, MemoryWrite, ScopeFilter, ScopeInput, SourceFileState,
+    AreaCount, GraphFilter, GraphLookup, GraphRows, MemoryActor, MemoryFilter, MemoryPage,
+    MemoryPatch, MemoryRepository, MemoryService, MemoryView, MemoryWrite, ScopeFilter, ScopeInput,
+    SourceFileState,
 };
 use nullradix_app::memory_sources::{
     FileListing, FileText, MemorySourceRepository, MemorySourceService, SourceFiles, SourceInput,
@@ -1557,6 +1558,25 @@ impl MemoryRepository for Counting {
 
     async fn export_entries(&self, scope: ScopeFilter) -> Result<Vec<MemoryView>, AppError> {
         MemoryRepository::export_entries(self.inner.as_ref(), scope).await
+    }
+
+    async fn graph_nodes(&self, filter: &GraphFilter, limit: usize) -> Result<GraphRows, AppError> {
+        MemoryRepository::graph_nodes(self.inner.as_ref(), filter, limit).await
+    }
+
+    async fn graph_lookup(
+        &self,
+        filter: &GraphFilter,
+        limit: usize,
+    ) -> Result<GraphLookup, AppError> {
+        MemoryRepository::graph_lookup(self.inner.as_ref(), filter, limit).await
+    }
+
+    async fn bodies(
+        &self,
+        ids: &[Id<MemoryEntry>],
+    ) -> Result<Vec<(Id<MemoryEntry>, String)>, AppError> {
+        MemoryRepository::bodies(self.inner.as_ref(), ids).await
     }
 }
 
