@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FORCE_STEPS, forceLayout } from './forceLayout';
+import { FORCE_STEPS, forceLayout, layoutSignature } from './forceLayout';
 import { GAP_X, GAP_Y, NODE_HEIGHT, NODE_WIDTH, straightArrow, straightPath } from './layout';
 import type { GraphLayout, LayoutEdge } from './layout';
 
@@ -38,6 +38,9 @@ function ring(count: number): LayoutEdge[] {
   const all = ids(count);
   return all.map((from, index) => ({ from, to: all[(index + 1) % count] ?? from }));
 }
+
+// The page must not hang: more than twice what a laptop needs, a layout cold from the first call.
+const BUDGET_MS = 1000;
 
 describe('forceLayout', () => {
   it('places nothing for no nodes and one node at the padding', () => {
@@ -104,7 +107,7 @@ describe('forceLayout', () => {
     for (const id of loners) {
       expect(layout.nodes.get(id)?.y ?? 0).toBeGreaterThan(lowestLinked + NODE_HEIGHT);
     }
-    // the grid keeps the order of the nodes it is given
+    // the grid follows the sorted ids
     const order = loners
       .map((id) => layout.nodes.get(id))
       .sort((a, b) => (a?.y ?? 0) - (b?.y ?? 0));
@@ -145,6 +148,32 @@ describe('forceLayout', () => {
     }
   });
 
+  it('does not move a box when the ids come in another order', () => {
+    const all = ids(40);
+    const edges = [...ring(40), ...all.slice(0, 10).map((to) => ({ from: 'N20', to }))];
+    const first = forceLayout(all, edges);
+    const shuffled = all.map((_, at) => all[(at * 17 + 3) % 40] ?? '');
+    const second = forceLayout(shuffled, [...edges].reverse());
+    expect(new Set(shuffled).size).toBe(40);
+    for (const id of all) {
+      expect(second.nodes.get(id)).toEqual(first.nodes.get(id));
+    }
+  });
+
+  it('lays out 500 nodes within a time budget', () => {
+    const all = ids(500);
+    const edges = all.flatMap((from, index) => [
+      { from, to: all[(index * 7 + 1) % 500] ?? from },
+      { from, to: all[(index * 13 + 5) % 500] ?? from },
+    ]);
+    const star = all.slice(1).map((to) => ({ from: 'N0', to }));
+    for (const graph of [edges, star]) {
+      const started = performance.now();
+      forceLayout(all, graph);
+      expect(performance.now() - started).toBeLessThan(BUDGET_MS);
+    }
+  });
+
   it('skips edges to nodes it does not hold, to themselves and repeated ones', () => {
     const plain = forceLayout(ids(4), [{ from: 'N0', to: 'N1' }]);
     const noisy = forceLayout(ids(4), [
@@ -160,6 +189,27 @@ describe('forceLayout', () => {
 
   it('runs a fixed number of steps', () => {
     expect(FORCE_STEPS).toBe(120);
+  });
+});
+
+describe('layoutSignature', () => {
+  it('is the same for any order and direction, and differs for another graph', () => {
+    const edges: LayoutEdge[] = [
+      { from: 'A', to: 'B' },
+      { from: 'B', to: 'C' },
+    ];
+    const same = layoutSignature(
+      ['C', 'A', 'B'],
+      [
+        { from: 'C', to: 'B' },
+        { from: 'B', to: 'A' },
+        { from: 'A', to: 'A' },
+        { from: 'A', to: 'gone' },
+      ],
+    );
+    expect(same).toBe(layoutSignature(['A', 'B', 'C'], edges));
+    expect(layoutSignature(['A', 'B', 'C'], [{ from: 'A', to: 'B' }])).not.toBe(same);
+    expect(layoutSignature(['A', 'B', 'C', 'D'], edges)).not.toBe(same);
   });
 });
 

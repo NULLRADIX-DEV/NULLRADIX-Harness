@@ -9,6 +9,8 @@ use crate::{Id, MemoryEntry, MemoryScope, MemorySource, SourceFrontMatter};
 
 /// Most nodes one graph holds, newest change first.
 pub const GRAPH_NODES_MAX: usize = 500;
+/// Most entries, beyond the nodes, that links are looked up in; the oldest changes are left out.
+pub const GRAPH_LOOKUP_MAX: usize = 20_000;
 /// Most distinct references read from one body; the rest is left out.
 pub const GRAPH_REFERENCES_PER_ENTRY_MAX: usize = 1000;
 /// Most edges that leave one entry.
@@ -348,7 +350,7 @@ pub struct MemoryEdge {
 pub struct MemoryEdges {
     /// At most one edge per pair, a link before a mention, in the order of the entries.
     pub edges: Vec<MemoryEdge>,
-    /// Links whose target is no entry of the graph.
+    /// Links with no target among the entries the reader may see.
     pub unresolved: u64,
     /// References or edges were left out by a cap.
     pub truncated: bool,
@@ -399,7 +401,7 @@ struct Index {
 }
 
 impl Index {
-    fn of(entries: &[GraphEntry]) -> Self {
+    fn of(entries: &[&GraphEntry]) -> Self {
         let mut index = Self {
             ids: HashMap::new(),
             names: HashMap::new(),
@@ -418,10 +420,11 @@ impl Index {
                 continue;
             };
             let mut keys = vec![stem(file_name(&source.path))];
-            if let Some(name) = &entry.references.name
-                && !keys.contains(name)
-            {
-                keys.push(name.clone());
+            if let Some(name) = &entry.references.name {
+                let name = stem(name);
+                if !keys.contains(&name) {
+                    keys.push(name);
+                }
             }
             for key in keys {
                 index
@@ -452,29 +455,72 @@ fn pick(candidates: &[usize], prefer: impl Fn(usize) -> bool) -> Option<usize> {
         .or_else(|| candidates.first().copied())
 }
 
-/// The entry a wiki link names: a file of the same source by stem or name, else a title.
-fn resolve_wiki(entries: &[GraphEntry], index: &Index, from: usize, name: &str) -> Option<usize> {
-    let entry = &entries[from];
-    if let Some(source) = &entry.source
-        && let Some(candidates) = index.names.get(&(source.source, stem(file_name(name))))
-        && let Some(found) = pick(candidates, |candidate| {
-            entries[candidate]
-                .source
-                .as_ref()
-                .is_some_and(|other| folder(&other.path) == folder(&source.path))
+/// The file of a source at a path below its root, with or without the `.md`.
+fn find_path(index: &Index, source: Id<MemorySource>, path: &str) -> Option<usize> {
+    [path.to_owned(), format!("{path}.md")]
+        .into_iter()
+        .find_map(|path| {
+            index
+                .paths
+                .get(&(source, path.clone()))
+                .or_else(|| index.folded_paths.get(&(source, path.to_lowercase())))
+                .copied()
         })
-    {
-        return Some(found);
+}
+
+/// How near a title is to the entry that links it: none when it lies in another project.
+fn title_rank(from: MemoryScope, other: MemoryScope) -> Option<u8> {
+    if from == other {
+        Some(0)
+    } else if from.project().is_some() && from.project() == other.project() {
+        Some(1)
+    } else if from.project().is_none() || other.project().is_none() {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+/// The entry a wiki link names: a file of the same source by path, stem or name, else a title.
+fn resolve_wiki(entries: &[&GraphEntry], index: &Index, from: usize, name: &str) -> Option<usize> {
+    let entry = &entries[from];
+    if let Some(source) = &entry.source {
+        if name.contains('/') {
+            // a qualified name is a path from the root of the source, never a bare stem
+            if let Some(path) = normalized("", name)
+                && let Some(found) = find_path(index, source.source, &path)
+            {
+                return Some(found);
+            }
+        }
+        if let Some(candidates) = index.names.get(&(source.source, stem(name)))
+            && let Some(found) = pick(candidates, |candidate| {
+                entries[candidate]
+                    .source
+                    .as_ref()
+                    .is_some_and(|other| folder(&other.path) == folder(&source.path))
+            })
+        {
+            return Some(found);
+        }
     }
     let candidates = index.titles.get(name)?;
-    pick(candidates, |candidate| {
-        entries[candidate].scope == entry.scope
-    })
+    candidates
+        .iter()
+        .copied()
+        .filter_map(|candidate| {
+            Some((
+                title_rank(entry.scope, entries[candidate].scope)?,
+                candidate,
+            ))
+        })
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, candidate)| candidate)
 }
 
 /// The entry a relative link names: a file of the same source below the file that links.
 fn resolve_path(
-    entries: &[GraphEntry],
+    entries: &[&GraphEntry],
     index: &Index,
     from: usize,
     relative: &str,
@@ -492,10 +538,11 @@ fn resolve_path(
         .copied()
 }
 
-/// The edges between `entries`, which stand in the order they are drawn.
+/// The edges between `entries`; a link to one of `others`, the rest the reader sees, makes none.
 #[must_use]
-pub fn memory_edges(entries: &[GraphEntry]) -> MemoryEdges {
-    let index = Index::of(entries);
+pub fn memory_edges(entries: &[GraphEntry], others: &[GraphEntry]) -> MemoryEdges {
+    let known: Vec<&GraphEntry> = entries.iter().chain(others).collect();
+    let index = Index::of(&known);
     let mut result = MemoryEdges::default();
     for (at, entry) in entries.iter().enumerate() {
         result.truncated |= entry.references.cut;
@@ -503,14 +550,12 @@ pub fn memory_edges(entries: &[GraphEntry]) -> MemoryEdges {
         let mut own = 0;
         for reference in &entry.references.references {
             let (target, kind) = match reference {
-                Reference::Wiki(name) => (
-                    resolve_wiki(entries, &index, at, name),
-                    MemoryEdgeKind::Link,
-                ),
-                Reference::Path(path) => (
-                    resolve_path(entries, &index, at, path),
-                    MemoryEdgeKind::Link,
-                ),
+                Reference::Wiki(name) => {
+                    (resolve_wiki(&known, &index, at, name), MemoryEdgeKind::Link)
+                }
+                Reference::Path(path) => {
+                    (resolve_path(&known, &index, at, path), MemoryEdgeKind::Link)
+                }
                 Reference::Mention(id) => (index.ids.get(id).copied(), MemoryEdgeKind::Mention),
             };
             let Some(target) = target else {
@@ -519,7 +564,8 @@ pub fn memory_edges(entries: &[GraphEntry]) -> MemoryEdges {
                 }
                 continue;
             };
-            if target == at || !taken.insert(target) {
+            // the target is real but not drawn: no edge and no broken link
+            if target >= entries.len() || target == at || !taken.insert(target) {
                 continue;
             }
             if own >= GRAPH_EDGES_PER_ENTRY_MAX || result.edges.len() >= GRAPH_EDGES_MAX {
@@ -529,7 +575,7 @@ pub fn memory_edges(entries: &[GraphEntry]) -> MemoryEdges {
             own += 1;
             result.edges.push(MemoryEdge {
                 from: entry.id,
-                to: entries[target].id,
+                to: known[target].id,
                 kind,
             });
         }
@@ -740,7 +786,14 @@ mod tests {
     }
 
     fn links(entries: &[GraphEntry]) -> Vec<(u128, u128, MemoryEdgeKind)> {
-        memory_edges(entries)
+        links_among(entries, &[])
+    }
+
+    fn links_among(
+        entries: &[GraphEntry],
+        others: &[GraphEntry],
+    ) -> Vec<(u128, u128, MemoryEdgeKind)> {
+        memory_edges(entries, others)
             .edges
             .iter()
             .map(|edge| {
@@ -777,7 +830,7 @@ mod tests {
             entry(2, "Second", Some((8, "two.md")), ""),
             entry(3, "The Third", None, ""),
         ];
-        let edges = memory_edges(&entries);
+        let edges = memory_edges(&entries, &[]);
         // the title is no stem, so `two` of another source stays unresolved
         assert_eq!(
             edges.edges,
@@ -797,7 +850,7 @@ mod tests {
             entry(2, "Second", Some((9, "two.md")), ""),
             entry(3, "three", None, ""),
         ];
-        let edges = memory_edges(&entries);
+        let edges = memory_edges(&entries, &[]);
         assert_eq!(links(&entries), [(1, 3, Link)]);
         assert_eq!(edges.unresolved, 1);
     }
@@ -811,6 +864,113 @@ mod tests {
             entry(4, "Near", Some((9, "b/note.md")), ""),
         ];
         assert_eq!(links(&entries), [(1, 4, Link)]);
+    }
+
+    #[test]
+    fn a_qualified_wiki_link_names_a_path_not_a_stem_of_its_own_folder() {
+        let entries = [
+            entry(1, "One", Some((9, "b/one.md")), "[[a/note]] [[a/Note.md]]"),
+            entry(2, "Far", Some((9, "a/note.md")), ""),
+            entry(3, "Near", Some((9, "b/note.md")), ""),
+        ];
+        assert_eq!(links(&entries), [(1, 2, Link)]);
+        let missing = [
+            entry(1, "One", Some((9, "b/one.md")), "[[c/note]]"),
+            entry(3, "Near", Some((9, "b/note.md")), ""),
+        ];
+        let edges = memory_edges(&missing, &[]);
+        assert_eq!(edges.edges, [], "no bare stem stands in for a path");
+        assert_eq!(edges.unresolved, 1);
+    }
+
+    #[test]
+    fn a_front_matter_name_with_a_slash_or_an_extension_is_matched() {
+        let entries = [
+            entry(
+                1,
+                "One",
+                Some((9, "one.md")),
+                "[[api/auth]] [[setup.md]] [[Setup]]",
+            ),
+            entry(
+                2,
+                "Two",
+                Some((9, "x/two.md")),
+                "---
+name: API/Auth
+---
+",
+            ),
+            entry(
+                3,
+                "Three",
+                Some((9, "y/three.md")),
+                "---
+name: setup.md
+---
+",
+            ),
+        ];
+        assert_eq!(links(&entries), [(1, 2, Link), (1, 3, Link)]);
+    }
+
+    #[test]
+    fn a_link_to_an_entry_outside_the_graph_is_no_edge_and_no_title_match() {
+        let drawn = [
+            entry(
+                1,
+                "One",
+                Some((9, "docs/one.md")),
+                "[[two]] [a](three.md) [[four]]",
+            ),
+            entry(2, "Two", None, ""),
+        ];
+        let others = [
+            entry(3, "Archived", Some((9, "docs/two.md")), ""),
+            entry(4, "Other", Some((9, "docs/three.md")), ""),
+        ];
+        let edges = memory_edges(&drawn, &others);
+        assert_eq!(
+            edges.edges,
+            [],
+            "the archived file is the target, not the title"
+        );
+        assert_eq!(edges.unresolved, 1, "only [[four]] has no target at all");
+        assert_eq!(links_among(&drawn, &others), []);
+        let alone = memory_edges(&drawn, &[]);
+        assert_eq!(
+            alone.edges.len(),
+            1,
+            "without the others the title would match"
+        );
+    }
+
+    #[test]
+    fn an_id_of_an_entry_outside_the_graph_makes_no_edge() {
+        let body = Uuid::from_u128(2).to_string();
+        let drawn = [entry(1, "One", None, &body)];
+        let others = [entry(2, "Two", None, "")];
+        assert_eq!(links_among(&drawn, &others), []);
+    }
+
+    #[test]
+    fn a_title_never_links_into_another_project() {
+        let scope = |n: u128| MemoryScope::Project(Id::from_uuid(Uuid::from_u128(n)));
+        let mut one = entry(1, "One", None, "[[deploy]] [[shared]]");
+        one.scope = scope(70);
+        let mut elsewhere = entry(2, "Deploy", None, "");
+        elsewhere.scope = scope(71);
+        let mut global = entry(3, "Shared", None, "");
+        global.scope = MemoryScope::Global;
+        let mut board = entry(4, "Shared", None, "");
+        board.scope = MemoryScope::Board {
+            project: Id::from_uuid(Uuid::from_u128(70)),
+            board: Id::from_uuid(Uuid::from_u128(5)),
+        };
+        let entries = [one, elsewhere, global, board];
+        let edges = memory_edges(&entries, &[]);
+        assert_eq!(edges.unresolved, 1, "deploy of project 71 is out of reach");
+        assert_eq!(links(&entries), [(1, 4, Link)], "own project before global");
     }
 
     #[test]
@@ -837,7 +997,7 @@ mod tests {
             entry(3, "Three", Some((9, "docs/three.md")), ""),
             entry(4, "Four", Some((9, "docs/guide/sub/four.md")), ""),
         ];
-        let edges = memory_edges(&entries);
+        let edges = memory_edges(&entries, &[]);
         assert_eq!(links(&entries), [(1, 2, Link), (1, 3, Link), (1, 4, Link)]);
         assert_eq!(edges.unresolved, 2);
     }
@@ -864,7 +1024,7 @@ mod tests {
             entry(1, "One", None, "[a](two.md)"),
             entry(2, "Two", Some((9, "two.md")), ""),
         ];
-        let edges = memory_edges(&entries);
+        let edges = memory_edges(&entries, &[]);
         assert_eq!(edges.edges, []);
         assert_eq!(edges.unresolved, 1);
     }
@@ -874,7 +1034,7 @@ mod tests {
         let other = Uuid::from_u128(2);
         let body = format!("{other} {ID} {}", Uuid::from_u128(1));
         let entries = [entry(1, "One", None, &body), entry(2, "Two", None, "")];
-        let edges = memory_edges(&entries);
+        let edges = memory_edges(&entries, &[]);
         assert_eq!(links(&entries), [(1, 2, Mention)]);
         assert_eq!(edges.unresolved, 0, "an id that names no entry is no link");
     }
@@ -887,7 +1047,7 @@ mod tests {
             entry(1, "One", None, &body),
             entry(2, "Two", None, "[[one]]"),
         ];
-        let edges = memory_edges(&entries);
+        let edges = memory_edges(&entries, &[]);
         assert_eq!(links(&entries), [(1, 2, Link), (2, 1, Link)]);
         assert_eq!(edges.unresolved, 0);
         assert!(!edges.truncated);
@@ -896,7 +1056,7 @@ mod tests {
     #[test]
     fn unresolved_links_are_counted_once_per_distinct_link() {
         let entries = [entry(1, "One", None, "[[a]] [[a]] [[b]] [c](c.md)")];
-        assert_eq!(memory_edges(&entries).unresolved, 3);
+        assert_eq!(memory_edges(&entries, &[]).unresolved, 3);
     }
 
     fn crowd(nodes: u128, linking: u128, per_entry: u128) -> Vec<GraphEntry> {
@@ -920,10 +1080,10 @@ mod tests {
     #[test]
     fn an_entry_keeps_at_most_the_edges_of_its_cap() {
         let per = u128::try_from(GRAPH_EDGES_PER_ENTRY_MAX).unwrap();
-        let at = memory_edges(&crowd(per + 1, 1, per));
+        let at = memory_edges(&crowd(per + 1, 1, per), &[]);
         assert_eq!(at.edges.len(), GRAPH_EDGES_PER_ENTRY_MAX);
         assert!(!at.truncated);
-        let over = memory_edges(&crowd(per + 2, 1, per + 1));
+        let over = memory_edges(&crowd(per + 2, 1, per + 1), &[]);
         assert_eq!(over.edges.len(), GRAPH_EDGES_PER_ENTRY_MAX);
         assert!(over.truncated);
         assert_eq!(over.edges[0].to, id(2), "the first references stay");
@@ -933,10 +1093,10 @@ mod tests {
     fn a_graph_keeps_at_most_the_edges_of_its_cap() {
         let per = u128::try_from(GRAPH_EDGES_PER_ENTRY_MAX).unwrap();
         let entries_at_cap = u128::try_from(GRAPH_EDGES_MAX).unwrap() / per;
-        let at = memory_edges(&crowd(per + 1, entries_at_cap, per));
+        let at = memory_edges(&crowd(per + 1, entries_at_cap, per), &[]);
         assert_eq!(at.edges.len(), GRAPH_EDGES_MAX);
         assert!(!at.truncated);
-        let over = memory_edges(&crowd(per + 1, entries_at_cap + 1, per));
+        let over = memory_edges(&crowd(per + 1, entries_at_cap + 1, per), &[]);
         assert_eq!(over.edges.len(), GRAPH_EDGES_MAX);
         assert!(over.truncated);
     }
@@ -949,7 +1109,7 @@ mod tests {
             None,
             &many(GRAPH_REFERENCES_PER_ENTRY_MAX + 1),
         )];
-        let edges = memory_edges(&entries);
+        let edges = memory_edges(&entries, &[]);
         assert!(edges.truncated);
         assert_eq!(edges.unresolved, 1000);
     }

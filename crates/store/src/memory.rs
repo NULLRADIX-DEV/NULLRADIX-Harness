@@ -1088,25 +1088,24 @@ impl MemoryRepository for Store {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let mut builder =
-            QueryBuilder::<Sqlite>::new("SELECT id, body FROM memory_entries WHERE id IN (");
-        let mut wanted = builder.separated(", ");
-        for id in ids {
-            wanted.push_bind(id.as_uuid());
-        }
-        wanted.push_unseparated(")");
-        let rows = builder
-            .build()
-            .fetch_all(&self.reader)
-            .await
-            .map_err(database)?;
-        rows.iter()
-            .map(|row| {
-                Ok((
-                    Id::from_uuid(row.try_get::<Uuid, _>(0).map_err(database)?),
-                    row.try_get::<String, _>(1).map_err(database)?,
-                ))
-            })
-            .collect()
+        // the ids as hex text: a JSON list holds no blobs
+        let list = ids
+            .iter()
+            .map(|id| format!("\"{}\"", id.as_uuid().simple()))
+            .collect::<Vec<_>>()
+            .join(",");
+        let rows = sqlx::query!(
+            r#"SELECT m.id AS "id: Uuid", m.body
+               FROM memory_entries m
+               WHERE m.id IN (SELECT unhex(j.value) FROM json_each(?1) j)"#,
+            format!("[{list}]"),
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (Id::from_uuid(row.id), row.body))
+            .collect())
     }
 }

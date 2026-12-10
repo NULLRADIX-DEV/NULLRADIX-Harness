@@ -14,6 +14,7 @@ import {
 import { renderApp } from '../../test/renderApp';
 import { choose } from '../../test/select';
 import { NOT_FOUND } from './MemoryGraph';
+import { memoryKeys } from './queries';
 import type { MemoryGraph, MemoryGraphEdge, MemoryGraphNode } from './queries';
 
 const THIRD_ID = '0190a0b0-0000-7000-8000-00000000aa03';
@@ -116,6 +117,9 @@ describe('the views of the Memory page', () => {
     await userEvent.click(await screen.findByRole('radio', { name: 'Graph' }));
 
     expect(await screen.findByRole('group', { name: 'Memory graph' })).toBeInTheDocument();
+    // the section and the picture have names of their own
+    expect(screen.getAllByRole('region', { name: 'Memory entries' })).toHaveLength(1);
+    expect(screen.getAllByRole('group', { name: 'Memory graph' })).toHaveLength(1);
     expect(search(router).get('view')).toBe('graph');
     expect(screen.getByRole('radio', { name: 'Graph' })).toHaveAttribute('aria-checked', 'true');
     expect(api.requests(`GET ${GRAPH}`)).toHaveLength(1);
@@ -443,6 +447,24 @@ describe('a graph without entries or with a failure', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('group', { name: 'Memory graph' })).toBeInTheDocument();
     expect(api.requests(`GET ${GRAPH}`).length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('a failed refetch', () => {
+  it('keeps the graph it has and says so above it', async () => {
+    let fail = false;
+    memoryServer({
+      [`GET ${GRAPH}`]: () =>
+        fail ? problem(500, 'internal', 'the store failed') : json(200, small()),
+    });
+    const { queryClient } = renderApp('/memory?view=graph');
+    await screen.findByRole('group', { name: 'Memory graph' });
+
+    fail = true;
+    await queryClient.invalidateQueries({ queryKey: memoryKeys.all });
+
+    expect(await screen.findByText(/Could not load the memory graph/)).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Memory graph' })).toBeInTheDocument();
   });
 });
 

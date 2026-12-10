@@ -68,8 +68,7 @@ describe('the reference graph', () => {
     const { router } = renderApp(SELECTED);
 
     await screen.findByText('Exact references');
-    // the page has a view switch of its own with a Graph in it
-    const views = within(screen.getByRole('radiogroup', { name: 'View' }));
+    const views = within(screen.getByRole('radiogroup', { name: 'Reference view' }));
     await userEvent.click(views.getByRole('radio', { name: 'Graph' }));
 
     expect(await screen.findByRole('group', { name: 'Reference graph' })).toBeInTheDocument();

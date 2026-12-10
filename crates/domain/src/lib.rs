@@ -195,7 +195,7 @@ pub use memory::{
     memory_title, memory_tools,
 };
 pub use memory_graph::{
-    BodyReferences, GRAPH_EDGES_MAX, GRAPH_EDGES_PER_ENTRY_MAX, GRAPH_NODES_MAX,
+    BodyReferences, GRAPH_EDGES_MAX, GRAPH_EDGES_PER_ENTRY_MAX, GRAPH_LOOKUP_MAX, GRAPH_NODES_MAX,
     GRAPH_REFERENCES_PER_ENTRY_MAX, GraphEntry, GraphSource, MemoryEdge, MemoryEdgeKind,
     MemoryEdges, Reference, memory_edges, memory_references,
 };

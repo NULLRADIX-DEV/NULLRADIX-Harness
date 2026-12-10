@@ -1,10 +1,10 @@
 //! The graph of memory entries and the references between them, read from their text.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use nullradix_domain::{
-    BodyReferences, GRAPH_NODES_MAX, GraphEntry, GraphSource, Id, MemoryEdge, MemoryEntry,
-    MemoryKind, MemoryScope, MemoryState, Timestamp, memory_edges, memory_references,
+    BodyReferences, GRAPH_LOOKUP_MAX, GRAPH_NODES_MAX, GraphEntry, GraphSource, Id, MemoryEdge,
+    MemoryEntry, MemoryKind, MemoryScope, MemoryState, Timestamp, memory_edges, memory_references,
 };
 
 use super::{MemoryActor, MemoryService, ScopeFilter};
@@ -52,7 +52,7 @@ pub struct GraphRows {
 pub struct MemoryGraph {
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<MemoryEdge>,
-    /// Links whose target is no node.
+    /// Links that name no entry the reader may see.
     pub unresolved: u64,
     /// More entries matched than the graph holds.
     pub truncated: bool,
@@ -103,7 +103,34 @@ impl MemoryService {
                 references: references.remove(&node.id).unwrap_or_default(),
             })
             .collect();
-        let edges = tokio::task::spawn_blocking(move || memory_edges(&entries))
+        // links are looked up among everything the actor sees, not only the filtered nodes
+        let lookup = match actor {
+            MemoryActor::Agent { .. } => GraphFilter {
+                states: vec![MemoryState::Active],
+                in_force_at: filter.in_force_at,
+                ..GraphFilter::default()
+            },
+            MemoryActor::Person => GraphFilter::default(),
+        };
+        let known = self
+            .repository
+            .graph_nodes(&lookup, GRAPH_LOOKUP_MAX.saturating_add(entries.len()))
+            .await?;
+        let shown: HashSet<Id<MemoryEntry>> = entries.iter().map(|entry| entry.id).collect();
+        let others: Vec<GraphEntry> = known
+            .items
+            .into_iter()
+            .filter(|node| !shown.contains(&node.id))
+            .take(GRAPH_LOOKUP_MAX)
+            .map(|node| GraphEntry {
+                id: node.id,
+                scope: node.scope,
+                title: node.title,
+                source: node.source,
+                references: BodyReferences::default(),
+            })
+            .collect();
+        let edges = tokio::task::spawn_blocking(move || memory_edges(&entries, &others))
             .await
             .map_err(AppError::internal)?;
         Ok(MemoryGraph {
@@ -111,7 +138,7 @@ impl MemoryService {
             edges: edges.edges,
             unresolved: edges.unresolved,
             truncated: rows.more,
-            edges_truncated: edges.truncated,
+            edges_truncated: edges.truncated || known.more,
         })
     }
 }

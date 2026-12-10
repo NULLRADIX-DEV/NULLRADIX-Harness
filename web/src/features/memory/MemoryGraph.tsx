@@ -7,8 +7,8 @@ import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { GraphCanvas, type NodeLook } from '../graph/GraphCanvas';
 import { GraphSearch } from '../graph/GraphSearch';
 import { GraphZoom } from '../graph/GraphZoom';
-import { forceLayout } from '../graph/forceLayout';
 import { NODE_HEIGHT, NODE_INSET, NODE_WIDTH } from '../graph/layout';
+import { useForceLayout } from '../graph/useForceLayout';
 import { useGraphView } from '../graph/useGraphView';
 import { KIND_LABELS, KINDS, isFiltering, type MemoryFilter } from './filter';
 import {
@@ -74,10 +74,7 @@ function Chips({ graph, loose }: { graph: Graph; loose: number }) {
         {plural(loose, 'entry', 'entries')} without references
       </span>
       {graph.unresolved > 0 && (
-        <span
-          className="graph-chip is-quiet"
-          title="Links whose target is not an entry of this graph"
-        >
+        <span className="graph-chip is-quiet" title="Links that name no entry you can see">
           {plural(graph.unresolved, 'link', 'links')} without a target
         </span>
       )}
@@ -161,14 +158,8 @@ function GraphView({
   const [hideLoose, setHideLoose] = useState(false);
   const shown = useMemo(() => shownGraph(graph, hideLoose), [graph, hideLoose]);
   const edges = useMemo(() => drawnReferences(graph), [graph]);
-  const layout = useMemo(
-    () =>
-      forceLayout(
-        shown.nodes.map((node) => node.key),
-        graph.edges,
-      ),
-    [shown.nodes, graph.edges],
-  );
+  const keys = useMemo(() => shown.nodes.map((node) => node.key), [shown.nodes]);
+  const layout = useForceLayout(keys, graph.edges);
   // the open entry is marked; the look changes with it, the layers draw again
   const look = useMemo<NodeLook<GraphEntryNode>>(
     () => ({
@@ -264,33 +255,43 @@ export function MemoryGraph({
 }) {
   const query = useQuery(memoryGraphQuery(filter));
   const { refetch } = query;
+  // a failed refetch keeps the graph it has and says so above it
+  const problem =
+    query.status === 'error' ? (
+      <Alert
+        tone="danger"
+        title={memoryProblem(query.error, 'Could not load the memory graph.') ?? ''}
+        onRetry={() => {
+          void refetch();
+        }}
+      />
+    ) : null;
   if (query.data === undefined) {
-    if (query.status === 'error') {
-      return (
-        <Alert
-          tone="danger"
-          title={memoryProblem(query.error, 'Could not load the memory graph.') ?? ''}
-          onRetry={() => {
-            void refetch();
-          }}
-        />
-      );
-    }
     return (
-      <SkeletonGroup label="the memory graph" className="skeleton-stack">
-        <Skeleton variant="block" height="320px" />
-      </SkeletonGroup>
+      problem ?? (
+        <SkeletonGroup label="the memory graph" className="skeleton-stack">
+          <Skeleton variant="block" height="320px" />
+        </SkeletonGroup>
+      )
     );
   }
   if (query.data.nodes.length === 0) {
     // search words are no filter here
     const narrowed = isFiltering({ ...filter, q: '' });
     return (
-      <EmptyState
-        title={narrowed ? 'No entries match these filters.' : `No ${filter.state} entries.`}
-        hint={narrowed ? 'Clear a filter to see more.' : 'Add one with New entry.'}
-      />
+      <>
+        {problem}
+        <EmptyState
+          title={narrowed ? 'No entries match these filters.' : `No ${filter.state} entries.`}
+          hint={narrowed ? 'Clear a filter to see more.' : 'Add one with New entry.'}
+        />
+      </>
     );
   }
-  return <GraphView graph={query.data} selectedId={selectedId} onOpen={onOpen} />;
+  return (
+    <>
+      {problem}
+      <GraphView graph={query.data} selectedId={selectedId} onOpen={onOpen} />
+    </>
+  );
 }

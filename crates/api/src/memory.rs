@@ -337,7 +337,7 @@ pub struct MemoryGraphDto {
     pub nodes: Vec<MemoryGraphNode>,
     /// At most one per pair of entries, between the nodes only.
     pub edges: Vec<MemoryGraphEdge>,
-    /// Links whose target is no node.
+    /// Links that name no entry the reader may see.
     pub unresolved: u64,
     /// More entries matched than the nodes hold.
     pub truncated: bool,

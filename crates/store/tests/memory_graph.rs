@@ -147,7 +147,8 @@ async fn titles_and_ids_in_the_text_make_the_edges_newest_entry_first() {
 }
 
 #[tokio::test]
-async fn the_filters_pick_the_nodes_and_a_link_to_a_filtered_out_entry_is_unresolved() {
+async fn the_filters_pick_the_nodes_and_a_link_to_a_filtered_out_entry_is_no_edge_and_no_broken_link()
+ {
     let fx = fixture().await;
     let archived = create(&fx, "Old", "Gone soon.").await;
     create(&fx, "New", "See [[Old]].").await;
@@ -159,7 +160,7 @@ async fn the_filters_pick_the_nodes_and_a_link_to_a_filtered_out_entry_is_unreso
     let by_default = graph(&fx, &actives()).await;
     assert_eq!(by_default.nodes.len(), 1);
     assert_eq!(by_default.edges, []);
-    assert_eq!(by_default.unresolved, 1);
+    assert_eq!(by_default.unresolved, 0);
     let everything = graph(&fx, &GraphFilter::default()).await;
     assert_eq!(everything.nodes.len(), 2);
     assert_eq!(everything.edges.len(), 1);
@@ -351,6 +352,32 @@ fn write(root: &Path, relative: &str, text: &str) {
     fs::write(path, text).unwrap();
 }
 
+async fn sync_folder(fx: &Fixture, dir: &Path) {
+    let source = MemorySource::new(
+        Id::from_uuid(UuidV7Generator.next_uuid()),
+        MemorySourceKind::DocRepo,
+        source_path(dir.to_str().unwrap()).unwrap(),
+        nullradix_domain::MemoryScope::Global,
+        SystemClock.now(),
+    );
+    MemorySourceRepository::insert(fx.store.as_ref(), &source)
+        .await
+        .unwrap();
+    let sources = MemorySourceService::new(
+        fx.store.clone(),
+        fx.store.clone(),
+        fx.store.clone(),
+        fx.memory.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        fx.signal.clone(),
+    );
+    sources
+        .sync(&PERSON, &source.id().to_string())
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn files_of_a_source_link_by_stem_name_and_relative_path() {
     let fx = fixture().await;
@@ -371,29 +398,7 @@ async fn files_of_a_source_link_by_stem_name_and_relative_path() {
         "ref/next.md",
         "# Next\nBack to [start](../guide/start.md).\n",
     );
-    let source = MemorySource::new(
-        Id::from_uuid(UuidV7Generator.next_uuid()),
-        MemorySourceKind::DocRepo,
-        source_path(dir.path().to_str().unwrap()).unwrap(),
-        nullradix_domain::MemoryScope::Global,
-        SystemClock.now(),
-    );
-    MemorySourceRepository::insert(fx.store.as_ref(), &source)
-        .await
-        .unwrap();
-    let sources = MemorySourceService::new(
-        fx.store.clone(),
-        fx.store.clone(),
-        fx.store.clone(),
-        fx.memory.clone(),
-        Arc::new(SystemClock),
-        Arc::new(UuidV7Generator),
-        fx.signal.clone(),
-    );
-    sources
-        .sync(&PERSON, &source.id().to_string())
-        .await
-        .unwrap();
+    sync_folder(&fx, dir.path()).await;
     let graph = graph(&fx, &actives()).await;
     let titles = |id: Id<MemoryEntry>| {
         graph
@@ -510,4 +515,73 @@ async fn an_entry_deleted_while_the_graph_is_read_stays_a_node_without_reference
     assert_eq!(nodes, [victim, target]);
     assert_eq!(graph.edges, []);
     assert_eq!(graph.unresolved, 0);
+}
+
+#[tokio::test]
+async fn a_link_to_an_archived_file_does_not_fall_back_to_a_title_nor_count_as_broken() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "docs/one.md",
+        "# One
+See [[two]], [[nowhere]] and [[a/note]].
+",
+    );
+    write(
+        dir.path(),
+        "docs/two.md",
+        "# Old two
+Plain.
+",
+    );
+    write(
+        dir.path(),
+        "a/note.md",
+        "# Far note
+Plain.
+",
+    );
+    write(
+        dir.path(),
+        "docs/note.md",
+        "# Near note
+Plain.
+",
+    );
+    sync_folder(&fx, dir.path()).await;
+    create(&fx, "Two", "An unrelated entry with the same title.").await;
+    let all = graph(&fx, &GraphFilter::default()).await;
+    let archive = |title: &str| {
+        let node = all.nodes.iter().find(|node| node.title == title).unwrap();
+        node.id
+    };
+    for title in ["Old two", "Far note"] {
+        let id = archive(title);
+        let view = fx.memory.get(&PERSON, &id.to_string()).await.unwrap();
+        fx.memory
+            .archive(&PERSON, &id.to_string(), view.entry.record().version)
+            .await
+            .unwrap();
+    }
+    let active = graph(
+        &fx,
+        &GraphFilter {
+            states: vec![MemoryState::Active],
+            ..GraphFilter::default()
+        },
+    )
+    .await;
+    let titles: Vec<_> = active
+        .nodes
+        .iter()
+        .map(|node| node.title.as_str())
+        .collect();
+    assert!(!titles.contains(&"Old two") && titles.contains(&"Two"));
+    assert_eq!(
+        active.edges,
+        [],
+        "no edge to the title, the near note or anything"
+    );
+    assert_eq!(active.unresolved, 1, "only the link with no target at all");
 }

@@ -200,7 +200,7 @@ export function MemoryPage() {
                   ref={list}
                   tabIndex={-1}
                   className="mem-list"
-                  aria-label={view === 'graph' ? 'Memory graph' : 'Memory list'}
+                  aria-label={view === 'graph' ? 'Memory entries' : 'Memory list'}
                   onKeyDown={onListKeyDown}
                 >
                   <Tabs

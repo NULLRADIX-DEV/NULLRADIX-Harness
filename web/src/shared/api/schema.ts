@@ -5084,7 +5084,7 @@ export interface components {
             truncated: boolean;
             /**
              * Format: int64
-             * @description Links whose target is no node.
+             * @description Links that name no entry the reader may see.
              */
             unresolved: number;
         };

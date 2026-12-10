@@ -190,7 +190,7 @@ export function DependenciesPanel({
       </div>
       <p className="cm-meta cm-deps-symbol">{symbol}</p>
       <div className="cm-deps-controls">
-        <Segmented label="View" value={view} options={VIEWS} onChange={onView} />
+        <Segmented label="Reference view" value={view} options={VIEWS} onChange={onView} />
         <Segmented
           label="Direction"
           value={direction}
