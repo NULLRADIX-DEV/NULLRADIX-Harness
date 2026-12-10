@@ -1,6 +1,6 @@
 import { ApiProblemError } from '../../shared/api/errors';
 import { problemFix } from '../../shared/api/problemFixes';
-import { problemMessage } from '../../shared/api/problemMessage';
+import { CLAUDE_NOT_FOUND_MESSAGE, problemMessage } from '../../shared/api/problemMessage';
 import {
   useInstallPlugin,
   type PluginInstall as PluginInstallResult,
@@ -16,7 +16,7 @@ import { askedForConfirmation, useConfirmation } from '../stepUp/useConfirmation
 import { PLUGIN_LABEL } from './labels';
 
 const MESSAGES = {
-  'claude-not-found': 'Claude Code was not found. Install it, then try again.',
+  'claude-not-found': CLAUDE_NOT_FOUND_MESSAGE,
   'claude-failed': 'Claude Code did not answer. The daemon log says why.',
   'command-change-needs-person': 'Only the person in the app can install the plugin.',
   'decision-needs-person': 'Only the person in the app can install the plugin.',

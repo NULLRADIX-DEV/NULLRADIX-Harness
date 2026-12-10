@@ -9,8 +9,6 @@ export interface FixContext {
   boardId?: string | undefined;
 }
 
-export const CLAUDE_NOT_FOUND_MESSAGE = 'Claude Code was not found. Install it, then try again.';
-
 const OPEN_ACCOUNTS: ProblemFix = { label: 'Open accounts', to: '/settings#accounts' };
 
 const FIXES: Readonly<Record<string, ProblemFix>> = {

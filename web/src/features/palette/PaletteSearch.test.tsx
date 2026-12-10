@@ -228,6 +228,20 @@ describe('palette ticket actions', () => {
     expect(await screen.findByRole('dialog', { name: 'Repository of Main' })).toBeVisible();
   });
 
+  it('shows the reason and the fix of a move that was refused', async () => {
+    const { api } = server();
+    api.set('POST /api/v1/tickets/ARC-0042/move', () =>
+      problem(422, 'plan-no-repo', 'ARC-0042 is not on a board'),
+    );
+    renderApp('/board?ticket=ARC-0042');
+    await screen.findByRole('textbox', { name: 'Title' });
+    await open();
+    await userEvent.type(field(), 'move in planning');
+    await userEvent.click(await results().findByRole('option', { name: /Move to In planning/ }));
+    expect(await screen.findByRole('button', { name: 'Link a repository' })).toBeVisible();
+    expect(screen.getByText(/Set the repository of the board of this ticket/)).toBeVisible();
+  });
+
   it('offers none without an open ticket', async () => {
     server();
     renderApp('/board');

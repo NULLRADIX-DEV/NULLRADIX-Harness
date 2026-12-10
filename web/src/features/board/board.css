@@ -646,7 +646,8 @@
   padding: var(--space-5) var(--space-6) var(--space-7);
 }
 
-.db-panel-main > .form-error {
+.db-panel-main > .form-error,
+.db-panel-main > .form-error-fix {
   margin: 0;
 }
 

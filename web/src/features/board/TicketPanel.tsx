@@ -422,7 +422,7 @@ function TicketView({
           )}
           <FormError
             message={loadError ?? ticketProblem(actions.failure, ticket)}
-            fix={problemFix(actions.failure, { boardId: ticket.boardId })}
+            fix={loadError ? null : problemFix(actions.failure, { boardId: ticket.boardId })}
           />
           <TicketTabs
             detail={detail}
