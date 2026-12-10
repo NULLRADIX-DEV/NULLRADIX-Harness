@@ -1,0 +1,54 @@
+{
+  "title": "The test notice needs a channel that is ready and on this machine, and an agent may not send it",
+  "steps": [
+    {
+      "name": "the isolated daemon has no desktop channel",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/notifications/test",
+        "body": { "channel": "desktop" }
+      }
+    },
+    {
+      "name": "delivery off says why the desktop is not ready",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "delivery": "off" }
+      }
+    },
+    {
+      "name": "a test to the desktop names the delivery",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/notifications/test",
+        "body": { "channel": "desktop" }
+      }
+    },
+    {
+      "name": "ntfy is not switched on",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/notifications/test",
+        "body": { "channel": "ntfy" }
+      }
+    },
+    {
+      "name": "an agent cannot send a test notice",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/notifications/test",
+        "body": { "channel": "desktop" },
+        "headers": { "X-Nullradix-Run": "run-1" }
+      }
+    },
+    {
+      "name": "a channel that does not exist is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/notifications/test",
+        "body": { "channel": "pager" }
+      }
+    }
+  ]
+}

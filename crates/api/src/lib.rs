@@ -40,6 +40,7 @@ mod memory_sources;
 mod merge;
 mod notes;
 mod notification_settings;
+mod notifications;
 mod plugin;
 mod problem;
 mod projects;
@@ -101,6 +102,7 @@ use nullradix_app::known_values::KnownValueService;
 use nullradix_app::login::LoginService;
 use nullradix_app::notes::NoteService;
 use nullradix_app::notification_settings::NotificationSettingsService;
+use nullradix_app::notifications::service::NotificationService;
 use nullradix_app::plugin::PluginService;
 use nullradix_app::projects::ProjectService;
 use nullradix_app::questions::QuestionService;
@@ -242,6 +244,7 @@ pub use notification_settings::{
     TelegramDto, UpdateDiscord, UpdateNotificationSettings, UpdateNtfy, UpdateQuietHours,
     UpdateTelegram,
 };
+pub use notifications::{NotificationChannelDto, TestNotification};
 pub use plugin::{
     PluginAccountDto, PluginAccountResultDto, PluginAccountStateDto, PluginDto, PluginInstallDto,
     PluginOutcomeDto,
@@ -396,6 +399,7 @@ pub struct ApiState {
     pub claude_theme: Arc<ClaudeThemeService>,
     pub interface_settings: Arc<InterfaceSettingsService>,
     pub notification_settings: Arc<NotificationSettingsService>,
+    pub notifications: Arc<NotificationService>,
     pub autostart: Arc<AutostartService>,
     pub plugin: Arc<PluginService>,
     pub backups: Arc<BackupService>,
@@ -462,6 +466,7 @@ fn extension_routes(router: OpenApiRouter<ApiState>) -> OpenApiRouter<ApiState> 
             notification_settings::notification_settings,
             notification_settings::patch_notification_settings
         ))
+        .routes(routes!(notifications::test_notification))
         .routes(routes!(autostart::autostart, autostart::set_autostart))
         .routes(routes!(plugin::plugin))
         .routes(routes!(plugin::install_plugin))
@@ -1496,6 +1501,13 @@ pub(crate) mod tests {
             Arc::new(SystemClock),
             signal.clone(),
         ));
+        let notifications = Arc::new(NotificationService::new(
+            notification_settings.clone(),
+            vault.clone(),
+            nullradix_app::notifications::service::Channels::new(),
+            Arc::new(SystemClock),
+            Arc::new(nullradix_app::dispatch::local_time::UtcTime),
+        ));
         let budgets = Arc::new(BudgetService::new(
             nullradix_app::budgets::BudgetPorts {
                 repository: store.clone(),
@@ -1639,6 +1651,7 @@ pub(crate) mod tests {
             )),
             interface_settings: interface_settings.clone(),
             notification_settings,
+            notifications,
             autostart: Arc::new(nullradix_app::autostart::AutostartService::new(Arc::new(
                 crate::autostart::fake::Entry::default(),
             ))),

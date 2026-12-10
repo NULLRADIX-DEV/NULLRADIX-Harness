@@ -18,7 +18,7 @@ use super::start::TicketStarter;
 use super::state::DispatcherStateService;
 use crate::accounts::AccountService;
 use crate::comments::CommentService;
-use crate::notifier::{Notice, NoticeKind, Notifier};
+use crate::notifier::{Notice, NoticeKind, NoticeSubject, Notifier};
 use crate::runs::{RunFilter, RunService};
 use crate::tickets::{TicketService, WriteOptions};
 use crate::{AppError, Clock, ErrorKind};
@@ -553,7 +553,7 @@ impl PauseHook for DispatchPauses {
             PauseKind::ClaudeMissing => self.pause_for_missing(config, Paused::Research).await?,
         };
         self.log.info(&posted.body, None).await;
-        self.notify(None, title, posted.toast).await;
+        self.notify(NoticeSubject::None, title, posted.toast).await;
         // the comment of the question is the marker of an empty research
         Ok(Some(posted.body.replacen(
             "[dispatch] pause:",
@@ -588,14 +588,18 @@ impl PauseHook for DispatchPauses {
 
 impl DispatchPauses {
     async fn toast(&self, ticket: &TicketRecord, text: String) {
-        self.notify(Some(ticket.key.to_string()), ticket.title.as_str(), text)
-            .await;
+        self.notify(
+            NoticeSubject::Ticket(ticket.key.to_string()),
+            ticket.title.as_str(),
+            text,
+        )
+        .await;
     }
 
-    async fn notify(&self, ticket: Option<String>, title: &str, text: String) {
+    async fn notify(&self, subject: NoticeSubject, title: &str, text: String) {
         let notice = Notice {
             kind: NoticeKind::Paused,
-            ticket,
+            subject,
             title: title.to_owned(),
             text,
         };
@@ -603,7 +607,7 @@ impl DispatchPauses {
             self.log
                 .error(
                     &format!("cannot show a notice: {}", error.message()),
-                    notice.ticket.as_deref(),
+                    notice.ticket_key(),
                 )
                 .await;
         }

@@ -6120,6 +6120,88 @@
         }
       }
     },
+    "/api/v1/notifications/test": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "operationId": "test_notification",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestNotification"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The channel took the test notice"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`notification-channel-not-ready`: the channel is off, lacks a setting or a secret, or does not exist on this machine; the detail says which. `vault-changed` when the secret vault changed meanwhile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`input-invalid`: the channel is not one of desktop, browser, ntfy, telegram or discord",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "`notification-failed`: the channel did not take the notice; the detail holds its answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The secret store did not answer: `secret-store-failed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/planning-queue": {
       "get": {
         "tags": [
@@ -24296,6 +24378,17 @@
           "dropped"
         ]
       },
+      "NotificationChannelDto": {
+        "type": "string",
+        "description": "A way to reach the person.",
+        "enum": [
+          "desktop",
+          "browser",
+          "ntfy",
+          "telegram",
+          "discord"
+        ]
+      },
       "NotificationEventDto": {
         "type": "string",
         "description": "Something worth a notice.",
@@ -28875,6 +28968,19 @@
             "description": "Switched on with a chat id and a token."
           }
         }
+      },
+      "TestNotification": {
+        "type": "object",
+        "description": "The channel a test notice goes to.",
+        "required": [
+          "channel"
+        ],
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/NotificationChannelDto"
+          }
+        },
+        "additionalProperties": false
       },
       "TestRunDto": {
         "type": "object",

@@ -1177,6 +1177,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/notifications/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["test_notification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/planning-queue": {
         parameters: {
             query?: never;
@@ -5402,6 +5418,11 @@ export interface components {
         /** @enum {string} */
         NoteStateDto: "open" | "promoted" | "dropped";
         /**
+         * @description A way to reach the person.
+         * @enum {string}
+         */
+        NotificationChannelDto: "desktop" | "browser" | "ntfy" | "telegram" | "discord";
+        /**
          * @description Something worth a notice.
          * @enum {string}
          */
@@ -6869,6 +6890,10 @@ export interface components {
             hasToken: boolean;
             /** @description Switched on with a chat id and a token. */
             ready: boolean;
+        };
+        /** @description The channel a test notice goes to. */
+        TestNotification: {
+            channel: components["schemas"]["NotificationChannelDto"];
         };
         /** @description A command the agent ran to check its work. */
         TestRunDto: {
@@ -12305,6 +12330,81 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    test_notification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestNotification"];
+            };
+        };
+        responses: {
+            /** @description The channel took the test notice */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `notification-channel-not-ready`: the channel is off, lacks a setting or a secret, or does not exist on this machine; the detail says which. `vault-changed` when the secret vault changed meanwhile */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `input-invalid`: the channel is not one of desktop, browser, ntfy, telegram or discord */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `notification-failed`: the channel did not take the notice; the detail holds its answer */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The secret store did not answer: `secret-store-failed` */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

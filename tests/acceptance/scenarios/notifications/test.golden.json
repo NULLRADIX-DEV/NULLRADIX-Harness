@@ -1,0 +1,186 @@
+[
+  {
+    "name": "the isolated daemon has no desktop channel",
+    "request": {
+      "body": {
+        "channel": "desktop"
+      },
+      "method": "POST",
+      "path": "/api/v1/notifications/test"
+    },
+    "response": {
+      "json": {
+        "code": "notification-channel-not-ready",
+        "detail": "desktop is not available on this machine",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:notification-channel-not-ready"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "delivery off says why the desktop is not ready",
+    "request": {
+      "body": {
+        "delivery": "off"
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "delivery": "off",
+        "discord": {
+          "enabled": false,
+          "events": [
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "budget"
+          ],
+          "hasWebhook": false,
+          "ready": false
+        },
+        "events": [
+          "session-waiting",
+          "session-ready",
+          "question",
+          "research",
+          "review",
+          "blocked",
+          "merge-waiting",
+          "merged",
+          "paused",
+          "budget"
+        ],
+        "heroImage": false,
+        "ntfy": {
+          "enabled": false,
+          "events": [
+            "session-waiting",
+            "session-ready",
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "merged",
+            "paused",
+            "budget"
+          ],
+          "hasToken": false,
+          "ready": false,
+          "server": "https://ntfy.sh",
+          "topic": ""
+        },
+        "quietHours": {
+          "enabled": false,
+          "from": "22:00",
+          "to": "07:00"
+        },
+        "saved": true,
+        "telegram": {
+          "chatId": "",
+          "enabled": false,
+          "events": [
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "budget"
+          ],
+          "hasToken": false,
+          "ready": false
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a test to the desktop names the delivery",
+    "request": {
+      "body": {
+        "channel": "desktop"
+      },
+      "method": "POST",
+      "path": "/api/v1/notifications/test"
+    },
+    "response": {
+      "json": {
+        "code": "notification-channel-not-ready",
+        "detail": "delivery is off, not desktop",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:notification-channel-not-ready"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "ntfy is not switched on",
+    "request": {
+      "body": {
+        "channel": "ntfy"
+      },
+      "method": "POST",
+      "path": "/api/v1/notifications/test"
+    },
+    "response": {
+      "json": {
+        "code": "notification-channel-not-ready",
+        "detail": "ntfy is not switched on",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:notification-channel-not-ready"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "an agent cannot send a test notice",
+    "request": {
+      "body": {
+        "channel": "desktop"
+      },
+      "headers": {
+        "X-Nullradix-Run": "run-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/notifications/test"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "sending a test notice stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a channel that does not exist is refused",
+    "request": {
+      "body": {
+        "channel": "pager"
+      },
+      "method": "POST",
+      "path": "/api/v1/notifications/test"
+    },
+    "response": {
+      "json": {
+        "code": "input-invalid",
+        "detail": "Failed to deserialize the JSON body into the target type: channel: unknown variant `pager`, expected one of `desktop`, `browser`, `ntfy`, `telegram`, `discord` at line 2 column 20",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:input-invalid"
+      },
+      "status": 422
+    }
+  }
+]
