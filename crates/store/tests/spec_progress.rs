@@ -238,6 +238,31 @@ async fn a_missing_project_or_a_board_of_another_project_is_not_found() {
 }
 
 #[tokio::test]
+async fn a_bad_path_is_not_found_only_after_the_project_and_the_board_are_checked() {
+    let f = fixture().await;
+    let project = f.project("ARC").await;
+    let board = f.board(project, "Main").await;
+    let other = f.project("WEB").await;
+    let other_board = f.board(other, "Web").await;
+    let nowhere = Id::from_uuid(uuid::Uuid::from_u128(7));
+    let code = |error: nullradix_app::AppError| error.code();
+
+    let bad = |project, board| f.progress.document_tickets(project, board, "README.md");
+    assert_eq!(
+        code(bad(nowhere, board.id()).await.unwrap_err()),
+        "project-not-found"
+    );
+    assert_eq!(
+        code(bad(project, other_board.id()).await.unwrap_err()),
+        "board-not-found"
+    );
+    assert_eq!(
+        code(bad(project, board.id()).await.unwrap_err()),
+        "doc-not-found"
+    );
+}
+
+#[tokio::test]
 async fn a_document_lists_the_tickets_of_its_path_file_name_and_topic() {
     let f = fixture().await;
     let project = f.project("ARC").await;
@@ -266,7 +291,8 @@ async fn a_document_lists_the_tickets_of_its_path_file_name_and_topic() {
         .progress
         .document_tickets(project, board.id(), path)
         .await
-        .unwrap();
+        .unwrap()
+        .items;
 
     assert_eq!(
         keys(&found),

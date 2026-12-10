@@ -110,6 +110,34 @@
       }
     },
     {
+      "name": "a ticket of the topic whose source is the spec",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{side}}/tickets",
+        "body": {
+          "title": "Describe the flow",
+          "spec": "login",
+          "status": "planned",
+          "needsPlanning": false,
+          "description": "Source: docs/superpowers/specs/2026-01-02-login-design.md > Flow (lines 5-8)"
+        }
+      }
+    },
+    {
+      "name": "a ticket of the topic whose source is the plan",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{side}}/tickets",
+        "body": {
+          "title": "Order the work",
+          "spec": "login",
+          "status": "planned",
+          "needsPlanning": false,
+          "description": "Source: docs/superpowers/plans/2026-02-03-login.md > Steps (lines 3-4)"
+        }
+      }
+    },
+    {
       "name": "a person decides a ticket is not needed",
       "http": {
         "method": "POST",

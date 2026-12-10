@@ -4754,6 +4754,8 @@ export interface components {
         DocTicketsDto: {
             /** @description By start line, tickets without a source last, then by key; at most 500. */
             items: components["schemas"]["DocTicketDto"][];
+            /** @description More than 500 tickets matched; the lowest numbers are listed. */
+            truncated: boolean;
         };
         /** @enum {string} */
         DoneGroupingDto: "time" | "spec";
@@ -14615,7 +14617,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The tickets of the project whose spec is the path, the file name without `.md` or the topic of the document */
+            /** @description The tickets of the project whose spec is the path, the file name without `.md` or the topic of the document; `heading` and lines only when their `Source:` line names this document */
             200: {
                 headers: {
                     [name: string]: unknown;

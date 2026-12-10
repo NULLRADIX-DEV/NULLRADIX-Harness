@@ -1,8 +1,8 @@
 use async_trait::async_trait;
-use nullradix_app::AppError;
 use nullradix_app::docs::progress::{
     DocTicketRow, SpecProgressRepository, SpecRead, SpecRow, SpecSnapshot,
 };
+use nullradix_app::{AppError, boards, projects};
 use nullradix_domain::{Board, Id, Project};
 use sqlx::SqliteConnection;
 use uuid::Uuid;
@@ -76,6 +76,20 @@ impl SpecProgressRepository for Store {
             .collect::<Result<Vec<_>, StoreError>>()?;
         read.commit().await.map_err(database)?;
         Ok(SpecRead::Found(SpecSnapshot { rows, index }))
+    }
+
+    async fn board_missing(
+        &self,
+        project: Id<Project>,
+        board: Id<Board>,
+    ) -> Result<Option<AppError>, AppError> {
+        let mut read = self.reader.acquire().await.map_err(database)?;
+        let refusal = missing::<()>(&mut read, project.as_uuid(), Some(board)).await?;
+        Ok(match refusal {
+            Some(SpecRead::NoProject) => Some(projects::not_found(project)),
+            Some(SpecRead::NoBoard(board)) => Some(boards::not_found(board)),
+            Some(SpecRead::Found(_)) | None => None,
+        })
     }
 
     async fn doc_ticket_rows(

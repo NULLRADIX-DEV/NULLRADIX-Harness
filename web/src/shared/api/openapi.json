@@ -8931,7 +8931,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The tickets of the project whose spec is the path, the file name without `.md` or the topic of the document",
+            "description": "The tickets of the project whose spec is the path, the file name without `.md` or the topic of the document; `heading` and lines only when their `Source:` line names this document",
             "content": {
               "application/json": {
                 "schema": {
@@ -22916,7 +22916,8 @@
       "DocTicketsDto": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "truncated"
         ],
         "properties": {
           "items": {
@@ -22925,6 +22926,10 @@
               "$ref": "#/components/schemas/DocTicketDto"
             },
             "description": "By start line, tickets without a source last, then by key; at most 500."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "More than 500 tickets matched; the lowest numbers are listed."
           }
         }
       },

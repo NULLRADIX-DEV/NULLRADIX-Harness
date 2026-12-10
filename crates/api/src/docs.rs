@@ -371,6 +371,8 @@ impl From<DocTicket> for DocTicketDto {
 pub struct DocTicketsDto {
     /// By start line, tickets without a source last, then by key; at most 500.
     pub items: Vec<DocTicketDto>,
+    /// More than 500 tickets matched; the lowest numbers are listed.
+    pub truncated: bool,
 }
 
 #[utoipa::path(
@@ -379,7 +381,7 @@ pub struct DocTicketsDto {
     tag = "docs",
     params(DocsPath, DocFileQuery),
     responses(
-        (status = 200, description = "The tickets of the project whose spec is the path, the file name without `.md` or the topic of the document", body = DocTicketsDto),
+        (status = 200, description = "The tickets of the project whose spec is the path, the file name without `.md` or the topic of the document; `heading` and lines only when their `Source:` line names this document", body = DocTicketsDto),
         (status = 401, body = Problem),
         (status = 404, description = "`project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of a board", body = Problem),
         (status = 422, description = "`query-invalid`, `path-invalid` for an id that is no UUID", body = Problem),
@@ -399,7 +401,8 @@ pub(crate) async fn doc_tickets(
         )
         .await?;
     Ok(Json(DocTicketsDto {
-        items: tickets.into_iter().map(Into::into).collect(),
+        items: tickets.items.into_iter().map(Into::into).collect(),
+        truncated: tickets.truncated,
     }))
 }
 

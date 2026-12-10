@@ -157,9 +157,7 @@ mod tests {
         let project = format!("/api/v1/projects/{}", project.id().as_uuid());
         let board = |board: &Board| format!("{project}/boards/{}", board.id().as_uuid());
         let (main, side_url) = (board(&main.board), board(&side.board));
-        let source = "Build it.
-
-Source: docs/superpowers/specs/x.md > Flow (lines 9-12)";
+        let source = format!("Build it.\n\nSource: {SPEC} > Flow (lines 9-12)");
         let planned =
             |title: &str, spec: &str| json!({ "title": title, "spec": spec, "status": "planned" });
         let mut first = planned("A", "login");
@@ -243,7 +241,7 @@ Source: docs/superpowers/specs/x.md > Flow (lines 9-12)";
         assert_eq!(status, 200);
         assert_eq!(
             found,
-            json!({ "items": [
+            json!({ "truncated": false, "items": [
                 { "key": "ARC-0001", "title": "A", "status": "planned", "column": "planned",
                   "heading": "Flow", "startLine": 9, "endLine": 12 },
                 { "key": "ARC-0002", "title": "B", "status": "done", "column": "done",
