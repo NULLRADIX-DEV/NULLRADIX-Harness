@@ -5163,7 +5163,7 @@ async fn a_finished_ticket_is_held_for_review_with_the_tests_of_its_run() {
     let notices = f.notices.0.lock().unwrap().clone();
     assert_eq!(notices.len(), 1, "{notices:?}");
     assert_eq!(notices[0].kind, NoticeKind::Review);
-    assert_eq!(notices[0].ticket.as_deref(), Some(key.as_str()));
+    assert_eq!(notices[0].ticket_key(), Some(key.as_str()));
     assert_eq!(
         notices[0].text,
         "waiting for approval - 2 files changed (+8/-1)"
@@ -8652,7 +8652,7 @@ async fn a_held_merge_comments_once_tells_the_person_after_a_quarter_hour_and_go
         .find(|notice| notice.kind == NoticeKind::MergeWaiting)
         .cloned()
         .unwrap();
-    assert_eq!(notice.ticket.as_deref(), Some(key.as_str()));
+    assert_eq!(notice.ticket_key(), Some(key.as_str()));
     assert_eq!(
         notice.text,
         "merge has waited 15 minutes for the main checkout: local changes in a.txt that the \

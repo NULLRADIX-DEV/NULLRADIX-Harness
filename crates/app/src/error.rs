@@ -10,6 +10,8 @@ pub enum ErrorKind {
     Unauthorized,
     Forbidden,
     Unavailable,
+    /// A service this one called answered badly or not at all.
+    BadGateway,
     Internal,
 }
 
@@ -113,6 +115,11 @@ impl AppError {
     #[must_use]
     pub fn unavailable(code: &'static str, message: impl Into<String>) -> Self {
         Self::new(ErrorKind::Unavailable, code, message)
+    }
+
+    #[must_use]
+    pub fn bad_gateway(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::BadGateway, code, message)
     }
 
     /// The stored entity changed since the caller read it.
