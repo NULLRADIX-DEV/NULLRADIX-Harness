@@ -55,6 +55,8 @@ function listQuery(filter: MemoryFilter, limit: number) {
   return {
     limit,
     ...(q === '' ? {} : { q }),
+    // the agents filter asks for the origin agent; the daemon lists the newest change first
+    ...(filter.agents ? { origin: 'agent' as const } : {}),
     ...narrowing(filter, searchesAllAreas(filter)),
   };
 }

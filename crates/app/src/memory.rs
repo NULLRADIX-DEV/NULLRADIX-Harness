@@ -26,14 +26,14 @@ pub use transfer::{
 /// Entries one page holds at most.
 pub const MEMORY_PAGE_MAX: u32 = 500;
 pub const MEMORY_PAGE_DEFAULT: u32 = 100;
-/// Entries one run, session or Claude Code project may write within a day.
+/// Stored entries per writer a day; archive and reject do not free the cap, a person's delete does.
 pub const MEMORY_WRITES_MAX: u64 = 200;
-/// Bytes of the bodies of those entries.
+/// Bytes of the current bodies of the stored entries of that writer.
 pub const MEMORY_WRITE_BYTES_MAX: u64 = 4 * 1024 * 1024;
 /// The day the write limits count over, as a sliding window in milliseconds.
 pub const MEMORY_WRITE_WINDOW_MILLIS: i64 = 24 * 60 * 60 * 1000;
 
-/// What one writer wrote within the window, whatever became of it since.
+/// Stored rows of one writer within the window, archived and rejected ones included.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WriteTotals {
     pub count: u64,
@@ -44,7 +44,7 @@ pub struct WriteTotals {
 #[async_trait]
 pub trait MemoryWrite: Send {
     async fn entry(&mut self, id: Id<MemoryEntry>) -> Result<Option<MemoryEntry>, AppError>;
-    /// The entries `writer` created after `since` and that are still stored.
+    /// Stored rows of `writer` since `since`; archive, reject keep one, a person's delete frees it.
     async fn written_by(&mut self, writer: &str, since: Timestamp)
     -> Result<WriteTotals, AppError>;
     async fn insert(&mut self, entry: &MemoryEntry) -> Result<Change, AppError>;

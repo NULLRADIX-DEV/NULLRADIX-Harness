@@ -252,7 +252,7 @@ mod tests {
             std::time::Duration::from_secs(5),
         )
         .with_token(nullradix_app::auth::Secret::parse(&"d".repeat(64)).unwrap())
-        .with_context(AgentContext::default().or_claude_code(Some(String::from("/work/arches"))));
+        .with_context(bridge_context());
         let mut daemon = Daemon {
             profile: Profile::Release,
             home: None,
@@ -266,7 +266,10 @@ mod tests {
             head.contains("x-nullradix-client: claude-code\r\n"),
             "{head}"
         );
-        assert!(head.contains("x-nullradix-cwd: /work/arches\r\n"), "{head}");
+        let folder = std::env::current_dir().unwrap();
+        let cwd = nullradix_api::cwd_header_value(folder.to_str().unwrap());
+        let cwd = format!("x-nullradix-cwd: {cwd}\r\n").to_lowercase();
+        assert!(head.contains(&cwd), "{head}");
         assert!(!head.contains("x-nullradix-run"), "{head}");
     }
 

@@ -379,13 +379,14 @@ async fn a_folder_names_a_project_only_when_one_project_claims_its_repository() 
     for path in ["/elsewhere", "work/Arches", " "] {
         assert_eq!(key_at(path).await, none, "{path:?}");
     }
+    // a runner that fails to locate the folder, for any reason, names none and fails nothing
+    assert_eq!(key_at("/work/unreachable").await, none);
     let unknown = Id::from_uuid(uuid::Uuid::from_u128(9));
     assert_eq!(
         fx.boards
             .project_key_at(unknown, "/work/Arches")
             .await
-            .unwrap_err()
-            .code(),
-        "runner-not-found"
+            .unwrap(),
+        none
     );
 }

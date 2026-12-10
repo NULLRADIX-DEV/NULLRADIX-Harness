@@ -11,7 +11,7 @@ use nullradix_domain::{
 use crate::projects::{self, ProjectRepository};
 use crate::repositories::{BranchCreation, RunnerService, refusal_on};
 use crate::tickets::{self, TicketRepository};
-use crate::{AppError, Change, ChangeSignal, Clock, ErrorKind, IdGenerator};
+use crate::{AppError, Change, ChangeSignal, Clock, IdGenerator};
 
 #[async_trait]
 pub trait ActorRepository: Send + Sync {
@@ -381,11 +381,16 @@ impl BoardService {
         runner: Id<Runner>,
         path: &str,
     ) -> Result<Option<String>, AppError> {
-        let boards = match self.list_by_checkout(runner, path).await {
-            Ok(boards) => boards,
-            Err(error) if error.kind() == ErrorKind::Invalid => return Ok(None),
-            Err(error) => return Err(error),
+        // a folder that cannot be located names none: a lookup for a label never fails a write
+        let checkout = match self.runners.key(runner, path).await {
+            Ok(Some(checkout)) => checkout,
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                tracing::warn!(code = error.code(), "cannot locate the folder of a writer");
+                return Ok(None);
+            }
         };
+        let boards = self.repository.list_by_checkout(runner, &checkout).await?;
         let mut keys = boards.into_iter().map(|summary| summary.project_key);
         let Some(first) = keys.next() else {
             return Ok(None);

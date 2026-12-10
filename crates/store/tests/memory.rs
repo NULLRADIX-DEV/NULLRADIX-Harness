@@ -540,6 +540,35 @@ async fn filters_narrow_by_kind_state_tag_scope_and_force() {
     let mut found = titles(&fx, &by).await;
     found.sort();
     assert_eq!(found, ["Board fact", "Global rule", "Project fact"]);
+    let mut by = filter("");
+    by.origin = Some(MemoryOrigin::Agent);
+    assert_eq!(titles(&fx, &by).await, ["Wish"]);
+    by.origin = Some(MemoryOrigin::Person);
+    assert_eq!(titles(&fx, &by).await.len(), 4);
+    by.origin = Some(MemoryOrigin::File);
+    assert_eq!(titles(&fx, &by).await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn the_agent_filter_lists_the_newest_change_first() {
+    let fx = fixture().await;
+    let person = MemoryActor::Person;
+    fx.memory
+        .create(&person, &input("global", "By hand", "x"))
+        .await
+        .unwrap();
+    store_written(&fx, "run:first", 3_000, MemoryState::Active).await;
+    store_written(&fx, "session:second", 5_000, MemoryState::Active).await;
+    store_written(&fx, "run:third", 4_000, MemoryState::Active).await;
+    let mut by = filter("");
+    by.origin = Some(MemoryOrigin::Agent);
+    let listed = fx.memory.list(&person, &by).await.unwrap();
+    let writers: Vec<_> = listed
+        .items
+        .iter()
+        .filter_map(|item| item.proposed_by.as_deref())
+        .collect();
+    assert_eq!(writers, ["session:second", "run:third", "run:first"]);
 }
 
 #[tokio::test]
