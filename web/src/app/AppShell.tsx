@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { GlobalShortcuts } from '../features/palette/GlobalShortcuts';
 import { SessionRequired } from '../features/session/SessionRequired';
+import { PluginPrompt } from '../features/setup/PluginPrompt';
 import { SnippetsStylesheet } from '../features/snippets/SnippetsStylesheet';
 import { recheckSession, sessionQuery } from '../features/session/queries';
 import { ChangeStream } from '../shared/live/ChangeStream';
@@ -25,6 +26,7 @@ export function AppShell() {
         <SnippetsStylesheet />
         <GlobalShortcuts />
         <AppLayout />
+        <PluginPrompt />
       </>
     </ChangeStream>
   );

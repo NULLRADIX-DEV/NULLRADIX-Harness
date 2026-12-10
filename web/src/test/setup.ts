@@ -22,5 +22,8 @@ afterEach(() => {
   forgetUnsavedBoardChoice();
   forgetPendingDeletes();
   // a test in the node environment has no window
-  if (typeof window !== 'undefined') window.localStorage.clear();
+  if (typeof window !== 'undefined') {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  }
 });
