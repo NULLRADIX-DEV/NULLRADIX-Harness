@@ -329,6 +329,29 @@ describe('QuestionsPage', () => {
       'Link the question to a ticket of a board with a repository',
     );
     expect(button).toBeEnabled();
+    expect(panel.getByRole('link', { name: 'Link a repository' })).toHaveAttribute(
+      'href',
+      '/setup',
+    );
+  });
+
+  it('leads a research without a free account to the accounts', async () => {
+    const api = server();
+    api.set(`POST ${DETAIL}/research-runs`, () => problem(409, 'dispatch-no-account', 'held back'));
+    renderApp('/questions?question=ARC-Q0001');
+
+    const panel = within(await screen.findByRole('article', { name: 'Question ARC-Q0001' }));
+    const button = await panel.findByRole('button', { name: 'Research' });
+    await vi.waitFor(() => {
+      expect(button).toBeEnabled();
+    });
+    await userEvent.click(button);
+
+    await panel.findByRole('alert');
+    expect(panel.getByRole('link', { name: 'Open accounts' })).toHaveAttribute(
+      'href',
+      '/settings#accounts',
+    );
   });
 
   it.each([

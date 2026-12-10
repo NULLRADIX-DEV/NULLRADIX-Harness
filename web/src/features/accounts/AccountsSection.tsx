@@ -8,7 +8,7 @@ import { useSection, useSectionLabel } from '../settings/sectionContext';
 import { useUnsavedChanges } from '../settings/unsaved';
 import { useId, useState, type CSSProperties, type SubmitEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { problemMessage } from '../../shared/api/problemMessage';
+import { CLAUDE_NOT_FOUND_MESSAGE, problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import {
   accountsQuery,
@@ -52,6 +52,7 @@ const MESSAGES = {
   'secret-store-failed': 'The system secret store did not answer. Try again in a moment.',
   'secret-vault-changed': 'The secrets were reset in the meantime. Enter the token again.',
   'command-change-needs-person': 'Only the person in the app can change a run token.',
+  'claude-not-found': CLAUDE_NOT_FOUND_MESSAGE,
 };
 
 const REMOVE_MESSAGES = {

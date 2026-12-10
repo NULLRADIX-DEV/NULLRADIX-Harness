@@ -347,6 +347,10 @@ describe('SetupPage', () => {
       expect(
         await plugin.findByText('Claude Code was not found. Install it, then try again.'),
       ).toBeVisible();
+      expect(plugin.getByRole('link', { name: 'Set the Claude command' })).toHaveAttribute(
+        'href',
+        '/settings#dispatcher/claude',
+      );
       expect(plugin.getByText('To do')).toBeVisible();
     });
 

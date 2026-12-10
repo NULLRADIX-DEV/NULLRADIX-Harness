@@ -88,6 +88,47 @@ describe('bulk actions', () => {
     expect(card('Card 1')).not.toHaveAttribute('data-selected');
   });
 
+  it('offers the shared fix when every ticket of a move into planning failed alike', async () => {
+    const server = await setup();
+    for (const number of [1, 2]) {
+      server.api.set(`POST /api/v1/tickets/${key(number)}/move`, () =>
+        problem(409, 'dispatch-no-account', 'the start was refused'),
+      );
+    }
+    select('Card 1', 'Card 2');
+    await chooseMove('In planning');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Moved 0 of 2 - 2 failed');
+    expect(await screen.findByRole('button', { name: 'Open accounts' })).toBeInTheDocument();
+  });
+
+  it('offers no fix when part of a move into planning went through', async () => {
+    const server = await setup();
+    server.api.set(`POST /api/v1/tickets/${key(2)}/move`, () =>
+      problem(409, 'dispatch-no-account', 'the start was refused'),
+    );
+    select('Card 1', 'Card 2');
+    await chooseMove('In planning');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Moved 1 of 2; the plan run started - 1 failed: ARC-0002',
+    );
+    expect(screen.queryByRole('button', { name: 'Open accounts' })).toBeNull();
+  });
+
+  it('offers no fix when the failed tickets of a move have different problems', async () => {
+    const server = await setup();
+    server.api.set(`POST /api/v1/tickets/${key(1)}/move`, () =>
+      problem(409, 'dispatch-no-account', 'the start was refused'),
+    );
+    server.api.set(`POST /api/v1/tickets/${key(2)}/move`, () =>
+      problem(422, 'plan-no-repo', 'the board has no repository'),
+    );
+    select('Card 1', 'Card 2');
+    await chooseMove('In planning');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Moved 0 of 2 - 2 failed');
+    expect(screen.queryByRole('button', { name: 'Open accounts' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Link a repository' })).toBeNull();
+  });
+
   it('skips a ticket Done would refuse and says so', async () => {
     const server = await setup({ 2: { acceptance: 'It shows' } });
     select('Card 1', 'Card 2');

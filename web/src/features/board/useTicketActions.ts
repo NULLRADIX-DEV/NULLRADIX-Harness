@@ -35,6 +35,8 @@ export interface TicketActions {
   saveFailed: boolean;
   // The error of the last change; a later success clears it.
   failure: unknown;
+  // The last error, readable before the next render; a refusal keeps the earlier one.
+  lastFailure: () => unknown;
   // A change that met a newer version and waits for the person's choice.
   choice: TicketConflict | null;
   // How the last choice ended; the editors of its fields drop or keep their drafts.
@@ -76,6 +78,7 @@ export function useTicketActions(
   // Undo runs the newest actions, which hold the version after the change.
   const latest = useRef<TicketActions | null>(null);
   const [failed, setFailed] = useState<{ error: unknown } | null>(null);
+  const lastFailure = useRef<unknown>(null);
   const [choice, setChoice] = useState<TicketConflict | null>(null);
   const [resolved, setResolved] = useState(NO_RESOLUTION);
   const [refused, setRefused] = useState(false);
@@ -105,10 +108,12 @@ export function useTicketActions(
   // A refusal of a version-checked change opens `conflict`, when given, instead of failing.
   async function run(work: () => Promise<unknown>, conflict?: TicketConflict): Promise<boolean> {
     setFailed(null);
+    lastFailure.current = null;
     try {
       await work();
       return true;
     } catch (error) {
+      lastFailure.current = error;
       if (conflict !== undefined && isVersionConflict(error)) openChoice(conflict);
       else setFailed({ error });
       return false;
@@ -167,6 +172,7 @@ export function useTicketActions(
     saving,
     saveFailed: failed !== null,
     failure: failed?.error ?? null,
+    lastFailure: () => lastFailure.current,
     choice,
     resolved,
     refused: refused && choice !== null,
