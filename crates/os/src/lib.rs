@@ -29,7 +29,7 @@ pub use autostart::{
     AutostartEntry, AutostartState, autostart_disable, autostart_enable, autostart_reenable,
     autostart_retarget, autostart_state,
 };
-pub use browser::{open_folder, open_url};
+pub use browser::{open_folder, open_url, reveal_file};
 pub use cache::{CacheBudget, FILE_COST, cache_clear, cache_read, cache_write};
 #[cfg(target_os = "macos")]
 pub use claude_keychain::claude_keychain_password;

@@ -411,3 +411,7 @@
   width: 16px;
   height: 16px;
 }
+
+.docs-open-menu {
+  min-width: 200px;
+}

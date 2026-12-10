@@ -1,10 +1,12 @@
 //! The desktop shell: starts or finds the daemon, signs its window in and stays in the tray.
 
 mod bridge;
+mod doc;
 #[cfg(test)]
 mod installer;
 mod launch;
 mod links;
+mod local_path;
 mod nav;
 mod notice;
 mod pages;
@@ -109,6 +111,7 @@ pub fn run() -> Result<(), tauri::Error> {
         .invoke_handler(tauri::generate_handler![
             picker::pick_folder,
             worktree::open_worktree,
+            doc::open_doc,
             notice::update_notice,
             notice::install_update,
             notice::dismiss_update,

@@ -79,6 +79,41 @@ export async function openWorktree(ticket: string, target: WorktreeTarget): Prom
   }
 }
 
+export type DocTarget = 'code' | 'folder';
+
+// Whether the desktop app shows the page and can open documents.
+export function canOpenDoc(): boolean {
+  return shellInvoke() !== null;
+}
+
+// The shell answered and said why the document did not open.
+export class DocOpenError extends Error {}
+
+// The shell did not take the call: this window may not open documents.
+export class DocOpenUnavailableError extends DocOpenError {}
+
+// Opens the document of the board; the shell asks the daemon where the checkout lies.
+export async function openDoc(
+  project: string,
+  board: string,
+  path: string,
+  target: DocTarget,
+): Promise<void> {
+  const invoke = shellInvoke();
+  if (invoke === null) {
+    throw new DocOpenUnavailableError('This page is not shown by the desktop app.');
+  }
+  try {
+    await invoke('open_doc', { project, board, path, target });
+  } catch (error) {
+    const refusal = refusalText(error);
+    if (refusal === null) {
+      throw new DocOpenUnavailableError('Opening a document is not available in this window.');
+    }
+    throw new DocOpenError(refusal);
+  }
+}
+
 export interface UpdateNote {
   readonly version: string;
   // Markdown of the release; empty when the release has none.

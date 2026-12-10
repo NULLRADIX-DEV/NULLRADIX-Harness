@@ -5,6 +5,7 @@ import { Alert } from '../../shared/ui/Alert';
 import { Badge } from '../../shared/ui/Badge';
 import { EmptyState } from '../../shared/ui/EmptyState';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
+import { DocOpenMenu, type DocOpener } from './DocOpenMenu';
 import { pickSelection, type Picked } from './docSelection';
 import { startOf, targetOf, type EditTarget, type Editing } from './editTarget';
 import type { DocFile, DocItem } from './queries';
@@ -27,12 +28,14 @@ export function DocViewer({
   item,
   file,
   articleRef,
+  opener,
   onEdit,
 }: {
   path: string;
   item: DocItem | undefined;
   file: UseQueryResult<DocFile>;
   articleRef: RefObject<HTMLElement | null>;
+  opener: DocOpener;
   // an editor is wanted; the page keeps it, whatever this view shows next
   onEdit: (editing: Editing) => void;
 }) {
@@ -61,7 +64,15 @@ export function DocViewer({
       </SkeletonGroup>
     );
   }
-  return <LoadedDoc path={path} data={file.data} articleRef={articleRef} onEdit={onEdit} />;
+  return (
+    <LoadedDoc
+      path={path}
+      data={file.data}
+      articleRef={articleRef}
+      opener={opener}
+      onEdit={onEdit}
+    />
+  );
 }
 
 // A document that is read: headings and selections open the section editor where it may be edited.
@@ -69,11 +80,13 @@ function LoadedDoc({
   path,
   data,
   articleRef,
+  opener,
   onEdit,
 }: {
   path: string;
   data: DocFile;
   articleRef: RefObject<HTMLElement | null>;
+  opener: DocOpener;
   onEdit: (editing: Editing) => void;
 }) {
   // the text it was made on, so a newer text of the document drops it
@@ -110,6 +123,7 @@ function LoadedDoc({
       >
         <header className="docs-doc-head">
           <span className="docs-doc-path mono">{path}</span>
+          <DocOpenMenu opener={opener} path={path} />
           {!data.editable && <Badge size="sm">Read only</Badge>}
         </header>
         <Suspense fallback={<p className="muted">Loading...</p>}>
