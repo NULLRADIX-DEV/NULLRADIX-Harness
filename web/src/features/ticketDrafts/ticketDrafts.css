@@ -1,0 +1,85 @@
+/* Tickets from text */
+.db-modal.draft-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.draft-dialog h2,
+.draft-step {
+  margin: 0;
+}
+
+.draft-step {
+  font-size: var(--text-base);
+}
+
+.draft-count {
+  margin: 0;
+  text-align: right;
+  font-size: var(--text-sm);
+}
+
+.draft-elapsed {
+  margin: 0;
+}
+
+.draft-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: min(50vh, 460px);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.draft-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: start;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.draft-row[data-invalid='true'] {
+  border-color: var(--blocked-fg);
+}
+
+.draft-number {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.draft-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.draft-title,
+.draft-criterion {
+  overflow-wrap: anywhere;
+}
+
+.draft-criterion {
+  font-size: var(--text-sm);
+}
+
+.draft-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: var(--text-sm);
+}
+
+.draft-left-out {
+  margin: 0;
+  padding-left: var(--space-4);
+}
