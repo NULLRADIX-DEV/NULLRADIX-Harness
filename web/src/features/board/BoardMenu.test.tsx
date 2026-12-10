@@ -15,6 +15,7 @@ describe('BoardMenu', () => {
       'Rename board',
       'Repository',
       'Fetch tickets from another board',
+      'Tickets from text',
       'Delete board',
       'All boards',
     ]);
@@ -34,6 +35,7 @@ describe('BoardMenu', () => {
       'Rename board',
       'Repository',
       'Fetch tickets from another board',
+      'Tickets from text',
       'Delete board',
     ]) {
       expect(screen.getByRole('menuitem', { name })).toBeDisabled();

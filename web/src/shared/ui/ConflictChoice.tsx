@@ -12,6 +12,7 @@ export function ConflictChoice({
   autoFocus = false,
   onReload,
   onKeep,
+  extra,
 }: {
   label: string;
   message: ReactNode;
@@ -23,6 +24,8 @@ export function ConflictChoice({
   onReload: () => void;
   // Left out where there is nothing of the person's own to keep.
   onKeep?: () => void;
+  // Another action next to the reload, such as copying the person's own text.
+  extra?: ReactNode;
 }) {
   return (
     <div
@@ -51,6 +54,7 @@ export function ConflictChoice({
         >
           {reloadLabel}
         </Button>
+        {extra}
         {onKeep && (
           <Button type="button" className="small" disabled={busy || !loaded} onClick={onKeep}>
             Keep mine
