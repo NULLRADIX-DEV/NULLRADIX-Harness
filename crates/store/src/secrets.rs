@@ -1,8 +1,8 @@
 use async_trait::async_trait;
-use nullradix_app::notification_settings::NOTIFICATIONS_KEY;
+use nullradix_app::notification_settings::{NOTIFICATIONS_FEED_ID, NOTIFICATIONS_KEY};
 use nullradix_app::secrets::repository::{
-    ChannelSecretWrite, LegacyToken, NOTIFICATIONS_FEED_ID, SecretRepository, SecretWrite,
-    StoredSecret, VaultInit, VaultRecord, VaultReset,
+    ChannelSecretWrite, LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultInit,
+    VaultRecord, VaultReset,
 };
 use nullradix_app::secrets::vault::{
     KeyVersion, NONCE_LEN, Sealed, SecretPurpose, VAULT_ID_LEN, VaultId,

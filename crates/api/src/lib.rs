@@ -241,8 +241,8 @@ pub use notes::{
 };
 pub use notification_settings::{
     DeliveryDto, DiscordDto, NotificationEventDto, NotificationSettingsDto, NtfyDto, QuietHoursDto,
-    TelegramDto, UpdateDiscord, UpdateNotificationSettings, UpdateNtfy, UpdateQuietHours,
-    UpdateTelegram,
+    SetChannelSecret, TelegramDto, UpdateDiscord, UpdateNotificationSettings, UpdateNtfy,
+    UpdateQuietHours, UpdateTelegram,
 };
 pub use notifications::{NotificationChannelDto, TestNotification};
 pub use plugin::{
@@ -465,6 +465,10 @@ fn extension_routes(router: OpenApiRouter<ApiState>) -> OpenApiRouter<ApiState> 
         .routes(routes!(
             notification_settings::notification_settings,
             notification_settings::patch_notification_settings
+        ))
+        .routes(routes!(
+            notification_settings::set_channel_secret,
+            notification_settings::clear_channel_secret
         ))
         .routes(routes!(notifications::test_notification))
         .routes(routes!(autostart::autostart, autostart::set_autostart))

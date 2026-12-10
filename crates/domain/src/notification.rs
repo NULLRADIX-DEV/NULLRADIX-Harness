@@ -582,6 +582,106 @@ pub fn is_chat_id(chat_id: &str) -> bool {
     chat_id_fits(chat_id)
 }
 
+/// Longest ntfy access token.
+pub const NTFY_TOKEN_MAX: usize = 200;
+
+const DISCORD_HOSTS: [&str; 4] = [
+    "discord.com",
+    "discordapp.com",
+    "ptb.discord.com",
+    "canary.discord.com",
+];
+
+/// The field a refused secret is named by.
+const SECRET_FIELD: &str = "value";
+
+fn is_token_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '-' || c == '_'
+}
+
+fn digits_between(text: &str, least: usize, most: usize) -> bool {
+    (least..=most).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn token_between(text: &str, least: usize, most: usize) -> bool {
+    (least..=most).contains(&text.len()) && text.chars().all(is_token_char)
+}
+
+fn is_telegram_token(text: &str) -> bool {
+    text.split_once(':')
+        .is_some_and(|(id, secret)| digits_between(id, 5, 20) && token_between(secret, 30, 80))
+}
+
+fn is_discord_webhook(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix("https://") else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('/').collect();
+    let [host, "api", "webhooks", id, token] = parts[..] else {
+        return false;
+    };
+    DISCORD_HOSTS.contains(&host) && digits_between(id, 5, 25) && token_between(token, 20, 100)
+}
+
+fn is_ntfy_token(text: &str) -> bool {
+    (1..=NTFY_TOKEN_MAX).contains(&text.len()) && text.chars().all(|c| c.is_ascii_graphic())
+}
+
+/// The secret of a notification channel; only ever held in memory and sealed in the vault.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChannelSecret {
+    channel: RemoteChannel,
+    text: String,
+}
+
+impl ChannelSecret {
+    /// Checks the text against the channel's format; the refusal never repeats the text.
+    pub fn parse(channel: RemoteChannel, text: &str) -> Result<Self, FieldError> {
+        let text = text.trim();
+        let (fits, message) = match channel {
+            RemoteChannel::Telegram => (
+                is_telegram_token(text),
+                "must be a bot token: 5 to 20 digits, a colon, then 30 to 80 letters, digits, - or _",
+            ),
+            RemoteChannel::Discord => (
+                is_discord_webhook(text),
+                "must be a Discord webhook URL: https://discord.com/api/webhooks/<id>/<token> (also discordapp.com, ptb.discord.com or canary.discord.com)",
+            ),
+            RemoteChannel::Ntfy => (
+                is_ntfy_token(text),
+                "must be 1 to 200 printable characters without spaces",
+            ),
+        };
+        if fits {
+            Ok(Self {
+                channel,
+                text: text.to_owned(),
+            })
+        } else {
+            Err(FieldError::new(SECRET_FIELD, message))
+        }
+    }
+
+    #[must_use]
+    pub const fn channel(&self) -> RemoteChannel {
+        self.channel
+    }
+
+    /// Hands the text over, so the caller owns the one copy and can wipe it.
+    #[must_use]
+    pub fn into_text(self) -> String {
+        self.text
+    }
+}
+
+impl std::fmt::Debug for ChannelSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelSecret")
+            .field("channel", &self.channel)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::str::FromStr;
@@ -1188,5 +1288,149 @@ mod tests {
         for (at, patch) in named.iter().enumerate() {
             assert!(!patch.is_empty(), "{at}");
         }
+    }
+
+    fn telegram_token(id: usize, secret: usize) -> String {
+        format!("{}:{}", "1".repeat(id), "a".repeat(secret))
+    }
+
+    fn webhook(host: &str, id: usize, token: usize) -> String {
+        format!(
+            "https://{host}/api/webhooks/{}/{}",
+            "7".repeat(id),
+            "T".repeat(token)
+        )
+    }
+
+    fn secret_fits(channel: RemoteChannel, text: &str) -> bool {
+        ChannelSecret::parse(channel, text).is_ok()
+    }
+
+    #[test]
+    fn a_telegram_token_holds_its_id_and_secret_at_the_limits() {
+        let ok = |id, secret| secret_fits(RemoteChannel::Telegram, &telegram_token(id, secret));
+        assert!(ok(5, 30));
+        assert!(ok(20, 80));
+        assert!(!ok(4, 30), "id one short");
+        assert!(!ok(21, 30), "id one long");
+        assert!(!ok(5, 29), "secret one short");
+        assert!(!ok(5, 81), "secret one long");
+        let telegram = |text: &str| secret_fits(RemoteChannel::Telegram, text);
+        assert!(telegram(&format!("12345:{}-_Z9", "a".repeat(30))));
+        assert!(!telegram(&"1".repeat(40)), "no colon");
+        assert!(
+            !telegram(&format!("12345:{}:b", "a".repeat(30))),
+            "second colon"
+        );
+        assert!(
+            !telegram(&format!("12a45:{}", "a".repeat(30))),
+            "letter in the id"
+        );
+        assert!(
+            !telegram(&format!("12345:{}!", "a".repeat(30))),
+            "bad character"
+        );
+        assert!(!telegram(""));
+    }
+
+    #[test]
+    fn a_discord_webhook_names_a_discord_host_and_holds_its_id_and_token_at_the_limits() {
+        let ok =
+            |host: &str, id, token| secret_fits(RemoteChannel::Discord, &webhook(host, id, token));
+        for host in DISCORD_HOSTS {
+            assert!(ok(host, 5, 20), "{host}");
+        }
+        assert!(ok("discord.com", 25, 100));
+        assert!(!ok("discord.com", 4, 20), "id one short");
+        assert!(!ok("discord.com", 26, 20), "id one long");
+        assert!(!ok("discord.com", 5, 19), "token one short");
+        assert!(!ok("discord.com", 5, 101), "token one long");
+        for host in [
+            "discord.com.evil.example",
+            "evil.example",
+            "xdiscord.com",
+            "discord.com@evil.example",
+            "discord.com:443",
+            "Discord.com",
+            "cdn.discordapp.com",
+        ] {
+            assert!(!ok(host, 5, 20), "{host}");
+        }
+    }
+
+    #[test]
+    fn a_discord_webhook_has_no_other_scheme_path_or_tail() {
+        let good = webhook("discord.com", 18, 68);
+        let discord = |text: &str| secret_fits(RemoteChannel::Discord, text);
+        assert!(discord(&good));
+        assert!(!discord(&good.replace("https", "http")));
+        assert!(!discord(&format!("{good}/")));
+        assert!(!discord(&format!("{good}?wait=true")));
+        assert!(!discord(&format!("{good}#x")));
+        assert!(!discord(&good.replace("/webhooks/", "/hooks/")));
+        assert!(!discord(&good.replace("/api/", "/v9/")));
+        assert!(!discord(&good.replace("7777", "77a7")), "letter in the id");
+        assert!(
+            !discord(&format!("{good}!")),
+            "bad character after the token"
+        );
+    }
+
+    #[test]
+    fn an_ntfy_token_is_one_to_200_printable_characters_without_spaces() {
+        let ntfy = |text: &str| secret_fits(RemoteChannel::Ntfy, text);
+        assert!(ntfy("t"));
+        assert!(ntfy(&"k".repeat(NTFY_TOKEN_MAX)));
+        assert!(!ntfy(&"k".repeat(NTFY_TOKEN_MAX + 1)));
+        assert!(!ntfy(""));
+        assert!(!ntfy("   "));
+        assert!(!ntfy("tk abc"), "inner space");
+        assert!(!ntfy("tk\tabc"), "inner tab");
+        assert!(!ntfy("tk\u{e9}abc"), "not ASCII");
+        assert!(!ntfy("tk\u{7f}abc"), "control character");
+        assert!(ntfy("tk_AbC-0.9~!"), "other printable characters");
+    }
+
+    #[test]
+    fn a_pasted_secret_loses_the_whitespace_around_it() {
+        let secret = ChannelSecret::parse(RemoteChannel::Ntfy, "  tk_abc\n").unwrap();
+        assert_eq!(secret.channel(), RemoteChannel::Ntfy);
+        assert_eq!(secret.into_text(), "tk_abc");
+    }
+
+    #[test]
+    fn the_format_belongs_to_the_channel() {
+        let token = telegram_token(10, 35);
+        assert!(secret_fits(RemoteChannel::Telegram, &token));
+        assert!(!secret_fits(RemoteChannel::Discord, &token));
+        let hook = webhook("discord.com", 18, 68);
+        assert!(secret_fits(RemoteChannel::Discord, &hook));
+        assert!(!secret_fits(RemoteChannel::Telegram, &hook));
+    }
+
+    #[test]
+    fn a_refusal_names_the_value_field_and_never_repeats_the_text() {
+        let probes = [
+            (RemoteChannel::Telegram, "SECRET-probe-123"),
+            (
+                RemoteChannel::Discord,
+                "https://discord.com.evil.example/api/webhooks/12345/SECRET-probe-123",
+            ),
+            (RemoteChannel::Ntfy, "SECRET probe 123"),
+        ];
+        for (channel, text) in probes {
+            let error = ChannelSecret::parse(channel, text).unwrap_err();
+            assert_eq!(error.field, "value");
+            assert!(!error.message.contains("SECRET"), "{}", error.message);
+            assert!(error.message.is_ascii());
+        }
+    }
+
+    #[test]
+    fn a_channel_secret_never_shows_in_debug_output() {
+        let secret = ChannelSecret::parse(RemoteChannel::Ntfy, "tk_very_secret").unwrap();
+        let shown = format!("{secret:?}");
+        assert!(!shown.contains("very_secret"), "{shown}");
+        assert!(shown.contains("Ntfy"), "{shown}");
     }
 }

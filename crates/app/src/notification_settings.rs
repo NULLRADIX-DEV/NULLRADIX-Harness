@@ -3,20 +3,28 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use std::str::FromStr;
+
 use nullradix_domain::{
-    FieldError, NotificationPatch, NotificationSettings, RemoteChannel, Timestamp, Version,
+    ChannelSecret, FieldError, NotificationPatch, NotificationSettings, RemoteChannel, Timestamp,
+    Version,
 };
 use serde_json::Value;
+use uuid::Uuid;
+use zeroize::Zeroizing;
 
+use crate::auth::CommandRefusal;
 use crate::notification_row;
-use crate::secrets::service::SecretVault;
+use crate::secrets::repository::ChannelSecretWrite;
+use crate::secrets::service::{SecretVault, vault_changed};
 use crate::settings_problems as problems;
-use crate::{AppError, Change, ChangeSignal, Clock};
-
-pub use crate::secrets::repository::NOTIFICATIONS_FEED_ID;
+use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem};
 
 /// Key of the row in the settings table.
 pub const NOTIFICATIONS_KEY: &str = "notifications";
+
+/// Entity id of the notification settings row in the change feed; the feed takes only UUIDs.
+pub const NOTIFICATIONS_FEED_ID: Uuid = Uuid::from_u128(0x6e75_6c6c_7261_6469_7800_6e6f_7469_6679);
 
 /// The stored row: its JSON and its version.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +102,33 @@ pub fn target_needs_person() -> AppError {
     AppError::forbidden(
         "notification-target-needs-person",
         "only the person in the app can change the ntfy server or topic or the Telegram chat",
+    )
+}
+
+fn channel_named(name: &str) -> Result<RemoteChannel, AppError> {
+    RemoteChannel::from_str(name).map_err(|_| {
+        AppError::not_found(
+            "notification-channel-not-found",
+            "there is no such notification channel; use ntfy, telegram or discord",
+        )
+    })
+}
+
+fn secret_invalid(error: FieldError) -> AppError {
+    AppError::invalid(
+        "notification-secret-invalid",
+        "the secret does not have the format of the channel",
+    )
+    .with_fields(vec![FieldProblem {
+        field: error.field,
+        message: error.message,
+    }])
+}
+
+fn settings_changed() -> AppError {
+    AppError::conflict(
+        "version-conflict",
+        "the notification settings changed meanwhile; try again",
     )
 }
 
@@ -204,6 +239,56 @@ impl NotificationSettingsService {
             self.signal.notify(&change);
         }
         self.state_of(Some(&stored.text)).await
+    }
+
+    /// Seals the secret of a channel; `refusal` comes first, before anything is read.
+    pub async fn set_secret(
+        &self,
+        channel: &str,
+        value: &str,
+        refusal: Option<CommandRefusal>,
+    ) -> Result<(), AppError> {
+        if let Some(refusal) = refusal {
+            return Err(refusal.error(&["value"]));
+        }
+        let channel = channel_named(channel)?;
+        let secret = ChannelSecret::parse(channel, value).map_err(secret_invalid)?;
+        let plaintext = Zeroizing::new(secret.into_text());
+        let expected = self.repository.read().await?.map(|row| row.version);
+        match self
+            .vault
+            .put_channel(channel, plaintext.as_bytes(), expected)
+            .await?
+        {
+            ChannelSecretWrite::Applied(change) => {
+                self.signal.notify(&change);
+                Ok(())
+            }
+            ChannelSecretWrite::Stale | ChannelSecretWrite::Absent => Err(settings_changed()),
+            ChannelSecretWrite::VaultChanged => Err(vault_changed()),
+        }
+    }
+
+    /// Removes the secret of a channel, as `set_secret` guards; one that is not there stays absent.
+    pub async fn clear_secret(
+        &self,
+        channel: &str,
+        refusal: Option<CommandRefusal>,
+    ) -> Result<(), AppError> {
+        if let Some(refusal) = refusal {
+            return Err(refusal.error(&["value"]));
+        }
+        let channel = channel_named(channel)?;
+        let expected = self.repository.read().await?.map(|row| row.version);
+        match self.vault.delete_channel(channel, expected).await? {
+            ChannelSecretWrite::Applied(change) => {
+                self.signal.notify(&change);
+                Ok(())
+            }
+            ChannelSecretWrite::Absent => Ok(()),
+            ChannelSecretWrite::Stale => Err(settings_changed()),
+            ChannelSecretWrite::VaultChanged => Err(vault_changed()),
+        }
     }
 }
 

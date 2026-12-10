@@ -1,7 +1,10 @@
 //! The notification settings of the installation: delivery, events, quiet hours and the channels.
 
+use std::fmt;
+
 use axum::Json;
 use axum::extract::{Extension, State};
+use axum::http::StatusCode;
 use nullradix_app::auth::{Principal, decision_needs_person};
 use nullradix_app::notification_settings::{NotificationState, SettingsWriter, null_refused};
 use nullradix_domain::{
@@ -9,11 +12,11 @@ use nullradix_domain::{
     RemoteChannel, TelegramPatch,
 };
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
-use crate::auth::{AgentContext, is_person, refuse_agent};
+use crate::auth::{AgentContext, command_writer, is_person, refuse_agent};
 use crate::tickets::present;
-use crate::{ApiError, ApiJson, ApiState, Problem};
+use crate::{ApiError, ApiJson, ApiPath, ApiState, Problem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "kebab-case")]
@@ -583,6 +586,92 @@ pub(crate) async fn patch_notification_settings(
     Ok(Json(saved.into()))
 }
 
+/// The secret of a channel: the ntfy token, the Telegram bot token or the Discord webhook URL.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetChannelSecret {
+    /// An ntfy token, a Telegram bot token as `<id>:<secret>` or a Discord webhook URL.
+    #[schema(format = Password)]
+    pub value: String,
+}
+
+impl fmt::Debug for SetChannelSecret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SetChannelSecret").finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Path)]
+pub(crate) struct ChannelPath {
+    /// `ntfy`, `telegram` or `discord`.
+    channel: String,
+}
+
+#[utoipa::path(
+    put,
+    path = "/settings/notifications/{channel}/secret",
+    tag = "settings",
+    params(ChannelPath),
+    request_body = SetChannelSecret,
+    responses(
+        (status = 204, description = "The secret is sealed; it is never returned"),
+        (status = 401, body = Problem),
+        (status = 403, description = "Only the person in the app sets a secret: `command-change-needs-person` for tokens and agents, `step-up-required` for a session without a confirmation", body = Problem),
+        (status = 404, description = "`notification-channel-not-found`: the channel is not ntfy, telegram or discord", body = Problem),
+        (status = 409, description = "`version-conflict`: the notification settings changed meanwhile; `secret-vault-changed`: the secrets were reset meanwhile", body = Problem),
+        (status = 422, description = "`notification-secret-invalid`: the value does not have the format of the channel, named as field `value`; `input-invalid`: the body is not an object with one string field `value`", body = Problem),
+        (status = 503, description = "The secret store did not answer (`secret-store-failed`) or the data key cannot be used: `secret-key-missing`, `secret-key-wrong`, `secret-vault-missing`", body = Problem),
+    )
+)]
+pub(crate) async fn set_channel_secret(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<Principal>,
+    Extension(context): Extension<AgentContext>,
+    ApiPath(path): ApiPath<ChannelPath>,
+    ApiJson(input): ApiJson<SetChannelSecret>,
+) -> Result<StatusCode, ApiError> {
+    let refusal = state
+        .auth
+        .command_refusal(command_writer(&principal, context))
+        .await?;
+    state
+        .notification_settings
+        .set_secret(&path.channel, &input.value, refusal)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    delete,
+    path = "/settings/notifications/{channel}/secret",
+    tag = "settings",
+    params(ChannelPath),
+    responses(
+        (status = 204, description = "The secret is gone, or there was none"),
+        (status = 401, body = Problem),
+        (status = 403, description = "Only the person in the app removes a secret: `command-change-needs-person` for tokens and agents, `step-up-required` for a session without a confirmation", body = Problem),
+        (status = 404, description = "`notification-channel-not-found`: the channel is not ntfy, telegram or discord", body = Problem),
+        (status = 409, description = "`version-conflict`: the notification settings changed meanwhile", body = Problem),
+    )
+)]
+pub(crate) async fn clear_channel_secret(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<Principal>,
+    Extension(context): Extension<AgentContext>,
+    ApiPath(path): ApiPath<ChannelPath>,
+) -> Result<StatusCode, ApiError> {
+    let refusal = state
+        .auth
+        .command_refusal(command_writer(&principal, context))
+        .await?;
+    state
+        .notification_settings
+        .clear_secret(&path.channel, refusal)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[cfg(test)]
 mod tests {
     use axum::body::Body;
@@ -595,6 +684,7 @@ mod tests {
     use nullradix_domain::RemoteChannel;
     use serde_json::{Value, json};
 
+    use super::SetChannelSecret;
     use crate::tests::{
         TestApi, as_person, bearer, in_run, in_session, local, open_session, send, test_api,
     };
@@ -1027,6 +1117,266 @@ mod tests {
         // a field left at its default is a choice and does save
         let (_, answer) = patch(&api, &json!({ "delivery": "desktop" })).await;
         assert_eq!(answer["saved"], true);
+    }
+
+    const TELEGRAM_TOKEN: &str = "123456:ABCdefGHIjklMNOpqrSTUvwxYZ0123456789";
+    const WEBHOOK: &str = "https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz-0123456789_AbCdEfGh";
+    const NTFY_TOKEN: &str = "tk_a1b2c3d4e5f6g7h8";
+
+    fn secret_path(channel: &str) -> String {
+        format!("{PATH}/{channel}/secret")
+    }
+
+    /// A browser session confirmed for command changes.
+    async fn confirmed(api: &TestApi) -> String {
+        let cookie = open_session(api).await;
+        let code = api.auth.create_step_up_code().unwrap();
+        let request = as_person(Request::post("/api/v1/auth/step-up"), &cookie)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({ "code": code.expose() }).to_string()))
+            .unwrap();
+        assert_eq!(send(&api.router, request).await.0, 200);
+        cookie
+    }
+
+    /// The method on the secret route, as the person in a session, a token or as marked.
+    async fn secret_call(
+        api: &TestApi,
+        who: Option<&str>,
+        method: &str,
+        channel: &str,
+        body: Option<&Value>,
+        mark: fn(axum::http::request::Builder) -> axum::http::request::Builder,
+    ) -> (u16, Value) {
+        let builder = Request::builder().method(method).uri(secret_path(channel));
+        let builder = match who {
+            Some(cookie) => as_person(builder, cookie),
+            None => bearer(builder, &api.token),
+        };
+        let builder = mark(builder);
+        let request = match body {
+            Some(body) => builder
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string())),
+            None => builder.body(Body::empty()),
+        }
+        .unwrap();
+        let (status, _, json) = send(&api.router, request).await;
+        (status.as_u16(), json)
+    }
+
+    fn plain(builder: axum::http::request::Builder) -> axum::http::request::Builder {
+        builder
+    }
+
+    async fn put(api: &TestApi, cookie: &str, channel: &str, value: &str) -> (u16, Value) {
+        let body = json!({ "value": value });
+        secret_call(api, Some(cookie), "PUT", channel, Some(&body), plain).await
+    }
+
+    async fn delete(api: &TestApi, cookie: &str, channel: &str) -> (u16, Value) {
+        secret_call(api, Some(cookie), "DELETE", channel, None, plain).await
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_session_sets_replaces_and_clears_each_secret() {
+        let api = test_api().await;
+        let cookie = confirmed(&api).await;
+        for (channel, value, flag) in [
+            ("telegram", TELEGRAM_TOKEN, ["telegram", "hasToken"]),
+            ("discord", WEBHOOK, ["discord", "hasWebhook"]),
+            ("ntfy", NTFY_TOKEN, ["ntfy", "hasToken"]),
+        ] {
+            assert_eq!(get(&api).await[flag[0]][flag[1]], false, "{channel}");
+            let (status, body) = put(&api, &cookie, channel, value).await;
+            assert_eq!((status, body), (204, Value::Null), "{channel}");
+            assert_eq!(get(&api).await[flag[0]][flag[1]], true, "{channel}");
+            let (status, _) = put(&api, &cookie, channel, &format!(" {value}\n")).await;
+            assert_eq!(status, 204, "a second set replaces the secret: {channel}");
+        }
+        assert_eq!(settings_changes(&api).await, 6, "every write is a change");
+        let state = get(&api).await;
+        assert_eq!(state["saved"], true);
+        assert!(!state.to_string().contains("ABCdefGHIjklMNOpqrSTUvwxYZ"));
+        assert!(!state.to_string().contains("AbCdEfGhIjKlMnOpQrStUvWxYz"));
+        assert!(!state.to_string().contains(NTFY_TOKEN));
+
+        let (status, body) = delete(&api, &cookie, "telegram").await;
+        assert_eq!((status, body), (204, Value::Null));
+        let state = get(&api).await;
+        assert_eq!(state["telegram"]["hasToken"], false);
+        assert_eq!(
+            state["discord"]["hasWebhook"], true,
+            "other channels keep theirs"
+        );
+        assert_eq!(state["ntfy"]["hasToken"], true);
+        let (status, _) = delete(&api, &cookie, "telegram").await;
+        assert_eq!(status, 204, "clearing what is not there is fine");
+        assert_eq!(settings_changes(&api).await, 7);
+    }
+
+    #[tokio::test]
+    async fn tokens_and_agents_may_not_set_or_clear_a_secret_even_in_a_confirmed_session() {
+        let api = test_api().await;
+        let cookie = confirmed(&api).await;
+        let body = json!({ "value": NTFY_TOKEN });
+        let refused = |status: u16, json: &Value| {
+            assert_eq!(status, 403, "{json}");
+            assert_eq!(json["code"], "command-change-needs-person");
+            assert_eq!(json["errors"][0]["field"], "value");
+            assert!(!json.to_string().contains(NTFY_TOKEN));
+        };
+        let (status, json) = secret_call(&api, None, "PUT", "ntfy", Some(&body), plain).await;
+        refused(status, &json);
+        let (status, json) = secret_call(&api, None, "DELETE", "ntfy", None, plain).await;
+        refused(status, &json);
+        for mark in [in_run, in_session] {
+            let (status, json) =
+                secret_call(&api, Some(&cookie), "PUT", "ntfy", Some(&body), mark).await;
+            refused(status, &json);
+            let (status, json) =
+                secret_call(&api, Some(&cookie), "DELETE", "ntfy", None, mark).await;
+            refused(status, &json);
+        }
+        assert_eq!(get(&api).await["ntfy"]["hasToken"], false);
+        assert_eq!(settings_changes(&api).await, 0);
+        let (status, _) = put(&api, &cookie, "ntfy", NTFY_TOKEN).await;
+        assert_eq!(status, 204, "the confirmed person still may");
+        let (status, json) = secret_call(&api, None, "DELETE", "ntfy", None, plain).await;
+        refused(status, &json);
+        assert_eq!(
+            get(&api).await["ntfy"]["hasToken"],
+            true,
+            "the token cannot clear it"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_without_a_confirmation_is_asked_for_one_and_the_value_never_comes_back() {
+        let api = test_api().await;
+        let unconfirmed = open_session(&api).await;
+        let (status, json) = put(&api, &unconfirmed, "telegram", TELEGRAM_TOKEN).await;
+        assert_eq!(
+            (status, json["code"].clone()),
+            (403, json!("step-up-required"))
+        );
+        assert_eq!(json["errors"][0]["field"], "value");
+        assert!(!json.to_string().contains("ABCdefGHIjklMNOpqrSTUvwxYZ"));
+        assert_eq!(get(&api).await["telegram"]["hasToken"], false);
+
+        let cookie = confirmed(&api).await;
+        assert_eq!(put(&api, &cookie, "telegram", TELEGRAM_TOKEN).await.0, 204);
+        let (status, json) = delete(&api, &unconfirmed, "telegram").await;
+        assert_eq!(
+            (status, json["code"].clone()),
+            (403, json!("step-up-required"))
+        );
+        assert_eq!(get(&api).await["telegram"]["hasToken"], true);
+    }
+
+    #[tokio::test]
+    async fn with_the_check_off_a_person_sets_a_secret_and_a_token_still_may_not() {
+        use nullradix_app::auth::CommandWriter;
+
+        let api = test_api().await;
+        let code = api.auth.create_turn_off_code().unwrap();
+        api.auth
+            .set_step_up(
+                false,
+                CommandWriter::Person { elevated: false },
+                Some(code.expose()),
+            )
+            .await
+            .unwrap();
+        let unconfirmed = open_session(&api).await;
+        assert_eq!(put(&api, &unconfirmed, "ntfy", NTFY_TOKEN).await.0, 204);
+        let body = json!({ "value": NTFY_TOKEN });
+        let (status, json) = secret_call(&api, None, "PUT", "ntfy", Some(&body), plain).await;
+        assert_eq!(
+            (status, json["code"].clone()),
+            (403, json!("command-change-needs-person"))
+        );
+        assert_eq!(delete(&api, &unconfirmed, "ntfy").await.0, 204);
+    }
+
+    #[tokio::test]
+    async fn a_value_of_the_wrong_format_is_a_422_naming_the_value_field() {
+        let api = test_api().await;
+        let cookie = confirmed(&api).await;
+        for (channel, value) in [
+            ("telegram", "SECRET-nope"),
+            (
+                "discord",
+                "https://discord.com.evil.example/api/webhooks/123456789/SECRET-0123456789abcdefghij",
+            ),
+            ("ntfy", "SECRET with a space"),
+        ] {
+            let (status, json) = put(&api, &cookie, channel, value).await;
+            assert_eq!(status, 422, "{channel}");
+            assert_eq!(json["code"], "notification-secret-invalid");
+            assert_eq!(json["errors"][0]["field"], "value");
+            assert!(!json.to_string().contains("SECRET"), "{json}");
+            assert_eq!(
+                get(&api).await[channel][if channel == "discord" {
+                    "hasWebhook"
+                } else {
+                    "hasToken"
+                }],
+                false
+            );
+        }
+        assert_eq!(settings_changes(&api).await, 0);
+        for body in [
+            json!({}),
+            json!({ "value": NTFY_TOKEN, "extra": 1 }),
+            json!({ "value": null }),
+        ] {
+            let (status, json) =
+                secret_call(&api, Some(&cookie), "PUT", "ntfy", Some(&body), plain).await;
+            assert_eq!(
+                (status, json["code"].clone()),
+                (422, json!("input-invalid")),
+                "{body}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_channel_that_does_not_exist_is_a_404() {
+        let api = test_api().await;
+        let cookie = confirmed(&api).await;
+        let (status, json) = put(&api, &cookie, "slack", NTFY_TOKEN).await;
+        assert_eq!(
+            (status, json["code"].clone()),
+            (404, json!("notification-channel-not-found"))
+        );
+        let (status, json) = delete(&api, &cookie, "slack").await;
+        assert_eq!(
+            (status, json["code"].clone()),
+            (404, json!("notification-channel-not-found"))
+        );
+        assert_eq!(settings_changes(&api).await, 0);
+    }
+
+    #[tokio::test]
+    async fn the_secret_routes_need_a_login() {
+        let api = test_api().await;
+        for method in ["PUT", "DELETE"] {
+            let request = local(Request::builder().method(method).uri(secret_path("ntfy")))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "value": NTFY_TOKEN }).to_string()))
+                .unwrap();
+            let (status, _, _) = send(&api.router, request).await;
+            assert_eq!(status, 401, "{method}");
+        }
+    }
+
+    #[test]
+    fn the_secret_body_never_shows_in_debug_output() {
+        let body = SetChannelSecret {
+            value: String::from("tk_very_secret"),
+        };
+        assert!(!format!("{body:?}").contains("very_secret"));
     }
 
     #[tokio::test]

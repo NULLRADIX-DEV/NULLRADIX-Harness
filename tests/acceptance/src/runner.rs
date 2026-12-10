@@ -158,6 +158,7 @@ fn http_step(
     )?;
     let mut request = Map::new();
     request.insert(String::from("method"), Value::from(http.method.clone()));
+    let secret_route = is_secret_route(&path);
     request.insert(String::from("path"), Value::from(path));
     match http.auth {
         Auth::Token => {}
@@ -178,6 +179,11 @@ fn http_step(
         request.insert(String::from("headers"), json!(headers));
     }
     if let Some(body) = body {
+        let body = if secret_route {
+            without_secret(body)
+        } else {
+            body
+        };
         request.insert(String::from("body"), body);
     }
     if let Some(file) = &http.body_file {
@@ -516,5 +522,40 @@ fn wait_step(
             );
         }
         thread::sleep(WAIT_POLL);
+    }
+}
+
+/// Whether the route takes a secret as its body; goldens never record that value.
+fn is_secret_route(path: &str) -> bool {
+    path.split('?')
+        .next()
+        .is_some_and(|route| route.ends_with("/secret"))
+}
+
+/// The body with its `value` replaced, so a secret never reaches a golden file.
+fn without_secret(mut body: Value) -> Value {
+    if let Some(value) = body.get_mut("value") {
+        *value = Value::from("<SECRET>");
+    }
+    body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_value_sent_to_a_secret_route_is_not_recorded() {
+        assert!(is_secret_route(
+            "/api/v1/settings/notifications/ntfy/secret"
+        ));
+        assert!(is_secret_route(
+            "/api/v1/settings/notifications/ntfy/secret?x=1"
+        ));
+        assert!(!is_secret_route("/api/v1/settings/notifications"));
+        assert!(!is_secret_route("/api/v1/secrets/status"));
+        let body = without_secret(json!({ "value": "tk_secret", "other": 1 }));
+        assert_eq!(body, json!({ "value": "<SECRET>", "other": 1 }));
+        assert_eq!(without_secret(json!({})), json!({}));
     }
 }

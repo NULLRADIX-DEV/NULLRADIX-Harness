@@ -2,13 +2,9 @@
 
 use async_trait::async_trait;
 use nullradix_domain::{Account, Id, RemoteChannel, Timestamp, Version};
-use uuid::Uuid;
 
 use super::vault::{KeyVersion, Sealed, SecretPurpose, VaultId};
 use crate::{AppError, Change};
-
-/// Entity id of the notification settings row in the change feed; the feed takes only UUIDs.
-pub const NOTIFICATIONS_FEED_ID: Uuid = Uuid::from_u128(0x6e75_6c6c_7261_6469_7800_6e6f_7469_6679);
 
 /// A sealed secret with the version of the data key that sealed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
