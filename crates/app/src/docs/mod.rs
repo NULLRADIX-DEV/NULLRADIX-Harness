@@ -1,5 +1,7 @@
 //! The documents of a board: specs, plans, maps, the glossary and ADRs in its checkout.
 
+mod comment_file;
+mod comments;
 mod files;
 pub mod progress;
 mod search;
@@ -13,7 +15,15 @@ use crate::boards::{BoardService, BoardSummary, board_repository_missing, checko
 use crate::repositories::RunnerService;
 use crate::{AppError, ChangeOp, ChangeRecorder, ChangeSignal, Clock, Entity, FieldProblem};
 
-pub use files::{DocEntry, DocFiles, DocListing, DocRead, DocWrite, ListingState};
+pub use comments::{
+    BOARD_COMMENTS_MAX, COMMENTS_SCAN_BYTES_MAX, CommentFilter, CommentList, DocCommentService,
+    LocatedComment, NewComment, doc_comment_not_found, doc_comments_changed, doc_comments_full,
+    doc_comments_unreadable,
+};
+pub use files::{
+    DocEntry, DocFiles, DocListing, DocRead, DocWrite, ListingState, SidecarRead, SidecarScan,
+    SidecarWrite,
+};
 
 /// Characters a search query has at least.
 pub const SEARCH_QUERY_MIN: usize = 2;

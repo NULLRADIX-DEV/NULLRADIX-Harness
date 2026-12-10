@@ -20,6 +20,7 @@ mod dispatcher_config;
 mod dispatcher_control;
 mod dispatcher_overview;
 mod dispatcher_prompts;
+mod doc_comments;
 mod docs;
 mod events;
 mod extract;
@@ -94,8 +95,8 @@ use nullradix_app::dispatch::runs::DispatchRuns;
 use nullradix_app::dispatch::stats::DispatchStatsService;
 use nullradix_app::dispatcher_config::DispatcherConfigService;
 use nullradix_app::dispatcher_prompts::DispatcherPromptService;
-use nullradix_app::docs::DocsService;
 use nullradix_app::docs::progress::SpecProgressService;
+use nullradix_app::docs::{DocCommentService, DocsService};
 use nullradix_app::favorites::FavoriteService;
 use nullradix_app::hooks::HookService;
 use nullradix_app::inbox::InboxService;
@@ -198,12 +199,16 @@ pub use dispatcher_prompts::{
     PlaceholderDto, PreviewPrompt, PromptDetail, PromptDto, PromptKindDto, PromptListDto,
     PromptPreviewDto, SetPrompt,
 };
+pub use doc_comments::{
+    CreateDocComment, DocCommentDto, DocCommentFilterDto, DocCommentListDto, DocCommentStatusDto,
+    EditDocComment, ReopenDocComment, ResolveDocComment,
+};
 pub use docs::{
     DocDto, DocFileDto, DocGroupDto, DocHitDto, DocListDto, DocSearchDto, DocSectionDto,
     DocSourceDto, DocSourceStateDto, DocTicketDto, DocTicketsDto, WriteSection,
 };
 pub use events::{ChangeDto, ChangeOpDto, EntityDto, StreamPosition};
-pub use extract::{ApiJson, ApiPath, ApiQuery};
+pub use extract::{ApiJson, ApiPath, ApiQuery, SecretJson};
 pub use favorites::{FavoriteDto, FavoriteList, MarkFavorite, ResumptionDto};
 pub use health::Health;
 pub use hooks::{HookEventDto, HookEventList, HookKindDto, HookReplyDto, RecordedHookDto};
@@ -243,8 +248,8 @@ pub use notes::{
 };
 pub use notification_settings::{
     DeliveryDto, DiscordDto, NotificationEventDto, NotificationSettingsDto, NtfyDto, QuietHoursDto,
-    TelegramDto, UpdateDiscord, UpdateNotificationSettings, UpdateNtfy, UpdateQuietHours,
-    UpdateTelegram,
+    SetChannelSecret, TelegramDto, UpdateDiscord, UpdateNotificationSettings, UpdateNtfy,
+    UpdateQuietHours, UpdateTelegram,
 };
 pub use notifications::{NotificationChannelDto, TestNotification};
 pub use plugin::{
@@ -320,7 +325,13 @@ pub const API_PREFIX: &str = "/api/v1";
 #[derive(OpenApi)]
 #[openapi(
     info(title = "NULLRADIX API"),
-    components(schemas(Problem, ChangeDto, StreamPosition, CodeDirectionDto)),
+    components(schemas(
+        Problem,
+        ChangeDto,
+        StreamPosition,
+        CodeDirectionDto,
+        DocCommentFilterDto
+    )),
     modifiers(&SecuritySchemes),
     security(("bearer" = []), ("session" = [], "key" = []))
 )]
@@ -371,6 +382,7 @@ pub struct ApiState {
     pub logins: Arc<LoginService>,
     pub boards: Arc<BoardService>,
     pub docs: Arc<DocsService>,
+    pub doc_comments: Arc<DocCommentService>,
     pub tickets: Arc<TicketService>,
     pub dependency_graph: Arc<DependencyGraphService>,
     pub spec_progress: Arc<SpecProgressService>,
@@ -470,6 +482,10 @@ fn extension_routes(router: OpenApiRouter<ApiState>) -> OpenApiRouter<ApiState> 
             notification_settings::notification_settings,
             notification_settings::patch_notification_settings
         ))
+        .routes(routes!(
+            notification_settings::set_channel_secret,
+            notification_settings::clear_channel_secret
+        ))
         .routes(routes!(notifications::test_notification))
         .routes(routes!(autostart::autostart, autostart::set_autostart))
         .routes(routes!(plugin::plugin))
@@ -562,6 +578,23 @@ fn doc_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(docs::write_doc_section))
         // routes registered above this layer get the body limit
         .layer(DefaultBodyLimit::max(docs::SECTION_BODY_MAX))
+        .merge(doc_comment_routes())
+}
+
+fn doc_comment_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(
+            doc_comments::list_doc_comments,
+            doc_comments::create_doc_comment
+        ))
+        .routes(routes!(
+            doc_comments::get_doc_comment,
+            doc_comments::edit_doc_comment,
+            doc_comments::delete_doc_comment
+        ))
+        .routes(routes!(doc_comments::resolve_doc_comment))
+        .routes(routes!(doc_comments::reopen_doc_comment))
+        .layer(DefaultBodyLimit::max(doc_comments::COMMENT_BODY_MAX))
 }
 
 fn search_routes() -> OpenApiRouter<ApiState> {
@@ -1567,6 +1600,14 @@ pub(crate) mod tests {
         );
         let pauses = assembled.pauses.clone();
         let (backups, backups_dir) = test_backups(&store, runs.clone(), &signal, dir);
+        let docs = Arc::new(DocsService::new(
+            boards.clone(),
+            runners.clone(),
+            store.clone(),
+            store.clone(),
+            Arc::new(SystemClock),
+            signal.clone(),
+        ));
         let router = router(ApiState {
             auth: auth.clone(),
             projects: projects.clone(),
@@ -1603,14 +1644,8 @@ pub(crate) mod tests {
             usage,
             logins: logins.clone(),
             boards: boards.clone(),
-            docs: Arc::new(DocsService::new(
-                boards.clone(),
-                runners.clone(),
-                store.clone(),
-                store.clone(),
-                Arc::new(SystemClock),
-                signal.clone(),
-            )),
+            docs: docs.clone(),
+            doc_comments: Arc::new(DocCommentService::new(docs, Arc::new(UuidV7Generator))),
             tickets,
             dependency_graph: Arc::new(DependencyGraphService::new(store.clone())),
             spec_progress: Arc::new(SpecProgressService::new(store.clone())),
