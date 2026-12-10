@@ -177,7 +177,9 @@ describe('the docs page board', () => {
     renderApp(`/docs?board=${SIDE_BOARD_ID}`);
     expect(await screen.findByRole('treeitem', { name: 'GLOSSARY.md' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Board' })).toHaveTextContent('ARC / Side');
-    expect(api.requests(`GET ${LIST}`)).toHaveLength(0);
+    expect(api.requests(`GET ${sideList}`)).not.toHaveLength(0);
+    // the nav counts the chosen board; the tree shows the board of the address
+    expect(screen.queryByRole('treeitem', { name: '2026-12-01-login-design.md' })).toBeNull();
     expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBe(BOARD_ID);
   });
 

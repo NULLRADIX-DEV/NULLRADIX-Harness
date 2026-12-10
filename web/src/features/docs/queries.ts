@@ -9,6 +9,8 @@ export type DocFile = components['schemas']['DocFileDto'];
 export type DocSection = components['schemas']['DocSectionDto'];
 export type DocGroup = components['schemas']['DocGroupDto'];
 export type DocSource = components['schemas']['DocSourceDto'];
+export type DocSearch = components['schemas']['DocSearchDto'];
+export type DocHit = components['schemas']['DocHitDto'];
 export type WriteSectionInput = components['schemas']['WriteSection'];
 
 export const docKeys = {
@@ -17,7 +19,21 @@ export const docKeys = {
   // the newest time of the file is part of the key, so a changed document is read again
   file: (boardId: string, path: string, modifiedAt: number) =>
     [...docKeys.all, 'file', boardId, path, modifiedAt] as const,
+  search: (boardId: string, q: string) => [...docKeys.all, 'search', boardId, q] as const,
 };
+
+// The most hits the daemon sends for one search.
+export const SEARCH_HITS_MAX = 100;
+
+// How often the open docs page reads the list again while it is shown.
+export const DOCS_REFRESH_MS = 15_000;
+
+// Only the docs page asks for this; a file edited on disk makes no change the feed reports.
+export const DOCS_WATCH = {
+  refetchOnMount: 'always',
+  refetchInterval: DOCS_REFRESH_MS,
+  refetchIntervalInBackground: false,
+} as const;
 
 // A board or repository change moves where the documents come from.
 export const docsLive: ChangeRegistry = {
@@ -33,6 +49,18 @@ export function docsQuery(projectId: string, boardId: string) {
       unwrap(
         await api.GET('/api/v1/projects/{projectId}/boards/{boardId}/docs', {
           params: { path: { projectId, boardId } },
+        }),
+      ),
+  });
+}
+
+export function docSearchQuery(projectId: string, boardId: string, q: string) {
+  return queryOptions({
+    queryKey: docKeys.search(boardId, q),
+    queryFn: async () =>
+      unwrap(
+        await api.GET('/api/v1/projects/{projectId}/boards/{boardId}/docs/search', {
+          params: { path: { projectId, boardId }, query: { q } },
         }),
       ),
   });

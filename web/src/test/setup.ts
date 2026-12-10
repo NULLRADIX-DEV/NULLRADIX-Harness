@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { forgetUnsavedBoardChoice } from '../features/board/useBoardChoice';
+import { forgetUnsavedSeen } from '../features/docs/docsSeen';
 import { forgetPendingDeletes } from '../features/tickets/pendingStore';
 import { FakeEventSource } from './eventSource';
 import { mockMatchMedia } from './matchMedia';
@@ -20,6 +21,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   forgetUnsavedBoardChoice();
+  forgetUnsavedSeen();
   forgetPendingDeletes();
   // a test in the node environment has no window
   if (typeof window !== 'undefined') {

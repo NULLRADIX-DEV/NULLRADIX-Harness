@@ -27,12 +27,17 @@ export function DocViewer({
   item,
   file,
   articleRef,
+  term,
+  jump,
   onEdit,
 }: {
   path: string;
   item: DocItem | undefined;
   file: UseQueryResult<DocFile>;
   articleRef: RefObject<HTMLElement | null>;
+  // a search term to mark, and the visit of the page it belongs to
+  term: string | null;
+  jump: string;
   // an editor is wanted; the page keeps it, whatever this view shows next
   onEdit: (editing: Editing) => void;
 }) {
@@ -61,7 +66,16 @@ export function DocViewer({
       </SkeletonGroup>
     );
   }
-  return <LoadedDoc path={path} data={file.data} articleRef={articleRef} onEdit={onEdit} />;
+  return (
+    <LoadedDoc
+      path={path}
+      data={file.data}
+      articleRef={articleRef}
+      term={term}
+      jump={jump}
+      onEdit={onEdit}
+    />
+  );
 }
 
 // A document that is read: headings and selections open the section editor where it may be edited.
@@ -69,11 +83,15 @@ function LoadedDoc({
   path,
   data,
   articleRef,
+  term,
+  jump,
   onEdit,
 }: {
   path: string;
   data: DocFile;
   articleRef: RefObject<HTMLElement | null>;
+  term: string | null;
+  jump: string;
   onEdit: (editing: Editing) => void;
 }) {
   // the text it was made on, so a newer text of the document drops it
@@ -117,6 +135,8 @@ function LoadedDoc({
             source={data.content}
             title={data.title}
             sections={data.sections}
+            term={term}
+            jump={jump}
             onEdit={
               data.editable
                 ? (index) => {
