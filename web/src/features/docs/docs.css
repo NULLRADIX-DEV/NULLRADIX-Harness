@@ -411,3 +411,85 @@
   width: 16px;
   height: 16px;
 }
+
+/* A dot on a document that changed since the person last looked */
+.docs-new-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+}
+
+/* The hits of a text search */
+.docs-search-status {
+  min-height: 1.5em;
+  margin: 0 var(--space-2) var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.docs-hits {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.docs-hit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--text-soft);
+  font-size: var(--text-ui);
+  text-decoration: none;
+}
+
+.docs-hit:hover {
+  background: var(--nav-active-bg);
+  color: var(--text);
+}
+
+.docs-hit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.docs-hit-where {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.docs-hit-text {
+  overflow-wrap: anywhere;
+}
+
+.docs-hit mark {
+  border-radius: var(--radius-sm);
+  background: var(--mark);
+  color: var(--text);
+}
+
+/* The term of a search, marked in the open document */
+::highlight(docs-search) {
+  background-color: var(--mark);
+  color: var(--text);
+}
+
+@media (forced-colors: active) {
+  .docs-new-dot {
+    background: Highlight;
+  }
+
+  .docs-hit mark {
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  ::highlight(docs-search) {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+}

@@ -7,6 +7,7 @@ import {
   buildTree,
   filterDocs,
   isFiltering,
+  newestIn,
   visibleRows,
   type DocFilter,
   type FolderNode,
@@ -26,6 +27,7 @@ export function DocTree({
   docs,
   filter,
   currentPath,
+  since,
   href,
   onNavigate,
 }: {
@@ -33,6 +35,8 @@ export function DocTree({
   docs: readonly DocItem[];
   filter: DocFilter;
   currentPath: string | null;
+  // documents changed after this time carry a dot; null marks none
+  since: number | null;
   href: (path: string) => string;
   // a document was chosen, by the pointer or the keys
   onNavigate?: () => void;
@@ -141,6 +145,11 @@ export function DocTree({
   function renderRow({ node, level }: Pick<Row, 'node' | 'level'>) {
     const open = node.kind === 'folder' && isOpen(node);
     const current = node.kind === 'file' && node.doc.path === currentPath;
+    // a folded folder shows the dot of what it hides
+    const fresh = since !== null && (node.kind === 'file' || !open) && newestIn(node) > since;
+    const label = fresh
+      ? `${node.label}, ${node.kind === 'file' ? 'new' : 'has new documents'}`
+      : node.label;
     const content = (
       <>
         {node.kind === 'folder' ? (
@@ -156,6 +165,7 @@ export function DocTree({
           <FileGlyph group={node.doc.group} />
         )}
         <span className="docs-tree-label">{node.label}</span>
+        {fresh && <span className="docs-new-dot" aria-hidden="true" />}
       </>
     );
     return (
@@ -166,7 +176,7 @@ export function DocTree({
           else items.current.set(node.id, element);
         }}
         role="treeitem"
-        aria-label={node.label}
+        aria-label={label}
         aria-level={level}
         aria-expanded={node.kind === 'folder' ? open : undefined}
         aria-selected={node.kind === 'file' ? current : undefined}

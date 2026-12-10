@@ -1,14 +1,31 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { expect, test } from '../support/fixtures';
+import { text } from '../support/json';
 import { seedProject } from '../support/seed';
 
+// The browser keeps the marks of a text search in the Custom Highlight registry.
+function markedPlaces(): number {
+  const { CSS } = globalThis as unknown as { CSS: { highlights: Map<string, Set<unknown>> } };
+  return CSS.highlights.get('docs-search')?.size ?? 0;
+}
+
+// The browser tells the page that its window is in view again.
+function comeBack(): void {
+  const page = globalThis as unknown as {
+    Event: new (type: string) => unknown;
+    dispatchEvent: (event: unknown) => boolean;
+  };
+  page.dispatchEvent(new page.Event('visibilitychange'));
+}
+
 const SPEC = 'docs/superpowers/specs/2026-12-01-login-design.md';
+const PLAN = 'docs/superpowers/plans/2026-12-01-login.md';
 
 const DOCS: Record<string, string> = {
   [SPEC]:
     '# Login design\n\nHow people sign in.\n\n## Goals\n\nShort sign in.\n\n## Risks\n\nNone.\n',
-  'docs/superpowers/plans/2026-12-01-login.md': '# Login plan\n\nSteps.\n',
+  [PLAN]: '# Login plan\n\nSteps.\n',
   'docs/adr/0001-store.md': '# Use SQLite\n\nOne file.\n',
   'GLOSSARY.md': '# Glossary\n\nTerms.\n',
 };
@@ -88,4 +105,71 @@ test('a section is edited in place, and a change on disk meanwhile asks first', 
   await page.getByRole('button', { name: 'Discard' }).click();
   await expect(editor).toHaveValue('## Risks\n\nFew.\n');
   await expect(choice).toHaveCount(0);
+});
+
+test('a text search lists the hits and marks the term in the document it opens', async ({
+  page,
+  daemon,
+}) => {
+  const seed = await seedProject(daemon, { repository: true });
+  for (const [name, content] of Object.entries(DOCS)) {
+    const file = join(seed.repository, name);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, content);
+  }
+
+  await page.goto('/docs');
+  await page.getByRole('radio', { name: 'Search text' }).click();
+  await page.getByRole('searchbox', { name: 'Search document text' }).fill('sign in');
+  const hits = page.getByRole('list', { name: 'Search hits' });
+  await expect(hits.getByRole('link')).toHaveCount(2);
+  await expect(hits.getByRole('link').first()).toContainText(`${SPEC}:3`);
+
+  await hits.getByRole('link').first().click();
+  await expect(page).toHaveURL(/q=sign\+in/);
+  await expect(page.getByRole('heading', { name: 'Goals', level: 2 })).toBeVisible();
+  await expect.poll(() => page.evaluate(markedPlaces)).toBe(2);
+});
+
+test('a document changed since the last visit carries a dot and counts in the nav', async ({
+  page,
+  daemon,
+}) => {
+  const seed = await seedProject(daemon, { repository: true });
+  for (const [name, content] of Object.entries(DOCS)) {
+    const file = join(seed.repository, name);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, content);
+  }
+  const nav = page.getByRole('navigation', { name: 'Main navigation' });
+  const link = nav.getByRole('link', { name: 'Docs' });
+
+  await link.click();
+  const tree = page.getByRole('tree', { name: 'Documents' });
+  await expect(tree.getByRole('treeitem')).not.toHaveCount(0);
+  await expect(tree.locator('.docs-new-dot')).toHaveCount(0);
+  const key = `nullradix-docs-seen-${seed.boardId}`;
+  await expect.poll(() => page.evaluate((name) => localStorage.getItem(name), key)).not.toBeNull();
+
+  // the page saves what it sees while open, so the change comes after leaving it
+  await nav.getByRole('link', { name: 'Dashboard' }).click();
+  const docs = `/api/v1/projects/${seed.projectId}/boards/${seed.boardId}/docs`;
+  const read = await daemon.api('GET', `${docs}/file?path=${encodeURIComponent(PLAN)}`);
+  await daemon.api('PUT', `${docs}/section`, {
+    path: PLAN,
+    startLine: 3,
+    endLine: 3,
+    content: 'New steps.',
+    expectedHash: text(read, 'hash'),
+  });
+  // the nav reads a list older than 5 seconds again when the window comes back into view
+  await expect(async () => {
+    await page.evaluate(comeBack);
+    await expect(link.locator('.nav-count')).toHaveText('1', { timeout: 1000 });
+  }).toPass({ timeout: 20_000 });
+
+  await link.click();
+  await expect(tree.getByRole('treeitem', { name: '2026-12-01-login.md, new' })).toBeVisible();
+  await expect(tree.locator('.docs-new-dot')).toHaveCount(1);
+  await expect(link.locator('.nav-count')).toHaveCount(0);
 });
