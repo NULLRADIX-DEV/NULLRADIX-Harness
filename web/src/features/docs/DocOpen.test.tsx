@@ -120,6 +120,8 @@ describe('the open menu of a document', () => {
       await screen.findByText('Opening a document is not available in this window.'),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: MENU })).not.toBeInTheDocument();
+    // the focus stays in the document instead of falling back to the page
+    expect(screen.getByRole('article')).toHaveFocus();
     // another document of the visit has no menu either
     await userEvent.click(await screen.findByTitle('Glossary'));
     await screen.findByRole('heading', { name: 'Terms' });

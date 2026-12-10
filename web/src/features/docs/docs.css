@@ -216,6 +216,11 @@
   margin: 0 auto;
 }
 
+/* focus lands here after the open menu goes away; it is no control */
+.docs-doc:focus {
+  outline: none;
+}
+
 .docs-doc-head {
   display: flex;
   flex-wrap: wrap;

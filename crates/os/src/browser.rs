@@ -1,6 +1,7 @@
-use std::ffi::OsString;
+use std::env;
+use std::ffi::{OsStr, OsString};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 
@@ -22,7 +23,8 @@ pub fn reveal_file(file: &Path) -> io::Result<()> {
             "a file is revealed by its full path",
         ));
     }
-    match reveal_call(THIS_PLATFORM, file)? {
+    let system_root = env::var_os("SystemRoot");
+    match reveal_call(THIS_PLATFORM, file, system_root.as_deref())? {
         Some(call) => start(&call),
         None => match file.parent() {
             Some(folder) => open_folder(folder),
@@ -49,40 +51,71 @@ const THIS_PLATFORM: Platform = if cfg!(windows) {
     Platform::Other
 };
 
-/// A program with its arguments; the file is one argument of its own, never part of a line.
+/// One argument of a call.
+#[derive(Debug, PartialEq, Eq)]
+enum Arg {
+    /// Quoted by the system as needed.
+    Plain(OsString),
+    /// Written to the command line as it is; Explorer parses its own quotes.
+    Raw(OsString),
+}
+
+/// A program with its arguments; the file is never part of a shell line.
 #[derive(Debug, PartialEq, Eq)]
 struct RevealCall {
-    program: &'static str,
-    args: Vec<OsString>,
+    program: PathBuf,
+    args: Vec<Arg>,
 }
 
 /// The call that selects `file` in the file manager; none where only a folder can be shown.
-fn reveal_call(platform: Platform, file: &Path) -> io::Result<Option<RevealCall>> {
+fn reveal_call(
+    platform: Platform,
+    file: &Path,
+    system_root: Option<&OsStr>,
+) -> io::Result<Option<RevealCall>> {
     match platform {
         Platform::Windows => {
             let text = file.to_str().ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidInput, "the path is not text")
             })?;
-            // Explorer selects only a path written with backslashes
+            // a file name cannot hold a quote, so none can end the quoted path early
+            if text.contains('"') {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the path holds a quote",
+                ));
+            }
+            let root = system_root
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "SystemRoot is not set"))?;
+            // Explorer splits at commas and selects only a quoted path with backslashes
+            let select = format!("/select,\"{}\"", text.replace('/', "\\"));
             Ok(Some(RevealCall {
-                program: "explorer.exe",
-                args: vec![OsString::from(format!(
-                    "/select,{}",
-                    text.replace('/', "\\")
-                ))],
+                program: Path::new(root).join("explorer.exe"),
+                args: vec![Arg::Raw(OsString::from(select))],
             }))
         }
         Platform::MacOs => Ok(Some(RevealCall {
-            program: "/usr/bin/open",
-            args: vec![OsString::from("-R"), file.as_os_str().to_owned()],
+            program: PathBuf::from("/usr/bin/open"),
+            args: vec![
+                Arg::Plain(OsString::from("-R")),
+                Arg::Plain(file.as_os_str().to_owned()),
+            ],
         })),
         Platform::Other => Ok(None),
     }
 }
 
 fn start(call: &RevealCall) -> io::Result<()> {
-    let mut child = Command::new(call.program)
-        .args(&call.args)
+    let mut command = Command::new(&call.program);
+    for arg in &call.args {
+        match arg {
+            Arg::Plain(text) => {
+                command.arg(text);
+            }
+            Arg::Raw(text) => add_raw(&mut command, text),
+        }
+    }
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -92,38 +125,83 @@ fn start(call: &RevealCall) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn add_raw(command: &mut Command, text: &OsStr) {
+    use std::os::windows::process::CommandExt;
+    command.raw_arg(text);
+}
+
+/// Only Windows builds raw arguments; elsewhere the text is one plain argument.
+#[cfg(not(windows))]
+fn add_raw(command: &mut Command, text: &OsStr) {
+    command.arg(text);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const ROOT: &str = r"C:\Windows";
+
+    fn windows(file: &str) -> io::Result<Option<RevealCall>> {
+        reveal_call(Platform::Windows, Path::new(file), Some(OsStr::new(ROOT)))
+    }
+
+    fn select(file: &str) -> Vec<Arg> {
+        windows(file).unwrap().unwrap().args
+    }
+
+    fn raw(text: &str) -> Vec<Arg> {
+        vec![Arg::Raw(OsString::from(text))]
+    }
+
     #[test]
-    fn windows_selects_the_file_with_one_argument_in_backslash_form() {
-        let call = reveal_call(Platform::Windows, Path::new("C:/work/my repo/docs/a,b.md"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(call.program, "explorer.exe");
+    fn windows_quotes_a_path_with_a_comma_and_no_space() {
+        // regression: Explorer splits an unquoted argument at the comma and selects another item
         assert_eq!(
-            call.args,
-            [OsString::from(r"/select,C:\work\my repo\docs\a,b.md")]
+            select("C:/work/a,b/repo/docs/adr/0001-a.md"),
+            raw(r#"/select,"C:\work\a,b\repo\docs\adr\0001-a.md""#)
         );
     }
 
     #[test]
+    fn windows_quotes_a_path_with_a_space_in_backslash_form() {
+        assert_eq!(
+            select("C:/work/my repo/GLOSSARY.md"),
+            raw(r#"/select,"C:\work\my repo\GLOSSARY.md""#)
+        );
+    }
+
+    #[test]
+    fn windows_never_lets_a_quote_end_the_path_early() {
+        let refused = windows(r#"C:\work\x" /e,C:\a.md"#).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn windows_starts_explorer_by_its_full_path() {
+        let call = windows("C:/work/a.md").unwrap().unwrap();
+        assert_eq!(call.program, Path::new(ROOT).join("explorer.exe"));
+        let missing = reveal_call(Platform::Windows, Path::new("C:/work/a.md"), None);
+        assert_eq!(missing.unwrap_err().kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
     fn macos_reveals_the_file_as_an_argument_of_its_own() {
-        let call = reveal_call(Platform::MacOs, Path::new("/work/my repo/a;b.md"))
+        let call = reveal_call(Platform::MacOs, Path::new("/work/my repo/a;b.md"), None)
             .unwrap()
             .unwrap();
-        assert_eq!(call.program, "/usr/bin/open");
+        assert_eq!(call.program, Path::new("/usr/bin/open"));
         assert_eq!(
             call.args,
-            ["-R", "/work/my repo/a;b.md"].map(OsString::from)
+            ["-R", "/work/my repo/a;b.md"].map(|text| Arg::Plain(OsString::from(text)))
         );
     }
 
     #[test]
     fn other_systems_have_no_select_call_and_show_the_folder() {
         assert_eq!(
-            reveal_call(Platform::Other, Path::new("/work/a.md")).unwrap(),
+            reveal_call(Platform::Other, Path::new("/work/a.md"), None).unwrap(),
             None
         );
     }

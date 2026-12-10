@@ -197,7 +197,11 @@ export function DocsBench({
           projectId: board.projectId,
           boardId: board.id,
           available: !shellRefused,
-          onUnavailable: onShellRefused,
+          onUnavailable: () => {
+            // the menu holding the focus goes away; the document takes it, not the page
+            article.current?.focus();
+            onShellRefused();
+          },
         }}
         onEdit={(next) => {
           setEditing({ ...next, projectId: board.projectId, boardId: board.id });

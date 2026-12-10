@@ -49,7 +49,7 @@ export function DocOpenMenu({ opener, path }: { opener: DocOpener; path: string 
         <button
           ref={trigger}
           type="button"
-          className="btn action-icon docs-open-button"
+          className="btn action-icon"
           aria-haspopup="menu"
           aria-expanded={open}
           aria-label={LABEL}

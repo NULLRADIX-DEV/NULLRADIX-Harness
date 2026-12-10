@@ -114,6 +114,7 @@ function LoadedDoc({
       <article
         ref={articleRef}
         className="docs-doc"
+        tabIndex={-1}
         aria-label={data.title}
         onMouseUp={capture}
         onKeyUp={(event) => {
