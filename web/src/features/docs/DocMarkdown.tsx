@@ -5,6 +5,7 @@ import { ThemeIcon } from '../../shared/ui/ThemeIcon';
 import { Tooltip } from '../../shared/ui/Tooltip';
 import { MarkdownView } from '../markdown/MarkdownView';
 import { headingLabel, headingsMatch, markHeadings, markedHeadings } from './docHeadings';
+import { markTerm } from './docHighlight';
 import type { DocSection } from './queries';
 
 interface Spot {
@@ -20,19 +21,24 @@ function same(a: readonly Spot[], b: readonly Spot[]): boolean {
   );
 }
 
-// The rendered document; with `onEdit`, its h2 and h3 headings get an edit button.
+// The rendered document with the term marked; with `onEdit`, h2 and h3 get an edit button.
 export function DocMarkdown({
   source,
   title,
   sections,
+  term,
+  jump = '',
   onEdit,
 }: {
   source: string;
   title: string;
   sections: readonly DocSection[];
+  term?: string | null | undefined;
+  jump?: string | undefined;
   onEdit?: ((index: number) => void) | undefined;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const jumped = useRef<string | null>(null);
   const [spots, setSpots] = useState<readonly Spot[]>([]);
   const editable = onEdit !== undefined;
 
@@ -61,6 +67,18 @@ export function DocMarkdown({
     if (root.current !== null) markHeadings(root.current);
     place();
   }, [source, place]);
+
+  // a newer text marks again but keeps the place the person has scrolled to
+  useLayoutEffect(() => {
+    const text = root.current?.querySelector('.md');
+    if (text == null || !term) return undefined;
+    const { first, clear } = markTerm(text, term);
+    if (first !== null && jumped.current !== jump) {
+      jumped.current = jump;
+      first.startContainer.parentElement?.scrollIntoView({ block: 'center' });
+    }
+    return clear;
+  }, [source, term, jump]);
 
   // diagrams and images change the height after the first paint
   useEffect(() => {

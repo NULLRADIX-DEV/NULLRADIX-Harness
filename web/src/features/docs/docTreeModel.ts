@@ -104,6 +104,13 @@ export function groupsOf(docs: readonly DocItem[]): DocGroup[] {
   return GROUPS.filter((group) => present.has(group));
 }
 
+// The newest change time of the documents in the node.
+export function newestIn(node: TreeNode): number {
+  return node.kind === 'file'
+    ? node.doc.modifiedAt
+    : node.children.reduce((newest, child) => Math.max(newest, newestIn(child)), 0);
+}
+
 // "N docs", or "x of N" while a filter hides some.
 export function countLabel(total: number, shown: number): string {
   if (shown !== total) return `${String(shown)} of ${String(total)}`;
