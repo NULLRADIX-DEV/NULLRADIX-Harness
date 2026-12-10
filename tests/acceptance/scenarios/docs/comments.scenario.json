@@ -47,13 +47,7 @@
         "body": {
           "label": "init a repository",
           "program": "git",
-          "args": [
-            "init",
-            "-q",
-            "-b",
-            "main",
-            "arches"
-          ],
+          "args": ["init", "-q", "-b", "main", "arches"],
           "cwd": "{{WORK}}",
           "timeoutSeconds": 30
         }
