@@ -1,7 +1,7 @@
 import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage, type ProblemMessages } from '../../shared/api/problemMessage';
 import { ticketCount } from '../board/boardMessages';
-import { TEXT_MAX, draftIndexOf } from './draftModel';
+import { TEXT_MAX, draftFieldOf } from './draftModel';
 
 export const RUNNING_MESSAGE = 'A draft is already being written for this board.';
 export const NO_ACCOUNT_MESSAGE = 'No account is free. Add or free one in Settings > Accounts.';
@@ -35,13 +35,18 @@ export function cancelProblem(error: unknown): string | null {
   return problemMessage(error, COMMON, 'Could not cancel the draft. Try again.');
 }
 
-// The messages of the rows an accept refused, by 0-based draft position.
-export function rowProblems(error: unknown): ReadonlyMap<number, string> {
-  const found = new Map<number, string>();
+// What an accept refused: the first message of each field, by 0-based draft position.
+export type RowProblems = ReadonlyMap<number, ReadonlyMap<string, string>>;
+
+export function rowProblems(error: unknown): RowProblems {
+  const found = new Map<number, Map<string, string>>();
   if (!(error instanceof ApiProblemError)) return found;
   for (const issue of error.fields) {
-    const index = draftIndexOf(issue.field);
-    if (index !== null && !found.has(index)) found.set(index, issue.message);
+    const at = draftFieldOf(issue.field);
+    if (at === null) continue;
+    const fields = found.get(at.index) ?? new Map<string, string>();
+    if (!fields.has(at.name)) fields.set(at.name, issue.message);
+    found.set(at.index, fields);
   }
   return found;
 }
