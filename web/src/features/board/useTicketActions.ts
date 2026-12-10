@@ -35,7 +35,7 @@ export interface TicketActions {
   saveFailed: boolean;
   // The error of the last change; a later success clears it.
   failure: unknown;
-  // The error of the change that just returned false, readable before the next render.
+  // The last error, readable before the next render; a refusal keeps the earlier one.
   lastFailure: () => unknown;
   // A change that met a newer version and waits for the person's choice.
   choice: TicketConflict | null;

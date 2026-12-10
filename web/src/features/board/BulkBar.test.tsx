@@ -101,6 +101,19 @@ describe('bulk actions', () => {
     expect(await screen.findByRole('button', { name: 'Open accounts' })).toBeInTheDocument();
   });
 
+  it('offers no fix when part of a move into planning went through', async () => {
+    const server = await setup();
+    server.api.set(`POST /api/v1/tickets/${key(2)}/move`, () =>
+      problem(409, 'dispatch-no-account', 'the start was refused'),
+    );
+    select('Card 1', 'Card 2');
+    await chooseMove('In planning');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Moved 1 of 2; the plan run started - 1 failed: ARC-0002',
+    );
+    expect(screen.queryByRole('button', { name: 'Open accounts' })).toBeNull();
+  });
+
   it('offers no fix when the failed tickets of a move have different problems', async () => {
     const server = await setup();
     server.api.set(`POST /api/v1/tickets/${key(1)}/move`, () =>

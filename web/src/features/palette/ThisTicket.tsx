@@ -56,6 +56,7 @@ function TicketRunner({
             ? await actions.move(action.status)
             : await actions.setPriority(action.priority);
         if (!done) {
+          // a refused change keeps the earlier error
           const error = actions.lastFailure();
           const message = ticketProblem(error, ticket) ?? `Could not change ${key}.`;
           problemToast(message, error, { boardId: ticket.boardId });
