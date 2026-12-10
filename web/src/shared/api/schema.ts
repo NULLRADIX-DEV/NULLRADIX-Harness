@@ -1465,6 +1465,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_doc_comments"];
+        put?: never;
+        post: operations["create_doc_comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/comments/{commentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_doc_comment"];
+        put?: never;
+        post?: never;
+        delete: operations["delete_doc_comment"];
+        options?: never;
+        head?: never;
+        patch: operations["edit_doc_comment"];
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/comments/{commentId}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reopen_doc_comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/comments/{commentId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resolve_doc_comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/boards/{boardId}/docs/file": {
         parameters: {
             query?: never;
@@ -2269,6 +2333,22 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["patch_notification_settings"];
+        trace?: never;
+    };
+    "/api/v1/settings/notifications/{channel}/secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_channel_secret"];
+        post?: never;
+        delete: operations["clear_channel_secret"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/settings/step-up": {
@@ -4064,6 +4144,27 @@ export interface components {
             name: string;
             point: components["schemas"]["ExtensionPointDto"];
         };
+        /** @description A new comment; text and quote are trimmed. */
+        CreateDocComment: {
+            /**
+             * Format: int64
+             * @description Included; not before `startLine`.
+             */
+            endLine?: number | null;
+            /** @description The heading around the passage; cut to 200 characters. */
+            heading?: string | null;
+            /** @description The document, relative to the checkout. */
+            path: string;
+            /** @description The selected text; cut to 500 characters. */
+            quote: string;
+            /**
+             * Format: int64
+             * @description From 1; with `endLine`.
+             */
+            startLine?: number | null;
+            /** @description 1 to 4000 characters. */
+            text: string;
+        };
         /** @description A new entry; an agent's lands as a proposal unless it is a plain experience. */
         CreateMemory: {
             always?: boolean;
@@ -4464,6 +4565,58 @@ export interface components {
          * @enum {string}
          */
         DisplayStateDto: "idle" | "running" | "waiting" | "ended" | "stale";
+        /** @description A comment on a passage of a document; timestamps are Unix milliseconds. */
+        DocCommentDto: {
+            /** @description Comments written before authors were kept have none. */
+            author?: string | null;
+            /** Format: int64 */
+            createdAt: number;
+            /**
+             * Format: int32
+             * @description Included.
+             */
+            endLine?: number | null;
+            /** @description The heading around the passage. */
+            heading?: string | null;
+            /** @description `K-` and 8 lower-case hex digits. */
+            id: string;
+            /** @description The document it belongs to, relative to the checkout. */
+            path: string;
+            /** @description The selected text, at most 500 characters. */
+            quote: string;
+            /** @description The answer of whoever resolved it. */
+            resolution?: string | null;
+            /** Format: int64 */
+            resolvedAt?: number | null;
+            resolvedBy?: string | null;
+            /**
+             * Format: int32
+             * @description From 1, on the text of the document as the read gave it.
+             */
+            startLine?: number | null;
+            status: components["schemas"]["DocCommentStatusDto"];
+            text: string;
+            /**
+             * Format: int64
+             * @description Sent back with a change to the comment.
+             */
+            version: number;
+        };
+        /**
+         * @description Which comments a list holds.
+         * @enum {string}
+         */
+        DocCommentFilterDto: "open" | "resolved" | "all";
+        DocCommentListDto: {
+            /** @description By document path, then oldest first; at most 5000. */
+            items: components["schemas"]["DocCommentDto"][];
+            /** @description More comments than the limit were there. */
+            truncated: boolean;
+            /** @description Documents whose comments file cannot be read; their comments are left out. */
+            unreadable: string[];
+        };
+        /** @enum {string} */
+        DocCommentStatusDto: "open" | "resolved";
         /** @description A document of the board; timestamps are Unix milliseconds. */
         DocDto: {
             /** @description `YYYY-MM-DD` when the file name starts with a date and a dash. */
@@ -4564,6 +4717,15 @@ export interface components {
             /** @description 0-based position in the answer of the model. */
             index: number;
             reason: string;
+        };
+        EditDocComment: {
+            /** @description 1 to 4000 characters. */
+            text: string;
+            /**
+             * Format: int64
+             * @description The version the change is based on.
+             */
+            version: number;
         };
         /** @description The text in charge of a name right now. */
         EffectiveDto: {
@@ -5939,6 +6101,13 @@ export interface components {
              */
             version: number;
         };
+        ReopenDocComment: {
+            /**
+             * Format: int64
+             * @description The version the change is based on.
+             */
+            version: number;
+        };
         RepositoryDepsDto: {
             map: components["schemas"]["CodeIndexDto"];
             repository: components["schemas"]["CodeRepositoryDto"];
@@ -6023,6 +6192,15 @@ export interface components {
             today: number;
             /** Format: int64 */
             wip: number;
+        };
+        ResolveDocComment: {
+            /** @description What was done about it, 1 to 4000 characters. */
+            resolution?: string | null;
+            /**
+             * Format: int64
+             * @description The version the change is based on.
+             */
+            version: number;
         };
         RestoreBackup: {
             /** @description The backup name again, or the file name of the path, typed by the person. */
@@ -6548,6 +6726,14 @@ export interface components {
              * @description Version the change is based on.
              */
             version: number;
+        };
+        /** @description The secret of a channel: the ntfy token, the Telegram bot token or the Discord webhook URL. */
+        SetChannelSecret: {
+            /**
+             * Format: password
+             * @description An ntfy token, a Telegram bot token as `<id>:<secret>` or a Discord webhook URL.
+             */
+            value: string;
         };
         SetClaudeTheme: {
             /** @description Put the Claude part of the chosen theme into the Claude config folders, or take it out. */
@@ -13677,6 +13863,473 @@ export interface operations {
             };
         };
     };
+    list_doc_comments: {
+        parameters: {
+            query?: {
+                /** @description One document, relative to the checkout; every document of the board when left out. */
+                path?: string;
+                /** @description Which comments; `open` when left out. */
+                status?: components["schemas"]["DocCommentFilterDto"];
+            };
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocCommentListDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of the board or is gone */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `board-repository-missing`, `checkout-missing`, `doc-comments-unreadable` for the comments file of the one document asked for, `query-invalid`, `path-invalid` for an id that is no UUID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_doc_comment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateDocComment"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    /** @description URL of the new comment */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocCommentDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of the board or is gone */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `doc-comments-changed` when the comments of the document changed meanwhile */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `board-repository-missing`, `checkout-missing`, `doc-comment-invalid` with the field `text`, `startLine` or `endLine`, `doc-comments-unreadable`, `doc-comments-full`, `input-invalid`, `path-invalid` for an id that is no UUID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_doc_comment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+                /** @description Comment id, such as `K-1a2b3c4d`. */
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocCommentDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found`, `board-not-found`, `doc-comment-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `board-repository-missing`, `checkout-missing`, `path-invalid` for an id that is no UUID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_doc_comment: {
+        parameters: {
+            query: {
+                /** @description The version the deletion is based on. */
+                version: number;
+            };
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+                /** @description Comment id, such as `K-1a2b3c4d`. */
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The comment is gone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found`, `board-not-found`, `doc-not-found` when the document is gone, `doc-comment-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version-conflict` for a stale version, `doc-comments-changed` when the comments of the document changed meanwhile */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `board-repository-missing`, `checkout-missing`, `doc-comments-full`, `version-invalid`, `query-invalid`, `path-invalid` for an id that is no UUID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    edit_doc_comment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+                /** @description Comment id, such as `K-1a2b3c4d`. */
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditDocComment"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocCommentDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found`, `board-not-found`, `doc-not-found` when the document is gone, `doc-comment-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version-conflict` for a stale version, `doc-comments-changed` when the comments of the document changed meanwhile */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `board-repository-missing`, `checkout-missing`, `doc-comment-invalid` with the field `text`, `doc-comments-full`, `version-invalid`, `input-invalid`, `path-invalid` for an id that is no UUID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reopen_doc_comment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+                /** @description Comment id, such as `K-1a2b3c4d`. */
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReopenDocComment"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocCommentDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found`, `board-not-found`, `doc-not-found` when the document is gone, `doc-comment-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version-conflict` for a stale version, `doc-comments-changed` when the comments of the document changed meanwhile */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `board-repository-missing`, `checkout-missing`, `doc-comments-full`, `version-invalid`, `input-invalid`, `path-invalid` for an id that is no UUID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resolve_doc_comment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+                /** @description Comment id, such as `K-1a2b3c4d`. */
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveDocComment"];
+            };
+        };
+        responses: {
+            /** @description Agents may resolve; `resolvedBy` names the person, or the label of the agent run, or `claude` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocCommentDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found`, `board-not-found`, `doc-not-found` when the document is gone, `doc-comment-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version-conflict` for a stale version, `doc-comments-changed` when the comments of the document changed meanwhile */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `board-repository-missing`, `checkout-missing`, `doc-comment-invalid` with the field `resolution`, `doc-comments-full`, `version-invalid`, `input-invalid`, `path-invalid` for an id that is no UUID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     read_doc: {
         parameters: {
             query: {
@@ -17064,6 +17717,140 @@ export interface operations {
             };
             /** @description `settings-invalid`: a field is null, malformed, too long or lists an unknown or repeated event; the errors name each field path */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_channel_secret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `ntfy`, `telegram` or `discord`. */
+                channel: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetChannelSecret"];
+            };
+        };
+        responses: {
+            /** @description The secret is sealed; it is never returned */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the person in the app sets a secret: `command-change-needs-person` for tokens and agents, `step-up-required` for a session without a confirmation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `notification-channel-not-found`: the channel is not ntfy, telegram or discord */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version-conflict`: the notification settings changed meanwhile; `secret-vault-changed`: the secrets were reset meanwhile */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `notification-secret-invalid`: the value does not have the format of the channel, named as field `value`; `input-invalid`: the body is not an object with one string field `value` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The secret store did not answer (`secret-store-failed`) or the data key cannot be used: `secret-key-missing`, `secret-key-wrong`, `secret-vault-missing` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    clear_channel_secret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `ntfy`, `telegram` or `discord`. */
+                channel: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The secret is gone, or there was none */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only the person in the app removes a secret: `command-change-needs-person` for tokens and agents, `step-up-required` for a session without a confirmation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `notification-channel-not-found`: the channel is not ntfy, telegram or discord */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version-conflict`: the notification settings changed meanwhile */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

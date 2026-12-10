@@ -5,8 +5,12 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
+/// A UUID, or the id of a document comment such as `K-1a2b3c4d`; both are random per run.
 static UUID: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").ok()
+    Regex::new(
+        r"(?i:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|\bK-[0-9a-f]{8}\b",
+    )
+    .ok()
 });
 static SECRET: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\b[0-9a-f]{64}\b").ok());
 /// A full git object name, as `git -c core.abbrev=40` prints commits.
@@ -229,6 +233,20 @@ mod tests {
         let mut clash = json!({ spelled: 1, "<HOME>/x": 2 });
         let error = normalizer.value(&mut clash).unwrap_err().to_string();
         assert!(error.contains("<HOME>/x"), "{error}");
+    }
+
+    #[test]
+    fn a_comment_id_is_an_id_and_lower_case_k_or_a_longer_word_is_not() {
+        let home = std::env::temp_dir();
+        let mut normalizer = Normalizer::new(&[("HOME", &home)], &[]);
+        assert_eq!(
+            normalizer.text("K-1a2b3c4d, K-1a2b3c4d and K-00000002"),
+            "<ID-1>, <ID-1> and <ID-2>"
+        );
+        assert_eq!(
+            normalizer.text("k-1a2b3c4d K-1a2b3c4d5 K-1a2b3c4"),
+            "k-1a2b3c4d K-1a2b3c4d5 K-1a2b3c4"
+        );
     }
 
     #[test]

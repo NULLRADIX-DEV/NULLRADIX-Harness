@@ -1,0 +1,345 @@
+{
+  "title": "A person comments on document sections, an agent may only resolve",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": {
+          "key": "ARC",
+          "name": "Arches"
+        }
+      },
+      "save": {
+        "project": "json.id"
+      }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Main"
+        }
+      },
+      "save": {
+        "board": "json.id"
+      }
+    },
+    {
+      "name": "the local runner",
+      "wait": {
+        "path": "/api/v1/runners",
+        "field": "items.0.local",
+        "equals": true
+      },
+      "save": {
+        "runner": "json.items.0.id"
+      }
+    },
+    {
+      "name": "init a repository",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "init a repository",
+          "program": "git",
+          "args": ["init", "-q", "-b", "main", "arches"],
+          "cwd": "{{WORK}}",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "init": "json.id"
+      }
+    },
+    {
+      "name": "init a repository finished",
+      "wait": {
+        "path": "/api/v1/runs/{{init}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "a spec",
+      "file": {
+        "path": "{{WORK}}/arches/docs/superpowers/specs/2026-01-02-login-design.md",
+        "text": "# Login\n\nIntro.\n\n## Flow\n\nStep one.\n"
+      }
+    },
+    {
+      "name": "the glossary",
+      "file": {
+        "path": "{{WORK}}/arches/GLOSSARY.md",
+        "text": "# Glossary\n"
+      }
+    },
+    {
+      "name": "a document with a legacy comments file",
+      "file": {
+        "path": "{{WORK}}/arches/docs/adr/0001-legacy.md",
+        "text": "# Legacy\n\nOld text.\n"
+      }
+    },
+    {
+      "name": "its comments file without versions",
+      "file": {
+        "path": "{{WORK}}/arches/docs/adr/0001-legacy.comments.json",
+        "text": "{\n  \"comments\": [\n    {\n      \"id\": \"K-0000a001\",\n      \"status\": \"open\",\n      \"text\": \"Legacy note\",\n      \"createdAt\": \"2026-01-02T03:04:05.000Z\",\n      \"quote\": \"Old text\",\n      \"heading\": \"Old\",\n      \"lines\": [\n        1,\n        2\n      ],\n      \"resolution\": null\n    }\n  ]\n}\n"
+      }
+    },
+    {
+      "name": "repository",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/repository",
+        "body": {
+          "runnerId": "{{runner}}",
+          "path": "{{WORK}}/arches",
+          "version": 1
+        }
+      }
+    },
+    {
+      "name": "comment on the spec",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments",
+        "body": {
+          "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+          "text": "Why a second step?",
+          "quote": "Step one.",
+          "heading": "Flow",
+          "startLine": 7,
+          "endLine": 7
+        }
+      },
+      "save": {
+        "spec_comment": "json.id"
+      }
+    },
+    {
+      "name": "comment on the glossary",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments",
+        "body": {
+          "path": "GLOSSARY.md",
+          "text": "Add the word Arch.",
+          "quote": "",
+          "heading": null,
+          "startLine": null,
+          "endLine": null
+        }
+      },
+      "save": {
+        "glossary_comment": "json.id"
+      }
+    },
+    {
+      "name": "list one document",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments?path=docs/superpowers/specs/2026-01-02-login-design.md&status=all"
+      }
+    },
+    {
+      "name": "list the whole board",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments?status=all"
+      }
+    },
+    {
+      "name": "read one comment",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments/{{spec_comment}}"
+      }
+    },
+    {
+      "name": "read the legacy comment",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments/K-0000a001"
+      }
+    },
+    {
+      "name": "edit one comment",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments/{{spec_comment}}",
+        "body": {
+          "version": 1,
+          "text": "Why a second step here?"
+        }
+      }
+    },
+    {
+      "name": "edit with the old version",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments/{{spec_comment}}",
+        "body": {
+          "version": 1,
+          "text": "Late edit"
+        }
+      }
+    },
+    {
+      "name": "an agent may not comment",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments",
+        "headers": {
+          "X-Nullradix-Run": "run-1"
+        },
+        "body": {
+          "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+          "text": "Hijacked",
+          "quote": "",
+          "heading": null,
+          "startLine": null,
+          "endLine": null
+        }
+      }
+    },
+    {
+      "name": "an agent may not edit",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments/{{spec_comment}}",
+        "headers": {
+          "X-Nullradix-Run": "run-1"
+        },
+        "body": {
+          "version": 2,
+          "text": "Hijacked"
+        }
+      }
+    },
+    {
+      "name": "an agent may not delete",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments/{{spec_comment}}?version=2",
+        "headers": {
+          "X-Nullradix-Run": "run-1"
+        }
+      }
+    },
+    {
+      "name": "an agent resolves the comment",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments/{{spec_comment}}/resolve",
+        "headers": {
+          "X-Nullradix-Run": "run-1"
+        },
+        "body": {
+          "version": 2,
+          "resolution": "Worked into the flow."
+        }
+      }
+    },
+    {
+      "name": "an agent may not reopen",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments/{{spec_comment}}/reopen",
+        "headers": {
+          "X-Nullradix-Run": "run-1"
+        },
+        "body": {
+          "version": 3
+        }
+      }
+    },
+    {
+      "name": "the open comments",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments"
+      }
+    },
+    {
+      "name": "a person reopens the comment",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments/{{spec_comment}}/reopen",
+        "body": {
+          "version": 3
+        }
+      }
+    },
+    {
+      "name": "delete with the old version",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments/{{spec_comment}}?version=3"
+      }
+    },
+    {
+      "name": "delete the comment",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments/{{spec_comment}}?version=4"
+      }
+    },
+    {
+      "name": "read the deleted comment",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments/{{spec_comment}}"
+      }
+    },
+    {
+      "name": "an unknown comment",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments/K-ffffffff"
+      }
+    },
+    {
+      "name": "a comment without text",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments",
+        "body": {
+          "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+          "text": "  ",
+          "quote": "",
+          "heading": null,
+          "startLine": null,
+          "endLine": null
+        }
+      }
+    },
+    {
+      "name": "a comment outside the checkout",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments",
+        "body": {
+          "path": "../secret.md",
+          "text": "x",
+          "quote": "",
+          "heading": null,
+          "startLine": null,
+          "endLine": null
+        }
+      }
+    },
+    {
+      "name": "the board at the end",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/comments?status=all"
+      }
+    }
+  ]
+}

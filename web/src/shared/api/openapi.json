@@ -7943,6 +7943,696 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/comments": {
+      "get": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "list_doc_comments",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "One document, relative to the checkout; every document of the board when left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Which comments; `open` when left out.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/DocCommentFilterDto"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocCommentListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of the board or is gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`board-repository-missing`, `checkout-missing`, `doc-comments-unreadable` for the comments file of the one document asked for, `query-invalid`, `path-invalid` for an id that is no UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "create_doc_comment",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDocComment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "URL of the new comment"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocCommentDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of the board or is gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`doc-comments-changed` when the comments of the document changed meanwhile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`board-repository-missing`, `checkout-missing`, `doc-comment-invalid` with the field `text`, `startLine` or `endLine`, `doc-comments-unreadable`, `doc-comments-full`, `input-invalid`, `path-invalid` for an id that is no UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/comments/{commentId}": {
+      "get": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "get_doc_comment",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "commentId",
+            "in": "path",
+            "description": "Comment id, such as `K-1a2b3c4d`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocCommentDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`, `board-not-found`, `doc-comment-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`board-repository-missing`, `checkout-missing`, `path-invalid` for an id that is no UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "delete_doc_comment",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "commentId",
+            "in": "path",
+            "description": "Comment id, such as `K-1a2b3c4d`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "The version the deletion is based on.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The comment is gone"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`, `board-not-found`, `doc-not-found` when the document is gone, `doc-comment-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`version-conflict` for a stale version, `doc-comments-changed` when the comments of the document changed meanwhile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`board-repository-missing`, `checkout-missing`, `doc-comments-full`, `version-invalid`, `query-invalid`, `path-invalid` for an id that is no UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "edit_doc_comment",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "commentId",
+            "in": "path",
+            "description": "Comment id, such as `K-1a2b3c4d`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditDocComment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocCommentDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`, `board-not-found`, `doc-not-found` when the document is gone, `doc-comment-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`version-conflict` for a stale version, `doc-comments-changed` when the comments of the document changed meanwhile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`board-repository-missing`, `checkout-missing`, `doc-comment-invalid` with the field `text`, `doc-comments-full`, `version-invalid`, `input-invalid`, `path-invalid` for an id that is no UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/comments/{commentId}/reopen": {
+      "post": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "reopen_doc_comment",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "commentId",
+            "in": "path",
+            "description": "Comment id, such as `K-1a2b3c4d`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReopenDocComment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocCommentDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`, `board-not-found`, `doc-not-found` when the document is gone, `doc-comment-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`version-conflict` for a stale version, `doc-comments-changed` when the comments of the document changed meanwhile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`board-repository-missing`, `checkout-missing`, `doc-comments-full`, `version-invalid`, `input-invalid`, `path-invalid` for an id that is no UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/comments/{commentId}/resolve": {
+      "post": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "resolve_doc_comment",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "commentId",
+            "in": "path",
+            "description": "Comment id, such as `K-1a2b3c4d`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveDocComment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Agents may resolve; `resolvedBy` names the person, or the label of the agent run, or `claude`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocCommentDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`, `board-not-found`, `doc-not-found` when the document is gone, `doc-comment-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`version-conflict` for a stale version, `doc-comments-changed` when the comments of the document changed meanwhile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`board-repository-missing`, `checkout-missing`, `doc-comment-invalid` with the field `resolution`, `doc-comments-full`, `version-invalid`, `input-invalid`, `path-invalid` for an id that is no UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/boards/{boardId}/docs/file": {
       "get": {
         "tags": [
@@ -12594,6 +13284,160 @@
           },
           "422": {
             "description": "`settings-invalid`: a field is null, malformed, too long or lists an unknown or repeated event; the errors name each field path",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/notifications/{channel}/secret": {
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "set_channel_secret",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "description": "`ntfy`, `telegram` or `discord`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetChannelSecret"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The secret is sealed; it is never returned"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the person in the app sets a secret: `command-change-needs-person` for tokens and agents, `step-up-required` for a session without a confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`notification-channel-not-found`: the channel is not ntfy, telegram or discord",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`version-conflict`: the notification settings changed meanwhile; `secret-vault-changed`: the secrets were reset meanwhile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`notification-secret-invalid`: the value does not have the format of the channel, named as field `value`; `input-invalid`: the body is not an object with one string field `value`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The secret store did not answer (`secret-store-failed`) or the data key cannot be used: `secret-key-missing`, `secret-key-wrong`, `secret-vault-missing`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "clear_channel_secret",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "description": "`ntfy`, `telegram` or `discord`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The secret is gone, or there was none"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the person in the app removes a secret: `command-change-needs-person` for tokens and agents, `step-up-required` for a session without a confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`notification-channel-not-found`: the channel is not ntfy, telegram or discord",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`version-conflict`: the notification settings changed meanwhile",
             "content": {
               "application/json": {
                 "schema": {
@@ -20086,6 +20930,53 @@
         },
         "additionalProperties": false
       },
+      "CreateDocComment": {
+        "type": "object",
+        "description": "A new comment; text and quote are trimmed.",
+        "required": [
+          "path",
+          "text",
+          "quote"
+        ],
+        "properties": {
+          "endLine": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Included; not before `startLine`."
+          },
+          "heading": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The heading around the passage; cut to 200 characters."
+          },
+          "path": {
+            "type": "string",
+            "description": "The document, relative to the checkout."
+          },
+          "quote": {
+            "type": "string",
+            "description": "The selected text; cut to 500 characters."
+          },
+          "startLine": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "From 1; with `endLine`."
+          },
+          "text": {
+            "type": "string",
+            "description": "1 to 4000 characters."
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateMemory": {
         "type": "object",
         "description": "A new entry; an agent's lands as a proposal unless it is a plain experience.",
@@ -21436,6 +22327,144 @@
           "stale"
         ]
       },
+      "DocCommentDto": {
+        "type": "object",
+        "description": "A comment on a passage of a document; timestamps are Unix milliseconds.",
+        "required": [
+          "id",
+          "path",
+          "status",
+          "text",
+          "quote",
+          "createdAt",
+          "version"
+        ],
+        "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Comments written before authors were kept have none."
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "endLine": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Included.",
+            "minimum": 0
+          },
+          "heading": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The heading around the passage."
+          },
+          "id": {
+            "type": "string",
+            "description": "`K-` and 8 lower-case hex digits."
+          },
+          "path": {
+            "type": "string",
+            "description": "The document it belongs to, relative to the checkout."
+          },
+          "quote": {
+            "type": "string",
+            "description": "The selected text, at most 500 characters."
+          },
+          "resolution": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The answer of whoever resolved it."
+          },
+          "resolvedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "resolvedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startLine": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "From 1, on the text of the document as the read gave it.",
+            "minimum": 0
+          },
+          "status": {
+            "$ref": "#/components/schemas/DocCommentStatusDto"
+          },
+          "text": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sent back with a change to the comment."
+          }
+        }
+      },
+      "DocCommentFilterDto": {
+        "type": "string",
+        "description": "Which comments a list holds.",
+        "enum": [
+          "open",
+          "resolved",
+          "all"
+        ]
+      },
+      "DocCommentListDto": {
+        "type": "object",
+        "required": [
+          "items",
+          "unreadable",
+          "truncated"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocCommentDto"
+            },
+            "description": "By document path, then oldest first; at most 5000."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "More comments than the limit were there."
+          },
+          "unreadable": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Documents whose comments file cannot be read; their comments are left out."
+          }
+        }
+      },
+      "DocCommentStatusDto": {
+        "type": "string",
+        "enum": [
+          "open",
+          "resolved"
+        ]
+      },
       "DocDto": {
         "type": "object",
         "description": "A document of the board; timestamps are Unix milliseconds.",
@@ -21736,6 +22765,25 @@
             "type": "string"
           }
         }
+      },
+      "EditDocComment": {
+        "type": "object",
+        "required": [
+          "version",
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "1 to 4000 characters."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version the change is based on."
+          }
+        },
+        "additionalProperties": false
       },
       "EffectiveDto": {
         "type": "object",
@@ -26070,6 +27118,20 @@
         },
         "additionalProperties": false
       },
+      "ReopenDocComment": {
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version the change is based on."
+          }
+        },
+        "additionalProperties": false
+      },
       "RepositoryDepsDto": {
         "type": "object",
         "required": [
@@ -26339,6 +27401,27 @@
             "format": "int64"
           }
         }
+      },
+      "ResolveDocComment": {
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "resolution": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What was done about it, 1 to 4000 characters."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version the change is based on."
+          }
+        },
+        "additionalProperties": false
       },
       "RestoreBackup": {
         "type": "object",
@@ -27959,6 +29042,21 @@
             "type": "integer",
             "format": "int64",
             "description": "Version the change is based on."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetChannelSecret": {
+        "type": "object",
+        "description": "The secret of a channel: the ntfy token, the Telegram bot token or the Discord webhook URL.",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {
+            "type": "string",
+            "format": "password",
+            "description": "An ntfy token, a Telegram bot token as `<id>:<secret>` or a Discord webhook URL."
           }
         },
         "additionalProperties": false

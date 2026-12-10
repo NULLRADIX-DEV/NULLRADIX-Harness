@@ -313,13 +313,19 @@
     },
     "response": {
       "json": {
-        "code": "input-invalid",
-        "detail": "Failed to deserialize the JSON body into the target type: missing field `token` at line 1 column 2",
-        "status": 422,
-        "title": "Unprocessable Entity",
-        "type": "urn:nullradix:problem:input-invalid"
+        "code": "command-change-needs-person",
+        "detail": "fields that run commands can only be changed by the person in the app",
+        "errors": [
+          {
+            "field": "token",
+            "message": "only the person in the app can change this"
+          }
+        ],
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:command-change-needs-person"
       },
-      "status": 422
+      "status": 403
     }
   },
   {
