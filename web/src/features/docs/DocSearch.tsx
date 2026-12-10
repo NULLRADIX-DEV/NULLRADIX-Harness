@@ -75,10 +75,13 @@ function statusText({ term, query, short, typing }: DocSearchRun): string {
 export function DocSearchResults({
   run,
   href,
+  open,
   onNavigate,
 }: {
   run: DocSearchRun;
   href: (path: string, term: string) => string;
+  // the document and the marked term the address names
+  open: { path: string | null; term: string | null };
   // a hit was chosen
   onNavigate?: () => void;
 }) {
@@ -103,7 +106,12 @@ export function DocSearchResults({
         <ul className="docs-hits" aria-label="Search hits">
           {hits.map((hit) => (
             <li key={`${hit.path}:${String(hit.line)}`}>
-              <Link to={href(hit.path, term)} className="docs-hit" onClick={onNavigate}>
+              <Link
+                to={href(hit.path, term)}
+                className="docs-hit"
+                aria-current={hit.path === open.path && term === open.term ? 'page' : undefined}
+                onClick={onNavigate}
+              >
                 <span className="docs-hit-where mono">{`${hit.path}:${String(hit.line)}`}</span>
                 <span className="docs-hit-text">
                   <Excerpt hit={hit} term={term} />

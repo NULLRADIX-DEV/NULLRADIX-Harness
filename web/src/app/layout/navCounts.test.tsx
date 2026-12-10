@@ -181,4 +181,36 @@ describe('the docs nav count', () => {
     });
     focusManager.setFocused(undefined);
   });
+
+  it('does not read a list again that was read a few seconds ago', async () => {
+    const api = docsOf(1000);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const { queryClient } = renderApp('/dashboard');
+    await docsLink();
+    await vi.waitFor(() => {
+      expect(api.requests(`GET ${LIST}`)).toHaveLength(1);
+    });
+    await vi.waitFor(() => {
+      expect(queryClient.isFetching()).toBe(0);
+    });
+    // the client reads again a few microtasks after the focus, so they are let through
+    const comeBack = async () => {
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    };
+    vi.setSystemTime(Date.now() + 10_000);
+    await comeBack();
+    expect(queryClient.isFetching()).toBe(0);
+    expect(api.requests(`GET ${LIST}`)).toHaveLength(1);
+
+    vi.setSystemTime(Date.now() + 30_000);
+    await comeBack();
+    await vi.waitFor(() => {
+      expect(api.requests(`GET ${LIST}`)).toHaveLength(2);
+    });
+    focusManager.setFocused(undefined);
+  });
 });

@@ -19,6 +19,9 @@ type Inbox = Awaited<ReturnType<NonNullable<ReturnType<typeof inboxQuery>['query
 const totalOf = (inbox: Inbox): number => inbox.total;
 const questionsOf = (inbox: Inbox): number => inbox.counts.question;
 
+// A list read this recently is not read again when the window comes back.
+const DOCS_NAV_STALE_MS = 20_000;
+
 // Documents of the chosen board newer than the docs page last saw; read on a change or on focus.
 function useNewDocs(enabled: boolean): number {
   const boards = useQuery({ ...boardsQuery(), enabled });
@@ -27,6 +30,7 @@ function useNewDocs(enabled: boolean): number {
     ...docsQuery(board?.projectId ?? '', board?.id ?? ''),
     enabled: enabled && board !== undefined,
     refetchOnWindowFocus: true,
+    staleTime: DOCS_NAV_STALE_MS,
   });
   const seen = useSeen(board?.id ?? null);
   return countNewer(docs.data?.items ?? [], seen);

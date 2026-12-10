@@ -1,7 +1,15 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BOARD_ID, LIST, doc, docsServer, file, type DocsState } from '../../test/docsServer';
+import {
+  BOARD_ID,
+  LIST,
+  READY,
+  doc,
+  docsServer,
+  file,
+  type DocsState,
+} from '../../test/docsServer';
 import type { Handler } from '../../test/fakeApi';
 import { json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
@@ -260,6 +268,26 @@ describe('the docs search', () => {
     expect(screen.getByRole('list', { name: 'Search hits' })).toBeInTheDocument();
   });
 
+  it('marks the hit of the document that is open', async () => {
+    server();
+    renderApp(`/docs?path=${encodeURIComponent(SPEC)}&q=login`);
+    const list = await screen.findByRole('list', { name: 'Search hits' });
+    expect(hitLink(list, 0)).toHaveAttribute('aria-current', 'page');
+    expect(hitLink(list, 1)).not.toHaveAttribute('aria-current');
+  });
+
+  it('marks no hit after the term of the address was typed over', async () => {
+    const api = server();
+    renderApp(`/docs?path=${encodeURIComponent(SPEC)}&q=login`);
+    await screen.findByRole('list', { name: 'Search hits' });
+    type('form');
+    await vi.waitFor(() => {
+      expect(queries(api)).toContain('form');
+    });
+    const list = await screen.findByRole('list', { name: 'Search hits' });
+    expect(hitLink(list, 0)).not.toHaveAttribute('aria-current');
+  });
+
   it('opens in the text search when the address holds a term', async () => {
     const api = server();
     renderApp(`/docs?path=${encodeURIComponent(SPEC)}&q=login`);
@@ -306,6 +334,17 @@ describe('the term marked in the document', () => {
     expect(scroll).toHaveBeenCalledTimes(1);
     expect(scroll).toHaveBeenCalledWith({ block: 'center' });
     expect(scrolled(scroll)).toBe('Login design');
+  });
+
+  it('marks nothing for a term of one character', async () => {
+    server();
+    const highlights = stubHighlights();
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    renderApp(`/docs?path=${encodeURIComponent(SPEC)}&q=l`);
+    await screen.findByRole('article', { name: 'Login design' });
+    expect(highlights.has(HIGHLIGHT_NAME)).toBe(false);
+    expect(scroll).not.toHaveBeenCalled();
   });
 
   it('marks nothing and scrolls nowhere without a term', async () => {
@@ -453,6 +492,32 @@ describe('the new markers', () => {
     });
     expect(await screen.findByRole('treeitem', { name: 'map.md, new' })).toBeInTheDocument();
     await savedAs('3000');
+  });
+
+  it('marks nothing when the checkout comes after a first visit that had none', async () => {
+    const api = server(HITS, {
+      source: { state: 'no-checkout', repositoryName: 'arches' },
+      items: [],
+    });
+    const { queryClient } = renderApp('/docs');
+    await screen.findByText('The repository of this board has no checkout on this machine.');
+    await vi.waitFor(() => {
+      expect(queryClient.isFetching()).toBe(0);
+    });
+    // the page renders again once the observers are told
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(window.localStorage.getItem(SEEN)).toBeNull();
+    api.state.source = READY;
+    api.state.items = stamped(2000, 1000).items ?? [];
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: docKeys.all });
+    });
+    await screen.findByRole('tree', { name: 'Documents' });
+    await savedAs('2000');
+    expect(document.querySelector('.docs-new-dot')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Docs' }).querySelector('.nav-count')).toBeNull();
   });
 
   it('marks nothing on a first visit although the nav read an older, empty list before', async () => {

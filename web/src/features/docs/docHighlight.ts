@@ -2,6 +2,9 @@ import { findTerm } from './docMarks';
 
 export const HIGHLIGHT_NAME = 'docs-search';
 
+// A common term in a long document must not make thousands of ranges.
+export const MARKS_MAX = 1000;
+
 // The CSS Custom Highlight API is missing in older browsers and in jsdom.
 function canHighlight(): boolean {
   return typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined';
@@ -19,6 +22,7 @@ export function termRanges(root: Node, term: string): Range[] {
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     if (skipped(node)) continue;
     for (const [start, end] of findTerm(node.nodeValue ?? '', term)) {
+      if (ranges.length >= MARKS_MAX) return ranges;
       const range = document.createRange();
       range.setStart(node, start);
       range.setEnd(node, end);

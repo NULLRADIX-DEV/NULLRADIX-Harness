@@ -12,11 +12,29 @@ export function forgetUnsavedSeen(): void {
   unsaved.clear();
 }
 
+function notify(): void {
+  for (const listener of listeners) listener();
+}
+
+// Another tab saved a time: a cleared storage has no key.
+function onStorage(event: StorageEvent): void {
+  if (event.key === null || event.key.startsWith(SEEN_PREFIX)) notify();
+}
+
 function subscribe(listener: () => void): () => void {
+  if (listeners.size === 0) window.addEventListener('storage', onStorage);
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
+    if (listeners.size === 0) window.removeEventListener('storage', onStorage);
   };
+}
+
+// A file clock that runs ahead must not hide the changes that come after it.
+export const SEEN_MARGIN_MS = 5 * 60_000;
+
+function capped(time: number): number {
+  return Math.min(time, Date.now() + SEEN_MARGIN_MS);
 }
 
 // The newest change time the person has seen on the board; null before a first visit.
@@ -34,7 +52,8 @@ export function readSeen(boardId: string): number | null {
 }
 
 // Only a newer time is kept, so a document that goes away never marks the others as new.
-export function saveSeen(boardId: string, modifiedAt: number): void {
+export function saveSeen(boardId: string, changedAt: number): void {
+  const modifiedAt = capped(changedAt);
   const before = readSeen(boardId);
   if (before !== null && before >= modifiedAt) return;
   try {
@@ -43,7 +62,7 @@ export function saveSeen(boardId: string, modifiedAt: number): void {
   } catch {
     unsaved.set(boardId, modifiedAt);
   }
-  for (const listener of listeners) listener();
+  notify();
 }
 
 // The newest change time among the documents; null when there are none.
@@ -74,7 +93,7 @@ export function useVisitSeen(
 ): number | null {
   const [since, setSince] = useState<number | null>(() => readSeen(boardId));
   const newest = docs === undefined ? null : (newestModified(docs) ?? 0);
-  if (since === null && newest !== null) setSince(newest);
+  if (since === null && newest !== null) setSince(capped(newest));
   useEffect(() => {
     if (newest !== null) saveSeen(boardId, newest);
   }, [boardId, newest]);

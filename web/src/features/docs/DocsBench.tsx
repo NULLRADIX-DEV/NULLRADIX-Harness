@@ -15,7 +15,13 @@ import { BoardPicker } from '../board/BoardPicker';
 import { chooseBoardId } from '../board/useBoardChoice';
 import type { Board } from '../boards/queries';
 import { DocContents } from './DocContents';
-import { DocSearchResults, SEARCH_MAX_CHARS, searchFieldMessage, useDocSearch } from './DocSearch';
+import {
+  DocSearchResults,
+  SEARCH_MAX_CHARS,
+  searchFieldMessage,
+  searchTerm,
+  useDocSearch,
+} from './DocSearch';
 import { DocTree } from './DocTree';
 import { DocViewer } from './DocViewer';
 import type { Editing } from './editTarget';
@@ -68,9 +74,9 @@ export function DocsBench({ board, boards }: { board: Board; boards: readonly Bo
   const location = useLocation();
   const list = useQuery({ ...docsQuery(board.projectId, board.id), ...DOCS_WATCH });
   const items = useMemo(() => list.data?.items ?? [], [list.data]);
-  // a list that is being read again may be older than what was seen, so it is not looked at yet
-  const since = useVisitSeen(board.id, list.isFetching ? undefined : list.data?.items);
   const ready = list.data?.source.state === 'ready';
+  // no list counts while one is read again or has no checkout: it may be older or empty
+  const since = useVisitSeen(board.id, ready && !list.isFetching ? list.data?.items : undefined);
   const item = items.find((candidate) => candidate.path === path);
   const file = useQuery({
     ...docFileQuery(board.projectId, board.id, path ?? '', item?.modifiedAt ?? 0),
@@ -83,7 +89,7 @@ export function DocsBench({ board, boards }: { board: Board; boards: readonly Bo
   const search = useDocSearch(board.projectId, board.id, searchText, ready && mode === 'text');
   const searchProblem = searchFieldMessage(search.query.error);
   const searchProblemId = useId();
-  const marked = (params.get('q') ?? '').trim() || null;
+  const marked = searchTerm(params.get('q') ?? '');
   const [panel, setPanel] = useState<Panel>('none');
   const [managing, setManaging] = useState(false);
   // kept here, not in the viewer, so the typed text outlives a view that goes away
@@ -327,6 +333,7 @@ export function DocsBench({ board, boards }: { board: Board; boards: readonly Bo
                 <DocSearchResults
                   run={search}
                   href={href}
+                  open={{ path, term: marked }}
                   onNavigate={() => {
                     setPanel('none');
                   }}

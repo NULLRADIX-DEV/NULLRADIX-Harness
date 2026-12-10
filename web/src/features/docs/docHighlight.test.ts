@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { HIGHLIGHT_NAME, markTerm, termRanges } from './docHighlight';
+import { HIGHLIGHT_NAME, MARKS_MAX, markTerm, termRanges } from './docHighlight';
 
 class FakeHighlight extends Set<Range> {
   constructor(...ranges: Range[]) {
@@ -20,6 +20,11 @@ afterEach(() => {
 });
 
 describe('termRanges', () => {
+  it('stops at the most places a document is marked in', () => {
+    const root = page(`<p>${'ab '.repeat(MARKS_MAX + 200)}</p><p>${'ab '.repeat(5)}</p>`);
+    expect(termRanges(root, 'ab')).toHaveLength(MARKS_MAX);
+  });
+
   it('has a range for each place in the text and skips diagrams and scripts', () => {
     const root = page(
       '<p>Sign in, then <b>sign</b> in.</p><svg><text>sign</text></svg><script>sign</script>',

@@ -345,6 +345,10 @@ describe('settings', () => {
   });
 });
 
+function fetchedPaths(): string[] {
+  return vi.mocked(fetch).mock.calls.map(([request]) => new URL((request as Request).url).pathname);
+}
+
 function fakeCalls(route: string): Request[] {
   const fetchMock = vi.mocked(fetch);
   return fetchMock.mock.calls
@@ -504,5 +508,8 @@ describe('without theme code', () => {
     await screen.findByRole('heading', { level: 1, name: 'Sessions' });
     expect(fakeCalls('GET /api/v1/projects')).toHaveLength(0);
     expect(fakeCalls('GET /api/v1/accounts/usage')).toHaveLength(0);
+    // the nav reads the boards once, and its docs count asks for no list while there is no board
+    expect(fakeCalls('GET /api/v1/boards')).toHaveLength(1);
+    expect(fetchedPaths().filter((path) => path.endsWith('/docs'))).toEqual([]);
   });
 });

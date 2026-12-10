@@ -1,6 +1,14 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { countNewer, newestModified, readSeen, saveSeen, useSeen, useVisitSeen } from './docsSeen';
+import {
+  SEEN_MARGIN_MS,
+  countNewer,
+  newestModified,
+  readSeen,
+  saveSeen,
+  useSeen,
+  useVisitSeen,
+} from './docsSeen';
 
 const BOARD = 'board-1';
 const KEY = `nullradix-docs-seen-${BOARD}`;
@@ -49,6 +57,51 @@ describe('the saved time', () => {
     saveSeen(BOARD, 900);
     const { result } = renderHook(() => useSeen(null));
     expect(result.current).toBeNull();
+  });
+});
+
+describe('the saved time and the clock', () => {
+  it('never keeps a time far ahead of now, so later changes still count', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    saveSeen(BOARD, 9_000_000_000);
+    expect(readSeen(BOARD)).toBe(1_000_000 + SEEN_MARGIN_MS);
+    expect(countNewer([at(1_000_000 + SEEN_MARGIN_MS + 1)], readSeen(BOARD))).toBe(1);
+  });
+
+  it('starts a visit at a capped time too', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const { result } = renderHook(() => useVisitSeen(BOARD, [at(9_000_000_000)]));
+    expect(result.current).toBe(1_000_000 + SEEN_MARGIN_MS);
+  });
+
+  it('follows a time another tab saved, and a cleared storage', () => {
+    const { result } = renderHook(() => useSeen(BOARD));
+    expect(result.current).toBeNull();
+    act(() => {
+      window.localStorage.setItem(KEY, '400');
+      window.dispatchEvent(new StorageEvent('storage', { key: KEY }));
+    });
+    expect(result.current).toBe(400);
+    act(() => {
+      window.localStorage.clear();
+      window.dispatchEvent(new StorageEvent('storage', { key: null }));
+    });
+    expect(result.current).toBeNull();
+  });
+
+  it('ignores the storage events of other keys', () => {
+    let reads = 0;
+    const { rerender } = renderHook(() => {
+      reads += 1;
+      return useSeen(BOARD);
+    });
+    rerender();
+    const before = reads;
+    window.localStorage.setItem(KEY, '400');
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'other' }));
+    });
+    expect(reads).toBe(before);
   });
 });
 
