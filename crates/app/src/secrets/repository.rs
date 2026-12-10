@@ -127,7 +127,7 @@ pub trait SecretRepository: Send + Sync {
         at: Timestamp,
     ) -> Result<ChannelSecretWrite, AppError>;
 
-    /// Removes the secret like `put_channel_secret`; none there is `Absent` and nothing is written.
+    /// Removes the secret like `put_channel_secret`; none there is `Absent` whatever the version.
     async fn delete_channel_secret(
         &self,
         channel: RemoteChannel,

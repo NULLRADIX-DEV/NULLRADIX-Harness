@@ -401,9 +401,6 @@ impl SecretRepository for Store {
     ) -> Result<ChannelSecretWrite, AppError> {
         let channel = channel.as_str();
         let mut tx = self.begin().await?;
-        if !settings_at(&mut tx, expected).await? {
-            return Ok(ChannelSecretWrite::Stale);
-        }
         let removed = sqlx::query!(
             "DELETE FROM notification_secrets WHERE channel = ?",
             channel
@@ -412,7 +409,12 @@ impl SecretRepository for Store {
         .await
         .map_err(database)?;
         if removed.rows_affected() == 0 {
+            // No secret: nothing a settings change could have outdated, whatever the version.
             return Ok(ChannelSecretWrite::Absent);
+        }
+        if !settings_at(&mut tx, expected).await? {
+            // Dropping the transaction puts the secret back.
+            return Ok(ChannelSecretWrite::Stale);
         }
         let change = move_settings(&mut tx, at).await?;
         tx.commit().await.map_err(database)?;

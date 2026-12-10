@@ -201,7 +201,7 @@ pub use docs::{
     DocSourceDto, DocSourceStateDto, WriteSection,
 };
 pub use events::{ChangeDto, ChangeOpDto, EntityDto, StreamPosition};
-pub use extract::{ApiJson, ApiPath, ApiQuery};
+pub use extract::{ApiJson, ApiPath, ApiQuery, SecretJson};
 pub use favorites::{FavoriteDto, FavoriteList, MarkFavorite, ResumptionDto};
 pub use health::Health;
 pub use hooks::{HookEventDto, HookEventList, HookKindDto, HookReplyDto, RecordedHookDto};

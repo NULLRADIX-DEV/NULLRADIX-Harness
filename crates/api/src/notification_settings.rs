@@ -16,7 +16,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::auth::{AgentContext, command_writer, is_person, refuse_agent};
 use crate::tickets::present;
-use crate::{ApiError, ApiJson, ApiPath, ApiState, Problem};
+use crate::{ApiError, ApiJson, ApiPath, ApiState, Problem, SecretJson};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "kebab-case")]
@@ -629,12 +629,13 @@ pub(crate) async fn set_channel_secret(
     Extension(principal): Extension<Principal>,
     Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<ChannelPath>,
-    ApiJson(input): ApiJson<SetChannelSecret>,
+    body: SecretJson<SetChannelSecret>,
 ) -> Result<StatusCode, ApiError> {
     let refusal = state
         .auth
         .command_refusal(command_writer(&principal, context))
         .await?;
+    let input = body.open(refusal, "value", "an object with one string field `value`")?;
     state
         .notification_settings
         .set_secret(&path.channel, &input.value, refusal)
@@ -1339,6 +1340,64 @@ mod tests {
                 "{body}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_body_that_is_not_the_expected_object_is_refused_without_quoting_it() {
+        let api = test_api().await;
+        let cookie = confirmed(&api).await;
+        for body in [
+            json!(TELEGRAM_TOKEN),
+            json!({ "value": 987_654_321 }),
+            json!({ "value": [NTFY_TOKEN] }),
+            json!({ "value": NTFY_TOKEN, "extra": TELEGRAM_TOKEN }),
+        ] {
+            let (status, json) =
+                secret_call(&api, Some(&cookie), "PUT", "telegram", Some(&body), plain).await;
+            assert_eq!(status, 422, "{body}");
+            assert_eq!(json["code"], "input-invalid");
+            assert_eq!(
+                json["detail"], "the body must be an object with one string field `value`",
+                "{body}"
+            );
+            for secret in [
+                "ABCdefGHIjklMNOpqrSTUvwxYZ",
+                "987654321",
+                "tk_a1b2c3d4e5f6g7h8",
+            ] {
+                assert!(!json.to_string().contains(secret), "{json}");
+            }
+        }
+        assert_eq!(settings_changes(&api).await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_caller_who_may_not_set_a_secret_is_refused_before_its_body_is_read() {
+        let api = test_api().await;
+        let cookie = confirmed(&api).await;
+        let unconfirmed = open_session(&api).await;
+        let empty = json!({});
+        let (status, json) = secret_call(&api, None, "PUT", "ntfy", Some(&empty), plain).await;
+        assert_eq!(
+            (status, json["code"].clone()),
+            (403, json!("command-change-needs-person")),
+            "a token"
+        );
+        let (status, json) =
+            secret_call(&api, Some(&cookie), "PUT", "ntfy", Some(&empty), in_run).await;
+        assert_eq!(
+            (status, json["code"].clone()),
+            (403, json!("command-change-needs-person")),
+            "an agent"
+        );
+        let (status, json) =
+            secret_call(&api, Some(&unconfirmed), "PUT", "ntfy", Some(&empty), plain).await;
+        assert_eq!(
+            (status, json["code"].clone()),
+            (403, json!("step-up-required")),
+            "a session without a confirmation"
+        );
+        assert_eq!(json["errors"][0]["field"], "value");
     }
 
     #[tokio::test]

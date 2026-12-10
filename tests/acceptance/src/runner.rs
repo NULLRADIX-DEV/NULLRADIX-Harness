@@ -526,7 +526,7 @@ fn wait_step(
 }
 
 /// Whether the route takes a secret as its body; goldens never record that value.
-fn is_secret_route(path: &str) -> bool {
+pub(crate) fn is_secret_route(path: &str) -> bool {
     path.split('?')
         .next()
         .is_some_and(|route| route.ends_with("/secret"))

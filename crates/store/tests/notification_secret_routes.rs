@@ -549,6 +549,25 @@ async fn a_patch_between_the_version_read_and_the_delete_makes_the_clear_a_confl
 }
 
 #[tokio::test]
+async fn a_clear_of_a_secret_that_is_not_there_is_done_even_when_a_patch_races_it() {
+    let f = fixture().await;
+    f.set(RemoteChannel::Discord).await;
+    let before = f.version().await;
+    let racing = racing(&f, hero(true));
+    racing
+        .clear_secret("telegram", None)
+        .await
+        .expect("with no secret there is nothing the patch could have outdated");
+    assert_eq!(
+        f.version().await,
+        before.map(Version::next),
+        "only the patch moved the row"
+    );
+    assert_eq!(f.channels().await, ["discord"], "the other secret stays");
+    assert_eq!(f.feed().await.len(), 2);
+}
+
+#[tokio::test]
 async fn a_key_this_machine_does_not_have_refuses_the_set_but_not_the_clear() {
     let f = fixture().await;
     f.set(RemoteChannel::Telegram).await;
@@ -597,15 +616,16 @@ async fn an_unreachable_key_store_fails_the_set_and_changes_nothing() {
     assert!(f.store.vault().await.unwrap().is_none());
 }
 
-/// Resets the vault through another instance once, right before a channel secret is stored.
-struct ResetBeforePut {
+/// Misbehaves once on a channel secret put: resets the vault first, or answers `answer` unwritten.
+struct FaultyPut {
     inner: Arc<Store>,
-    rival: Arc<SecretVault>,
+    rival: Option<Arc<SecretVault>>,
+    answer: Option<ChannelSecretWrite>,
     done: AtomicBool,
 }
 
 #[async_trait]
-impl SecretRepository for ResetBeforePut {
+impl SecretRepository for FaultyPut {
     async fn get_secret(
         &self,
         account: Id<Account>,
@@ -664,7 +684,12 @@ impl SecretRepository for ResetBeforePut {
         at: Timestamp,
     ) -> Result<ChannelSecretWrite, AppError> {
         if !self.done.swap(true, Ordering::SeqCst) {
-            self.rival.reset(&[]).await?.unwrap();
+            if let Some(rival) = &self.rival {
+                rival.reset(&[]).await?.unwrap();
+            }
+            if let Some(answer) = &self.answer {
+                return Ok(answer.clone());
+            }
         }
         self.inner
             .put_channel_secret(channel, secret, vault, expected, at)
@@ -714,9 +739,10 @@ impl SecretRepository for ResetBeforePut {
 #[tokio::test]
 async fn a_set_sealed_before_a_reset_is_a_conflict_and_stores_nothing() {
     let f = fixture().await;
-    let repository = Arc::new(ResetBeforePut {
+    let repository = Arc::new(FaultyPut {
         inner: f.store.clone(),
-        rival: memory_vault(f.store.clone()),
+        rival: Some(memory_vault(f.store.clone())),
+        answer: None,
         done: AtomicBool::new(false),
     });
     let keys: Arc<dyn SecretStore> = Arc::new(MemorySecretStore::new());
@@ -737,6 +763,33 @@ async fn a_set_sealed_before_a_reset_is_a_conflict_and_stores_nothing() {
     assert_eq!(f.channels().await, Vec::<String>::new());
 }
 
+#[tokio::test]
+async fn a_store_that_finds_no_secret_after_a_put_is_an_internal_error_not_a_conflict() {
+    let f = fixture().await;
+    let repository = Arc::new(FaultyPut {
+        inner: f.store.clone(),
+        rival: None,
+        answer: Some(ChannelSecretWrite::Absent),
+        done: AtomicBool::new(false),
+    });
+    let keys: Arc<dyn SecretStore> = Arc::new(MemorySecretStore::new());
+    let vault = Arc::new(SecretVault::new(
+        repository,
+        Arc::new(SecretStoreKeys::new(keys)),
+        Arc::new(SystemClock),
+    ));
+    let service = service_over(f.store.clone(), &vault, &f.signal);
+    let error = service
+        .set_secret("discord", DISCORD_WEBHOOK, None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.code(), error.kind()),
+        ("internal", ErrorKind::Internal),
+        "a put cannot find nothing; a retry would not help"
+    );
+    assert!(!error.message().contains(DISCORD_WEBHOOK));
+}
 #[tokio::test]
 async fn a_secret_of_the_wrong_size_is_refused_before_a_key_is_looked_for_or_made() {
     let f = fixture().await;

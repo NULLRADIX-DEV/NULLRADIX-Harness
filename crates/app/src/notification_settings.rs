@@ -264,7 +264,10 @@ impl NotificationSettingsService {
                 self.signal.notify(&change);
                 Ok(())
             }
-            ChannelSecretWrite::Stale | ChannelSecretWrite::Absent => Err(settings_changed()),
+            ChannelSecretWrite::Stale => Err(settings_changed()),
+            ChannelSecretWrite::Absent => Err(AppError::internal(std::io::Error::other(
+                "a stored channel secret was not found",
+            ))),
             ChannelSecretWrite::VaultChanged => Err(vault_changed()),
         }
     }
