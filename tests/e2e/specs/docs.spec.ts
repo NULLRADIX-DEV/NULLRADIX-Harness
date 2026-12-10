@@ -67,8 +67,9 @@ test('a section is edited in place, and a change on disk meanwhile asks first', 
   await expect(editor).toHaveValue('## Goals\n\nShort sign in.\n');
   await editor.fill('## Goals\n\nSign in with one click.\n');
   await page.getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByText('Sign in with one click.')).toBeVisible();
+  // while the save runs the read-only editor still holds the same text
   await expect(editor).toHaveCount(0);
+  await expect(page.getByText('Sign in with one click.')).toBeVisible();
   expect(await readFile(file, 'utf8')).toBe(
     '# Login design\n\nHow people sign in.\n\n## Goals\n\nSign in with one click.\n\n## Risks\n\nNone.\n',
   );
