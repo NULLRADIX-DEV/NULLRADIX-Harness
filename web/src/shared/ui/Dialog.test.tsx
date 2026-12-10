@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { Dialog } from './Dialog';
 
@@ -136,6 +136,7 @@ describe('Dialog focus', () => {
     expect(outerEscape).not.toHaveBeenCalled();
   });
 
+  // the outer observer is created first and would take the focus without the ownership rule
   it('does not take the focus a dialog in front dropped to the page', async () => {
     function Pair() {
       const [gone, setGone] = useState(false);
@@ -165,6 +166,85 @@ describe('Dialog focus', () => {
     await screen.findByText('changed');
     await waitFor(() => {
       expect(inner).toHaveFocus();
+    });
+  });
+
+  it('takes the focus back from the page after a popover outside had it', async () => {
+    let change: () => void = () => undefined;
+    function Host() {
+      const [popover, setPopover] = useState(true);
+      const [changed, setChanged] = useState(false);
+      useEffect(() => {
+        change = () => {
+          setPopover(false);
+          setChanged(true);
+        };
+      }, []);
+      return (
+        <>
+          <Dialog labelledBy="outer" onEscape={vi.fn()} onSubmit={vi.fn()} plain>
+            <h2 id="outer">Outer</h2>
+            <button type="button">Inside</button>
+            {changed && <p>changed</p>}
+          </Dialog>
+          {popover && <button type="button">Popover</button>}
+        </>
+      );
+    }
+    render(<Host />);
+    const dialog = screen.getByRole('dialog', { name: 'Outer' });
+    act(() => {
+      screen.getByRole('button', { name: 'Popover' }).focus();
+    });
+    act(() => {
+      change();
+    });
+    await waitFor(() => {
+      expect(dialog).toHaveFocus();
+    });
+  });
+
+  it('gives the focus back to the dialog below when the opener is disabled', async () => {
+    function Host() {
+      const [open, setOpen] = useState(false);
+      const [pending, setPending] = useState(false);
+      return (
+        <Dialog labelledBy="outer" onEscape={vi.fn()} onSubmit={vi.fn()} plain>
+          <h2 id="outer">Outer</h2>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => {
+              setOpen(true);
+              setPending(true);
+            }}
+          >
+            Open
+          </button>
+          {open && (
+            <Dialog labelledBy="inner" onEscape={vi.fn()} onSubmit={vi.fn()} plain>
+              <h2 id="inner">Inner</h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                }}
+              >
+                Done
+              </button>
+            </Dialog>
+          )}
+        </Dialog>
+      );
+    }
+    render(<Host />);
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Done' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Inner' })).not.toBeInTheDocument();
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: 'Outer' })).toHaveFocus();
     });
   });
 });

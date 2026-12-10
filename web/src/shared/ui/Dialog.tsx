@@ -84,7 +84,8 @@ export function Dialog({
       // the body is what a disabled or removed button leaves focused: no opener to go back to
       if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) {
         opener.focus();
-        return;
+        // a disabled opener cannot take it: the dialog below does
+        if (document.activeElement === opener) return;
       }
       // the opening button is gone: the dialog below, if any, takes the focus
       const below = Array.from(document.querySelectorAll<HTMLElement>(MODALS))
@@ -107,8 +108,11 @@ export function Dialog({
       const dropped = owned && (!active || active === document.body);
       if (stranded || dropped) node.focus();
     }
+    // focus in a popover or toast keeps it; only another modal takes it
     const entered = (event: FocusEvent) => {
-      owned = event.target instanceof Node && node.contains(event.target);
+      const target = event.target;
+      owned =
+        target instanceof Element && (node.contains(target) || (owned && !target.closest(MODALS)));
     };
     document.addEventListener('focusin', entered);
     const watch = new MutationObserver(keep);
