@@ -1,87 +1,39 @@
-import {
-  act,
-  fireEvent,
-  screen,
-  waitFor,
-  within,
-  type BoundFunctions,
-  type queries,
-} from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { BOARD_ID, boardServer, entry, ticket } from '../../test/boardServer';
-import { FakeEventSource } from '../../test/eventSource';
+import { boardServer } from '../../test/boardServer';
 import { gate } from '../../test/gate';
 import { json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import {
-  DRAFT_RUN_ID,
-  draftDto,
-  draftItem,
-  duplicate,
-  ticketDraftServer,
-} from '../../test/ticketDraftServer';
+  STORAGE_KEY,
+  THREE,
+  TITLE,
+  detailOf,
+  generate,
+  openFromMenu,
+  readyDraft,
+  rowAt,
+  rowsOf,
+  runChanged,
+  selectTile,
+  setup,
+  tileAt,
+  titlesOf,
+  type Scope,
+} from '../../test/ticketDraftDialog';
+import { DRAFT_RUN_ID, draftDto, draftItem, duplicate } from '../../test/ticketDraftServer';
 import { TEXT_MAX } from './draftModel';
 import { DRAFT_STORAGE_PREFIX } from './draftStore';
 import { NO_ACCOUNT_MESSAGE, RUNNING_MESSAGE } from './messages';
 
-const TITLE = 'Tickets from text';
-const STORAGE_KEY = `${DRAFT_STORAGE_PREFIX}${BOARD_ID}`;
-
-const THREE = [
-  draftItem('Add the login form', { labels: ['ui'] }),
-  draftItem('Check the password', { dependsOn: [0] }),
-  draftItem('Lock the account', {
-    dependsOn: [0, 1],
-    acceptance: '- [ ] the sixth try is refused',
-  }),
-];
-
-function setup() {
-  const server = boardServer({ entries: [entry(ticket())] });
-  return { server, drafts: ticketDraftServer(server.api) };
+// The invalid mark of every tile, in order.
+function marks(dialog: Scope): (string | null)[] {
+  return rowsOf(dialog).map((row) => within(row).getByRole('button').getAttribute('data-invalid'));
 }
 
-async function openFromMenu() {
-  await userEvent.click(await screen.findByRole('button', { name: 'Boards' }));
-  await userEvent.click(screen.getByRole('menuitem', { name: TITLE }));
-  return within(await screen.findByRole('dialog', { name: TITLE }));
-}
-
-type Scope = BoundFunctions<typeof queries>;
-
-let sequence = 0;
-
-// The daemon tells the page a run changed, which reads the draft again.
-function runChanged() {
-  sequence += 1;
-  act(() => {
-    FakeEventSource.latest().emit(
-      'change',
-      { seq: sequence, entity: 'run', entityId: 'x', op: 'update', at: 1 },
-      String(sequence),
-    );
-  });
-}
-
-async function generate(dialog: Scope, text = 'Build a login') {
-  await userEvent.click(dialog.getByRole('textbox', { name: 'Description' }));
-  await userEvent.paste(text);
-  await userEvent.click(dialog.getByRole('button', { name: 'Generate tickets' }));
-}
-
-function rowsOf(dialog: Scope): HTMLElement[] {
-  return within(dialog.getByRole('list', { name: 'Tickets' })).getAllByRole('listitem');
-}
-
-function rowAt(rows: HTMLElement[], at: number): HTMLElement {
-  const row = rows[at];
-  if (row === undefined) throw new Error(`no row at ${String(at)}`);
-  return row;
-}
-
-function titlesOf(dialog: Scope): (string | null)[] {
-  return rowsOf(dialog).map((row) => row.querySelector('strong')?.textContent ?? null);
+function titleField(dialog: Scope): HTMLElement {
+  return detailOf(dialog).getByRole('textbox', { name: 'Title' });
 }
 
 describe('TicketDraftDialog', () => {
@@ -108,13 +60,14 @@ describe('TicketDraftDialog', () => {
     ]);
     expect(dialog.getByText('1 suggestion was left out')).toBeInTheDocument();
     expect(dialog.getByText('Suggestion 4: the title is missing')).toBeInTheDocument();
-    expect(dialog.getByText('the sixth try is refused')).toBeInTheDocument();
-    expect(dialog.getByText('after #1, #2')).toBeInTheDocument();
-    expect(dialog.getByText('ui')).toBeInTheDocument();
+    const tiles = rowsOf(dialog);
+    expect(within(rowAt(tiles, 2)).getByText('the sixth try is refused')).toBeInTheDocument();
+    expect(within(rowAt(tiles, 2)).getByText('after #1, #2')).toBeInTheDocument();
+    expect(within(rowAt(tiles, 0)).getByText('ui')).toBeInTheDocument();
 
     await userEvent.click(dialog.getByRole('button', { name: 'Remove draft #1' }));
     expect(titlesOf(dialog)).toEqual(['Check the password', 'Lock the account']);
-    expect(dialog.getByText('after #1')).toBeInTheDocument();
+    expect(within(rowAt(rowsOf(dialog), 1)).getByText('after #1')).toBeInTheDocument();
     await userEvent.click(dialog.getByRole('button', { name: 'Create 2 tickets' }));
 
     await waitFor(() => {
@@ -170,8 +123,7 @@ describe('TicketDraftDialog', () => {
 
   it('discards a review: forgotten, closed, nothing created', async () => {
     const { drafts } = setup();
-    window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
-    drafts.draft = draftDto({ state: 'ready', drafts: THREE });
+    readyDraft(drafts);
     renderApp('/board');
     const dialog = await openFromMenu();
     await userEvent.click(await dialog.findByRole('button', { name: 'Discard' }));
@@ -228,8 +180,7 @@ describe('TicketDraftDialog', () => {
 
   it('marks the row of a duplicate title and keeps the drafts', async () => {
     const { drafts } = setup();
-    window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
-    drafts.draft = draftDto({ state: 'ready', drafts: THREE });
+    readyDraft(drafts);
     drafts.refusals.set('accept', duplicate(1));
     renderApp('/board');
     const dialog = await openFromMenu();
@@ -237,35 +188,31 @@ describe('TicketDraftDialog', () => {
     expect(
       await dialog.findByText('An open ticket already has the title of draft #2.'),
     ).toBeInTheDocument();
-    const rows = rowsOf(dialog);
-    expect(rows.map((row) => row.getAttribute('data-invalid'))).toEqual([null, 'true', null]);
-    expect(within(rowAt(rows, 1)).getByText('draft 2 is taken')).toBeInTheDocument();
-    expect(rowAt(rows, 1)).toHaveAccessibleDescription('draft 2 is taken');
+    expect(marks(dialog)).toEqual([null, 'true', null]);
+    // the refused draft shows with its message at the title
+    const title = detailOf(dialog).getByRole('textbox', { name: 'Title' });
+    expect(title).toHaveValue('Check the password');
+    expect(title).toHaveAccessibleDescription('draft 2 is taken');
+    expect(detailOf(dialog).getByText('draft 2 is taken')).toBeInTheDocument();
     expect(titlesOf(dialog)).toHaveLength(3);
     expect(screen.getByRole('dialog', { name: TITLE })).toBeInTheDocument();
   });
 
   it('shows the daemon text for a title that another draft has', async () => {
     const { drafts } = setup();
-    window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
-    drafts.draft = draftDto({ state: 'ready', drafts: THREE });
+    readyDraft(drafts);
     drafts.refusals.set('accept', duplicate(2, null));
     renderApp('/board');
     const dialog = await openFromMenu();
     await userEvent.click(await dialog.findByRole('button', { name: 'Create 3 tickets' }));
     expect(await dialog.findByText('taken')).toBeInTheDocument();
     expect(dialog.queryByText(/An open ticket already has/)).not.toBeInTheDocument();
-    expect(rowsOf(dialog).map((row) => row.getAttribute('data-invalid'))).toEqual([
-      null,
-      null,
-      'true',
-    ]);
+    expect(marks(dialog)).toEqual([null, null, 'true']);
   });
 
   it('shows the field errors of a refused accept on their rows', async () => {
     const { drafts } = setup();
-    window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
-    drafts.draft = draftDto({ state: 'ready', drafts: THREE });
+    readyDraft(drafts);
     drafts.refusals.set(
       'accept',
       problem(422, 'ticket-draft-invalid', 'draft 3: too long', [
@@ -276,20 +223,13 @@ describe('TicketDraftDialog', () => {
     const dialog = await openFromMenu();
     await userEvent.click(await dialog.findByRole('button', { name: 'Create 3 tickets' }));
     await dialog.findByText('Some drafts are not valid. The marked drafts say why.');
-    const rows = rowsOf(dialog);
-    expect(
-      await within(rowAt(rows, 2)).findByText('The acceptance is too long.'),
-    ).toBeInTheDocument();
-    expect(rows.map((row) => row.getAttribute('data-invalid'))).toEqual([null, null, 'true']);
-    expect(
-      dialog.getByText('Some drafts are not valid. The marked drafts say why.'),
-    ).toBeInTheDocument();
+    expect(await detailOf(dialog).findByText('The acceptance is too long.')).toBeInTheDocument();
+    expect(marks(dialog)).toEqual([null, null, 'true']);
   });
 
   it('keeps Create off once every draft is removed', async () => {
     const { drafts } = setup();
-    window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
-    drafts.draft = draftDto({ state: 'ready', drafts: [draftItem('Only one')] });
+    readyDraft(drafts, [draftItem('Only one')]);
     renderApp('/board');
     const dialog = await openFromMenu();
     await userEvent.click(await dialog.findByRole('button', { name: 'Remove draft #1' }));
@@ -298,31 +238,87 @@ describe('TicketDraftDialog', () => {
     expect(document.activeElement).toHaveTextContent('No tickets left');
   });
 
-  it('moves the focus to the next draft after a removal', async () => {
+  it('moves the selection and the focus to the next draft after a removal', async () => {
     const { drafts } = setup();
-    window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
-    drafts.draft = draftDto({ state: 'ready', drafts: THREE });
+    readyDraft(drafts);
     renderApp('/board');
     const dialog = await openFromMenu();
-    await userEvent.click(await dialog.findByRole('button', { name: 'Remove draft #2' }));
-    expect(dialog.getByRole('button', { name: 'Remove draft #2' })).toHaveFocus();
+    await dialog.findByRole('heading', { name: 'Review the tickets' });
+    await selectTile(dialog, 1);
     await userEvent.click(dialog.getByRole('button', { name: 'Remove draft #2' }));
-    expect(dialog.getByRole('button', { name: 'Remove draft #1' })).toHaveFocus();
+    expect(tileAt(dialog, 1)).toHaveFocus();
+    expect(tileAt(dialog, 1)).toHaveAttribute('aria-current', 'true');
+    expect(titleField(dialog)).toHaveValue('Lock the account');
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove draft #2' }));
+    expect(tileAt(dialog, 0)).toHaveFocus();
+    expect(titleField(dialog)).toHaveValue('Add the login form');
   });
 
-  it('drops the marks of an accept when a draft is removed, as the rows moved', async () => {
+  it('keeps the selected draft selected when another one is removed', async () => {
     const { drafts } = setup();
-    window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
-    drafts.draft = draftDto({ state: 'ready', drafts: THREE });
-    drafts.refusals.set('accept', duplicate(2));
+    readyDraft(drafts);
+    renderApp('/board');
+    const dialog = await openFromMenu();
+    await dialog.findByRole('heading', { name: 'Review the tickets' });
+    await selectTile(dialog, 1);
+    await selectTile(dialog, 0);
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove draft #1' }));
+    expect(titleField(dialog)).toHaveValue('Check the password');
+    await selectTile(dialog, 1);
+    expect(titleField(dialog)).toHaveValue('Lock the account');
+  });
+
+  async function refusedDuplicate() {
+    const { drafts } = setup();
+    readyDraft(drafts);
+    drafts.refusals.set('accept', duplicate(1));
     renderApp('/board');
     const dialog = await openFromMenu();
     await userEvent.click(await dialog.findByRole('button', { name: 'Create 3 tickets' }));
-    await dialog.findByText('An open ticket already has the title of draft #3.');
+    await dialog.findByText('An open ticket already has the title of draft #2.');
+    return dialog;
+  }
+
+  it('marks the draft the daemon named by its place in the request, not by its first number', async () => {
+    const { drafts } = setup();
+    readyDraft(drafts);
+    drafts.refusals.set('accept', duplicate(1));
+    renderApp('/board');
+    const dialog = await openFromMenu();
     await userEvent.click(dialog.getByRole('button', { name: 'Remove draft #1' }));
-    expect(rowsOf(dialog).map((row) => row.getAttribute('data-invalid'))).toEqual([null, null]);
+    await userEvent.click(await dialog.findByRole('button', { name: 'Create 2 tickets' }));
+    await dialog.findByText('An open ticket already has the title of draft #2.');
+    expect(marks(dialog)).toEqual([null, 'true']);
+  });
+
+  it('keeps the marks and messages of an accept when a ticket is added', async () => {
+    const dialog = await refusedDuplicate();
+    await userEvent.click(dialog.getByRole('button', { name: 'Add ticket' }));
+    // no position moved, so the refusal still holds
+    expect(marks(dialog).slice(0, 3)).toEqual([null, 'true', null]);
+    expect(dialog.getByText('An open ticket already has the title of draft #2.')).toBeVisible();
+    await selectTile(dialog, 1);
+    expect(dialog.getByText('draft 2 is taken')).toBeInTheDocument();
+  });
+
+  it('keeps the marks of the drafts that stay when another is removed and renumbers the message', async () => {
+    const dialog = await refusedDuplicate();
+    await selectTile(dialog, 0);
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove draft #1' }));
+    // the mark follows the draft, not the place it had
+    expect(marks(dialog)).toEqual(['true', null]);
+    expect(dialog.getByText('An open ticket already has the title of draft #1.')).toBeVisible();
+    expect(dialog.queryByText(/draft #2/)).not.toBeInTheDocument();
+    expect(dialog.getByText('draft 2 is taken')).toBeInTheDocument();
+  });
+
+  it('drops the refusal once the refused draft is removed', async () => {
+    const dialog = await refusedDuplicate();
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove draft #2' }));
+    expect(marks(dialog)).toEqual([null, null]);
     expect(dialog.queryByText(/An open ticket already has/)).not.toBeInTheDocument();
-    expect(dialog.queryByText('draft 3 is taken')).not.toBeInTheDocument();
+    await selectTile(dialog, 1);
+    expect(dialog.queryByText('draft 2 is taken')).not.toBeInTheDocument();
   });
 
   it('keeps the run of a start that answers after the dialog is gone', async () => {
@@ -345,8 +341,7 @@ describe('TicketDraftDialog', () => {
   it('forgets the run of an accept that answers after the dialog is gone', async () => {
     const { drafts } = setup();
     const held = gate();
-    window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
-    drafts.draft = draftDto({ state: 'ready', drafts: THREE });
+    readyDraft(drafts);
     drafts.holds.set('accept', held.opened);
     const view = renderApp('/board');
     const dialog = await openFromMenu();
@@ -370,6 +365,22 @@ describe('TicketDraftDialog', () => {
     window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
     await generate(dialog);
     expect(await dialog.findByRole('heading', { name: 'Writing tickets...' })).toBeInTheDocument();
+  });
+
+  it('forgets the refusal of a start once it follows the draft another tab stored', async () => {
+    const { drafts } = setup();
+    renderApp('/board');
+    const dialog = await openFromMenu();
+    drafts.refusals.set('start', problem(409, 'ticket-draft-running', 'running'));
+    drafts.draft = draftDto({ state: 'running' });
+    window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
+    await generate(dialog);
+    await dialog.findByRole('heading', { name: 'Writing tickets...' });
+    // that draft ends cancelled: the text comes back without the old refusal
+    drafts.draft = draftDto({ state: 'cancelled' });
+    runChanged();
+    expect(await dialog.findByRole('heading', { name: 'Describe the work' })).toBeInTheDocument();
+    expect(dialog.queryByText(RUNNING_MESSAGE)).not.toBeInTheDocument();
   });
 
   it('discards while waiting even when the run is already gone', async () => {
@@ -415,8 +426,7 @@ describe('TicketDraftDialog', () => {
 
     it('shows the review of a ready draft after a reload', async () => {
       const { drafts } = setup();
-      window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
-      drafts.draft = draftDto({ state: 'ready', drafts: THREE });
+      readyDraft(drafts);
       renderApp('/board');
       const dialog = await openFromMenu();
       expect(
@@ -548,6 +558,20 @@ describe('TicketDraftDialog', () => {
       expect(dialog.getByRole('button', { name: 'Generate tickets' })).toBeDisabled();
     });
 
+    it('trims as the daemon does: U+0085 is space, U+FEFF is not', async () => {
+      setup();
+      renderApp('/board');
+      const dialog = await openFromMenu();
+      const generateButton = dialog.getByRole('button', { name: 'Generate tickets' });
+      const field = dialog.getByRole('textbox', { name: 'Description' });
+      fireEvent.change(field, { target: { value: '\u0085 \u0085' } });
+      expect(dialog.getByText('0 / 32768')).toBeInTheDocument();
+      expect(generateButton).toBeDisabled();
+      fireEvent.change(field, { target: { value: '\ufeff' } });
+      expect(dialog.getByText('1 / 32768')).toBeInTheDocument();
+      expect(generateButton).toBeEnabled();
+    });
+
     it('does not start with the text above the limit when the form is submitted', async () => {
       const { drafts } = setup();
       renderApp('/board');
@@ -612,11 +636,12 @@ describe('TicketDraftDialog', () => {
 
   it('leaves the drafts of the model as they are when the live stream repeats a change', async () => {
     const { drafts } = setup();
-    window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
-    drafts.draft = draftDto({ state: 'ready', drafts: THREE });
+    readyDraft(drafts);
     renderApp('/board');
     const dialog = await openFromMenu();
-    await userEvent.click(await dialog.findByRole('button', { name: 'Remove draft #3' }));
+    await dialog.findByRole('heading', { name: 'Review the tickets' });
+    await selectTile(dialog, 2);
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove draft #3' }));
     const before = drafts.reads;
     runChanged();
     await waitFor(() => {
