@@ -3,7 +3,7 @@ import { userEvent } from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { board, boardServer, entry, ticket } from '../../test/boardServer';
 import { configView, statusDto } from '../../test/dispatcherFixture';
-import { json } from '../../test/fakeApi';
+import { json, problem } from '../../test/fakeApi';
 import { mockMatchMedia } from '../../test/matchMedia';
 import { renderApp } from '../../test/renderApp';
 import type { Ticket } from '../tickets/queries';
@@ -211,6 +211,21 @@ describe('palette ticket actions', () => {
     expect(own).toContain('Set priority to High ARC-0042');
     expect(own).toContain('Copy ticket ID ARC-0042');
     expect(own).toContain('Start planning ARC-0042');
+  });
+
+  it('leads a planning start that was refused to its fix from the toast', async () => {
+    const { api } = server();
+    api.set('POST /api/v1/tickets/ARC-0042/plan-runs', () =>
+      problem(422, 'plan-no-repo', 'ARC-0042 is not on a board'),
+    );
+    const { router } = renderApp('/board?ticket=ARC-0042');
+    await screen.findByRole('textbox', { name: 'Title' });
+    await open();
+    await userEvent.type(field(), 'start planning');
+    await userEvent.click(await results().findByRole('option', { name: /Start planning/ }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Link a repository' }));
+    expect(router.state.location.pathname).toBe('/board');
+    expect(await screen.findByRole('dialog', { name: 'Repository of Main' })).toBeVisible();
   });
 
   it('offers none without an open ticket', async () => {

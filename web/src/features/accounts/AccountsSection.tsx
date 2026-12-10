@@ -8,6 +8,7 @@ import { useSection, useSectionLabel } from '../settings/sectionContext';
 import { useUnsavedChanges } from '../settings/unsaved';
 import { useId, useState, type CSSProperties, type SubmitEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { CLAUDE_NOT_FOUND_MESSAGE, problemFix } from '../../shared/api/problemFixes';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import {
@@ -52,6 +53,7 @@ const MESSAGES = {
   'secret-store-failed': 'The system secret store did not answer. Try again in a moment.',
   'secret-vault-changed': 'The secrets were reset in the meantime. Enter the token again.',
   'command-change-needs-person': 'Only the person in the app can change a run token.',
+  'claude-not-found': CLAUDE_NOT_FOUND_MESSAGE,
 };
 
 const REMOVE_MESSAGES = {
@@ -194,7 +196,10 @@ function LoginBox({
         >
           {loggedIn === true ? 'Log in again' : 'Log in with Claude'}
         </Button>
-        <FormError message={problemMessage(start.error, MESSAGES, 'Could not start the login.')} />
+        <FormError
+          message={problemMessage(start.error, MESSAGES, 'Could not start the login.')}
+          fix={problemFix(start.error)}
+        />
       </div>
     );
   }
@@ -214,7 +219,10 @@ function LoginBox({
         >
           Try again
         </Button>
-        <FormError message={problemMessage(start.error, MESSAGES, 'Could not start the login.')} />
+        <FormError
+          message={problemMessage(start.error, MESSAGES, 'Could not start the login.')}
+          fix={problemFix(start.error)}
+        />
       </div>
     );
   }
@@ -406,6 +414,7 @@ function AddAccountDialog({ onClose }: { onClose: () => void }) {
       <FormError message={problemMessage(create.error, MESSAGES, 'Could not add the account.')} />
       <FormError
         message={problemMessage(createWithLogin.error, MESSAGES, 'Could not add the account.')}
+        fix={problemFix(createWithLogin.error)}
       />
     </FormDialog>
   );

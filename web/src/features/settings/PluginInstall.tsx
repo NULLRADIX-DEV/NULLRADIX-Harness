@@ -1,4 +1,5 @@
 import { ApiProblemError } from '../../shared/api/errors';
+import { problemFix } from '../../shared/api/problemFixes';
 import { problemMessage } from '../../shared/api/problemMessage';
 import {
   useInstallPlugin,
@@ -124,7 +125,7 @@ export function PluginInstall({
         </Button>
         {install.isPending && <Spinner label="Installing the plugin" />}
       </div>
-      <FormError message={installError(install.error)} />
+      <FormError message={installError(install.error)} fix={problemFix(install.error)} />
       {install.data && <Failures done={install.data} />}
     </>
   );

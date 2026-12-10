@@ -11,6 +11,7 @@ import {
 import { useLocation, useSearchParams } from 'react-router';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { useToast } from '../../shared/ui/Toast';
+import { useProblemToast } from '../../shared/ui/useProblemToast';
 import { TICKET_PARAM } from '../board/BoardPage';
 import { PLANNING_MESSAGES } from '../board/messages';
 import { useStartPlanning } from '../board/TicketPlanning';
@@ -45,6 +46,7 @@ function TicketRunner({
   const actions = useTicketActions(ticket, pending);
   const startPlanning = useStartPlanning();
   const toast = useToast();
+  const problemToast = useProblemToast();
   useEffect(() => {
     runnerRef.current = async (action) => {
       const { key } = ticket;
@@ -67,7 +69,9 @@ function TicketRunner({
           toast({ message: `Planning of ${key} started` });
         } catch (error) {
           const message = problemMessage(error, PLANNING_MESSAGES, 'Could not start the planning.');
-          toast({ message: message ?? 'Could not start the planning.', tone: 'danger' });
+          problemToast(message ?? 'Could not start the planning.', error, {
+            boardId: ticket.boardId,
+          });
         }
       }
     };
