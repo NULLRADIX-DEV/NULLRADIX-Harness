@@ -5,6 +5,7 @@ import { Alert } from '../../shared/ui/Alert';
 import { Badge } from '../../shared/ui/Badge';
 import { EmptyState } from '../../shared/ui/EmptyState';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
+import { DocOpenMenu, type DocOpener } from './DocOpenMenu';
 import { pickSelection, type Picked } from './docSelection';
 import { startOf, targetOf, type EditTarget, type Editing } from './editTarget';
 import type { DocFile, DocItem } from './queries';
@@ -27,6 +28,7 @@ export function DocViewer({
   item,
   file,
   articleRef,
+  opener,
   term,
   jump,
   onEdit,
@@ -35,6 +37,7 @@ export function DocViewer({
   item: DocItem | undefined;
   file: UseQueryResult<DocFile>;
   articleRef: RefObject<HTMLElement | null>;
+  opener: DocOpener;
   // a search term to mark, and the visit of the page it belongs to
   term: string | null;
   jump: string;
@@ -71,6 +74,7 @@ export function DocViewer({
       path={path}
       data={file.data}
       articleRef={articleRef}
+      opener={opener}
       term={term}
       jump={jump}
       onEdit={onEdit}
@@ -83,6 +87,7 @@ function LoadedDoc({
   path,
   data,
   articleRef,
+  opener,
   term,
   jump,
   onEdit,
@@ -90,6 +95,7 @@ function LoadedDoc({
   path: string;
   data: DocFile;
   articleRef: RefObject<HTMLElement | null>;
+  opener: DocOpener;
   term: string | null;
   jump: string;
   onEdit: (editing: Editing) => void;
@@ -119,6 +125,7 @@ function LoadedDoc({
       <article
         ref={articleRef}
         className="docs-doc"
+        tabIndex={-1}
         aria-label={data.title}
         onMouseUp={capture}
         onKeyUp={(event) => {
@@ -128,6 +135,7 @@ function LoadedDoc({
       >
         <header className="docs-doc-head">
           <span className="docs-doc-path mono">{path}</span>
+          <DocOpenMenu opener={opener} path={path} />
           {!data.editable && <Badge size="sm">Read only</Badge>}
         </header>
         <Suspense fallback={<p className="muted">Loading...</p>}>

@@ -9,7 +9,7 @@ use nullradix_api::{
     ClaimPlanning, ClaimSession, ClaimTicket, CommentDto, CommentList, ConfirmationDto,
     CostReportDto, CreateAccount, CreateAccountLogin, CreateBoard, CreateCustomization, CreateNote,
     CreateProject, CreateQuestion, CreateTicket, CustomizationDto, CustomizationList,
-    DecideQuestion, DispatcherConfigView, DispatcherStatusDto, DropNote, EffectiveDto,
+    DecideQuestion, DispatcherConfigView, DispatcherStatusDto, DocListDto, DropNote, EffectiveDto,
     ExtensionPointDto, FavoriteDto, FavoriteList, FileDiffDto, FinishTicket, FinishedTicket,
     Handoff, Health, HookEventDto, HookEventList, HookKindDto, HookReplyDto, InboxList, LoginCode,
     LoginDto, MarkFavorite, MergeRetryDto, MoveStep, MoveTicket, NextPlanning, NextPlanningClaim,
@@ -554,6 +554,11 @@ impl Client {
 
     pub fn get_board(&self, project: Uuid, board: Uuid) -> Result<BoardDto, ClientError> {
         self.get_json(&format!("/projects/{project}/boards/{board}"))
+    }
+
+    /// The documents of the board and where they come from.
+    pub fn docs(&self, project: Uuid, board: Uuid) -> Result<DocListDto, ClientError> {
+        self.get_json(&format!("/projects/{project}/boards/{board}/docs"))
     }
 
     pub fn create_board(
@@ -2545,6 +2550,36 @@ mod tests {
             .create_step_up_code()
             .unwrap_err();
         assert!(matches!(refused, ClientError::Refused { status: 401, .. }));
+    }
+
+    #[test]
+    fn lists_the_documents_of_a_board_and_where_they_come_from() {
+        let daemon = spawn_daemon();
+        let client = Client::new(daemon.address, PATIENT, PATIENT).with_token(daemon.token.clone());
+        let project = client
+            .create_project(&CreateProject {
+                key: String::from("DOC"),
+                name: String::from("Docs"),
+            })
+            .unwrap();
+        let board = client
+            .create_board(
+                project.id,
+                &CreateBoard {
+                    name: String::from("Specs"),
+                },
+            )
+            .unwrap();
+        let list = client.docs(project.id, board.id).unwrap();
+        assert_eq!(
+            list.source.state,
+            nullradix_api::DocSourceStateDto::NoRepository
+        );
+        assert_eq!(list.items, []);
+        let refused = client.docs(project.id, Uuid::from_u128(7)).unwrap_err();
+        assert!(
+            matches!(&refused, ClientError::Refused { status: 404, code, .. } if code == "board-not-found")
+        );
     }
 
     #[test]
