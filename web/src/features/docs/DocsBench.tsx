@@ -1,18 +1,27 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router';
 import { Alert } from '../../shared/ui/Alert';
 import { Button } from '../../shared/ui/Button';
 import { EmptyState } from '../../shared/ui/EmptyState';
+import { FieldError } from '../../shared/ui/FormError';
 import { isModalOpen } from '../../shared/ui/Dialog';
 import { inPopover } from '../../shared/ui/popover';
 import { ResizeHandle } from '../../shared/ui/ResizeHandle';
+import { Segmented } from '../../shared/ui/Segmented';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { BoardManagerDialog } from '../board/BoardManagerDialog';
 import { BoardPicker } from '../board/BoardPicker';
 import { chooseBoardId } from '../board/useBoardChoice';
 import type { Board } from '../boards/queries';
 import { DocContents } from './DocContents';
+import {
+  DocSearchResults,
+  SEARCH_MAX_CHARS,
+  searchFieldMessage,
+  searchTerm,
+  useDocSearch,
+} from './DocSearch';
 import { DocTree } from './DocTree';
 import { DocViewer } from './DocViewer';
 import type { Editing } from './editTarget';
@@ -26,10 +35,19 @@ import {
   type DocFilter,
 } from './docTreeModel';
 import { TOOLS_MAX, TOOLS_MIN, TREE_MAX, TREE_MIN, docsWidthsSetting } from './docsStorage';
-import { docFileQuery, docsQuery, type DocSource } from './queries';
+import { useVisitSeen } from './docsSeen';
+import { DOCS_WATCH, docFileQuery, docsQuery, type DocSource } from './queries';
 import { SectionEditor } from './SectionEditor';
 
 type Panel = 'none' | 'files' | 'tools';
+
+// The field above the tree filters the names, or searches the text of every document.
+type FindMode = 'names' | 'text';
+
+const FIND_MODES: readonly { value: FindMode; label: string }[] = [
+  { value: 'names', label: 'Names' },
+  { value: 'text', label: 'Search text' },
+];
 
 const NO_DOCUMENTS =
   'Specs and plans go to docs/superpowers, maps to docs/clarification, ADRs to docs/adr, terms to GLOSSARY.md.';
@@ -64,15 +82,25 @@ export function DocsBench({
 }) {
   const [params, setParams] = useSearchParams();
   const path = params.get('path');
-  const list = useQuery(docsQuery(board.projectId, board.id));
+  const location = useLocation();
+  const list = useQuery({ ...docsQuery(board.projectId, board.id), ...DOCS_WATCH });
   const items = useMemo(() => list.data?.items ?? [], [list.data]);
   const ready = list.data?.source.state === 'ready';
+  // no list counts while one is read again or has no checkout: it may be older or empty
+  const since = useVisitSeen(board.id, ready && !list.isFetching ? list.data?.items : undefined);
   const item = items.find((candidate) => candidate.path === path);
   const file = useQuery({
     ...docFileQuery(board.projectId, board.id, path ?? '', item?.modifiedAt ?? 0),
     enabled: ready && path !== null && item?.tooLarge !== true,
   });
   const [filter, setFilter] = useState<DocFilter>(NO_FILTER);
+  // a term in the address came from a search, so the page opens in that mode
+  const [mode, setMode] = useState<FindMode>(() => (params.get('q') === null ? 'names' : 'text'));
+  const [searchText, setSearchText] = useState(() => params.get('q') ?? '');
+  const search = useDocSearch(board.projectId, board.id, searchText, ready && mode === 'text');
+  const searchProblem = searchFieldMessage(search.query.error);
+  const searchProblemId = useId();
+  const marked = searchTerm(params.get('q') ?? '');
   const [panel, setPanel] = useState<Panel>('none');
   const [managing, setManaging] = useState(false);
   // kept here, not in the viewer, so the typed text outlives a view that goes away
@@ -85,12 +113,16 @@ export function DocsBench({
   const tools = useRef<HTMLElement>(null);
   const article = useRef<HTMLElement>(null);
   const groups = groupsOf(items);
-  const shown = filterDocs(items, filter).length;
+  const shown = mode === 'names' ? filterDocs(items, filter).length : items.length;
   const hasDocuments = ready && items.length > 0;
+  const names = mode === 'names';
 
-  function href(docPath: string): string {
+  // a document chosen by name drops the term of an earlier search
+  function href(docPath: string, term: string | null = null): string {
     const next = new URLSearchParams(params);
     next.set('path', docPath);
+    if (term === null) next.delete('q');
+    else next.set('q', term);
     return `?${next.toString()}`;
   }
 
@@ -203,6 +235,8 @@ export function DocsBench({
             onShellRefused();
           },
         }}
+        term={marked}
+        jump={location.key}
         onEdit={(next) => {
           setEditing({ ...next, projectId: board.projectId, boardId: board.id });
         }}
@@ -253,17 +287,27 @@ export function DocsBench({
             <BoardPicker boards={boards} value={board.id} onChange={pick} />
             {hasDocuments && (
               <>
+                <Segmented label="Find by" value={mode} options={FIND_MODES} onChange={setMode} />
                 <input
                   type="search"
                   className="docs-filter"
-                  aria-label="Filter documents"
-                  placeholder="Filter by name or title"
-                  value={filter.text}
+                  aria-label={names ? 'Filter documents' : 'Search document text'}
+                  placeholder={
+                    names ? 'Filter by name or title' : 'Search the text of all documents'
+                  }
+                  maxLength={names ? undefined : SEARCH_MAX_CHARS}
+                  aria-invalid={!names && searchProblem !== undefined ? true : undefined}
+                  aria-describedby={
+                    !names && searchProblem !== undefined ? searchProblemId : undefined
+                  }
+                  value={names ? filter.text : searchText}
                   onChange={(event) => {
-                    setFilter({ ...filter, text: event.target.value });
+                    if (names) setFilter({ ...filter, text: event.target.value });
+                    else setSearchText(event.target.value);
                   }}
                 />
-                {groups.length > 1 && (
+                {!names && <FieldError id={searchProblemId} message={searchProblem} />}
+                {names && groups.length > 1 && (
                   <div role="group" aria-label="Kind" className="docs-chips">
                     <GroupChip
                       label="All"
@@ -289,18 +333,32 @@ export function DocsBench({
           </div>
           {hasDocuments && (
             <div className="docs-files-tree">
-              <DocTree
-                boardId={board.id}
-                docs={items}
-                filter={filter}
-                currentPath={path}
-                href={href}
-                onNavigate={() => {
-                  setPanel('none');
-                }}
-              />
-              {list.data?.truncated === true && (
-                <p className="muted docs-note">Only the first 500 documents are shown.</p>
+              {names ? (
+                <>
+                  <DocTree
+                    boardId={board.id}
+                    docs={items}
+                    filter={filter}
+                    currentPath={path}
+                    since={since}
+                    href={href}
+                    onNavigate={() => {
+                      setPanel('none');
+                    }}
+                  />
+                  {list.data?.truncated === true && (
+                    <p className="muted docs-note">Only the first 500 documents are shown.</p>
+                  )}
+                </>
+              ) : (
+                <DocSearchResults
+                  run={search}
+                  href={href}
+                  open={{ path, term: marked }}
+                  onNavigate={() => {
+                    setPanel('none');
+                  }}
+                />
               )}
             </div>
           )}

@@ -29,6 +29,8 @@ export function DocViewer({
   file,
   articleRef,
   opener,
+  term,
+  jump,
   onEdit,
 }: {
   path: string;
@@ -36,6 +38,9 @@ export function DocViewer({
   file: UseQueryResult<DocFile>;
   articleRef: RefObject<HTMLElement | null>;
   opener: DocOpener;
+  // a search term to mark, and the visit of the page it belongs to
+  term: string | null;
+  jump: string;
   // an editor is wanted; the page keeps it, whatever this view shows next
   onEdit: (editing: Editing) => void;
 }) {
@@ -70,6 +75,8 @@ export function DocViewer({
       data={file.data}
       articleRef={articleRef}
       opener={opener}
+      term={term}
+      jump={jump}
       onEdit={onEdit}
     />
   );
@@ -81,12 +88,16 @@ function LoadedDoc({
   data,
   articleRef,
   opener,
+  term,
+  jump,
   onEdit,
 }: {
   path: string;
   data: DocFile;
   articleRef: RefObject<HTMLElement | null>;
   opener: DocOpener;
+  term: string | null;
+  jump: string;
   onEdit: (editing: Editing) => void;
 }) {
   // the text it was made on, so a newer text of the document drops it
@@ -132,6 +143,8 @@ function LoadedDoc({
             source={data.content}
             title={data.title}
             sections={data.sections}
+            term={term}
+            jump={jump}
             onEdit={
               data.editable
                 ? (index) => {
