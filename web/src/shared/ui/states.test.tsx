@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { Alert } from './Alert';
 import { EmptyState } from './EmptyState';
@@ -79,5 +80,27 @@ describe('Alert', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(onRetry).toHaveBeenCalledOnce();
     expect(screen.getByText('Offline')).toBeInTheDocument();
+  });
+
+  it('links the fix of a known problem before Try again', () => {
+    render(
+      <MemoryRouter>
+        <Alert
+          tone="danger"
+          title="No account"
+          onRetry={vi.fn()}
+          fix={{ label: 'Open accounts', to: '/settings#accounts' }}
+        />
+      </MemoryRouter>,
+    );
+    const link = screen.getByRole('link', { name: 'Open accounts' });
+    expect(link).toHaveAttribute('href', '/settings#accounts');
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    expect(link.compareDocumentPosition(retry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows no link without a fix', () => {
+    render(<Alert tone="danger" title="Failed" fix={null} />);
+    expect(screen.queryByRole('link')).toBeNull();
   });
 });

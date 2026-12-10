@@ -16,7 +16,9 @@ import {
   type QuestionDetail as Detail,
   type QuestionOption,
 } from './queries';
+import { problemFix } from '../../shared/api/problemFixes';
 import { Button } from '../../shared/ui/Button';
+import { FormError } from '../../shared/ui/FormError';
 import { IconButton } from '../../shared/ui/IconButton';
 import { Input } from '../../shared/ui/Input';
 import { Panel } from '../../shared/ui/Panel';
@@ -45,11 +47,7 @@ function ResearchButton({ questionKey }: { questionKey: string }) {
       >
         {researching || start.isPending ? 'Researching...' : 'Research'}
       </Button>
-      {error !== null && (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      )}
+      <FormError message={error} fix={problemFix(start.error)} />
     </div>
   );
 }

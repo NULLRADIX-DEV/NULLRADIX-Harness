@@ -373,3 +373,41 @@
     transition: none;
   }
 }
+
+/* The rendered text keeps room for the edit buttons next to its headings */
+.docs-md {
+  position: relative;
+}
+
+.docs-md.is-editable {
+  padding-right: var(--space-7);
+}
+
+.docs-heading-edit {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  user-select: none;
+}
+
+.docs-popover {
+  position: fixed;
+  z-index: var(--z-popover);
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--elevation-3);
+  transform: translate(-50%, -100%);
+}
+
+.docs-popover .btn {
+  gap: var(--space-1);
+}
+
+.docs-popover svg {
+  width: 16px;
+  height: 16px;
+}

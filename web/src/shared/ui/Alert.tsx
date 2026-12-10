@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
+import type { ProblemFix } from '../api/problemFixes';
 import { Button } from './Button';
+import { LinkButton } from './LinkButton';
 import './states.css';
 
 export function Alert({
@@ -7,6 +9,7 @@ export function Alert({
   title,
   children,
   onRetry,
+  fix,
   id,
   role,
 }: {
@@ -14,6 +17,8 @@ export function Alert({
   title: string;
   children?: ReactNode;
   onRetry?: () => void;
+  // The way to fix a known problem, shown before Try again.
+  fix?: ProblemFix | null | undefined;
   id?: string;
   // Static text that must not be announced on its own: pass `note`.
   role?: 'alert' | 'status' | 'note';
@@ -28,6 +33,7 @@ export function Alert({
         <p className="alert-title">{title}</p>
         {children && <div className="alert-text">{children}</div>}
       </div>
+      {fix && <LinkButton to={fix.to}>{fix.label}</LinkButton>}
       {onRetry && (
         <Button onClick={onRetry} variant="secondary">
           Try again

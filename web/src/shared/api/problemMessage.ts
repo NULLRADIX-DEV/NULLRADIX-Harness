@@ -1,5 +1,8 @@
 import { ApiProblemError } from './errors';
 
+// The text for a missing Claude Code, shared by the places that start it.
+export const CLAUDE_NOT_FOUND_MESSAGE = 'Claude Code was not found. Install it, then try again.';
+
 export type ProblemMessages = Readonly<Partial<Record<string, string>>>;
 
 // Known codes get their own text, other client errors show the daemon's detail.
