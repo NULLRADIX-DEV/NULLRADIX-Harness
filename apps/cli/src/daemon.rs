@@ -42,7 +42,10 @@ use nullradix_app::memory_sources::{
     MemorySourceService, SYNC_INTERVAL, spawn_schedule as spawn_source_schedule,
 };
 use nullradix_app::notes::NoteService;
-use nullradix_app::notifier::{NoNotifier, Notifier};
+use nullradix_app::notification_settings::NotificationSettingsService;
+use nullradix_app::notifications::channel::ChannelKind;
+use nullradix_app::notifications::service::{Channels, NotificationService};
+use nullradix_app::notifier::Notifier;
 use nullradix_app::plugin::PluginService;
 use nullradix_app::projects::ProjectService;
 use nullradix_app::questions::QuestionService;
@@ -381,6 +384,14 @@ async fn serve(
         Arc::new(UuidV7Generator),
         signal.clone(),
     ));
+    let notification_settings = Arc::new(NotificationSettingsService::new(
+        Arc::new(store.clone()),
+        account_services.vault.clone(),
+        Arc::new(SystemClock),
+        signal.clone(),
+    ));
+    let notifications = start_notifier(config, &notification_settings, &account_services.vault);
+    let notice_worker = notifications.start();
     let (dispatcher, account_pauses, deciding, dispatching) = start_dispatcher(
         &store,
         &signal,
@@ -395,7 +406,7 @@ async fn serve(
             prompts: dispatcher_prompts.clone(),
             board: &board,
             budgets: budgets.clone(),
-            notifier: start_notifier(config),
+            notifier: notifications.clone(),
             plugin: config.profile.plugin_id(),
             drafts_dir: config.paths.data.join(DRAFTS_DIR),
             shares: network_shares(config),
@@ -494,14 +505,8 @@ async fn serve(
                 signal.clone(),
             ),
         ),
-        notification_settings: Arc::new(
-            nullradix_app::notification_settings::NotificationSettingsService::new(
-                Arc::new(store.clone()),
-                account_services.vault.clone(),
-                Arc::new(SystemClock),
-                signal.clone(),
-            ),
-        ),
+        notification_settings,
+        notifications,
         autostart,
         plugin,
         customizations,
@@ -553,6 +558,9 @@ async fn serve(
         }
     };
     dispatching.stop().await;
+    // it must not touch the store once the store closes
+    notice_worker.abort();
+    let _ = notice_worker.await;
     if tokio::time::timeout(SHUTDOWN_GRACE, &mut code_map)
         .await
         .is_err()
@@ -1156,13 +1164,23 @@ async fn start_plugin_refresh(
     }
 }
 
-/// Toasts for notices; a home override, as tests use, shows none.
-fn start_notifier(config: &Config) -> Arc<dyn Notifier> {
-    if config.isolated {
-        Arc::new(NoNotifier)
-    } else {
-        Arc::new(ToastNotifier::new())
+/// Notices through the settings; a home override, as tests use, has no desktop toast.
+fn start_notifier(
+    config: &Config,
+    settings: &Arc<NotificationSettingsService>,
+    vault: &Arc<SecretVault>,
+) -> Arc<NotificationService> {
+    let mut channels = Channels::new();
+    if !config.isolated {
+        channels.insert(ChannelKind::Desktop, Arc::new(ToastNotifier::new()));
     }
+    Arc::new(NotificationService::new(
+        settings.clone(),
+        vault.clone(),
+        channels,
+        Arc::new(SystemClock),
+        Arc::new(OsLocalTime),
+    ))
 }
 
 /// The login entry of the real user; an isolated daemon must never touch it.
