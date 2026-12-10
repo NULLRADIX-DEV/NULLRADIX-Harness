@@ -5,7 +5,7 @@ import type { PluginAccount, PluginInstall, PluginStatus } from '../../shared/qu
 import { fakeApi, json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import { pluginLive } from '../../shared/query/plugin';
-import { pluginAction, resultMessage } from './PluginInstall';
+import { pluginAction, pluginActionKind, resultMessage } from './PluginInstall';
 
 const STATUS = 'GET /api/v1/plugin';
 const INSTALL = 'POST /api/v1/plugin/install';
@@ -51,6 +51,18 @@ describe('pluginAction', () => {
     expect(pluginAction(status(current, old)).label).toBe('Update plugin');
     expect(pluginAction(status(current))).toEqual({ label: 'Repair plugin', primary: false });
     expect(pluginAction(status()).label).toBe('Install plugin');
+  });
+});
+
+describe('pluginActionKind', () => {
+  it('names what an install does for the states of the accounts', () => {
+    const missing = account();
+    const old = account({ state: 'outdated', installedVersion: '0.8.1' });
+    const current = account({ state: 'current', installedVersion: '0.9.1' });
+    expect(pluginActionKind(status(current, old, missing))).toBe('install');
+    expect(pluginActionKind(status(current, old))).toBe('update');
+    expect(pluginActionKind(status(current))).toBe('repair');
+    expect(pluginActionKind(status())).toBe('install');
   });
 });
 

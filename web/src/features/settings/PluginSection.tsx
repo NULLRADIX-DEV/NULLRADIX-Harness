@@ -10,7 +10,7 @@ import { PluginInstall } from './PluginInstall';
 import { useSectionLabel } from './sectionContext';
 import './listRows.css';
 
-function stateBadge(account: PluginAccount): { tone: BadgeTone; text: string } {
+export function stateBadge(account: PluginAccount): { tone: BadgeTone; text: string } {
   const version = account.installedVersion ?? '';
   switch (account.state) {
     case 'current':

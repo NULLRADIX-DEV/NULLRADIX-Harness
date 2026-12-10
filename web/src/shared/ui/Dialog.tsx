@@ -84,7 +84,8 @@ export function Dialog({
       // the body is what a disabled or removed button leaves focused: no opener to go back to
       if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) {
         opener.focus();
-        return;
+        // a disabled opener cannot take it: the dialog below does
+        if (document.activeElement === opener) return;
       }
       // the opening button is gone: the dialog below, if any, takes the focus
       const below = Array.from(document.querySelectorAll<HTMLElement>(MODALS))
@@ -93,6 +94,48 @@ export function Dialog({
       below?.focus();
     };
   }, [opener]);
+
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    // only the dialog that held the focus takes it back, never one behind another
+    let owned = node.contains(document.activeElement);
+    function keep() {
+      if (!node?.isConnected) return;
+      const active = document.activeElement;
+      const stranded =
+        active instanceof HTMLElement && node.contains(active) && active.matches(':disabled');
+      const dropped = owned && (!active || active === document.body);
+      if (stranded || dropped) node.focus();
+    }
+    // focus in a popover or toast keeps it; only another modal takes it
+    const entered = (event: FocusEvent) => {
+      const target = event.target;
+      owned =
+        target instanceof Element && (node.contains(target) || (owned && !target.closest(MODALS)));
+    };
+    document.addEventListener('focusin', entered);
+    // a task later: while the browser moves the focus between two controls it rests on the body
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const soon = () => {
+      clearTimeout(timer);
+      timer = setTimeout(keep, 0);
+    };
+    const watch = new MutationObserver(soon);
+    watch.observe(node, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['disabled'],
+    });
+    node.addEventListener('focusout', soon);
+    return () => {
+      clearTimeout(timer);
+      watch.disconnect();
+      document.removeEventListener('focusin', entered);
+      node.removeEventListener('focusout', soon);
+    };
+  }, []);
 
   function dismissBackdrop() {
     if (backdropPending || confirming) return;
@@ -116,12 +159,21 @@ export function Dialog({
       onEscape();
       return;
     }
-    if (event.key !== 'Tab') return;
+    // a dialog opened from this one bubbles its keys here through the portal
+    if (event.key !== 'Tab' || !node.contains(document.activeElement)) return;
     const items = focusables(node);
     const first = items[0];
     const last = items.at(-1);
-    if (!first || !last) return;
-    if (event.shiftKey && document.activeElement === first) {
+    if (!first || !last) {
+      // nothing to move to: the dialog keeps the focus
+      event.preventDefault();
+      return;
+    }
+    if (document.activeElement === node) {
+      // the dialog itself holds the focus: the tab order starts inside it
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    } else if (event.shiftKey && document.activeElement === first) {
       event.preventDefault();
       last.focus();
     } else if (!event.shiftKey && document.activeElement === last) {
