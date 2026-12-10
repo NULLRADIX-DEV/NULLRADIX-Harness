@@ -1,0 +1,210 @@
+/* Comments on passages of a document: the panel in the tools, the box for a new one, the marks */
+.docs-comments {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.docs-comments-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.docs-comments-head .docs-tools-title {
+  margin-bottom: var(--space-2);
+}
+
+.docs-comments-count {
+  font-size: var(--text-sm);
+}
+
+.docs-comments-panel {
+  padding-top: var(--space-3);
+}
+
+/* A long list of contents must not push the comments out of reach */
+.docs-tools .docs-contents ul {
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+.docs-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.docs-composer-quote,
+.docs-comment-quote {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  overflow: hidden;
+  border-left: 3px solid var(--quote-line);
+  border-radius: var(--radius-sm);
+  background: var(--mark-comment);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+}
+
+.docs-composer-quote {
+  -webkit-line-clamp: 4;
+}
+
+.docs-comment-quote {
+  width: 100%;
+  border-top: 0;
+  border-right: 0;
+  border-bottom: 0;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-line-clamp: 3;
+}
+
+.docs-comment-quote:hover {
+  background: var(--mark-comment-hover);
+}
+
+.docs-composer .field textarea,
+.docs-comment-form .field textarea {
+  font-family: var(--font-sans);
+}
+
+.docs-composer-actions,
+.docs-comment-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.docs-composer-hint {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.docs-composer-actions .btn,
+.docs-comment-form-actions .btn {
+  white-space: nowrap;
+}
+
+.docs-comment-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.docs-comment {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  font-size: var(--text-ui);
+}
+
+.docs-comment p {
+  margin: 0;
+}
+
+.docs-comment-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.docs-comment-answer {
+  padding: var(--space-2);
+  border: 1px solid var(--answered-line);
+  border-radius: var(--radius-sm);
+  background: var(--answered-bg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.docs-comment-where,
+.docs-comment-meta {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.docs-comment-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.docs-comment-missing {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--note-line);
+  border-radius: var(--radius-sm);
+  background: var(--note-bg);
+  color: var(--note-fg);
+  font-size: var(--text-sm);
+}
+
+.docs-comment-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+
+.docs-comment-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* The passages of open comments, marked in the open document */
+::highlight(docs-comment) {
+  background-color: var(--mark-comment);
+  text-decoration: underline;
+  text-decoration-color: var(--quote-line);
+}
+
+::highlight(docs-comment-current) {
+  background-color: var(--accent-soft);
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 2px;
+}
+
+@media (forced-colors: active) {
+  .docs-composer-quote,
+  .docs-comment-quote {
+    border-left-color: CanvasText;
+  }
+
+  .docs-comment-quote:hover {
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  ::highlight(docs-comment) {
+    background-color: transparent;
+    color: inherit;
+    text-decoration: underline dotted;
+  }
+
+  ::highlight(docs-comment-current) {
+    background-color: Highlight;
+    color: HighlightText;
+    text-decoration: underline;
+  }
+}
