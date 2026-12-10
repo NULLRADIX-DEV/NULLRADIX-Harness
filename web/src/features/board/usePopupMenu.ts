@@ -52,7 +52,12 @@ export function usePopupMenu(): PopupMenu {
   }, [open]);
   useEffect(() => {
     if (!placed) return undefined;
-    popup.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    const menu = popup.current;
+    // the chosen item, else the first
+    const start =
+      menu?.querySelector<HTMLElement>('[aria-checked="true"]') ??
+      menu?.querySelector<HTMLElement>('[role^="menuitem"]');
+    start?.focus();
     function outside(event: PointerEvent) {
       const target = event.target;
       if (!(target instanceof Node)) return;

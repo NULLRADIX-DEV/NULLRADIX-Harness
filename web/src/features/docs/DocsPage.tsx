@@ -20,6 +20,8 @@ export function DocsPage() {
   const choice = useBoardChoice();
   const [params] = useSearchParams();
   const [managing, setManaging] = useState(false);
+  // lives here, not in the bench, so a change of board does not bring the menu back
+  const [shellRefused, setShellRefused] = useState(false);
   // the address names the board for this view; the shared choice stays as it is
   const board = boards.data ? pickBoard(boards.data, params.get(BOARD_PARAM) ?? choice) : undefined;
 
@@ -57,7 +59,15 @@ export function DocsPage() {
         />
       )}
       {boards.data !== undefined && board !== undefined && (
-        <DocsBench key={board.id} board={board} boards={boards.data} />
+        <DocsBench
+          key={board.id}
+          board={board}
+          boards={boards.data}
+          shellRefused={shellRefused}
+          onShellRefused={() => {
+            setShellRefused(true);
+          }}
+        />
       )}
       {managing && (
         <BoardManagerDialog

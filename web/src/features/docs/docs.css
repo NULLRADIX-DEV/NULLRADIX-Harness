@@ -216,6 +216,11 @@
   margin: 0 auto;
 }
 
+/* focus lands here after the open menu goes away; it is no control */
+.docs-doc:focus {
+  outline: none;
+}
+
 .docs-doc-head {
   display: flex;
   flex-wrap: wrap;
@@ -410,6 +415,10 @@
 .docs-popover svg {
   width: 16px;
   height: 16px;
+}
+
+.docs-open-menu {
+  min-width: 200px;
 }
 
 /* A dot on a document that changed since the person last looked */
