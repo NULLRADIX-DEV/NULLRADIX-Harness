@@ -23,7 +23,7 @@ use super::planning::PlanningRuns;
 use super::research::ResearchRuns;
 use super::start::TicketStarter;
 use crate::comments::CommentService;
-use crate::notifier::{NoNotifier, Notice, NoticeKind, Notifier};
+use crate::notifier::{NoNotifier, Notice, NoticeKind, NoticeSubject, Notifier};
 use crate::runs::{RunFilter, RunService};
 use crate::tickets::{TicketDetail, TicketPatch, TicketService, WriteOptions};
 use crate::{AppError, ErrorKind};
@@ -135,7 +135,7 @@ impl EvaluateRuns {
             self.log
                 .error(
                     &format!("cannot show a notice: {}", error.message()),
-                    notice.ticket.as_deref(),
+                    notice.ticket_key(),
                 )
                 .await;
         }
@@ -533,7 +533,7 @@ impl EvaluateRuns {
             let waiting: Vec<String> = questions.iter().map(ToString::to_string).collect();
             self.toast(Notice {
                 kind: NoticeKind::Question,
-                ticket: Some(key.to_string()),
+                subject: NoticeSubject::Ticket(key.to_string()),
                 title: record.title.as_str().to_owned(),
                 text: format!("waiting for {}", waiting.join(", ")),
             })

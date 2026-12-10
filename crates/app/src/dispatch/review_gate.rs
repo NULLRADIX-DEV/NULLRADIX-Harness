@@ -13,7 +13,7 @@ use super::start::TicketStarter;
 use super::stream::{Joined, LineJoiner};
 use super::test_runs::TestRuns;
 use crate::comments::CommentService;
-use crate::notifier::{NoNotifier, Notice, NoticeKind, Notifier};
+use crate::notifier::{NoNotifier, Notice, NoticeKind, NoticeSubject, Notifier};
 use crate::review::{Held, ReviewService};
 use crate::runs::{OutputStream, RunService};
 use crate::tickets::{TicketPatch, TicketService, WriteOptions};
@@ -152,7 +152,7 @@ impl ReviewGate {
             .await?;
         let notice = Notice {
             kind: NoticeKind::Review,
-            ticket: Some(ticket.key.to_string()),
+            subject: NoticeSubject::Ticket(ticket.key.to_string()),
             title: ticket.title.as_str().to_owned(),
             text: format!("waiting for approval - {changes}"),
         };
