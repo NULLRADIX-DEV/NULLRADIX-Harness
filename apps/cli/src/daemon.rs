@@ -429,6 +429,10 @@ async fn serve(
         Arc::new(SystemClock),
         signal.clone(),
     ));
+    let doc_comments = Arc::new(nullradix_app::docs::DocCommentService::new(
+        docs.clone(),
+        Arc::new(UuidV7Generator),
+    ));
     let limits = Limits::default();
     let state = ApiState {
         auth,
@@ -466,6 +470,7 @@ async fn serve(
         usage: account_services.usage,
         logins: account_services.logins.clone(),
         docs,
+        doc_comments,
         boards: board.boards,
         tickets: board.tickets,
         dependency_graph: Arc::new(DependencyGraphService::new(Arc::new(store.clone()))),

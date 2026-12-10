@@ -1,6 +1,9 @@
-import { screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { focusManager } from '@tanstack/react-query';
+import { act, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { docKeys } from '../../features/docs/queries';
 import { boardServer } from '../../test/boardServer';
+import { BOARD_ID, LIST, doc, docsServer } from '../../test/docsServer';
 import { json } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import { COUNT_CAP, formatCount } from './navCounts';
@@ -84,5 +87,130 @@ describe('nav counts', () => {
     await waitFor(() => {
       expect(link.querySelector('.nav-count')).toHaveTextContent('99+');
     });
+  });
+});
+
+describe('the docs nav count', () => {
+  const SEEN = `nullradix-docs-seen-${BOARD_ID}`;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function docsOf(...times: number[]) {
+    return docsServer({
+      items: times.map((modifiedAt, index) =>
+        doc(`docs/adr/${String(index).padStart(4, '0')}-x.md`, { modifiedAt }),
+      ),
+    });
+  }
+
+  const docsLink = () => screen.findByRole('link', { name: 'Docs' });
+
+  it('counts the documents newer than the time the docs page saved', async () => {
+    docsOf(1000, 2000, 3000);
+    window.localStorage.setItem(SEEN, '1500');
+    renderApp('/dashboard');
+    const link = await docsLink();
+    await waitFor(() => {
+      expect(link.querySelector('.nav-count')).toHaveTextContent('2');
+    });
+    expect(link).toHaveAccessibleDescription('2 waiting');
+  });
+
+  it('shows no count before the docs page was ever opened', async () => {
+    const api = docsOf(1000, 2000);
+    renderApp('/dashboard');
+    const link = await docsLink();
+    await waitFor(() => {
+      expect(api.requests(`GET ${LIST}`)).not.toHaveLength(0);
+    });
+    expect(link.querySelector('.nav-count')).toBeNull();
+  });
+
+  it('caps a long count at 99+', async () => {
+    docsOf(...Array.from({ length: 120 }, (_, index) => 2000 + index));
+    window.localStorage.setItem(SEEN, '1000');
+    renderApp('/dashboard');
+    const link = await docsLink();
+    await waitFor(() => {
+      expect(link.querySelector('.nav-count')).toHaveTextContent('99+');
+    });
+  });
+
+  it('falls to nothing once the docs page has shown the list', async () => {
+    docsOf(1000, 2000);
+    window.localStorage.setItem(SEEN, '1500');
+    const { router } = renderApp('/dashboard');
+    const link = await docsLink();
+    await waitFor(() => {
+      expect(link.querySelector('.nav-count')).toHaveTextContent('1');
+    });
+    await act(async () => {
+      await router.navigate('/docs');
+    });
+    await screen.findByRole('tree', { name: 'Documents' });
+    await waitFor(() => {
+      expect(link.querySelector('.nav-count')).toBeNull();
+    });
+    expect(window.localStorage.getItem(SEEN)).toBe('2000');
+  });
+
+  it('reads the list again when the window gets the focus, not on a timer', async () => {
+    const api = docsOf(1000);
+    // vi.waitFor polls with the real timers, which stay
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { queryClient } = renderApp('/dashboard');
+    await docsLink();
+    await vi.waitFor(() => {
+      expect(api.requests(`GET ${LIST}`)).toHaveLength(1);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+    });
+    expect(api.requests(`GET ${LIST}`)).toHaveLength(1);
+
+    // the list is old enough to be read again
+    await queryClient.invalidateQueries({ queryKey: docKeys.all, refetchType: 'none' });
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await vi.waitFor(() => {
+      expect(api.requests(`GET ${LIST}`)).toHaveLength(2);
+    });
+    focusManager.setFocused(undefined);
+  });
+
+  it('does not read a list again that was read a few seconds ago', async () => {
+    const api = docsOf(1000);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const { queryClient } = renderApp('/dashboard');
+    await docsLink();
+    await vi.waitFor(() => {
+      expect(api.requests(`GET ${LIST}`)).toHaveLength(1);
+    });
+    await vi.waitFor(() => {
+      expect(queryClient.isFetching()).toBe(0);
+    });
+    // the client reads again a few microtasks after the focus, so they are let through
+    const comeBack = async () => {
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    };
+    vi.setSystemTime(Date.now() + 10_000);
+    await comeBack();
+    expect(queryClient.isFetching()).toBe(0);
+    expect(api.requests(`GET ${LIST}`)).toHaveLength(1);
+
+    vi.setSystemTime(Date.now() + 30_000);
+    await comeBack();
+    await vi.waitFor(() => {
+      expect(api.requests(`GET ${LIST}`)).toHaveLength(2);
+    });
+    focusManager.setFocused(undefined);
   });
 });
