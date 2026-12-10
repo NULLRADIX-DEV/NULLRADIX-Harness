@@ -14,6 +14,7 @@ import {
   readyDraft,
   rowAt,
   rowsOf,
+  runChanged,
   selectTile,
   setup,
   tileAt,
@@ -606,5 +607,117 @@ describe('leaving with edits', () => {
     fireEvent.submit(screen.getByRole('dialog', { name: TITLE }));
     await expectNoCreateStarted(dialog);
     expect(drafts.accepts).toEqual([]);
+  });
+});
+
+describe('Enter in the fields of a draft', () => {
+  it('does nothing in an empty or blank label field and never creates the tickets', async () => {
+    const { drafts, dialog } = await review();
+    holdCreate(drafts);
+    const labels = detailOf(dialog).getByRole('combobox', { name: 'Labels' });
+    await userEvent.click(labels);
+    await userEvent.keyboard('{Enter}');
+    await userEvent.type(labels, '   {Enter}');
+    await expectNoCreateStarted(dialog);
+    expect(drafts.accepts).toEqual([]);
+  });
+
+  it('adds no step after Enter in a step the daemon would trim away', async () => {
+    const { dialog } = await review([draftItem('Build it', { steps: ['one'] })]);
+    // U+0085 is white space for the daemon, though a JavaScript trim keeps it
+    fireEvent.change(field(dialog, 'Step 1'), { target: { value: String.fromCharCode(0x85) } });
+    await userEvent.click(field(dialog, 'Step 1'));
+    await userEvent.keyboard('{Enter}');
+    expect(stepValues(dialog)).toHaveLength(1);
+  });
+});
+
+describe('the title of a draft', () => {
+  it('is announced as required', async () => {
+    const { dialog } = await review();
+    expect(field(dialog, 'Title')).toHaveAttribute('aria-required', 'true');
+  });
+});
+
+describe('while the tickets are being created', () => {
+  it('locks every field of the draft and the Add and Remove buttons', async () => {
+    const { drafts, dialog } = await review([
+      draftItem('Build it', { steps: ['one'], labels: ['ui'] }),
+      draftItem('Test it'),
+    ]);
+    const held = holdCreate(drafts);
+    await create(dialog, 2);
+    await waitFor(() => {
+      expect(field(dialog, 'Title')).toBeDisabled();
+    });
+    const detail = detailOf(dialog);
+    expect(field(dialog, 'Description')).toBeDisabled();
+    expect(field(dialog, 'Acceptance')).toBeDisabled();
+    expect(field(dialog, 'Step 1')).toBeDisabled();
+    expect(detail.getByRole('button', { name: 'Add step' })).toBeDisabled();
+    expect(detail.getByRole('button', { name: 'Remove label ui' })).toBeDisabled();
+    expect(detail.getByRole('combobox', { name: 'Labels' })).toBeDisabled();
+    expect(detail.getByRole('checkbox', { name: /Test it/ })).toBeDisabled();
+    expect(detail.getByRole('button', { name: 'Remove draft #1' })).toBeDisabled();
+    expect(dialog.getByRole('button', { name: 'Add ticket' })).toBeDisabled();
+    held.open();
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: TITLE })).not.toBeInTheDocument();
+    });
+  });
+});
+
+describe('where the focus goes', () => {
+  it('lands on the empty list when Keep editing finds no draft left', async () => {
+    const { dialog } = await review([draftItem('Only one')]);
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove draft #1' }));
+    await userEvent.keyboard('{Escape}');
+    await screen.findByRole('alertdialog', { name: 'Discard edited drafts' });
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(dialog.getByText('No tickets left').closest('[tabindex="-1"]')).toHaveFocus();
+  });
+
+  it('lands on the heading of the draft when a refusal names no field it shows', async () => {
+    const { drafts, dialog } = await review();
+    drafts.refusals.set(
+      'accept',
+      problem(422, 'ticket-draft-invalid', 'bad', [
+        { field: 'drafts.0.plan', message: 'a field nobody knows' },
+      ]),
+    );
+    await create(dialog, 3);
+    expect(await detailOf(dialog).findByText('a field nobody knows')).toBeInTheDocument();
+    expect(detailOf(dialog).getByRole('heading', { name: 'Ticket #1' })).toHaveFocus();
+  });
+
+  it('lands on the message when a refusal names no draft at all', async () => {
+    const { drafts, dialog } = await review();
+    drafts.refusals.set('accept', problem(409, 'ticket-draft-cycle', 'the drafts wait in a ring'));
+    await create(dialog, 3);
+    const message = await dialog.findByText('the drafts wait in a ring');
+    expect(message.closest('[tabindex="-1"]')).toHaveFocus();
+  });
+
+  it('does not take the focus from a draft that is only missing its title', async () => {
+    const { dialog } = await review([draftItem('Build it'), draftItem('')]);
+    await userEvent.click(dialog.getByRole('button', { name: 'Add ticket' }));
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove draft #3' }));
+    expect(tileAt(dialog, 1)).toHaveFocus();
+  });
+});
+
+describe('a run that goes away under an open question', () => {
+  it('drops the question, so Escape and Create work in the text step again', async () => {
+    const { drafts, dialog } = await review();
+    await replace(field(dialog, 'Title'), 'Login screen');
+    await userEvent.keyboard('{Escape}');
+    await screen.findByRole('alertdialog', { name: 'Discard edited drafts' });
+    drafts.draft = undefined;
+    runChanged();
+    expect(await dialog.findByRole('heading', { name: 'Describe the work' })).toBeInTheDocument();
+    // one Escape closes: nothing is left to ask
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: TITLE })).not.toBeInTheDocument();
   });
 });

@@ -52,7 +52,7 @@ export function DraftDetail({
   return (
     <section className="draft-detail" aria-labelledby={headingId}>
       <div className="draft-detail-head">
-        <h4 id={headingId} className="draft-detail-title">
+        <h4 id={headingId} className="draft-detail-title" tabIndex={-1}>
           Ticket #{number}
         </h4>
         <IconButton
@@ -62,75 +62,78 @@ export function DraftDetail({
           onClick={onRemove}
         />
       </div>
-      {unplaced.map(([field, message]) => (
-        <p key={field} className="form-error" role="alert">
-          {message}
-        </p>
-      ))}
-      <label className="field">
-        <span>Title</span>
-        <input
-          ref={titleRef}
-          value={row.title}
-          maxLength={TITLE_MAX}
-          autoComplete="off"
-          {...aria('title', titleProblem)}
-          onChange={(event) => {
-            change('title', { title: event.target.value });
+      <fieldset className="draft-fields" disabled={pending}>
+        {unplaced.map(([field, message]) => (
+          <p key={field} className="form-error" role="alert">
+            {message}
+          </p>
+        ))}
+        <label className="field">
+          <span>Title</span>
+          <input
+            ref={titleRef}
+            value={row.title}
+            maxLength={TITLE_MAX}
+            aria-required="true"
+            autoComplete="off"
+            {...aria('title', titleProblem)}
+            onChange={(event) => {
+              change('title', { title: event.target.value });
+            }}
+          />
+        </label>
+        <FieldError id={`${errorId}-title`} message={titleProblem} />
+        <label className="field">
+          <span>Description</span>
+          <Input
+            multiline
+            rows={6}
+            {...aria('description', problems.get('description'))}
+            value={row.description}
+            onChange={(text) => {
+              change('description', { description: text });
+            }}
+          />
+        </label>
+        <FieldError id={`${errorId}-description`} message={problems.get('description')} />
+        <label className="field">
+          <span>Acceptance</span>
+          <Input
+            multiline
+            rows={4}
+            placeholder={ACCEPTANCE_QUESTION}
+            {...aria('acceptance', problems.get('acceptance'))}
+            value={row.acceptance}
+            onChange={(text) => {
+              change('acceptance', { acceptance: text });
+            }}
+          />
+        </label>
+        <FieldError id={`${errorId}-acceptance`} message={problems.get('acceptance')} />
+        <StepsField
+          steps={row.steps}
+          problem={problems.get('steps')}
+          onSteps={(steps) => {
+            change('steps', { steps });
           }}
         />
-      </label>
-      <FieldError id={`${errorId}-title`} message={titleProblem} />
-      <label className="field">
-        <span>Description</span>
-        <Input
-          multiline
-          rows={6}
-          {...aria('description', problems.get('description'))}
-          value={row.description}
-          onChange={(text) => {
-            change('description', { description: text });
+        <LabelsField
+          board={board}
+          labels={row.labels}
+          problem={problems.get('labels')}
+          onLabels={(labels) => {
+            change('labels', { labels });
           }}
         />
-      </label>
-      <FieldError id={`${errorId}-description`} message={problems.get('description')} />
-      <label className="field">
-        <span>Acceptance</span>
-        <Input
-          multiline
-          rows={4}
-          placeholder={ACCEPTANCE_QUESTION}
-          {...aria('acceptance', problems.get('acceptance'))}
-          value={row.acceptance}
-          onChange={(text) => {
-            change('acceptance', { acceptance: text });
+        <DependsField
+          rows={rows}
+          index={index}
+          problem={problems.get('dependsOn')}
+          onRows={(next) => {
+            onEdit(next, 'dependsOn');
           }}
         />
-      </label>
-      <FieldError id={`${errorId}-acceptance`} message={problems.get('acceptance')} />
-      <StepsField
-        steps={row.steps}
-        problem={problems.get('steps')}
-        onSteps={(steps) => {
-          change('steps', { steps });
-        }}
-      />
-      <LabelsField
-        board={board}
-        labels={row.labels}
-        problem={problems.get('labels')}
-        onLabels={(labels) => {
-          change('labels', { labels });
-        }}
-      />
-      <DependsField
-        rows={rows}
-        index={index}
-        problem={problems.get('dependsOn')}
-        onRows={(next) => {
-          onEdit(next, 'dependsOn');
-        }}
-      />
+      </fieldset>
     </section>
   );
 }

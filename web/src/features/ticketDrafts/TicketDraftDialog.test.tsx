@@ -268,7 +268,7 @@ describe('TicketDraftDialog', () => {
     expect(titleField(dialog)).toHaveValue('Lock the account');
   });
 
-  it('drops the marks of an accept when a draft is removed, as the rows moved', async () => {
+  async function refusedDuplicate() {
     const { drafts } = setup();
     readyDraft(drafts);
     drafts.refusals.set('accept', duplicate(1));
@@ -276,12 +276,48 @@ describe('TicketDraftDialog', () => {
     const dialog = await openFromMenu();
     await userEvent.click(await dialog.findByRole('button', { name: 'Create 3 tickets' }));
     await dialog.findByText('An open ticket already has the title of draft #2.');
+    return dialog;
+  }
+
+  it('marks the draft the daemon named by its place in the request, not by its first number', async () => {
+    const { drafts } = setup();
+    readyDraft(drafts);
+    drafts.refusals.set('accept', duplicate(1));
+    renderApp('/board');
+    const dialog = await openFromMenu();
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove draft #1' }));
+    await userEvent.click(await dialog.findByRole('button', { name: 'Create 2 tickets' }));
+    await dialog.findByText('An open ticket already has the title of draft #2.');
+    expect(marks(dialog)).toEqual([null, 'true']);
+  });
+
+  it('keeps the marks and messages of an accept when a ticket is added', async () => {
+    const dialog = await refusedDuplicate();
+    await userEvent.click(dialog.getByRole('button', { name: 'Add ticket' }));
+    // no position moved, so the refusal still holds
+    expect(marks(dialog).slice(0, 3)).toEqual([null, 'true', null]);
+    expect(dialog.getByText('An open ticket already has the title of draft #2.')).toBeVisible();
+    await selectTile(dialog, 1);
+    expect(dialog.getByText('draft 2 is taken')).toBeInTheDocument();
+  });
+
+  it('keeps the marks of the drafts that stay when another is removed and renumbers the message', async () => {
+    const dialog = await refusedDuplicate();
     await selectTile(dialog, 0);
     await userEvent.click(dialog.getByRole('button', { name: 'Remove draft #1' }));
-    // a mark kept by position would now sit on the draft that moved up into place 2
+    // the mark follows the draft, not the place it had
+    expect(marks(dialog)).toEqual(['true', null]);
+    expect(dialog.getByText('An open ticket already has the title of draft #1.')).toBeVisible();
+    expect(dialog.queryByText(/draft #2/)).not.toBeInTheDocument();
+    expect(dialog.getByText('draft 2 is taken')).toBeInTheDocument();
+  });
+
+  it('drops the refusal once the refused draft is removed', async () => {
+    const dialog = await refusedDuplicate();
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove draft #2' }));
     expect(marks(dialog)).toEqual([null, null]);
     expect(dialog.queryByText(/An open ticket already has/)).not.toBeInTheDocument();
-    await selectTile(dialog, 0);
+    await selectTile(dialog, 1);
     expect(dialog.queryByText('draft 2 is taken')).not.toBeInTheDocument();
   });
 

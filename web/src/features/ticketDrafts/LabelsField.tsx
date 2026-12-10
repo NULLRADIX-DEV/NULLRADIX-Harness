@@ -36,11 +36,11 @@ export function LabelsField({
     setText('');
   }
 
-  // Enter adds what is typed and never creates the tickets
+  // Enter adds what is typed, or does nothing when nothing is typed; it never creates the tickets
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== 'Enter' || trimText(text) === '') return;
+    if (event.key !== 'Enter') return;
     event.preventDefault();
-    add(text);
+    if (trimText(text) !== '') add(text);
   }
 
   return (

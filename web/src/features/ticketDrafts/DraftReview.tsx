@@ -34,12 +34,24 @@ function LeftOut({ dropped }: { dropped: readonly DroppedDraft[] }) {
   );
 }
 
+// A failure no field explains takes the focus when it shows up.
+function FocusedError({ message }: { message: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.focus();
+  }, []);
+  return (
+    <div ref={box} tabIndex={-1}>
+      <FormError message={message} />
+    </div>
+  );
+}
+
 // Tiles on the left, the selected draft's fields on the right, stacked on a narrow screen.
 export function ReviewStep({
   board,
   rows,
   onRows,
-  onReshape,
   dropped,
   problem,
   refused,
@@ -52,13 +64,11 @@ export function ReviewStep({
 }: {
   board: Board;
   rows: readonly DraftRow[];
-  // the person changed a field
+  // the person changed a field, or added or removed a draft
   onRows: (rows: DraftRow[]) => void;
-  // a draft was added or removed
-  onReshape: (rows: DraftRow[]) => void;
   dropped: readonly DroppedDraft[];
   problem: string | null;
-  // what the daemon refused in the last Create, by draft position and field
+  // what the daemon refused in the last Create, by draft id and field
   refused: RowProblems;
   pending: boolean;
   // edited drafts are about to be thrown away: the person is asked first
@@ -92,15 +102,15 @@ export function ReviewStep({
   // the first refused draft shows with its messages
   if (seen !== refused) {
     setSeen(refused);
-    const [first] = refused.keys();
-    const row = first === undefined ? undefined : rows[first];
-    if (row !== undefined) setSelectedId(row.id);
+    // the daemon names the drafts in the order it found them
+    const [first] = [...refused.keys()].filter((id) => rows.some((row) => row.id === id));
+    if (first !== undefined) setSelectedId(first);
   }
 
   const outdated = edited.after === refused ? edited.keys : null;
   function problemsOf(index: number): ReadonlyMap<string, string> {
     const row = rows[index];
-    const messages = refused.get(index);
+    const messages = row === undefined ? undefined : refused.get(row.id);
     if (row === undefined || messages === undefined || outdated === null) {
       return messages ?? NO_PROBLEMS;
     }
@@ -123,12 +133,12 @@ export function ReviewStep({
     }
   }, [rows, selected]);
 
-  // a refused Create puts the focus on the first field to fix
+  // a refused Create puts the focus on the first field to fix, else on the draft's heading
   useEffect(() => {
-    if (refused.size > 0) {
-      detail.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
-    }
-  }, [refused]);
+    if (pending || refused.size === 0) return;
+    const marked = detail.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    (marked ?? detail.current?.querySelector<HTMLElement>('.draft-detail-title'))?.focus();
+  }, [refused, pending]);
 
   // Keep editing goes back to the selected tile
   useEffect(() => {
@@ -136,7 +146,9 @@ export function ReviewStep({
       asked.current = true;
     } else if (asked.current) {
       asked.current = false;
-      tiles()?.[selected]?.focus();
+      const all = tiles();
+      if (all === undefined || all.length === 0) empty.current?.focus();
+      else all[selected]?.focus();
     }
   }, [leaving, selected]);
 
@@ -157,7 +169,7 @@ export function ReviewStep({
     if (row === undefined || next.length === rows.length) return;
     setSelectedId(row.id);
     focusAfter.current = 'title';
-    onReshape(next);
+    onRows(next);
   }
 
   function remove(index: number) {
@@ -166,7 +178,7 @@ export function ReviewStep({
       setSelectedId(next[Math.min(index, next.length - 1)]?.id ?? null);
     }
     focusAfter.current = 'tile';
-    onReshape(next);
+    onRows(next);
   }
 
   return (
@@ -215,7 +227,11 @@ export function ReviewStep({
           )}
         </div>
       </div>
-      <FormError message={problem} />
+      {problem !== null && refused.size === 0 ? (
+        <FocusedError message={problem} />
+      ) : (
+        <FormError message={problem} />
+      )}
       {untitled > 0 && (
         <p id={hintId} className="muted draft-hint">
           {untitled === 1 ? '1 ticket needs' : `${String(untitled)} tickets need`} a title.

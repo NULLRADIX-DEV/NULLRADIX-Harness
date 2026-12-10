@@ -35,30 +35,38 @@ export function cancelProblem(error: unknown): string | null {
   return problemMessage(error, COMMON, 'Could not cancel the draft. Try again.');
 }
 
-// What an accept refused: the first message of each field, by 0-based draft position.
+// What an accept refused: the first message of each field, by draft id, which outlives edits.
 export type RowProblems = ReadonlyMap<number, ReadonlyMap<string, string>>;
 
-export function rowProblems(error: unknown): RowProblems {
+// `sent` holds the id of each draft in the order of the request.
+export function rowProblems(error: unknown, sent: readonly number[]): RowProblems {
   const found = new Map<number, Map<string, string>>();
   if (!(error instanceof ApiProblemError)) return found;
   for (const issue of error.fields) {
     const at = draftFieldOf(issue.field);
-    if (at === null) continue;
-    const fields = found.get(at.index) ?? new Map<string, string>();
+    const id = at === null ? undefined : sent[at.index];
+    if (at === null || id === undefined) continue;
+    const fields = found.get(id) ?? new Map<string, string>();
     if (!fields.has(at.name)) fields.set(at.name, issue.message);
-    found.set(at.index, fields);
+    found.set(id, fields);
   }
   return found;
 }
 
-export function acceptProblem(error: unknown): string | null {
-  if (error instanceof ApiProblemError) {
-    const [first] = rowProblems(error).keys();
-    if (error.code === 'ticket-duplicate' && first !== undefined && error.existing !== null) {
-      return `An open ticket already has the title of draft #${String(first + 1)}.`;
-    }
-    if (error.code === 'ticket-draft-invalid' && first !== undefined) {
-      return 'Some drafts are not valid. The marked drafts say why.';
+// `at` is the position of the first refused draft that is still there, null once all are gone.
+export function acceptProblem(
+  error: unknown,
+  refused: RowProblems,
+  at: number | null,
+): string | null {
+  if (error instanceof ApiProblemError && refused.size > 0) {
+    const duplicate = error.code === 'ticket-duplicate' && error.existing !== null;
+    if (duplicate || error.code === 'ticket-draft-invalid') {
+      // the drafts it was about are gone
+      if (at === null) return null;
+      return duplicate
+        ? `An open ticket already has the title of draft #${String(at + 1)}.`
+        : 'Some drafts are not valid. The marked drafts say why.';
     }
   }
   return problemMessage(error, COMMON, 'Could not create the tickets. Try again.');

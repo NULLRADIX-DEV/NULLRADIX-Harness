@@ -3,7 +3,7 @@ import { Button } from '../../shared/ui/Button';
 import { FieldError } from '../../shared/ui/FormError';
 import { IconButton } from '../../shared/ui/IconButton';
 import { editStep, insertStep, moveStep, removeStep } from './draftEdit';
-import { DRAFT_STEPS_MAX, STEP_MAX, type DraftStep } from './draftModel';
+import { DRAFT_STEPS_MAX, STEP_MAX, trimText, type DraftStep } from './draftModel';
 
 // Where the focus goes once the list has changed: a step's text, or one of its buttons.
 type Target = { id: number; part: 'text' | 'up' | 'down' } | 'add';
@@ -67,7 +67,7 @@ export function StepsField({
   function onEnter(event: KeyboardEvent<HTMLInputElement>, at: number) {
     if (event.key !== 'Enter') return;
     event.preventDefault();
-    if (event.currentTarget.value.trim() !== '') insert(at + 1);
+    if (trimText(event.currentTarget.value) !== '') insert(at + 1);
   }
 
   return (

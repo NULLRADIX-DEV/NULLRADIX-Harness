@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useId, useMemo, useState, type SubmitEvent } from 'react';
+import { useEffect, useId, useState, type SubmitEvent } from 'react';
 import { ApiProblemError } from '../../shared/api/errors';
 import { Dialog } from '../../shared/ui/Dialog';
 import { useToast } from '../../shared/ui/Toast';
@@ -22,6 +22,7 @@ import {
   rowProblems,
   startProblem,
   textProblem,
+  type RowProblems,
 } from './messages';
 import {
   ticketDraftQuery,
@@ -42,6 +43,8 @@ function isOver(error: unknown): boolean {
   );
 }
 
+const NO_REFUSAL: RowProblems = new Map();
+
 interface Edit {
   runId: string;
   rows: DraftRow[];
@@ -56,6 +59,8 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
   const [text, setText] = useState('');
   const [edit, setEdit] = useState<Edit | null>(null);
   const [leaving, setLeaving] = useState<Leaving | null>(null);
+  // what the last Create was refused for, by the id of the draft
+  const [refused, setRefused] = useState<RowProblems>(NO_REFUSAL);
   const start = useStartTicketDraft();
   const cancel = useCancelTicketDraft();
   const accept = useAcceptTicketDrafts();
@@ -80,7 +85,10 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
   const rows = shown?.state === 'ready' && edit?.runId === shown.runId ? edit.rows : [];
   const edited = shown?.state === 'ready' && isEdited(rows, shown.drafts);
   const pending = start.isPending || cancel.isPending || accept.isPending;
-  const refused = useMemo(() => rowProblems(accept.error), [accept.error]);
+  // the question belongs to the review: a run that went away takes it along
+  if (leaving !== null && shown?.state !== 'ready') setLeaving(null);
+  // the first refused draft that is still there
+  const refusedAt = rows.findIndex((row) => refused.has(row.id));
 
   function toText() {
     if (runId !== null) forgetDraft(board.id, runId);
@@ -88,6 +96,7 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
     start.reset();
     cancel.reset();
     accept.reset();
+    setRefused(NO_REFUSAL);
     setLeaving(null);
   }
 
@@ -139,6 +148,9 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
 
   function create() {
     if (shown?.state !== 'ready' || !canCreate(rows)) return;
+    // the refusal names drafts by their place in this request
+    const sent = rows.map((row) => row.id);
+    setRefused(NO_REFUSAL);
     accept.mutate(
       {
         projectId: board.projectId,
@@ -150,6 +162,9 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
         onSuccess: (created) => {
           toast({ message: createdMessage(created.map((ticket) => ticket.key)), tone: 'success' });
           onClose();
+        },
+        onError: (error) => {
+          setRefused(rowProblems(error, sent));
         },
       },
     );
@@ -227,13 +242,8 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
             onRows={(next) => {
               setEdit({ runId: shown.runId, rows: next });
             }}
-            onReshape={(next) => {
-              // the refused rows were named by their old positions
-              accept.reset();
-              setEdit({ runId: shown.runId, rows: next });
-            }}
             dropped={shown.dropped}
-            problem={acceptProblem(accept.error)}
+            problem={acceptProblem(accept.error, refused, refusedAt < 0 ? null : refusedAt)}
             refused={refused}
             pending={accept.isPending}
             leaving={leaving}

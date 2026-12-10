@@ -107,6 +107,17 @@
   min-width: 0;
 }
 
+/* what cannot be edited while the tickets are being created */
+.draft-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .draft-detail-head {
   display: flex;
   gap: var(--space-3);

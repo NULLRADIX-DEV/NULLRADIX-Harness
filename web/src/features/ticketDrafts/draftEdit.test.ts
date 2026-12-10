@@ -64,6 +64,26 @@ describe('wouldCycle', () => {
     expect(wouldCycle(long, count - 1, 0)).toBe(false);
   });
 
+  it('reads the waits of each draft once on stacked diamonds, which have 2^n paths', () => {
+    // layer k holds drafts 2k and 2k + 1, and both wait for both drafts of layer k - 1
+    const layers = 18;
+    let reads = 0;
+    const stacked = Array.from({ length: layers * 2 + 1 }, (_, at) => {
+      const layer = Math.floor(at / 2);
+      const waits = layer === 0 ? [] : [2 * layer - 2, 2 * layer - 1];
+      return {
+        get dependsOn() {
+          reads += 1;
+          return waits;
+        },
+      };
+    });
+    // the last draft stands alone: no path reaches it, so the whole stack is searched
+    const alone = stacked.length - 1;
+    expect(wouldCycle(stacked, alone, 2 * layers - 1)).toBe(false);
+    expect(reads).toBeLessThanOrEqual(stacked.length);
+  });
+
   it('ends on a list that is a cycle already', () => {
     const loop = [{ dependsOn: [1] }, { dependsOn: [0] }, { dependsOn: [] }];
     expect(wouldCycle(loop, 2, 0)).toBe(false);
