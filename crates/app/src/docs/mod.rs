@@ -1,6 +1,7 @@
 //! The documents of a board: specs, plans, maps, the glossary and ADRs in its checkout.
 
 mod files;
+pub mod progress;
 mod search;
 
 use std::sync::Arc;

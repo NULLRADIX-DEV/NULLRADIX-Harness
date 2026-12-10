@@ -300,7 +300,7 @@ async fn dependencies(
 }
 
 /// The dependency keys of the read tickets and the status of each dependency.
-async fn card_dependencies(
+pub(crate) async fn card_dependencies(
     connection: &mut SqliteConnection,
     rids: &str,
 ) -> Result<(HashMap<Uuid, Vec<TicketKey>>, DependencyIndex), StoreError> {

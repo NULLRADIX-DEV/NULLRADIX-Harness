@@ -1,0 +1,229 @@
+{
+  "title": "Spec progress counts the tickets of a project and a document lists the tickets that came from it",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      },
+      "save": { "project": "json.id" }
+    },
+    {
+      "name": "main board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": { "name": "Main" }
+      },
+      "save": { "main": "json.id" }
+    },
+    {
+      "name": "side board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": { "name": "Side" }
+      },
+      "save": { "side": "json.id" }
+    },
+    {
+      "name": "other project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "WEB", "name": "Web" }
+      },
+      "save": { "other": "json.id" }
+    },
+    {
+      "name": "other board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{other}}/boards",
+        "body": { "name": "Web" }
+      },
+      "save": { "web": "json.id" }
+    },
+    {
+      "name": "no tickets, no progress",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/spec-progress"
+      }
+    },
+    {
+      "name": "a finished ticket of the spec by path",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{main}}/tickets",
+        "body": {
+          "title": "Pick the key store",
+          "spec": "docs/superpowers/specs/2026-01-02-login-design.md",
+          "status": "done",
+          "acceptance": "The choice is in the spec",
+          "description": "Decide where the keys live.\n\nSource: docs/superpowers/specs/2026-01-02-login-design.md > Open questions (lines 14-16)"
+        }
+      }
+    },
+    {
+      "name": "a ticket whose dependency is finished is open",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{main}}/tickets",
+        "body": {
+          "title": "Build the form",
+          "spec": "2026-01-02-login-design",
+          "status": "planned",
+          "needsPlanning": false,
+          "dependsOn": ["ARC-1"],
+          "description": "A form without a password field.\n\nQuelle: docs/superpowers/specs/2026-01-02-login-design.md › Goal (Z. 10–12)"
+        }
+      }
+    },
+    {
+      "name": "a ticket of the topic waiting on an open one",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{side}}/tickets",
+        "body": {
+          "title": "Ship it",
+          "spec": "login",
+          "status": "planned",
+          "needsPlanning": false,
+          "dependsOn": ["ARC-2"]
+        }
+      }
+    },
+    {
+      "name": "a blocked ticket",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{side}}/tickets",
+        "body": {
+          "title": "Wait for the vendor",
+          "spec": "login",
+          "status": "blocked",
+          "description": "Needs a key from the vendor."
+        }
+      }
+    },
+    {
+      "name": "a person decides a ticket is not needed",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{side}}/tickets",
+        "body": {
+          "title": "Old idea",
+          "spec": "login",
+          "status": "not-needed"
+        },
+        "auth": "session"
+      }
+    },
+    {
+      "name": "a ticket of another spec",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{side}}/tickets",
+        "body": {
+          "title": "Unrelated",
+          "spec": "logout",
+          "status": "in-progress"
+        }
+      }
+    },
+    {
+      "name": "a ticket without a spec",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{side}}/tickets",
+        "body": { "title": "No spec" }
+      }
+    },
+    {
+      "name": "a ticket of another project with the same spec",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{other}}/boards/{{web}}/tickets",
+        "body": {
+          "title": "Web login",
+          "spec": "login",
+          "status": "planned",
+          "needsPlanning": false
+        }
+      }
+    },
+    {
+      "name": "progress of the project",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/spec-progress"
+      }
+    },
+    {
+      "name": "progress of the specs on the side board",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/spec-progress?boardId={{side}}"
+      }
+    },
+    {
+      "name": "progress of a board of another project",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/spec-progress?boardId={{web}}"
+      }
+    },
+    {
+      "name": "progress of an unknown project",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/00000000-0000-7000-8000-000000000000/spec-progress"
+      }
+    },
+    {
+      "name": "tickets of a document by path, file name and topic",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{main}}/docs/tickets?path=docs/superpowers/specs/2026-01-02-login-design.md"
+      }
+    },
+    {
+      "name": "tickets of a plan with the same topic",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{side}}/docs/tickets?path=docs/superpowers/plans/2026-02-03-login.md"
+      }
+    },
+    {
+      "name": "a document nobody wrote tickets for",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{main}}/docs/tickets?path=docs/adr/0001-record.md"
+      }
+    },
+    {
+      "name": "a path that is no document",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{main}}/docs/tickets?path=README.md"
+      }
+    },
+    {
+      "name": "no path",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{main}}/docs/tickets"
+      }
+    },
+    {
+      "name": "tickets of a document of a board of another project",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{web}}/docs/tickets?path=docs/adr/0001-record.md"
+      }
+    }
+  ]
+}
