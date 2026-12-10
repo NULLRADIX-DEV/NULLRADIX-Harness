@@ -8,9 +8,17 @@ describe('draftStore', () => {
     expect(window.localStorage.getItem(`${DRAFT_STORAGE_PREFIX}board-1`)).toBe('run-1');
     expect(storedDraft('board-1')).toBe('run-1');
     expect(storedDraft('board-2')).toBeNull();
-    forgetDraft('board-1');
+    forgetDraft('board-1', 'run-1');
     expect(window.localStorage.getItem(`${DRAFT_STORAGE_PREFIX}board-1`)).toBeNull();
     expect(storedDraft('board-1')).toBeNull();
+  });
+
+  it('keeps a newer run another tab stored when an older one is forgotten', () => {
+    keepDraft('board-5', 'run-new');
+    forgetDraft('board-5', 'run-old');
+    expect(storedDraft('board-5')).toBe('run-new');
+    forgetDraft('board-5', 'run-new');
+    expect(storedDraft('board-5')).toBeNull();
   });
 
   it('reads a blank value as nothing', () => {
@@ -28,7 +36,7 @@ describe('draftStore', () => {
       blocked.mockRestore();
     }
     expect(storedDraft('board-4')).toBe('run-4');
-    forgetDraft('board-4');
+    forgetDraft('board-4', 'run-4');
     expect(storedDraft('board-4')).toBeNull();
   });
 });

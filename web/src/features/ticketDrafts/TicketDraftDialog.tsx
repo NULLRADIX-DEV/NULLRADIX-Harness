@@ -14,7 +14,7 @@ import {
   textLength,
 } from './DraftSteps';
 import { TEXT_MAX, inputOf, rowsOf, type DraftRow } from './draftModel';
-import { forgetDraft, keepDraft, storedDraft } from './draftStore';
+import { forgetDraft, storedDraft } from './draftStore';
 import {
   acceptProblem,
   cancelProblem,
@@ -35,6 +35,13 @@ function isGone(error: unknown): boolean {
   return error instanceof ApiProblemError && error.status === 404;
 }
 
+// A cancel that came too late: the run ended or was never there.
+function isOver(error: unknown): boolean {
+  return (
+    error instanceof ApiProblemError && (error.code === 'run-finished' || error.status === 404)
+  );
+}
+
 interface Edit {
   runId: string;
   rows: DraftRow[];
@@ -53,14 +60,18 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
   const accept = useAcceptTicketDrafts();
   const query = useQuery({ ...ticketDraftQuery(runId ?? ''), enabled: runId !== null });
   const draft = runId === null ? undefined : query.data;
-  // a draft the daemon does not know or that was cancelled has nothing to resume
-  const stale = runId !== null && (isGone(query.error) || draft?.state === 'cancelled');
+  // a draft the daemon does not know, of another board, or cancelled has nothing to resume
+  const stale =
+    runId !== null &&
+    (isGone(query.error) ||
+      draft?.state === 'cancelled' ||
+      (draft !== undefined && draft.boardId !== board.id));
   const active = stale ? null : runId;
   const shown = stale ? undefined : draft;
 
   useEffect(() => {
-    if (stale) forgetDraft(board.id);
-  }, [stale, board.id]);
+    if (stale) forgetDraft(board.id, runId);
+  }, [stale, runId, board.id]);
 
   if (shown?.state === 'ready' && edit?.runId !== shown.runId) {
     setEdit({ runId: shown.runId, rows: rowsOf(shown.drafts) });
@@ -70,7 +81,7 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
   const pending = start.isPending || cancel.isPending || accept.isPending;
 
   function toText() {
-    forgetDraft(board.id);
+    if (runId !== null) forgetDraft(board.id, runId);
     setRunId(null);
     start.reset();
     cancel.reset();
@@ -78,7 +89,7 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
   }
 
   function leave(forget: boolean) {
-    if (forget) forgetDraft(board.id);
+    if (forget && runId !== null) forgetDraft(board.id, runId);
     onClose();
   }
 
@@ -88,7 +99,7 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
     cancel.mutate(runId, {
       onSuccess: done,
       onError: (error) => {
-        if (whenEnded && error instanceof ApiProblemError && error.code === 'run-finished') done();
+        if (whenEnded && isOver(error)) done();
       },
     });
   }
@@ -98,8 +109,13 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
       { projectId: board.projectId, boardId: board.id, text },
       {
         onSuccess: (started) => {
-          keepDraft(board.id, started.runId);
           setRunId(started.runId);
+        },
+        // another tab or visit already writes a draft for this board: follow it
+        onError: (error) => {
+          if (!(error instanceof ApiProblemError) || error.code !== 'ticket-draft-running') return;
+          const other = storedDraft(board.id);
+          if (other !== null) setRunId(other);
         },
       },
     );
@@ -117,7 +133,7 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
       {
         onSuccess: (created) => {
           toast({ message: createdMessage(created.map((ticket) => ticket.key)), tone: 'success' });
-          leave(true);
+          onClose();
         },
       },
     );
@@ -192,6 +208,8 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
           <ReviewStep
             rows={rows}
             onRows={(next) => {
+              // the refused rows were named by their old positions
+              accept.reset();
               setEdit({ runId: shown.runId, rows: next });
             }}
             dropped={shown.dropped}
@@ -217,7 +235,7 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
       onEscape={() => {
         if (!pending) leave(shown?.state === 'failed');
       }}
-      backdropDirty={(runId === null && text.trim() !== '') || removed}
+      backdropDirty={(active === null && text.trim() !== '') || removed}
       backdropPending={pending}
     >
       <h2 id={titleId}>Tickets from text</h2>

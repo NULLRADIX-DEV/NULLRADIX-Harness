@@ -59,6 +59,9 @@ export function ticketDraftServer(api: ReturnType<typeof fakeApi>) {
     starts: [] as string[],
     accepts: [] as DraftInput[][],
     cancels: 0,
+    reads: 0,
+    // an answer of a route, such as "start", held back until the promise settles
+    holds: new Map<string, Promise<void>>(),
     // the next answers of a route, such as "start"
     refusals: new Map<string, Response>(),
   };
@@ -72,14 +75,18 @@ export function ticketDraftServer(api: ReturnType<typeof fakeApi>) {
   api.set(`POST ${BOARD_PATH}`, async (request) => {
     const body = (await request.json()) as { text: string };
     state.starts.push(body.text);
+    await state.holds.get('start');
     const response = refused('start');
     if (response) return response;
     state.draft = draftDto();
     return json(202, state.draft);
   });
-  api.set(`GET ${DRAFT_PATH}`, () =>
-    state.draft ? json(200, state.draft) : problem(404, 'ticket-draft-not-found', 'no such draft'),
-  );
+  api.set(`GET ${DRAFT_PATH}`, () => {
+    state.reads += 1;
+    return state.draft
+      ? json(200, state.draft)
+      : problem(404, 'ticket-draft-not-found', 'no such draft');
+  });
   api.set(`DELETE ${DRAFT_PATH}`, () => {
     state.cancels += 1;
     const response = refused('cancel');
@@ -90,6 +97,7 @@ export function ticketDraftServer(api: ReturnType<typeof fakeApi>) {
   api.set(`POST ${BOARD_PATH}/${DRAFT_RUN_ID}/accept`, async (request) => {
     const body = (await request.json()) as { drafts: DraftInput[] };
     state.accepts.push(body.drafts);
+    await state.holds.get('accept');
     const response = refused('accept');
     if (response) return response;
     const items = body.drafts.map((draft, at) =>

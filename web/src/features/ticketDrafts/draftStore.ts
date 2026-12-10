@@ -25,6 +25,8 @@ export function keepDraft(boardId: string, runId: string): void {
   storeOf(boardId).set(runId);
 }
 
-export function forgetDraft(boardId: string): void {
-  storeOf(boardId).set(null);
+// Only the run this dialog knows goes; another tab may have stored a newer one.
+export function forgetDraft(boardId: string, runId: string): void {
+  const store = storeOf(boardId);
+  if (store.get() === runId) store.set(null);
 }

@@ -5,6 +5,7 @@ import type { ChangeRegistry } from '../../shared/live/registry';
 import { boardKeys } from '../boards/queries';
 import { runKeys } from '../runs/queries';
 import { ticketKeys } from '../tickets/queries';
+import { forgetDraft, keepDraft } from './draftStore';
 
 export type TicketDraft = components['schemas']['TicketDraftDto'];
 export type TicketDraftState = components['schemas']['TicketDraftStateDto'];
@@ -47,7 +48,9 @@ export function useStartTicketDraft() {
           body: { text },
         }),
       ),
-    onSuccess: (started) => {
+    // kept here, not in the caller: the dialog may be gone when the answer comes
+    onSuccess: (started, { boardId }) => {
+      keepDraft(boardId, started.runId);
       client.setQueryData(ticketDraftKeys.one(started.runId), started);
     },
   });
@@ -91,6 +94,9 @@ export function useAcceptTicketDrafts() {
           },
         ),
       ).items,
+    onSuccess: (_created, { boardId, runId }) => {
+      forgetDraft(boardId, runId);
+    },
     onSettled: async () => {
       await Promise.all([
         client.invalidateQueries({ queryKey: ticketKeys.all }),

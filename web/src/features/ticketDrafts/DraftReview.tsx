@@ -42,7 +42,11 @@ function DraftRowView({
   const errorId = useId();
   const criterion = firstCriterion(row.acceptance);
   return (
-    <li className="draft-row" data-invalid={problem === undefined ? undefined : 'true'}>
+    <li
+      className="draft-row"
+      data-invalid={problem === undefined ? undefined : 'true'}
+      aria-describedby={problem === undefined ? undefined : errorId}
+    >
       <span className="draft-number">#{number}</span>
       <div className="draft-main">
         <strong className="draft-title">{row.title}</strong>

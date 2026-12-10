@@ -19,9 +19,9 @@ export function StepHeading({ children }: { children: ReactNode }) {
   );
 }
 
-// Characters as the daemon counts them, after trimming.
+// UTF-16 units after trimming, as the daemon counts them.
 export function textLength(text: string): number {
-  return Array.from(text.trim()).length;
+  return text.trim().length;
 }
 
 export function TextStep({

@@ -11,6 +11,7 @@ import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { BOARD_ID, boardServer, entry, ticket } from '../../test/boardServer';
 import { FakeEventSource } from '../../test/eventSource';
+import { gate } from '../../test/gate';
 import { json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import {
@@ -239,6 +240,7 @@ describe('TicketDraftDialog', () => {
     const rows = rowsOf(dialog);
     expect(rows.map((row) => row.getAttribute('data-invalid'))).toEqual([null, 'true', null]);
     expect(within(rowAt(rows, 1)).getByText('draft 2 is taken')).toBeInTheDocument();
+    expect(rowAt(rows, 1)).toHaveAccessibleDescription('draft 2 is taken');
     expect(titlesOf(dialog)).toHaveLength(3);
     expect(screen.getByRole('dialog', { name: TITLE })).toBeInTheDocument();
   });
@@ -308,7 +310,109 @@ describe('TicketDraftDialog', () => {
     expect(dialog.getByRole('button', { name: 'Remove draft #1' })).toHaveFocus();
   });
 
+  it('drops the marks of an accept when a draft is removed, as the rows moved', async () => {
+    const { drafts } = setup();
+    window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
+    drafts.draft = draftDto({ state: 'ready', drafts: THREE });
+    drafts.refusals.set('accept', duplicate(2));
+    renderApp('/board');
+    const dialog = await openFromMenu();
+    await userEvent.click(await dialog.findByRole('button', { name: 'Create 3 tickets' }));
+    await dialog.findByText('An open ticket already has the title of draft #3.');
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove draft #1' }));
+    expect(rowsOf(dialog).map((row) => row.getAttribute('data-invalid'))).toEqual([null, null]);
+    expect(dialog.queryByText(/An open ticket already has/)).not.toBeInTheDocument();
+    expect(dialog.queryByText('draft 3 is taken')).not.toBeInTheDocument();
+  });
+
+  it('keeps the run of a start that answers after the dialog is gone', async () => {
+    const { drafts } = setup();
+    const held = gate();
+    drafts.holds.set('start', held.opened);
+    const view = renderApp('/board');
+    const dialog = await openFromMenu();
+    await generate(dialog);
+    await waitFor(() => {
+      expect(drafts.starts).toHaveLength(1);
+    });
+    view.unmount();
+    held.open();
+    await waitFor(() => {
+      expect(window.localStorage.getItem(STORAGE_KEY)).toBe(DRAFT_RUN_ID);
+    });
+  });
+
+  it('forgets the run of an accept that answers after the dialog is gone', async () => {
+    const { drafts } = setup();
+    const held = gate();
+    window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
+    drafts.draft = draftDto({ state: 'ready', drafts: THREE });
+    drafts.holds.set('accept', held.opened);
+    const view = renderApp('/board');
+    const dialog = await openFromMenu();
+    await userEvent.click(await dialog.findByRole('button', { name: 'Create 3 tickets' }));
+    await waitFor(() => {
+      expect(drafts.accepts).toHaveLength(1);
+    });
+    view.unmount();
+    held.open();
+    await waitFor(() => {
+      expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+    });
+  });
+
+  it('follows the draft another tab stored when a start finds one running', async () => {
+    const { drafts } = setup();
+    renderApp('/board');
+    const dialog = await openFromMenu();
+    drafts.refusals.set('start', problem(409, 'ticket-draft-running', 'running'));
+    drafts.draft = draftDto({ state: 'running' });
+    window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
+    await generate(dialog);
+    expect(await dialog.findByRole('heading', { name: 'Writing tickets...' })).toBeInTheDocument();
+  });
+
+  it('discards while waiting even when the run is already gone', async () => {
+    const { drafts } = setup();
+    renderApp('/board');
+    const dialog = await openFromMenu();
+    await generate(dialog);
+    const discard = await dialog.findByRole('button', { name: 'Discard' });
+    drafts.refusals.set('cancel', problem(404, 'ticket-draft-not-found', 'no such draft'));
+    await userEvent.click(discard);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: TITLE })).not.toBeInTheDocument();
+    });
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
   describe('resume', () => {
+    it('forgets a stored run that belongs to another board', async () => {
+      const { drafts } = setup();
+      window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
+      drafts.draft = draftDto({ boardId: 'other-board', state: 'ready', drafts: THREE });
+      renderApp('/board');
+      const dialog = await openFromMenu();
+      expect(await dialog.findByRole('heading', { name: 'Describe the work' })).toBeInTheDocument();
+      await waitFor(() => {
+        expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+      });
+    });
+
+    it('asks before a click outside discards text typed after a stale resume', async () => {
+      setup();
+      window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
+      renderApp('/board');
+      const dialog = await openFromMenu();
+      await dialog.findByRole('heading', { name: 'Describe the work' });
+      await userEvent.click(dialog.getByRole('textbox', { name: 'Description' }));
+      await userEvent.paste('Half done');
+      const backdrop = screen.getByRole('dialog', { name: TITLE }).parentElement;
+      if (backdrop === null) throw new Error('the dialog has no backdrop');
+      await userEvent.click(backdrop);
+      expect(screen.getByRole('alertdialog', { name: 'Discard input?' })).toBeInTheDocument();
+    });
+
     it('shows the review of a ready draft after a reload', async () => {
       const { drafts } = setup();
       window.localStorage.setItem(STORAGE_KEY, DRAFT_RUN_ID);
@@ -434,6 +538,16 @@ describe('TicketDraftDialog', () => {
       expect(field).toHaveAccessibleDescription('32769 / 32768');
     });
 
+    it('counts UTF-16 units as the daemon does, so emoji weigh two', async () => {
+      setup();
+      renderApp('/board');
+      const dialog = await openFromMenu();
+      const field = dialog.getByRole('textbox', { name: 'Description' });
+      fireEvent.change(field, { target: { value: '\u{1F600}'.repeat(20000) } });
+      expect(dialog.getByText('40000 / 32768')).toBeInTheDocument();
+      expect(dialog.getByRole('button', { name: 'Generate tickets' })).toBeDisabled();
+    });
+
     it('does not start with the text above the limit when the form is submitted', async () => {
       const { drafts } = setup();
       renderApp('/board');
@@ -503,9 +617,14 @@ describe('TicketDraftDialog', () => {
     renderApp('/board');
     const dialog = await openFromMenu();
     await userEvent.click(await dialog.findByRole('button', { name: 'Remove draft #3' }));
+    const before = drafts.reads;
     runChanged();
     await waitFor(() => {
-      expect(titlesOf(dialog)).toEqual(['Add the login form', 'Check the password']);
+      expect(drafts.reads).toBe(before + 1);
     });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(titlesOf(dialog)).toEqual(['Add the login form', 'Check the password']);
   });
 });
