@@ -10,7 +10,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nullradix_app::autostart::Autostart;
 use nullradix_app::notifications::channel::{ChannelFailure, NoticeChannel, NoticeMessage};
-use nullradix_app::notifications::service::HELPER_MISSING;
+use nullradix_app::notifications::service::{HELPER_MISSING, TOAST_FAILED, TOO_MANY_TOASTS};
 use nullradix_app::notifier::toast_failed;
 use nullradix_app::secrets::vault::Plaintext;
 use nullradix_domain::NotificationSettings;
@@ -72,7 +72,7 @@ fn failure_of(error: &io::Error) -> ChannelFailure {
     let code = if error.kind() == io::ErrorKind::NotFound {
         HELPER_MISSING
     } else {
-        "toast-failed"
+        TOAST_FAILED
     };
     ChannelFailure::new(code, toast_failed(&error.to_string()).message())
 }
@@ -87,7 +87,7 @@ impl NoticeChannel for ToastNotifier {
     ) -> Result<(), ChannelFailure> {
         let Ok(permit) = Arc::clone(&self.slots).try_acquire_owned() else {
             return Err(ChannelFailure::new(
-                "too-many-toasts",
+                TOO_MANY_TOASTS,
                 "too many toasts at once",
             ));
         };
@@ -105,7 +105,7 @@ impl NoticeChannel for ToastNotifier {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => Err(failure_of(&error)),
             Err(_) => Err(ChannelFailure::new(
-                "toast-failed",
+                TOAST_FAILED,
                 "the toast helper stopped unexpectedly",
             )),
         }
@@ -301,29 +301,29 @@ mod tests {
     fn a_toast_has_the_heading_and_both_lines() {
         let merged = message(
             NoticeKind::Merged,
-            "ARC-1",
+            "ARC-0001",
             "Add search",
             "merged into main (abc123)",
         );
         assert_eq!(merged.title, "Merged");
         assert_eq!(
             toast_body(&merged),
-            "ARC-1 Add search - merged into main (abc123)"
+            "ARC-0001 Add search - merged into main (abc123)"
         );
-        let only_title = message(NoticeKind::Review, "A-2", "", "");
-        assert_eq!(toast_body(&only_title), "A-2");
+        let only_title = message(NoticeKind::Review, "ARC-0002", "", "");
+        assert_eq!(toast_body(&only_title), "ARC-0002");
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_toast_waits_for_the_system_and_reports_its_failure() {
         let ok: Arc<Show> = Arc::new(|_, _, _| Ok(()));
-        let one = message(NoticeKind::Merged, "ARC-1", "t", "x");
+        let one = message(NoticeKind::Merged, "ARC-0001", "t", "x");
         assert_eq!(send(&ToastNotifier::with(ok, false), &one).await, Ok(()));
         let broken: Arc<Show> = Arc::new(|_, _, _| Err(io::Error::other("boom")));
         let failure = send(&ToastNotifier::with(broken, false), &one)
             .await
             .unwrap_err();
-        assert_eq!(failure.code, "toast-failed");
+        assert_eq!(failure.code, TOAST_FAILED);
         assert!(failure.text.contains("boom"), "{failure:?}");
     }
 
@@ -370,7 +370,7 @@ mod tests {
         }
         until(|| started.load(Ordering::SeqCst) == IN_FLIGHT).await;
         let refused = send(&notifier, &one).await.unwrap_err();
-        assert_eq!(refused.code, "too-many-toasts");
+        assert_eq!(refused.code, TOO_MANY_TOASTS);
         assert_eq!(refused.text, "too many toasts at once");
         assert_eq!(started.load(Ordering::SeqCst), IN_FLIGHT);
         for _ in 0..IN_FLIGHT {

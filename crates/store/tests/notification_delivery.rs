@@ -24,8 +24,8 @@ use nullradix_app::notifications::service::{Channels, NotificationService};
 use nullradix_app::notifier::{Notice, NoticeKind, NoticeSubject, Notifier};
 use nullradix_app::secrets::repository::ChannelSecretWrite;
 use nullradix_app::secrets::service::SecretVault;
-use nullradix_app::secrets::testing::memory_vault;
-use nullradix_app::secrets::vault::Plaintext;
+use nullradix_app::secrets::testing::{FailingSecretStore, memory_vault};
+use nullradix_app::secrets::vault::{Plaintext, SecretStoreKeys};
 use nullradix_app::{AppError, Change, ChangeSignal, Clock, ErrorKind, SystemClock};
 use nullradix_domain::{
     Delivery, DiscordPatch, NotificationPatch, NotificationSettings, NtfyPatch, QuietHoursPatch,
@@ -54,12 +54,21 @@ struct Fake {
     fails: Mutex<Option<ChannelFailure>>,
     gate: Option<Arc<Semaphore>>,
     entered: Notify,
+    /// Fails with a text that holds the secret twice, as a careless service would.
+    echoes: bool,
 }
 
 impl Fake {
     fn held(gate: &Arc<Semaphore>) -> Arc<Self> {
         Arc::new(Self {
             gate: Some(gate.clone()),
+            ..Self::default()
+        })
+    }
+
+    fn echoing() -> Arc<Self> {
+        Arc::new(Self {
+            echoes: true,
             ..Self::default()
         })
     }
@@ -90,6 +99,16 @@ impl NoticeChannel for Fake {
         self.entered.notify_one();
         if let Some(gate) = &self.gate {
             gate.acquire().await.unwrap().forget();
+        }
+        if self.echoes {
+            let secret = secret.map_or_else(String::new, |secret| {
+                String::from_utf8_lossy(secret.expose()).into_owned()
+            });
+            let padding = "x".repeat(290);
+            return Err(ChannelFailure::new(
+                "rejected",
+                format!("{padding}{secret} answered 401 for {secret}"),
+            ));
         }
         if let Some(failure) = self.fails.lock().unwrap().clone() {
             return Err(failure);
@@ -591,7 +610,7 @@ async fn notices_are_sent_in_the_order_they_came() {
 async fn a_channel_that_never_answers_is_given_up_and_reported_by_the_test() {
     let gate = Arc::new(Semaphore::new(0));
     let fakes = Fakes::plain().with(ChannelKind::Desktop, Fake::held(&gate));
-    let f = build(fakes, 0, None, Duration::from_millis(100)).await;
+    let f = build(fakes, 0, None, Duration::from_millis(250)).await;
     f.patch(ntfy_on()).await;
     // the held desktop does not keep ntfy from getting the notice
     f.blocked().await;
@@ -713,4 +732,93 @@ async fn a_failing_test_is_a_bad_gateway_with_the_bounded_failure_text() {
     f.patch(ntfy_on()).await;
     let error = f.service.test(ChannelKind::Ntfy).await.unwrap_err();
     assert_eq!(error.message().chars().count(), 300);
+}
+
+#[tokio::test]
+async fn a_failure_text_never_carries_the_secret_even_where_the_cut_would_split_it() {
+    let fakes = Fakes::plain().with(ChannelKind::Telegram, Fake::echoing());
+    let f = build(fakes, 0, None, LONG).await;
+    f.patch(NotificationPatch {
+        telegram: Some(TelegramPatch {
+            enabled: Some(true),
+            chat_id: Some(String::from("5")),
+            ..TelegramPatch::default()
+        }),
+        ..NotificationPatch::default()
+    })
+    .await;
+    f.seed(RemoteChannel::Telegram, TOKEN).await;
+    let error = f.service.test(ChannelKind::Telegram).await.unwrap_err();
+    assert_eq!(error.code(), "notification-failed");
+    let text = error.message();
+    assert!(text.contains("[secret]"), "{text}");
+    for part in ["123456", "telegram-token", "0123456789"] {
+        assert!(!text.contains(part), "{text}");
+    }
+    assert_eq!(text.chars().count(), 300);
+    // the worker's path through the same send logs and goes on
+    f.service.deliver(&notice(NoticeKind::Blocked)).await;
+}
+
+#[tokio::test]
+async fn a_vault_error_on_the_test_route_stays_the_vault_error() {
+    let f = fixture().await;
+    f.patch(NotificationPatch {
+        telegram: Some(TelegramPatch {
+            enabled: Some(true),
+            chat_id: Some(String::from("5")),
+            ..TelegramPatch::default()
+        }),
+        ..NotificationPatch::default()
+    })
+    .await;
+    f.seed(RemoteChannel::Telegram, TOKEN).await;
+    // the same database, but the key of the vault cannot be loaded
+    let broken = Arc::new(SecretVault::new(
+        f.store.clone(),
+        Arc::new(SecretStoreKeys::new(Arc::new(FailingSecretStore))),
+        Arc::new(SystemClock),
+    ));
+    let expected = broken
+        .reveal_channel(RemoteChannel::Telegram)
+        .await
+        .unwrap_err();
+    let telegram = Arc::new(Fake::default());
+    let mut channels = Channels::new();
+    channels.insert(
+        ChannelKind::Telegram,
+        telegram.clone() as Arc<dyn NoticeChannel>,
+    );
+    let service = NotificationService::new(
+        f.settings.clone(),
+        broken,
+        channels,
+        Arc::new(SystemClock),
+        Arc::new(Offset(0)),
+    );
+    let error = service.test(ChannelKind::Telegram).await.unwrap_err();
+    assert_ne!(error.kind(), ErrorKind::BadGateway);
+    assert_eq!(error.kind(), expected.kind());
+    assert_eq!(error.code(), expected.code());
+    assert!(telegram.taken().is_empty());
+}
+
+#[tokio::test]
+async fn a_service_without_channels_does_not_read_the_settings() {
+    let broken = Arc::new(Unreadable::default());
+    let f = build(Fakes::plain(), 0, Some(broken.clone()), LONG).await;
+    let bare = NotificationService::new(
+        Arc::new(NotificationSettingsService::new(
+            broken.clone(),
+            f.vault.clone(),
+            Arc::new(SystemClock),
+            ChangeSignal::new(),
+        )),
+        f.vault.clone(),
+        Channels::new(),
+        Arc::new(SystemClock),
+        Arc::new(Offset(0)),
+    );
+    bare.deliver(&notice(NoticeKind::Blocked)).await;
+    assert_eq!(broken.reads.load(Ordering::SeqCst), 0);
 }

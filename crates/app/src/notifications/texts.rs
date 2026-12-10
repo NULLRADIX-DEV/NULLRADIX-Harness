@@ -1,5 +1,7 @@
 //! The words of a notice: a heading and two short lines, the same on every channel.
 
+use nullradix_domain::TicketKey;
+
 use crate::notifier::{Notice, NoticeKind, NoticeSubject};
 
 /// Longest line, with the dots of a cut.
@@ -70,7 +72,10 @@ pub fn render(notice: &Notice) -> Rendered {
         };
     }
     let first = match &notice.subject {
-        NoticeSubject::Ticket(key) => format!("{key} {}", notice.title),
+        NoticeSubject::Ticket(key) => {
+            let key = TicketKey::parse(key).map_or_else(|_| key.clone(), |key| key.to_string());
+            format!("{key} {}", notice.title)
+        }
         _ => notice.title.clone(),
     };
     Rendered {
@@ -138,6 +143,24 @@ mod tests {
         ));
         assert_eq!(rendered.line1, "ARC-0042 Favorites");
         assert_eq!(rendered.line2, "waiting for approval - 3 files");
+    }
+
+    #[test]
+    fn a_ticket_key_is_shown_in_its_canonical_form() {
+        let rendered = render(&notice(
+            NoticeKind::Blocked,
+            NoticeSubject::Ticket(String::from("arc-0042")),
+            "Favorites",
+            "x",
+        ));
+        assert_eq!(rendered.line1, "ARC-0042 Favorites");
+        let odd = render(&notice(
+            NoticeKind::Blocked,
+            NoticeSubject::Ticket(String::from("not a key")),
+            "Favorites",
+            "x",
+        ));
+        assert_eq!(odd.line1, "not a key Favorites");
     }
 
     #[test]

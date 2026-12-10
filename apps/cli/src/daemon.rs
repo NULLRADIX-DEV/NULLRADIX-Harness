@@ -560,6 +560,7 @@ async fn serve(
     dispatching.stop().await;
     // it must not touch the store once the store closes
     notice_worker.abort();
+    let _ = notice_worker.await;
     if tokio::time::timeout(SHUTDOWN_GRACE, &mut code_map)
         .await
         .is_err()

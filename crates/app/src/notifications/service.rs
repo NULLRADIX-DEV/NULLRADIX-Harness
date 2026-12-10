@@ -33,6 +33,14 @@ const FAILURE_MAX: usize = 300;
 
 /// The code a missing helper program has; it is told once.
 pub const HELPER_MISSING: &str = "helper-missing";
+/// The code of a toast refused because too many are in flight.
+pub const TOO_MANY_TOASTS: &str = "too-many-toasts";
+/// The code of a toast the system did not show.
+pub const TOAST_FAILED: &str = "toast-failed";
+/// The code of a channel that did not answer in time.
+pub const TIMEOUT: &str = "timeout";
+/// The code of a channel this machine does not have.
+pub const UNAVAILABLE: &str = "unavailable";
 
 /// The channels this machine can send through.
 pub type Channels = HashMap<ChannelKind, Arc<dyn NoticeChannel>>;
@@ -89,10 +97,12 @@ impl NotificationService {
         }
     }
 
-    /// Gives each channel `limit` to take a notice; call before the worker starts.
+    /// Gives each channel `limit` to take a notice; call before the service is shared.
     #[must_use]
     pub fn with_send_limit(mut self, limit: Duration) -> Self {
-        if let Some(sending) = Arc::get_mut(&mut self.sending) {
+        let sending = Arc::get_mut(&mut self.sending);
+        debug_assert!(sending.is_some(), "the send limit is set before sharing");
+        if let Some(sending) = sending {
             sending.limit = limit;
         }
         self
@@ -136,9 +146,10 @@ impl NotificationService {
                 format!("{} is not available on this machine", channel.as_str()),
             ));
         }
+        let secret = self.sending.secret_of(channel, &state).await?;
         let message = NoticeMessage::new(&example(), &state.settings);
         self.sending
-            .send_one(channel, &message, &state)
+            .send_one(channel, &message, secret.as_ref(), &state)
             .await
             .map_err(|failure| {
                 let text: String = failure.text.chars().take(FAILURE_MAX).collect();
@@ -235,6 +246,9 @@ fn events_of(channel: RemoteChannel, settings: &NotificationSettings) -> &[Notif
 impl Sending {
     /// Sends one notice to every channel the settings choose; a failure of one stops none.
     async fn deliver(&self, notice: &Notice) {
+        if self.channels.is_empty() {
+            return;
+        }
         let state = match self.settings.state().await {
             Ok(state) => state,
             Err(error) => {
@@ -251,10 +265,17 @@ impl Sending {
             return;
         }
         let message = NoticeMessage::new(notice, &state.settings);
-        let sends = targets
-            .iter()
-            .map(|channel| self.send_one(*channel, &message, &state));
-        // the outcome of each is logged where it fails
+        let sends = targets.iter().map(|channel| async {
+            match self.secret_of(*channel, &state).await {
+                Ok(secret) => {
+                    // the outcome is logged where it fails
+                    let _ = self
+                        .send_one(*channel, &message, secret.as_ref(), &state)
+                        .await;
+                }
+                Err(error) => self.log(*channel, &ChannelFailure::from(&error)),
+            }
+        });
         join_all(sends).await;
     }
 
@@ -315,23 +336,21 @@ impl Sending {
         &self,
         channel: ChannelKind,
         state: &NotificationState,
-    ) -> Result<Option<Plaintext>, ChannelFailure> {
+    ) -> Result<Option<Plaintext>, AppError> {
         let Some(remote) = channel.remote().filter(|remote| state.has_secret(*remote)) else {
             return Ok(None);
         };
-        self.vault
-            .reveal_channel(remote)
-            .await
-            .map_err(|error| ChannelFailure::from(&error))
+        self.vault.reveal_channel(remote).await
     }
 
     async fn send_one(
         &self,
         channel: ChannelKind,
         message: &NoticeMessage,
+        secret: Option<&Plaintext>,
         state: &NotificationState,
     ) -> Result<(), ChannelFailure> {
-        let outcome = self.try_send(channel, message, state).await;
+        let outcome = self.try_send(channel, message, secret, state).await;
         if let Err(failure) = &outcome {
             self.log(channel, failure);
         }
@@ -342,26 +361,24 @@ impl Sending {
         &self,
         channel: ChannelKind,
         message: &NoticeMessage,
+        secret: Option<&Plaintext>,
         state: &NotificationState,
     ) -> Result<(), ChannelFailure> {
         let Some(sender) = self.channels.get(&channel) else {
             return Err(ChannelFailure::new(
-                "unavailable",
+                UNAVAILABLE,
                 format!("{} is not available on this machine", channel.as_str()),
             ));
         };
-        let secret = self.secret_of(channel, state).await?;
-        tokio::time::timeout(
-            self.limit,
-            sender.send(message, secret.as_ref(), &state.settings),
-        )
-        .await
-        .unwrap_or_else(|_| {
-            Err(ChannelFailure::new(
-                "timeout",
-                format!("{} did not answer in time", channel.as_str()),
-            ))
-        })
+        tokio::time::timeout(self.limit, sender.send(message, secret, &state.settings))
+            .await
+            .unwrap_or_else(|_| {
+                Err(ChannelFailure::new(
+                    TIMEOUT,
+                    format!("{} did not answer in time", channel.as_str()),
+                ))
+            })
+            .map_err(|failure| redact(failure, secret))
     }
 
     /// One warning per failure with channel and code, never the text; a missing helper once.
@@ -380,6 +397,18 @@ impl Sending {
             );
         }
     }
+}
+
+/// The failure with every occurrence of the secret replaced, so no text carries it.
+fn redact(mut failure: ChannelFailure, secret: Option<&Plaintext>) -> ChannelFailure {
+    let Some(secret) = secret else {
+        return failure;
+    };
+    let text = String::from_utf8_lossy(secret.expose());
+    if !text.is_empty() {
+        failure.text = failure.text.replace(text.as_ref(), "[secret]");
+    }
+    failure
 }
 
 /// Which channels had their missing helper reported.
