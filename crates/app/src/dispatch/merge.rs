@@ -19,7 +19,7 @@ use super::runs::DispatchRuns;
 use super::start::TicketStarter;
 use crate::comments::CommentService;
 use crate::dispatcher_prompts::DispatcherPromptService;
-use crate::notifier::{NoNotifier, Notice, NoticeKind, Notifier};
+use crate::notifier::{NoNotifier, Notice, NoticeKind, NoticeSubject, Notifier};
 use crate::repositories::{RunnerService, runner_unreachable};
 use crate::runs::{RunFilter, RunService};
 use crate::tickets::{TicketDetail, TicketFilter, TicketPatch, TicketService, WriteOptions};
@@ -416,7 +416,7 @@ impl MergeAll {
                 .await;
             let notice = Notice {
                 kind: NoticeKind::MergeWaiting,
-                ticket: Some(key),
+                subject: NoticeSubject::Ticket(key),
                 title: first.title.as_str().to_owned(),
                 text: format!("merge has waited {how_long} for {line}"),
             };
@@ -586,7 +586,7 @@ impl MergeAll {
         if let Some(first) = keys.first() {
             let notice = Notice {
                 kind: NoticeKind::Merged,
-                ticket: Some(first.key.to_string()),
+                subject: NoticeSubject::Ticket(first.key.to_string()),
                 title: first.title.as_str().to_owned(),
                 text: format!("merged into {} ({})", landed.into, landed.commit),
             };

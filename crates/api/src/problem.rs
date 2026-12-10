@@ -132,6 +132,7 @@ const fn status(kind: ErrorKind) -> StatusCode {
         ErrorKind::Unauthorized => StatusCode::UNAUTHORIZED,
         ErrorKind::Forbidden => StatusCode::FORBIDDEN,
         ErrorKind::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+        ErrorKind::BadGateway => StatusCode::BAD_GATEWAY,
         ErrorKind::Internal => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
@@ -255,5 +256,6 @@ mod tests {
             status(ErrorKind::Unavailable),
             StatusCode::SERVICE_UNAVAILABLE
         );
+        assert_eq!(status(ErrorKind::BadGateway), StatusCode::BAD_GATEWAY);
     }
 }

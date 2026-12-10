@@ -2175,6 +2175,15 @@ mod tests {
             },
         ));
 
+        let vault = nullradix_app::secrets::testing::memory_vault(store.clone());
+        let notification_settings = Arc::new(
+            nullradix_app::notification_settings::NotificationSettingsService::new(
+                store.clone(),
+                vault.clone(),
+                Arc::new(SystemClock),
+                signal.clone(),
+            ),
+        );
         ApiState {
             auth,
             projects,
@@ -2291,12 +2300,14 @@ mod tests {
                     signal.clone(),
                 ),
             ),
-            notification_settings: Arc::new(
-                nullradix_app::notification_settings::NotificationSettingsService::new(
-                    store.clone(),
-                    nullradix_app::secrets::testing::memory_vault(store.clone()),
+            notification_settings: notification_settings.clone(),
+            notifications: Arc::new(
+                nullradix_app::notifications::service::NotificationService::new(
+                    notification_settings,
+                    vault,
+                    nullradix_app::notifications::service::Channels::new(),
                     Arc::new(SystemClock),
-                    signal.clone(),
+                    Arc::new(nullradix_app::dispatch::local_time::UtcTime),
                 ),
             ),
             autostart: Arc::new(nullradix_app::autostart::AutostartService::new(Arc::new(

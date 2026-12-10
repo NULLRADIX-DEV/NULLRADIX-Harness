@@ -6,13 +6,14 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use async_trait::async_trait;
-use nullradix_app::AppError;
 use nullradix_app::autostart::Autostart;
-use nullradix_app::notifier::{Notice, NoticeKind, Notifier, toast_failed};
-use nullradix_domain::TicketKey;
+use nullradix_app::notifications::channel::{ChannelFailure, NoticeChannel, NoticeMessage};
+use nullradix_app::notifications::service::HELPER_MISSING;
+use nullradix_app::notifier::toast_failed;
+use nullradix_app::secrets::vault::Plaintext;
+use nullradix_domain::NotificationSettings;
 use nullradix_os::{
     AutostartEntry, autostart_disable, autostart_enable, autostart_retarget, autostart_state,
     show_toast,
@@ -26,17 +27,15 @@ use crate::config::Profile;
 const SHELL: &str = "nullradix-desktop";
 /// Passed to the shell so a login does not open its window.
 const HIDDEN: &str = "--hidden";
-/// Toasts running or waiting at once; a notice beyond the limit is dropped.
+/// Toasts running or waiting at once; a notice beyond the limit fails.
 const IN_FLIGHT: usize = 4;
 
 type Show = dyn Fn(&str, &str, Option<&str>) -> io::Result<()> + Send + Sync;
 
-/// Shows each notice as a desktop toast in the background; the shell shows none.
+/// Shows each notice as a desktop toast; the shell shows none.
 pub(crate) struct ToastNotifier {
     show: Arc<Show>,
     slots: Arc<Semaphore>,
-    missing_logged: Arc<AtomicBool>,
-    dropped: AtomicUsize,
     /// Clicks open the desktop app; its installer registers the links.
     links: bool,
 }
@@ -51,8 +50,6 @@ impl ToastNotifier {
         Self {
             show,
             slots: Arc::new(Semaphore::new(IN_FLIGHT)),
-            missing_logged: Arc::new(AtomicBool::new(false)),
-            dropped: AtomicUsize::new(0),
             links,
         }
     }
@@ -62,79 +59,57 @@ fn shell_beside(daemon: &Path) -> PathBuf {
     daemon.with_file_name(format!("{SHELL}{}", env::consts::EXE_SUFFIX))
 }
 
-/// A ticket's notice opens the ticket, any other notice the board.
-fn toast_link(notice: &Notice) -> String {
-    let key = notice
-        .ticket
-        .as_deref()
-        .and_then(|key| TicketKey::parse(key).ok());
-    match key {
-        Some(key) => format!("nullradix://ticket/{key}"),
-        None => String::from("nullradix://open/board"),
-    }
+/// The toast's body: both lines, an empty one left out.
+fn toast_body(message: &NoticeMessage) -> String {
+    [message.line1.as_str(), message.line2.as_str()]
+        .into_iter()
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" - ")
 }
 
-/// A missing helper is told once, any other failure every time.
-fn loud(error: &io::Error, missing_logged: &AtomicBool) -> bool {
-    error.kind() != io::ErrorKind::NotFound || !missing_logged.swap(true, Ordering::Relaxed)
+fn failure_of(error: &io::Error) -> ChannelFailure {
+    let code = if error.kind() == io::ErrorKind::NotFound {
+        HELPER_MISSING
+    } else {
+        "toast-failed"
+    };
+    ChannelFailure::new(code, toast_failed(&error.to_string()).message())
 }
 
 #[async_trait]
-impl Notifier for ToastNotifier {
-    async fn notify(&self, notice: &Notice) -> Result<(), AppError> {
+impl NoticeChannel for ToastNotifier {
+    async fn send(
+        &self,
+        message: &NoticeMessage,
+        _secret: Option<&Plaintext>,
+        _settings: &NotificationSettings,
+    ) -> Result<(), ChannelFailure> {
         let Ok(permit) = Arc::clone(&self.slots).try_acquire_owned() else {
-            let total = self.dropped.fetch_add(1, Ordering::Relaxed) + 1;
-            tracing::info!(
-                kind = notice.kind.as_str(),
-                dropped_total = total,
-                "too many toasts at once, dropped one"
-            );
-            return Ok(());
+            return Err(ChannelFailure::new(
+                "too-many-toasts",
+                "too many toasts at once",
+            ));
         };
-        let (title, body) = toast_text(notice);
-        let link = self.links.then(|| toast_link(notice));
+        let title = message.title.clone();
+        let body = toast_body(message);
+        let link = self.links.then(|| message.app_link.clone());
         let show = Arc::clone(&self.show);
-        let missing_logged = Arc::clone(&self.missing_logged);
-        // a cold helper takes seconds and the dispatcher must not wait for it
-        task::spawn_blocking(move || {
+        // a cold helper takes seconds; the blocking pool keeps the runtime free
+        let shown = task::spawn_blocking(move || {
             let _permit = permit;
-            if let Err(error) = show(&title, &body, link.as_deref()) {
-                let failure = toast_failed(&error.to_string());
-                if loud(&error, &missing_logged) {
-                    tracing::warn!(error = %failure, "toast not shown");
-                } else {
-                    tracing::debug!(error = %failure, "toast not shown");
-                }
-            }
-        });
-        Ok(())
+            show(&title, &body, link.as_deref())
+        })
+        .await;
+        match shown {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(failure_of(&error)),
+            Err(_) => Err(ChannelFailure::new(
+                "toast-failed",
+                "the toast helper stopped unexpectedly",
+            )),
+        }
     }
-}
-
-const fn label(kind: NoticeKind) -> &'static str {
-    match kind {
-        NoticeKind::Merged => "Merged",
-        NoticeKind::Blocked => "Blocked",
-        NoticeKind::Question => "Question waiting",
-        NoticeKind::Paused => "Dispatcher paused",
-        NoticeKind::Review => "Ready for review",
-        NoticeKind::Stuck => "Autopilot stuck",
-        NoticeKind::MergeWaiting => "Merge waiting",
-    }
-}
-
-/// Title and body of the toast: the kind and ticket, then what happened.
-fn toast_text(notice: &Notice) -> (String, String) {
-    let title = match &notice.ticket {
-        Some(ticket) => format!("{}: {ticket}", label(notice.kind)),
-        None => label(notice.kind).to_owned(),
-    };
-    let body = match (notice.title.trim(), notice.text.trim()) {
-        ("", text) => text.to_owned(),
-        (name, "") => name.to_owned(),
-        (name, text) => format!("{name} - {text}"),
-    };
-    (title, body)
 }
 
 /// The login entry: the desktop shell when installed, else the daemon alone.
@@ -298,38 +273,68 @@ async fn blocking<T: Send + 'static>(
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::time::Duration;
 
+    use nullradix_app::notifier::{Notice, NoticeKind, NoticeSubject};
+
     use super::*;
 
-    fn notice(kind: NoticeKind, ticket: Option<&str>, title: &str, text: &str) -> Notice {
-        Notice {
+    fn message(kind: NoticeKind, key: &str, title: &str, text: &str) -> NoticeMessage {
+        let notice = Notice {
             kind,
-            ticket: ticket.map(str::to_owned),
+            subject: NoticeSubject::Ticket(key.to_owned()),
             title: title.to_owned(),
             text: text.to_owned(),
-        }
+        };
+        NoticeMessage::new(&notice, &NotificationSettings::default())
+    }
+
+    async fn send(notifier: &ToastNotifier, message: &NoticeMessage) -> Result<(), ChannelFailure> {
+        notifier
+            .send(message, None, &NotificationSettings::default())
+            .await
     }
 
     #[test]
-    fn a_toast_names_the_kind_the_ticket_and_what_happened() {
-        let (title, body) = toast_text(&notice(
+    fn a_toast_has_the_heading_and_both_lines() {
+        let merged = message(
             NoticeKind::Merged,
-            Some("ARC-1"),
+            "ARC-1",
             "Add search",
             "merged into main (abc123)",
-        ));
-        assert_eq!(title, "Merged: ARC-1");
-        assert_eq!(body, "Add search - merged into main (abc123)");
-        let (title, body) = toast_text(&notice(NoticeKind::Paused, None, "", "limit reached"));
-        assert_eq!(
-            (title.as_str(), body.as_str()),
-            ("Dispatcher paused", "limit reached")
         );
-        let (_, body) = toast_text(&notice(NoticeKind::Review, Some("A-2"), "Only title", " "));
-        assert_eq!(body, "Only title");
+        assert_eq!(merged.title, "Merged");
+        assert_eq!(
+            toast_body(&merged),
+            "ARC-1 Add search - merged into main (abc123)"
+        );
+        let only_title = message(NoticeKind::Review, "A-2", "", "");
+        assert_eq!(toast_body(&only_title), "A-2");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_toast_waits_for_the_system_and_reports_its_failure() {
+        let ok: Arc<Show> = Arc::new(|_, _, _| Ok(()));
+        let one = message(NoticeKind::Merged, "ARC-1", "t", "x");
+        assert_eq!(send(&ToastNotifier::with(ok, false), &one).await, Ok(()));
+        let broken: Arc<Show> = Arc::new(|_, _, _| Err(io::Error::other("boom")));
+        let failure = send(&ToastNotifier::with(broken, false), &one)
+            .await
+            .unwrap_err();
+        assert_eq!(failure.code, "toast-failed");
+        assert!(failure.text.contains("boom"), "{failure:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_missing_helper_has_its_own_code() {
+        let missing: Arc<Show> = Arc::new(|_, _, _| Err(io::Error::from(io::ErrorKind::NotFound)));
+        let one = message(NoticeKind::Merged, "ARC-1", "t", "x");
+        let failure = send(&ToastNotifier::with(missing, false), &one)
+            .await
+            .unwrap_err();
+        assert_eq!(failure.code, HELPER_MISSING);
     }
 
     async fn until(condition: impl Fn() -> bool) {
@@ -343,46 +348,40 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_slow_toast_never_holds_up_the_caller_and_the_queue_is_bounded() {
+    async fn the_toasts_in_flight_are_bounded_and_the_rest_fail() {
         let (release, gate) = mpsc::channel::<()>();
         let gate = Arc::new(Mutex::new(gate));
         let started = Arc::new(AtomicUsize::new(0));
-        let finished = Arc::new(AtomicUsize::new(0));
         let show: Arc<Show> = {
-            let (gate, started, finished) = (gate.clone(), started.clone(), finished.clone());
+            let (gate, started) = (gate.clone(), started.clone());
             Arc::new(move |_, _, _| {
                 started.fetch_add(1, Ordering::SeqCst);
-                // blocks until the test lets go; waiting on it would hang the caller
+                // blocks until the test lets go
                 let _ = gate.lock().unwrap().recv();
-                finished.fetch_add(1, Ordering::SeqCst);
                 Ok(())
             })
         };
-        let notifier = ToastNotifier::with(show, false);
-        let one = notice(NoticeKind::Merged, Some("A-1"), "t", "x");
-        for _ in 0..IN_FLIGHT + 3 {
-            notifier.notify(&one).await.unwrap();
+        let notifier = Arc::new(ToastNotifier::with(show, false));
+        let one = message(NoticeKind::Merged, "A-1", "t", "x");
+        let mut held = Vec::new();
+        for _ in 0..IN_FLIGHT {
+            let (notifier, one) = (notifier.clone(), one.clone());
+            held.push(tokio::spawn(async move { send(&notifier, &one).await }));
         }
         until(|| started.load(Ordering::SeqCst) == IN_FLIGHT).await;
-        for _ in 0..IN_FLIGHT + 3 {
+        let refused = send(&notifier, &one).await.unwrap_err();
+        assert_eq!(refused.code, "too-many-toasts");
+        assert_eq!(refused.text, "too many toasts at once");
+        assert_eq!(started.load(Ordering::SeqCst), IN_FLIGHT);
+        for _ in 0..IN_FLIGHT {
             let _ = release.send(());
         }
-        until(|| finished.load(Ordering::SeqCst) == IN_FLIGHT).await;
-        assert_eq!(started.load(Ordering::SeqCst), IN_FLIGHT);
-        assert_eq!(notifier.dropped.load(Ordering::SeqCst), 3);
+        for toast in held {
+            assert_eq!(toast.await.unwrap(), Ok(()));
+        }
         // the slots are free again afterwards
-        notifier.notify(&one).await.unwrap();
-        until(|| started.load(Ordering::SeqCst) == IN_FLIGHT + 1).await;
-    }
-
-    #[test]
-    fn a_click_opens_the_ticket_or_else_the_board() {
-        let ticket = notice(NoticeKind::Blocked, Some("ARC-0042"), "t", "x");
-        assert_eq!(toast_link(&ticket), "nullradix://ticket/ARC-0042");
-        let paused = notice(NoticeKind::Paused, None, "", "limit");
-        assert_eq!(toast_link(&paused), "nullradix://open/board");
-        let odd = notice(NoticeKind::Merged, Some("ARC 1&x"), "t", "x");
-        assert_eq!(toast_link(&odd), "nullradix://open/board");
+        let _ = release.send(());
+        assert_eq!(send(&notifier, &one).await, Ok(()));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -395,8 +394,8 @@ mod tests {
                 Ok(())
             });
             let notifier = ToastNotifier::with(show, links);
-            let one = notice(NoticeKind::Review, Some("ARC-0007"), "t", "x");
-            notifier.notify(&one).await.unwrap();
+            let one = message(NoticeKind::Review, "ARC-0007", "t", "x");
+            send(&notifier, &one).await.unwrap();
             let link = received.recv_timeout(Duration::from_secs(10)).unwrap();
             assert_eq!(
                 link.as_deref(),
@@ -404,17 +403,6 @@ mod tests {
                 "{links}"
             );
         }
-    }
-
-    #[test]
-    fn a_missing_helper_is_told_once_and_other_failures_every_time() {
-        let missing = io::Error::from(io::ErrorKind::NotFound);
-        let logged = AtomicBool::new(false);
-        assert!(loud(&missing, &logged));
-        assert!(!loud(&missing, &logged));
-        let other = io::Error::other("boom");
-        assert!(loud(&other, &logged));
-        assert!(loud(&other, &logged));
     }
 
     #[test]
