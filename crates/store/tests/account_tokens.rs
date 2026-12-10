@@ -5,7 +5,7 @@
 )]
 
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -16,8 +16,8 @@ use nullradix_app::secrets::repository::{
     VaultRecord, VaultReset,
 };
 use nullradix_app::secrets::service::{SecretVault, VaultStatus};
-use nullradix_app::secrets::testing::FailingSecretStore;
-use nullradix_app::secrets::vault::{SecretPurpose, SecretStoreKeys, VaultId};
+use nullradix_app::secrets::testing::{CountingStore, FailingSecretStore};
+use nullradix_app::secrets::vault::{MAX_PLAINTEXT_LEN, SecretPurpose, SecretStoreKeys, VaultId};
 use nullradix_app::secrets::{MemorySecretStore, SecretStore, SecretValue};
 use nullradix_app::{AppError, ChangeFeed, ChangeSignal, ErrorKind, SystemClock, UuidV7Generator};
 use nullradix_domain::{
@@ -639,6 +639,40 @@ async fn an_unreachable_key_store_fails_the_set_and_changes_nothing() {
         accounts.get(max.id()).await.unwrap().version(),
         max.version()
     );
+}
+
+#[tokio::test]
+async fn a_token_over_the_size_limit_is_refused_before_the_key_store_is_asked() {
+    let store = Arc::new(Store::in_memory().await.unwrap());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let keys = CountingStore::new(Arc::new(MemorySecretStore::new()), calls.clone());
+    let accounts = service(&store, Arc::new(MemorySecretStore::new()), Arc::new(keys));
+    let max = accounts.create("Max", None, None).await.unwrap();
+    let longest = format!("sk-ant-oat01-{}", "a".repeat(MAX_PLAINTEXT_LEN - 13));
+    let too_long = format!("{longest}a");
+    let error = accounts
+        .set_token(max.id(), &too_long, max.version(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.code(), error.kind()),
+        ("secret-size", ErrorKind::Invalid)
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "no key was looked for or made"
+    );
+    assert!(!store.has_any_secret().await.unwrap());
+    assert!(
+        store.vault().await.unwrap().is_none(),
+        "no vault was made for it"
+    );
+    let set = accounts
+        .set_token(max.id(), &longest, max.version(), None)
+        .await
+        .unwrap();
+    assert!(sealed(&store, &set).await, "the longest secret still fits");
 }
 
 #[tokio::test]

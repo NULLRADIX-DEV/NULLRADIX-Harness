@@ -1,8 +1,11 @@
+use std::convert::Infallible;
+
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request};
 use axum::http::request::Parts;
 use nullradix_app::AppError;
+use nullradix_app::auth::CommandRefusal;
 
 use crate::ApiError;
 
@@ -22,6 +25,43 @@ where
             Ok(Json(value)) => Ok(Self(value)),
             Err(rejection) => Err(AppError::invalid("input-invalid", rejection.body_text()).into()),
         }
+    }
+}
+
+/// JSON body holding a secret: a refused caller is told so first, and no rejection quotes the body.
+pub struct SecretJson<T>(Option<T>);
+
+impl<T, S> FromRequest<S> for SecretJson<T>
+where
+    Json<T>: FromRequest<S, Rejection = JsonRejection>,
+    S: Send + Sync,
+{
+    type Rejection = Infallible;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        Ok(Self(
+            Json::<T>::from_request(request, state)
+                .await
+                .ok()
+                .map(|Json(value)| value),
+        ))
+    }
+}
+
+impl<T> SecretJson<T> {
+    /// The body once its caller may send it; a refusal names `field`, a bad body says `shape`.
+    pub(crate) fn open(
+        self,
+        refusal: Option<CommandRefusal>,
+        field: &str,
+        shape: &str,
+    ) -> Result<T, ApiError> {
+        if let Some(refusal) = refusal {
+            return Err(refusal.error(&[field]).into());
+        }
+        self.0.ok_or_else(|| {
+            AppError::invalid("input-invalid", format!("the body must be {shape}")).into()
+        })
     }
 }
 

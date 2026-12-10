@@ -13295,6 +13295,160 @@
         }
       }
     },
+    "/api/v1/settings/notifications/{channel}/secret": {
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "set_channel_secret",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "description": "`ntfy`, `telegram` or `discord`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetChannelSecret"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The secret is sealed; it is never returned"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the person in the app sets a secret: `command-change-needs-person` for tokens and agents, `step-up-required` for a session without a confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`notification-channel-not-found`: the channel is not ntfy, telegram or discord",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`version-conflict`: the notification settings changed meanwhile; `secret-vault-changed`: the secrets were reset meanwhile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`notification-secret-invalid`: the value does not have the format of the channel, named as field `value`; `input-invalid`: the body is not an object with one string field `value`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The secret store did not answer (`secret-store-failed`) or the data key cannot be used: `secret-key-missing`, `secret-key-wrong`, `secret-vault-missing`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "clear_channel_secret",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "description": "`ntfy`, `telegram` or `discord`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The secret is gone, or there was none"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the person in the app removes a secret: `command-change-needs-person` for tokens and agents, `step-up-required` for a session without a confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`notification-channel-not-found`: the channel is not ntfy, telegram or discord",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`version-conflict`: the notification settings changed meanwhile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/step-up": {
       "get": {
         "tags": [
@@ -28888,6 +29042,21 @@
             "type": "integer",
             "format": "int64",
             "description": "Version the change is based on."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetChannelSecret": {
+        "type": "object",
+        "description": "The secret of a channel: the ntfy token, the Telegram bot token or the Discord webhook URL.",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {
+            "type": "string",
+            "format": "password",
+            "description": "An ntfy token, a Telegram bot token as `<id>:<secret>` or a Discord webhook URL."
           }
         },
         "additionalProperties": false

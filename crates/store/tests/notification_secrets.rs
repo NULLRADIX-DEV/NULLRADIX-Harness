@@ -8,10 +8,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use nullradix_app::notification_settings::NOTIFICATIONS_FEED_ID;
 use nullradix_app::secrets::MemorySecretStore;
 use nullradix_app::secrets::repository::{
-    ChannelSecretWrite, NOTIFICATIONS_FEED_ID, SecretRepository, StoredSecret, VaultInit,
-    VaultRecord, VaultReset,
+    ChannelSecretWrite, SecretRepository, StoredSecret, VaultInit, VaultRecord, VaultReset,
 };
 use nullradix_app::secrets::service::SecretVault;
 use nullradix_app::secrets::vault::{

@@ -121,6 +121,14 @@ fn vault_failed(error: VaultError) -> AppError {
     }
 }
 
+/// Refuses a secret of the wrong size before any key is looked for or made.
+fn check_size(plaintext: &[u8]) -> Result<(), AppError> {
+    if plaintext.is_empty() || plaintext.len() > MAX_PLAINTEXT_LEN {
+        return Err(vault_failed(VaultError::PlaintextSize));
+    }
+    Ok(())
+}
+
 fn status_of(found: &Result<Option<Arc<Loaded>>, Fault>) -> VaultStatus {
     match found {
         Ok(None) => VaultStatus::Empty,
@@ -221,6 +229,7 @@ impl SecretVault {
         purpose: SecretPurpose,
         plaintext: &[u8],
     ) -> Result<(VaultId, StoredSecret), AppError> {
+        check_size(plaintext)?;
         let loaded = self.key_for_sealing().await?;
         let context = SecretContext {
             account,
@@ -306,9 +315,7 @@ impl SecretVault {
         plaintext: &[u8],
         expected: Option<Version>,
     ) -> Result<ChannelSecretWrite, AppError> {
-        if plaintext.is_empty() || plaintext.len() > MAX_PLAINTEXT_LEN {
-            return Err(vault_failed(VaultError::PlaintextSize));
-        }
+        check_size(plaintext)?;
         let loaded = self.key_for_sealing().await?;
         let context = ChannelSecretContext {
             channel,
@@ -353,7 +360,7 @@ impl SecretVault {
     }
 
     pub async fn has_channel(&self, channel: RemoteChannel) -> Result<bool, AppError> {
-        Ok(self.repository.get_channel_secret(channel).await?.is_some())
+        Ok(self.repository.channel_secrets().await?.contains(&channel))
     }
 
     /// The channels that hold a secret.
