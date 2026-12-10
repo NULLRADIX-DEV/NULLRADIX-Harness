@@ -24,6 +24,7 @@ mod dispatch_run;
 mod dispatch_stats;
 mod dispatcher_config;
 pub mod doc;
+pub mod doc_comment;
 mod favorite;
 mod hook;
 mod id;
@@ -169,6 +170,11 @@ pub use dispatcher_config::{
 pub use doc::{
     DOC_BYTES_MAX, DOC_PATH_MAX, DOC_TITLE_BYTES, DOCS_MAX, DocGroup, DocPath, DocPathError,
     DocRangeError, DocSection, DocSource,
+};
+pub use doc_comment::{
+    COMMENT_HEADING_MAX, COMMENT_LINE_MAX, COMMENT_NAME_MAX, COMMENT_QUOTE_MAX, COMMENT_TEXT_MAX,
+    COMMENTS_PER_DOC_MAX, CommentStatus, DocComment, DocCommentError, DocCommentId,
+    DocCommentIdError, DocCommentRecord, NewDocComment, SIDECAR_BYTES_MAX, sidecar_hash,
 };
 pub use favorite::{
     FAVORITE_NOTE_MAX, Favorite, FavoriteRecord, Resumption, favorite_note, resume_command,

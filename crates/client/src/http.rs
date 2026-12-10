@@ -2184,6 +2184,14 @@ mod tests {
                 signal.clone(),
             ),
         );
+        let docs = Arc::new(nullradix_app::docs::DocsService::new(
+            boards.clone(),
+            runners.clone(),
+            store.clone(),
+            store.clone(),
+            Arc::new(SystemClock),
+            signal.clone(),
+        ));
         ApiState {
             auth,
             projects,
@@ -2232,13 +2240,10 @@ mod tests {
             dispatcher_config,
             usage,
             logins: login_service(&accounts),
-            docs: Arc::new(nullradix_app::docs::DocsService::new(
-                boards.clone(),
-                runners.clone(),
-                store.clone(),
-                store.clone(),
-                Arc::new(SystemClock),
-                signal.clone(),
+            docs: docs.clone(),
+            doc_comments: Arc::new(nullradix_app::docs::DocCommentService::new(
+                docs,
+                Arc::new(nullradix_app::UuidV7Generator),
             )),
             boards,
             tickets,
