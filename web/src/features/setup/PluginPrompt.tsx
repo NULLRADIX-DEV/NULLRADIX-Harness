@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage } from '../../shared/api/problemMessage';
@@ -105,10 +105,12 @@ function PromptDialog({
   status,
   onNotNow,
   onClose,
+  onDismissed,
 }: {
   status: PluginStatus;
   onNotNow: () => void;
   onClose: () => void;
+  onDismissed: () => void;
 }) {
   const titleId = useId();
   const hintId = useId();
@@ -118,6 +120,7 @@ function PromptDialog({
   const update = useUpdateInterface();
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const actions = useRef<HTMLDivElement>(null);
   const done = install.data;
   const busy = install.isPending || saving;
   // Claude Code is not there, so another try cannot work
@@ -132,7 +135,7 @@ function PromptDialog({
     update(
       { pluginPromptDismissed: true },
       {
-        onSuccess: onClose,
+        onSuccess: onDismissed,
         onError: (failure) => {
           setSaving(false);
           setProblem(problemMessage(failure, {}, SAVE_FALLBACK));
@@ -140,6 +143,27 @@ function PromptDialog({
       },
     );
   }
+
+  function start() {
+    // a save problem of an earlier try does not belong to this install
+    setProblem(null);
+    install.mutate();
+  }
+
+  // A button that turns disabled or a field that goes away leaves the focus on the page behind.
+  useEffect(() => {
+    const area = actions.current;
+    const form = area?.closest('form');
+    if (!area || !form) return;
+    const active = document.activeElement;
+    const stranded =
+      active === form ||
+      !form.contains(active) ||
+      (active instanceof HTMLElement && active.matches(':disabled'));
+    if (!stranded) return;
+    // Not now when it can act, else the dialog itself, which still takes Escape and Tab
+    (area.querySelector<HTMLElement>('[data-safe-focus]:not(:disabled)') ?? form).focus();
+  });
 
   function leave() {
     if (busy) return;
@@ -156,7 +180,7 @@ function PromptDialog({
       onBackdrop={leave}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!done && !busy && !missing) install.mutate();
+        if (!done && !busy && !missing) start();
       }}
     >
       <header className="form-dialog-head">
@@ -170,11 +194,12 @@ function PromptDialog({
       {confirming && !done && (
         <InstallConfirmation confirmOnly refused={refused} confirmed={confirmed} />
       )}
-      <FormError message={error ?? problem} />
+      <FormError message={error} />
+      <FormError message={problem} />
       {done && <Failures done={done} />}
-      <div className="actions form-dialog-actions">
+      <div ref={actions} className="actions form-dialog-actions">
         {done ? (
-          <Button type="button" variant="primary" autoFocus onClick={onClose}>
+          <Button type="button" variant="primary" autoFocus data-safe-focus="" onClick={onClose}>
             Close
           </Button>
         ) : (
@@ -182,7 +207,7 @@ function PromptDialog({
             <Button type="submit" variant="primary" disabled={busy || missing}>
               {retry ? 'Try again' : verb}
             </Button>
-            <Button type="button" disabled={busy} onClick={onNotNow}>
+            <Button type="button" autoFocus data-safe-focus="" disabled={busy} onClick={onNotNow}>
               Not now
             </Button>
             <Button type="button" disabled={busy} onClick={neverAsk}>
@@ -196,41 +221,59 @@ function PromptDialog({
   );
 }
 
-// Offers the plugin install once per tab session when an account lacks it or runs an old one.
+// deciding: the first answers are not in; open: shown; off: settled for this page load
+type Phase = 'deciding' | 'open' | 'off';
+
+// Decided once per page load as in legacy; the plan's live prompt could open over Settings.
 export function PluginPrompt() {
   const settings = useQuery(interfaceQuery()).data;
   const { pathname } = useLocation();
-  const [later, setLater] = useState(readPluginLater);
-  // closed for this tab session, whatever the plugin state says afterwards
-  const [closed, setClosed] = useState(false);
-  const [open, setOpen] = useState(false);
-  const watching = settings !== undefined && !settings.pluginPromptDismissed && !later && !closed;
-  const plugin = useQuery({ ...pluginQuery(), enabled: watching });
+  const [phase, setPhase] = useState<Phase>(() => (readPluginLater() ? 'off' : 'deciding'));
+  const dismissed = settings?.pluginPromptDismissed === true;
+  // the dialog keeps reading after a save flipped the setting, as a refusal reverts it
+  const reading =
+    settings !== undefined && (phase === 'open' || (phase === 'deciding' && !dismissed));
+  const plugin = useQuery({ ...pluginQuery(), enabled: reading });
   // the guide covers the plugin step first; it reads nothing once the guide is hidden
-  const guide = useSetupSteps({ enabled: watching && !settings.setupDismissed });
-  const pluginStep = guide.steps.find((step) => step.id === 'plugin')?.state;
-  const should = shouldPromptPlugin({
-    settings,
-    plugin: plugin.data,
-    later,
-    pathname,
-    pluginStep,
+  const guide = useSetupSteps({
+    enabled: phase === 'deciding' && reading && !settings.setupDismissed,
   });
-  // once shown it stays, so an install that makes the plugin current keeps its result on screen
-  if (should && !open && !closed) setOpen(true);
-  if (!open || plugin.data === undefined) return null;
+  const pluginStep = guide.steps.find((step) => step.id === 'plugin')?.state;
+
+  if (phase === 'deciding' && settings !== undefined) {
+    const answered =
+      plugin.data !== undefined &&
+      (settings.setupDismissed || (pluginStep !== undefined && pluginStep !== 'loading'));
+    if (dismissed || (plugin.isError && plugin.data === undefined)) {
+      setPhase('off');
+    } else if (answered) {
+      // open stays open, so an install that makes the plugin current keeps its result on screen
+      const should = shouldPromptPlugin({
+        settings,
+        plugin: plugin.data,
+        later: false,
+        pathname,
+        pluginStep,
+      });
+      setPhase(should ? 'open' : 'off');
+    }
+  }
+  if (phase !== 'open' || plugin.data === undefined) return null;
 
   return (
     <PromptDialog
       status={plugin.data}
       onNotNow={() => {
         rememberPluginLater();
-        setLater(true);
-        setOpen(false);
+        setPhase('off');
       }}
       onClose={() => {
-        setClosed(true);
-        setOpen(false);
+        // the person is done with it for this tab session, as the plan says
+        rememberPluginLater();
+        setPhase('off');
+      }}
+      onDismissed={() => {
+        setPhase('off');
       }}
     />
   );

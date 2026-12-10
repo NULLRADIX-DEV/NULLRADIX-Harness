@@ -116,12 +116,21 @@ export function Dialog({
       onEscape();
       return;
     }
-    if (event.key !== 'Tab') return;
+    // a dialog opened from this one bubbles its keys here through the portal
+    if (event.key !== 'Tab' || !node.contains(document.activeElement)) return;
     const items = focusables(node);
     const first = items[0];
     const last = items.at(-1);
-    if (!first || !last) return;
-    if (event.shiftKey && document.activeElement === first) {
+    if (!first || !last) {
+      // nothing to move to: the dialog keeps the focus
+      event.preventDefault();
+      return;
+    }
+    if (document.activeElement === node) {
+      // the dialog itself holds the focus: the tab order starts inside it
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    } else if (event.shiftKey && document.activeElement === first) {
       event.preventDefault();
       last.focus();
     } else if (!event.shiftKey && document.activeElement === last) {

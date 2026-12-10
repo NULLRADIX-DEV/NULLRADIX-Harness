@@ -1,7 +1,9 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type { QueryClient } from '@tanstack/react-query';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import type { PluginInstall } from '../../shared/query/plugin';
+import { interfaceQuery } from '../../shared/lib/interfaceSettings';
+import { pluginKeys, type PluginInstall } from '../../shared/query/plugin';
 import { json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import {
@@ -56,8 +58,22 @@ async function pageLoaded() {
   expect(await screen.findByRole('heading', { level: 1, name: 'Costs' })).toBeVisible();
 }
 
+// The settings are in, so the prompt had what it needs to ask for the plugin.
+async function settingsLoaded(queryClient: QueryClient) {
+  await waitFor(() => {
+    expect(queryClient.getQueryData(interfaceQuery().queryKey)).toBeDefined();
+  });
+}
+
 function noDialog() {
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+}
+
+// The focus is on a control of the dialog, never on the page behind it.
+function focusInDialog(title = INSTALL_TITLE) {
+  const node = screen.getByRole('dialog', { name: title });
+  expect(node).toContainElement(document.activeElement as HTMLElement);
+  expect(document.activeElement).not.toBe(document.body);
 }
 
 describe('PluginPrompt', () => {
@@ -89,6 +105,13 @@ describe('PluginPrompt', () => {
       expect(prompt.getByRole('button', { name: 'Install' })).toBeEnabled();
       expect(prompt.getByRole('button', { name: 'Not now' })).toBeEnabled();
       expect(prompt.getByRole('button', { name: "Don't ask again" })).toBeEnabled();
+    });
+
+    it('puts the first focus on Not now, never on Install', async () => {
+      serve();
+      renderApp('/costs');
+      const prompt = await dialog();
+      expect(prompt.getByRole('button', { name: 'Not now' })).toHaveFocus();
     });
 
     it('offers the update for an outdated plugin with its version', async () => {
@@ -159,6 +182,42 @@ describe('PluginPrompt', () => {
     });
   });
 
+  describe('decided once per page load', () => {
+    // the cache takes what a live update would read; no query of the prompt reads it again
+    it('does not open later when an account comes without the plugin', async () => {
+      const { api } = serve({
+        plugin: pluginStatus(pluginAccount({ state: 'current', installedVersion: '0.9.0' })),
+      });
+      const { queryClient } = renderApp('/costs');
+      await pageLoaded();
+      await waitFor(() => {
+        expect(queryClient.getQueryData(pluginKeys.all)).toBeDefined();
+      });
+      expect(api.requests(PLUGIN)).toHaveLength(1);
+      queryClient.setQueryData(
+        pluginKeys.all,
+        pluginStatus(
+          pluginAccount({ state: 'current', installedVersion: '0.9.0' }),
+          pluginAccount({ name: 'New', folder: '/accounts/new' }),
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      noDialog();
+    });
+
+    it('does not open later after the plugin state could not be read at load', async () => {
+      serve({}, {}, { [PLUGIN]: () => problem(500, 'internal', 'cannot read') });
+      const { queryClient } = renderApp('/costs');
+      await pageLoaded();
+      await waitFor(() => {
+        expect(queryClient.getQueryState(pluginKeys.all)?.status).toBe('error');
+      });
+      queryClient.setQueryData(pluginKeys.all, pluginStatus(pluginAccount()));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      noDialog();
+    });
+  });
+
   describe('Not now', () => {
     it('closes, remembers it for the tab session and stays closed after a remount', async () => {
       const { saved } = serve();
@@ -170,8 +229,9 @@ describe('PluginPrompt', () => {
       expect(saved.patches).toEqual([]);
       first.unmount();
       const { api } = serve();
-      renderApp('/costs');
+      const second = renderApp('/costs');
       await pageLoaded();
+      await settingsLoaded(second.queryClient);
       noDialog();
       expect(api.requests(PLUGIN)).toHaveLength(0);
     });
@@ -212,6 +272,52 @@ describe('PluginPrompt', () => {
       expect(await prompt.findByRole('alert')).toHaveTextContent('the setting is not valid');
       expect(prompt.getByRole('button', { name: "Don't ask again" })).toBeEnabled();
       expect(saved.state().pluginPromptDismissed).toBe(false);
+      // the pressed button went disabled for the save: the focus moved to the safe one
+      expect(prompt.getByRole('button', { name: 'Not now' })).toHaveFocus();
+      await userEvent.keyboard('{Escape}');
+      await waitFor(noDialog);
+      expect(window.sessionStorage.getItem(PLUGIN_LATER_KEY)).not.toBeNull();
+    });
+
+    it('shows the install problem and the save problem together', async () => {
+      serve(
+        {},
+        {},
+        {
+          [INSTALL]: () => problem(503, 'claude-not-found', 'Claude Code was not found'),
+          'PATCH /api/v1/settings/interface': () =>
+            problem(422, 'settings-invalid', 'the setting is not valid'),
+        },
+      );
+      renderApp('/costs');
+      const prompt = await dialog();
+      await userEvent.click(prompt.getByRole('button', { name: 'Install' }));
+      await prompt.findByText('Claude Code was not found. Install it, then try again.');
+      await userEvent.click(prompt.getByRole('button', { name: "Don't ask again" }));
+      await prompt.findByText('the setting is not valid');
+      expect(
+        prompt.getByText('Claude Code was not found. Install it, then try again.'),
+      ).toBeVisible();
+      expect(prompt.getAllByRole('alert')).toHaveLength(2);
+    });
+
+    it('drops the save problem once a later install works', async () => {
+      serve(
+        {},
+        {},
+        {
+          [INSTALL]: () => json(200, installed({ name: 'Max', outcome: 'installed' })),
+          'PATCH /api/v1/settings/interface': () =>
+            problem(422, 'settings-invalid', 'the setting is not valid'),
+        },
+      );
+      renderApp('/costs');
+      const prompt = await dialog();
+      await userEvent.click(prompt.getByRole('button', { name: "Don't ask again" }));
+      await prompt.findByText('the setting is not valid');
+      await userEvent.click(prompt.getByRole('button', { name: 'Install' }));
+      expect(await prompt.findByRole('button', { name: 'Close' })).toBeVisible();
+      expect(prompt.queryByText('the setting is not valid')).not.toBeInTheDocument();
     });
   });
 
@@ -266,6 +372,32 @@ describe('PluginPrompt', () => {
       expect(screen.getByRole('dialog', { name: INSTALL_TITLE })).toBeVisible();
     });
 
+    it('keeps the update title after the install made every account current', async () => {
+      const { data } = serve(
+        { plugin: pluginStatus(pluginAccount({ state: 'outdated', installedVersion: '0.8.1' })) },
+        {},
+        {
+          [INSTALL]: () => {
+            data.plugin = pluginStatus(
+              pluginAccount({ state: 'current', installedVersion: '0.9.0' }),
+            );
+            return json(200, installed({ name: 'Max', outcome: 'updated' }));
+          },
+        },
+      );
+      const { queryClient } = renderApp('/costs');
+      const prompt = await dialog(UPDATE_TITLE);
+      await userEvent.click(prompt.getByRole('button', { name: 'Update' }));
+      await prompt.findByRole('button', { name: 'Close' });
+      await waitFor(() => {
+        expect(queryClient.getQueryData(pluginKeys.all)).toMatchObject({
+          accounts: [{ state: 'current' }],
+        });
+      });
+      expect(screen.getByRole('dialog', { name: UPDATE_TITLE })).toBeVisible();
+      expect(screen.queryByRole('dialog', { name: INSTALL_TITLE })).not.toBeInTheDocument();
+    });
+
     it('closes with Close and never asks again in this tab session', async () => {
       const { saved } = serve(
         {},
@@ -280,6 +412,24 @@ describe('PluginPrompt', () => {
       await userEvent.click(await prompt.findByRole('button', { name: 'Close' }));
       await waitFor(noDialog);
       expect(saved.patches).toEqual([]);
+      expect(window.sessionStorage.getItem(PLUGIN_LATER_KEY)).not.toBeNull();
+    });
+
+    it('stays closed after a reload once an install left an account failed', async () => {
+      serve({}, {}, { [INSTALL]: () => json(200, installed({ name: 'Max', outcome: 'failed' })) });
+      const first = renderApp('/costs');
+      const prompt = await dialog();
+      await userEvent.click(prompt.getByRole('button', { name: 'Install' }));
+      await userEvent.click(await prompt.findByRole('button', { name: 'Close' }));
+      await waitFor(noDialog);
+      first.unmount();
+      // the reload: the plugin still lacks the install, the tab session says later
+      const { api } = serve();
+      const second = renderApp('/costs');
+      await pageLoaded();
+      await settingsLoaded(second.queryClient);
+      noDialog();
+      expect(api.requests(PLUGIN)).toHaveLength(0);
     });
 
     it('stays closed after Close although an account still lacks the plugin', async () => {
@@ -336,16 +486,51 @@ describe('PluginPrompt', () => {
       expect(prompt.getByRole('button', { name: 'Install' })).toBeDisabled();
       expect(prompt.getByRole('button', { name: 'Not now' })).toBeDisabled();
       expect(prompt.getByRole('button', { name: "Don't ask again" })).toBeDisabled();
-      // a disabled button gives up the focus; the dialog itself takes the key
-      screen.getByRole('dialog', { name: INSTALL_TITLE }).focus();
+      // the pressed button went disabled, yet the dialog keeps the focus and takes the keys
+      focusInDialog();
       await userEvent.keyboard('{Escape}');
       expect(screen.getByRole('dialog', { name: INSTALL_TITLE })).toBeVisible();
       expect(window.sessionStorage.getItem(PLUGIN_LATER_KEY)).toBeNull();
+      await userEvent.tab();
+      focusInDialog();
+      await userEvent.tab({ shift: true });
+      focusInDialog();
       release();
-      expect(await prompt.findByRole('button', { name: 'Close' })).toBeVisible();
+      expect(await prompt.findByRole('button', { name: 'Close' })).toHaveFocus();
     });
 
-    it('closes on Escape without remembering anything once it is done', async () => {
+    it('keeps Shift+Tab inside while it runs with the code field open', async () => {
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      serve(
+        {},
+        {},
+        {
+          'GET /api/v1/auth/me': () => json(200, { kind: 'session', elevatedUntil: null }),
+          [INSTALL]: async () => {
+            await gate;
+            return problem(403, 'step-up-required', 'needs a confirmation first');
+          },
+        },
+      );
+      renderApp('/costs');
+      const prompt = await dialog();
+      await prompt.findByLabelText('Confirmation code');
+      await userEvent.click(prompt.getByRole('button', { name: 'Install' }));
+      await prompt.findByText('Installing the plugin');
+      // the dialog itself holds the focus now, and only the code field can take it
+      await userEvent.tab({ shift: true });
+      expect(prompt.getByLabelText('Confirmation code')).toHaveFocus();
+      release();
+      await waitFor(() => {
+        expect(prompt.queryByText('Installing the plugin')).not.toBeInTheDocument();
+      });
+      focusInDialog();
+    });
+
+    it('closes on Escape as Close does once it is done', async () => {
       serve(
         {},
         {},
@@ -357,7 +542,7 @@ describe('PluginPrompt', () => {
       await prompt.findByRole('button', { name: 'Close' });
       await userEvent.keyboard('{Escape}');
       await waitFor(noDialog);
-      expect(window.sessionStorage.getItem(PLUGIN_LATER_KEY)).toBeNull();
+      expect(window.sessionStorage.getItem(PLUGIN_LATER_KEY)).not.toBeNull();
     });
 
     it('offers Try again after a failed install', async () => {
@@ -375,6 +560,7 @@ describe('PluginPrompt', () => {
       expect(await prompt.findByText('cannot install the plugin: disk is full')).toBeVisible();
       expect(await prompt.findByRole('button', { name: 'Try again' })).toBeEnabled();
       expect(prompt.getByRole('button', { name: 'Not now' })).toBeEnabled();
+      focusInDialog();
     });
 
     it('explains a missing Claude Code and keeps Install disabled', async () => {
@@ -397,7 +583,27 @@ describe('PluginPrompt', () => {
       expect(prompt.getByRole('button', { name: 'Not now' })).toBeEnabled();
     });
 
-    it('does not install twice when Enter submits a form already refused', async () => {
+    it('keeps the focus in the dialog after a missing Claude Code, so Escape is Not now', async () => {
+      serve(
+        {},
+        {},
+        { [INSTALL]: () => problem(503, 'claude-not-found', 'Claude Code was not found') },
+      );
+      renderApp('/costs');
+      const prompt = await dialog();
+      await userEvent.click(prompt.getByRole('button', { name: 'Install' }));
+      await prompt.findByText('Claude Code was not found. Install it, then try again.');
+      await waitFor(() => {
+        expect(prompt.getByRole('button', { name: 'Not now' })).toHaveFocus();
+      });
+      await userEvent.tab();
+      focusInDialog();
+      await userEvent.keyboard('{Escape}');
+      await waitFor(noDialog);
+      expect(window.sessionStorage.getItem(PLUGIN_LATER_KEY)).not.toBeNull();
+    });
+
+    it('does not install twice when a form already refused is submitted', async () => {
       const { api } = serve(
         {},
         {},
@@ -407,7 +613,12 @@ describe('PluginPrompt', () => {
       const prompt = await dialog();
       await userEvent.click(prompt.getByRole('button', { name: 'Install' }));
       await prompt.findByText('Claude Code was not found. Install it, then try again.');
-      await userEvent.keyboard('{Enter}');
+      // no key reaches the form while Install is disabled, so the submit is sent directly
+      fireEvent.submit(screen.getByRole('dialog', { name: INSTALL_TITLE }));
+      expect(prompt.queryByText('Installing the plugin')).not.toBeInTheDocument();
+      expect(
+        prompt.getByText('Claude Code was not found. Install it, then try again.'),
+      ).toBeVisible();
       expect(api.requests(INSTALL)).toHaveLength(1);
     });
   });
@@ -442,6 +653,8 @@ describe('PluginPrompt', () => {
       await userEvent.click(prompt.getByRole('button', { name: 'Confirm' }));
       expect(await prompt.findByText('Confirmed - install now.')).toBeVisible();
       expect(prompt.queryByLabelText('Confirmation code')).not.toBeInTheDocument();
+      // the code field is gone with the focus in it
+      focusInDialog();
       await userEvent.click(prompt.getByRole('button', { name: 'Install' }));
       expect(await prompt.findByRole('button', { name: 'Close' })).toBeVisible();
       expect(prompt.getByText('Type /reload-plugins in running Claude sessions.')).toBeVisible();

@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
+import type { Page } from '@playwright/test';
 import { expect, test } from '../support/fixtures';
 import { text } from '../support/json';
 
@@ -13,6 +14,22 @@ function pathWithoutClaude(): NodeJS.ProcessEnv {
     .split(delimiter)
     .filter((dir) => dir !== '' && !names.some((name) => existsSync(join(dir, name))));
   return { [key]: kept.join(delimiter) };
+}
+
+const PLUGIN = '/api/v1/plugin';
+
+// The answer of the plugin read, which the prompt decides on.
+function pluginAnswer(page: Page) {
+  return page.waitForResponse((response) => new URL(response.url()).pathname === PLUGIN);
+}
+
+// The plugin reads a page makes after a reload; the prompt decided before asking for none.
+function watchPluginReads(page: Page): string[] {
+  const reads: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === PLUGIN) reads.push(request.method());
+  });
+  return reads;
 }
 
 test.use({ daemonEnv: pathWithoutClaude() });
@@ -50,9 +67,11 @@ test('Not now keeps the prompt away for the tab session', async ({ page }) => {
   const prompt = page.getByRole('dialog', { name: TITLE });
   await prompt.getByRole('button', { name: 'Not now' }).click();
   await expect(prompt).toBeHidden();
+  const reads = watchPluginReads(page);
   await page.reload();
-  await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1, name: 'Board' })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(reads).toEqual([]);
   await expect(prompt).toHaveCount(0);
 });
 
@@ -63,8 +82,11 @@ test("Don't ask again keeps it away for good", async ({ page, daemon }) => {
   await expect(prompt).toBeHidden();
   const saved = await daemon.api('GET', '/api/v1/settings/interface');
   expect(saved).toMatchObject({ pluginPromptDismissed: true });
+  const reads = watchPluginReads(page);
   await page.reload();
   await expect(page.getByRole('heading', { level: 1, name: 'Board' })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(reads).toEqual([]);
   await expect(prompt).toHaveCount(0);
 });
 
@@ -81,7 +103,10 @@ test('a fresh install sees the guide first and no prompt', async ({ page, daemon
   await page.goto('/');
   await expect(page).toHaveURL(/\/setup$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Get started' })).toBeVisible();
+  const answered = pluginAnswer(page);
   await page.goto('/board');
+  await answered;
   await expect(page.getByRole('link', { name: /Get started/ })).toBeVisible();
+  await page.waitForLoadState('networkidle');
   await expect(page.getByRole('dialog', { name: TITLE })).toHaveCount(0);
 });
