@@ -1234,3 +1234,133 @@ async fn the_doc_list_and_search_skip_nothing_because_of_a_comments_file() {
         .unwrap();
     assert_eq!(found.items.len(), 1);
 }
+
+#[tokio::test]
+async fn keys_of_other_writers_in_a_comments_file_survive_a_change_to_it() {
+    let fx = fixture().await;
+    fx.put(SPEC, "# A\n");
+    let text = r#"{
+  "schema": 3,
+  "comments": [
+    {"id": "K-00000001", "status": "open", "text": "one", "createdAt": "2026-01-02T03:04:05.000Z", "tags": ["a"]},
+    {"id": "K-00000002", "status": "open", "text": "two", "createdAt": "2026-01-02T03:04:05.000Z", "pinned": true}
+  ],
+  "owner": "someone"
+}"#;
+    fx.put(SPEC_COMMENTS, text);
+    fx.comments
+        .edit(
+            fx.project,
+            fx.board,
+            "K-00000001",
+            Version::INITIAL,
+            "one, edited",
+        )
+        .await
+        .unwrap();
+    fx.add(SPEC, "three").await;
+    fx.comments
+        .resolve(
+            fx.project,
+            fx.board,
+            "K-00000002",
+            Version::INITIAL,
+            None,
+            "claude",
+        )
+        .await
+        .unwrap();
+    let file: serde_json::Value = serde_json::from_str(&fx.text(SPEC_COMMENTS)).unwrap();
+    assert_eq!(file["schema"], 3);
+    assert_eq!(file["owner"], "someone");
+    assert_eq!(file["comments"][0]["tags"], serde_json::json!(["a"]));
+    assert_eq!(file["comments"][0]["text"], "one, edited");
+    assert_eq!(file["comments"][1]["pinned"], true);
+    assert_eq!(file["comments"][1]["status"], "resolved");
+    assert_eq!(file["comments"][2].get("tags"), None);
+    fx.comments
+        .delete(fx.project, fx.board, "K-00000001", version(2))
+        .await
+        .unwrap();
+    let file: serde_json::Value = serde_json::from_str(&fx.text(SPEC_COMMENTS)).unwrap();
+    assert_eq!(file["comments"][0]["pinned"], true);
+    assert_eq!(file["owner"], "someone");
+}
+
+#[tokio::test]
+async fn resolving_again_without_an_answer_keeps_the_answer_in_the_file() {
+    let fx = fixture().await;
+    fx.put(SPEC, "# A\n");
+    let id = fx.add(SPEC, "q").await.comment.record().id.to_string();
+    fx.comments
+        .resolve(
+            fx.project,
+            fx.board,
+            &id,
+            Version::INITIAL,
+            Some("answer"),
+            "claude",
+        )
+        .await
+        .unwrap();
+    let again = fx
+        .comments
+        .resolve(fx.project, fx.board, &id, version(2), None, "anna")
+        .await
+        .unwrap();
+    assert_eq!(again.comment.record().resolution.as_deref(), Some("answer"));
+    assert!(
+        fx.text(SPEC_COMMENTS)
+            .contains("\"resolution\": \"answer\"")
+    );
+}
+
+/// A comments file another program holds open exclusively cannot be opened by anyone else.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_comments_file_held_open_by_another_program_is_unreadable_not_a_failure() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let fx = fixture().await;
+    fx.put(SPEC, "# A\n");
+    fx.put(OTHER, "# B\n");
+    fx.put(SPEC_COMMENTS, &legacy_file(1, 1));
+    fx.put(OTHER_COMMENTS, &legacy_file(1, 9));
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(fx.dir.path().join(SPEC_COMMENTS))
+        .unwrap();
+    let unreadable = (ErrorKind::Invalid, "doc-comments-unreadable");
+    assert_eq!(
+        code(
+            fx.comments
+                .list(fx.project, fx.board, Some(SPEC), CommentFilter::All)
+                .await
+        ),
+        unreadable
+    );
+    assert_eq!(
+        code(
+            fx.comments
+                .create(fx.project, fx.board, &new(SPEC, "x"), "anna")
+                .await
+        ),
+        unreadable
+    );
+    let board = fx
+        .comments
+        .list(fx.project, fx.board, None, CommentFilter::All)
+        .await
+        .unwrap();
+    assert_eq!(board.unreadable, [SPEC]);
+    assert_eq!(ids(&board), ["K-00000009"]);
+    drop(held);
+    assert_eq!(fx.text(SPEC_COMMENTS), legacy_file(1, 1));
+    let list = fx
+        .comments
+        .list(fx.project, fx.board, Some(SPEC), CommentFilter::All)
+        .await
+        .unwrap();
+    assert_eq!(ids(&list), ["K-00000001"]);
+}

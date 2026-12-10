@@ -170,7 +170,7 @@ impl DocComment {
         Ok(self.next(|record| record.text = new_text))
     }
 
-    /// Resolves the comment, or resolves it again with a newer answer.
+    /// Resolves the comment, or resolves it again; a new answer replaces the old, none keeps it.
     pub fn resolve(
         &self,
         resolution: Option<&str>,
@@ -181,7 +181,7 @@ impl DocComment {
         let by = name(by)?;
         Ok(self.next(|record| {
             record.status = CommentStatus::Resolved;
-            record.resolution = resolution;
+            record.resolution = resolution.or_else(|| record.resolution.take());
             record.resolved_at = Some(at);
             record.resolved_by = Some(by);
         }))
@@ -534,6 +534,26 @@ mod tests {
         assert_eq!(second.record().version, Version::from_stored(3));
         let bare = comment().resolve(None, "claude", NOW).unwrap();
         assert_eq!(bare.record().status, CommentStatus::Resolved);
+        assert_eq!(bare.record().resolution, None);
+    }
+
+    #[test]
+    fn resolving_again_without_an_answer_keeps_the_earlier_answer() {
+        let first = comment()
+            .resolve(Some("one"), "claude", Timestamp::from_millis(2))
+            .unwrap();
+        let again = first
+            .resolve(None, "anna", Timestamp::from_millis(3))
+            .unwrap();
+        assert_eq!(again.record().resolution.as_deref(), Some("one"));
+        assert_eq!(again.record().resolved_by.as_deref(), Some("anna"));
+        assert_eq!(again.record().resolved_at, Some(Timestamp::from_millis(3)));
+        assert_eq!(again.record().version, Version::from_stored(3));
+        // a reopened comment has no answer left to keep
+        let reopened = again.reopen();
+        let bare = reopened
+            .resolve(None, "anna", Timestamp::from_millis(4))
+            .unwrap();
         assert_eq!(bare.record().resolution, None);
     }
 

@@ -206,3 +206,46 @@ async fn a_scan_names_a_comments_file_that_cannot_be_read_and_goes_on() {
     assert_eq!(scan.files[0].1, SidecarRead::Unreadable);
     assert!(matches!(scan.files[1].1, SidecarRead::Text { .. }));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_comments_file_that_is_a_link_is_unreadable_and_never_written_through() {
+    let dir = tempfile::tempdir().unwrap();
+    put(&dir, DOC, "# A\n");
+    put(&dir, "outside.json", "{\"comments\": []}");
+    let link = dir.path().join(SIDECAR);
+    std::os::unix::fs::symlink(dir.path().join("outside.json"), &link).unwrap();
+    assert_eq!(read(&dir).await, SidecarRead::Unreadable);
+    let hash = sidecar_hash("{\"comments\": []}");
+    for expected in [None, Some(hash.as_str())] {
+        assert_eq!(write(&dir, "mine", expected).await, SidecarWrite::Stale);
+    }
+    assert_eq!(
+        fs::read_to_string(dir.path().join("outside.json")).unwrap(),
+        "{\"comments\": []}"
+    );
+    assert!(
+        fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+}
+
+#[tokio::test]
+async fn a_comments_file_of_another_letter_case_is_never_read_or_written_over() {
+    let dir = tempfile::tempdir().unwrap();
+    put(&dir, DOC, "# A\n");
+    let other = "docs/adr/A.comments.json";
+    put(&dir, other, "other");
+    // a folder that ignores letter case sees one file, any other sees two names
+    assert!(matches!(
+        read(&dir).await,
+        SidecarRead::Missing | SidecarRead::Unreadable
+    ));
+    assert!(matches!(
+        write(&dir, "mine", None).await,
+        SidecarWrite::Written | SidecarWrite::Stale
+    ));
+    assert_eq!(fs::read_to_string(dir.path().join(other)).unwrap(), "other");
+}

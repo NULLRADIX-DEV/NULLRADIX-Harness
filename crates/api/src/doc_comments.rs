@@ -1,23 +1,24 @@
 //! Comments on passages of documents: listed, added, answered and removed.
 
-use axum::extract::State;
+use axum::extract::{FromRequestParts, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::{Extension, Json};
-use nullradix_app::AppError;
 use nullradix_app::auth::decision_needs_person;
 use nullradix_app::docs::{CommentFilter, CommentList, LocatedComment, NewComment};
-use nullradix_domain::{CommentStatus, Id};
+use nullradix_app::{AppError, ErrorKind};
+use nullradix_domain::{COMMENT_NAME_MAX, CommentStatus, Id, Run};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::auth::{AgentContext, refuse_agent};
+use crate::auth::{AgentContext, RUN_HEADER};
 use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
 /// Largest body of the comment routes; text, quote and heading fit it many times over.
 pub(crate) const COMMENT_BODY_MAX: usize = 64 * 1024;
 
-/// The name an agent resolves comments under.
+/// The name an agent resolves comments under when its request names no run to call it by.
 const AGENT_NAME: &str = "claude";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -245,6 +246,62 @@ fn needs_person() -> AppError {
     decision_needs_person("changing document comments")
 }
 
+/// Lets a person through and refuses an agent before the rest of the request is read.
+pub(crate) struct Person;
+
+impl Person {
+    fn of(parts: &Parts) -> Result<Self, ApiError> {
+        let context = parts
+            .extensions
+            .get::<AgentContext>()
+            .copied()
+            .ok_or_else(|| AppError::internal(std::io::Error::other("no agent context")))?;
+        if context.is_agent() {
+            Err(needs_person().into())
+        } else {
+            Ok(Self)
+        }
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Person {
+    type Rejection = ApiError;
+
+    fn from_request_parts(
+        parts: &mut Parts,
+        _state: &S,
+    ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
+        std::future::ready(Self::of(parts))
+    }
+}
+
+/// What an agent resolves a comment as: the label of the run its request names, else `claude`.
+async fn agent_name(state: &ApiState, headers: &HeaderMap) -> Result<String, AppError> {
+    let run = headers
+        .get(RUN_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|text| text.trim().parse::<Id<Run>>().ok());
+    if let Some(run) = run {
+        match state.runs.get(run).await {
+            Ok(run) => {
+                let label: String = run
+                    .label()
+                    .as_str()
+                    .chars()
+                    .take(COMMENT_NAME_MAX)
+                    .collect();
+                let label = label.trim();
+                if !label.is_empty() {
+                    return Ok(label.to_owned());
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(AGENT_NAME.to_owned())
+}
+
 #[utoipa::path(
     get,
     path = "/projects/{projectId}/boards/{boardId}/docs/comments",
@@ -287,12 +344,11 @@ pub(crate) async fn list_doc_comments(
     )
 )]
 pub(crate) async fn create_doc_comment(
+    _person: Person,
     State(state): State<ApiState>,
-    Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<DocCommentsPath>,
     ApiJson(input): ApiJson<CreateDocComment>,
 ) -> Result<(StatusCode, HeaderMap, Json<DocCommentDto>), ApiError> {
-    refuse_agent(context, needs_person)?;
     let (project, board) = projects(&path);
     let located = state
         .doc_comments
@@ -362,12 +418,11 @@ pub(crate) async fn get_doc_comment(
     )
 )]
 pub(crate) async fn edit_doc_comment(
+    _person: Person,
     State(state): State<ApiState>,
-    Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<DocCommentPath>,
     ApiJson(input): ApiJson<EditDocComment>,
 ) -> Result<Json<DocCommentDto>, ApiError> {
-    refuse_agent(context, needs_person)?;
     let (project, board) = comment_scope(&path);
     let located = state
         .doc_comments
@@ -389,7 +444,7 @@ pub(crate) async fn edit_doc_comment(
     params(DocCommentPath),
     request_body = ResolveDocComment,
     responses(
-        (status = 200, description = "Agents may resolve; `resolvedBy` names the agent or the person", body = DocCommentDto),
+        (status = 200, description = "Agents may resolve; `resolvedBy` names the person, or the label of the agent run, or `claude`", body = DocCommentDto),
         (status = 401, body = Problem),
         (status = 404, description = "`project-not-found`, `board-not-found`, `doc-not-found` when the document is gone, `doc-comment-not-found`", body = Problem),
         (status = 409, description = "`version-conflict` for a stale version, `doc-comments-changed` when the comments of the document changed meanwhile", body = Problem),
@@ -399,15 +454,19 @@ pub(crate) async fn edit_doc_comment(
 pub(crate) async fn resolve_doc_comment(
     State(state): State<ApiState>,
     Extension(context): Extension<AgentContext>,
+    headers: HeaderMap,
     ApiPath(path): ApiPath<DocCommentPath>,
     ApiJson(input): ApiJson<ResolveDocComment>,
 ) -> Result<Json<DocCommentDto>, ApiError> {
     let (project, board) = comment_scope(&path);
-    let by = if context.is_agent() {
-        AGENT_NAME
+    let agent = if context.is_agent() {
+        Some(agent_name(&state, &headers).await?)
     } else {
-        state.person.name().as_str()
+        None
     };
+    let by = agent
+        .as_deref()
+        .unwrap_or_else(|| state.person.name().as_str());
     let located = state
         .doc_comments
         .resolve(
@@ -438,12 +497,11 @@ pub(crate) async fn resolve_doc_comment(
     )
 )]
 pub(crate) async fn reopen_doc_comment(
+    _person: Person,
     State(state): State<ApiState>,
-    Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<DocCommentPath>,
     ApiJson(input): ApiJson<ReopenDocComment>,
 ) -> Result<Json<DocCommentDto>, ApiError> {
-    refuse_agent(context, needs_person)?;
     let (project, board) = comment_scope(&path);
     let located = state
         .doc_comments
@@ -472,12 +530,11 @@ pub(crate) async fn reopen_doc_comment(
     )
 )]
 pub(crate) async fn delete_doc_comment(
+    _person: Person,
     State(state): State<ApiState>,
-    Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<DocCommentPath>,
     ApiQuery(query): ApiQuery<DocCommentVersionQuery>,
 ) -> Result<StatusCode, ApiError> {
-    refuse_agent(context, needs_person)?;
     let (project, board) = comment_scope(&path);
     state
         .doc_comments
@@ -812,10 +869,125 @@ mod tests {
         );
         let (status, _, again) = send(&api.router, again).await;
         assert_eq!(status, 200);
+        // no new answer keeps the earlier one
         assert_eq!(
             (&again["resolution"], &again["version"]),
-            (&Value::Null, &json!(3))
+            (&json!("Worked into the document."), &json!(3))
         );
+    }
+
+    #[tokio::test]
+    async fn an_agent_is_refused_before_its_body_or_query_is_read() {
+        let api = test_api().await;
+        let dir = tempfile::tempdir().unwrap();
+        let base = board_with_spec(&api, &dir).await;
+        let made = created(&api, &base, "q").await;
+        let id = made["id"].as_str().unwrap().to_owned();
+        let file = std::fs::read_to_string(dir.path().join(SIDECAR)).unwrap();
+        let wrong = |request: axum::http::request::Builder, body: &str| {
+            bearer(request, &api.token)
+                .header(axum::http::header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap()
+        };
+        for from in [in_run as From, in_session as From] {
+            let attempts = [
+                wrong(from(Request::post(&base)), "not json"),
+                wrong(from(Request::post(&base)), r#"{"nope": 1}"#),
+                wrong(
+                    from(Request::patch(format!("{base}/{id}"))),
+                    r#"{"text": 5}"#,
+                ),
+                wrong(
+                    from(Request::post(format!("{base}/{id}/reopen"))),
+                    r#"{"version": "x"}"#,
+                ),
+                plain(
+                    &api,
+                    from(Request::delete(format!("{base}/{id}?version=abc"))),
+                ),
+                plain(&api, from(Request::delete(format!("{base}/{id}")))),
+            ];
+            for request in attempts {
+                let (status, _, refused) = send(&api.router, request).await;
+                assert_eq!(problem(status, &refused), (403, "decision-needs-person"));
+            }
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(SIDECAR)).unwrap(),
+            file
+        );
+        // a person with the same wrong body still learns what is wrong with it
+        let (status, _, bad) = send(&api.router, wrong(Request::post(&base), "not json")).await;
+        assert_eq!(problem(status, &bad), (422, "input-invalid"));
+    }
+
+    /// The id of a run the daemon has recorded under `label`.
+    async fn run_labelled(api: &TestApi, label: &str) -> String {
+        let cwd = std::env::temp_dir();
+        let body = json!({ "label": label, "program": "echo", "cwd": cwd });
+        let request = with_body(api, Request::post("/api/v1/runs"), &body);
+        // no runner runs it, but the failed run is recorded
+        let (_, _, _) = send(&api.router, request).await;
+        let (_, _, list) = send(&api.router, plain(api, Request::get("/api/v1/runs"))).await;
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|run| run["label"] == label.trim())
+            .map(|run| run["id"].as_str().unwrap().to_owned())
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_agent_resolves_under_the_label_of_its_run_else_claude() {
+        let api = test_api().await;
+        let dir = tempfile::tempdir().unwrap();
+        let base = board_with_spec(&api, &dir).await;
+        let run = run_labelled(&api, "Work on ARC-0007").await;
+        let long = run_labelled(&api, &"w".repeat(150)).await;
+        let resolve = |id: &str, header: (&'static str, String), version: i64| {
+            with_body(
+                &api,
+                Request::post(format!("{base}/{id}/resolve")).header(header.0, header.1),
+                &json!({ "version": version }),
+            )
+        };
+        let by = |resolved: &Value| resolved["resolvedBy"].as_str().unwrap().to_owned();
+        let mut seen = Vec::new();
+        for header in [
+            (crate::RUN_HEADER, run),
+            (crate::RUN_HEADER, long),
+            (crate::SESSION_HEADER, String::from("session-1")),
+            (crate::RUN_HEADER, String::from("run-1")),
+            (
+                crate::RUN_HEADER,
+                String::from("0190a0b0-0000-7000-8000-00000000dead"),
+            ),
+        ] {
+            let id = created(&api, &base, "q").await["id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let (status, _, resolved) = send(&api.router, resolve(&id, header, 1)).await;
+            assert_eq!(status, 200, "{resolved}");
+            seen.push(by(&resolved));
+        }
+        assert_eq!(seen[0], "Work on ARC-0007");
+        assert_eq!(seen[1], "w".repeat(100));
+        assert_eq!(&seen[2..], ["claude", "claude", "claude"]);
+        // a person is named as the person
+        let id = created(&api, &base, "q").await["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let person = with_body(
+            &api,
+            Request::post(format!("{base}/{id}/resolve")),
+            &json!({ "version": 1 }),
+        );
+        let (_, _, resolved) = send(&api.router, person).await;
+        assert_eq!(resolved["resolvedBy"], "tester");
     }
 
     #[tokio::test]

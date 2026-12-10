@@ -269,37 +269,66 @@ fn after_replace(root: &Path, path: &DocPath) -> Result<DocWrite, AppError> {
 }
 
 /// The document is a plain file of this very name.
-fn document_is_there(root: &Path, path: &DocPath) -> Result<bool, AppError> {
-    Ok(nullradix_os::plain_file(root, path.as_str())
-        .map_err(failed)?
+fn document_is_there(root: &Path, path: &DocPath) -> std::io::Result<bool> {
+    Ok(nullradix_os::plain_file(root, path.as_str())?
         .is_some_and(|file| file.name == path.file_name()))
 }
 
+/// The calls that touch the disk for a comments file; a test swaps one for a failing call.
+#[derive(Clone, Copy)]
+struct SidecarIo {
+    open: fn(&Path, &str, u64) -> std::io::Result<ReadText>,
+    document_is_there: fn(&Path, &DocPath) -> std::io::Result<bool>,
+}
+
+const DISK: SidecarIo = SidecarIo {
+    open: nullradix_os::read_markdown,
+    document_is_there,
+};
+
 /// The comments file of a document; whether the document or the root is there is not asked.
-fn sidecar_text(root: &Path, path: &DocPath) -> Result<SidecarRead, AppError> {
+fn sidecar_text(io: SidecarIo, root: &Path, path: &DocPath) -> SidecarRead {
     let sidecar = path.sidecar();
-    match nullradix_os::read_markdown(root, &sidecar, SIDECAR_BYTES_MAX as u64).map_err(failed)? {
-        ReadText::Text(text) => Ok(SidecarRead::Text {
+    match (io.open)(root, &sidecar, SIDECAR_BYTES_MAX as u64) {
+        Ok(ReadText::Text(text)) => SidecarRead::Text {
             hash: sidecar_hash(&text),
             text,
-        }),
-        ReadText::TooLarge | ReadText::Skipped => Ok(SidecarRead::Unreadable),
+        },
+        Ok(ReadText::TooLarge | ReadText::Skipped) => SidecarRead::Unreadable,
         // nothing, or a link or folder that is not read: only nothing may be written over
-        ReadText::Gone => Ok(match fs::symlink_metadata(root.join(&sidecar)) {
+        Ok(ReadText::Gone) => match fs::symlink_metadata(root.join(&sidecar)) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => SidecarRead::Missing,
             _ => SidecarRead::Unreadable,
-        }),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => SidecarRead::Missing,
+        // a file the system will not open (no right, in use) is a file nothing may be written over
+        Err(error) => {
+            tracing::warn!(path = sidecar.as_str(), %error, "cannot open a comments file");
+            SidecarRead::Unreadable
+        }
     }
 }
 
-fn read_sidecar(root: &Path, path: &DocPath) -> Result<SidecarRead, AppError> {
+/// Whether the document is there; one the system will not even look at is no ground for a write.
+fn document_state(io: SidecarIo, root: &Path, path: &DocPath) -> Option<bool> {
+    match (io.document_is_there)(root, path) {
+        Ok(there) => Some(there),
+        Err(error) => {
+            tracing::warn!(path = path.as_str(), %error, "cannot look at a document");
+            None
+        }
+    }
+}
+
+fn read_sidecar(io: SidecarIo, root: &Path, path: &DocPath) -> Result<SidecarRead, AppError> {
     if !root_is_folder(root)? {
         return Ok(SidecarRead::RootMissing);
     }
-    if !document_is_there(root, path)? {
-        return Ok(SidecarRead::DocGone);
+    match document_state(io, root, path) {
+        Some(true) => Ok(sidecar_text(io, root, path)),
+        Some(false) => Ok(SidecarRead::DocGone),
+        None => Ok(SidecarRead::Unreadable),
     }
-    sidecar_text(root, path)
 }
 
 /// Reads one comments file for a scan.
@@ -347,6 +376,7 @@ fn read_sidecars(
 
 /// Writes the comments file if it still is what the writer read; the caller holds its lock.
 fn written_sidecar(
+    io: SidecarIo,
     root: &Path,
     path: &DocPath,
     text: &str,
@@ -355,13 +385,16 @@ fn written_sidecar(
     if !root_is_folder(root)? {
         return Ok(SidecarWrite::RootMissing);
     }
-    if !document_is_there(root, path)? {
-        return Ok(SidecarWrite::DocGone);
+    match document_state(io, root, path) {
+        Some(true) => {}
+        Some(false) => return Ok(SidecarWrite::DocGone),
+        // not what the writer read
+        None => return Ok(SidecarWrite::Stale),
     }
     if text.len() > SIDECAR_BYTES_MAX {
         return Ok(SidecarWrite::TooLarge);
     }
-    match (sidecar_text(root, path)?, expected) {
+    match (sidecar_text(io, root, path), expected) {
         (SidecarRead::Missing, None) => {}
         (SidecarRead::Text { hash, .. }, Some(expected)) if hash == expected => {}
         _ => return Ok(SidecarWrite::Stale),
@@ -372,12 +405,11 @@ fn written_sidecar(
     Ok(SidecarWrite::Written)
 }
 
-/// The key of a file in the lock table; folders that ignore letter case share one lock per name.
+/// The key of a file in the lock table: the real folder and the name in lower case.
 fn lock_key(root: &str, relative: &str) -> String {
-    Path::new(root)
-        .join(relative)
-        .to_string_lossy()
-        .to_lowercase()
+    let root = Path::new(root);
+    let real = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    real.join(relative).to_string_lossy().to_lowercase()
 }
 
 #[async_trait]
@@ -414,9 +446,9 @@ impl DocFiles for Store {
         text: String,
         expected_hash: &str,
     ) -> Result<DocWrite, AppError> {
-        let key = lock_key(root, path.as_str());
         let (root, path, expected_hash) = (root.to_owned(), path.clone(), expected_hash.to_owned());
         tokio::task::spawn_blocking(move || {
+            let key = lock_key(&root, path.as_str());
             LOCKS.run(&key, || {
                 written(Path::new(&root), &path, &text, &expected_hash)
             })
@@ -427,7 +459,7 @@ impl DocFiles for Store {
 
     async fn read_sidecar(&self, root: &str, path: &DocPath) -> Result<SidecarRead, AppError> {
         let (root, path) = (root.to_owned(), path.clone());
-        tokio::task::spawn_blocking(move || read_sidecar(Path::new(&root), &path))
+        tokio::task::spawn_blocking(move || read_sidecar(DISK, Path::new(&root), &path))
             .await
             .map_err(AppError::internal)?
     }
@@ -440,7 +472,9 @@ impl DocFiles for Store {
     ) -> Result<SidecarScan, AppError> {
         let root = root.to_owned();
         tokio::task::spawn_blocking(move || {
-            read_sidecars(Path::new(&root), &paths, budget, &sidecar_text)
+            read_sidecars(Path::new(&root), &paths, budget, &|root, path| {
+                Ok(sidecar_text(DISK, root, path))
+            })
         })
         .await
         .map_err(AppError::internal)?
@@ -453,11 +487,11 @@ impl DocFiles for Store {
         text: String,
         expected: Option<&str>,
     ) -> Result<SidecarWrite, AppError> {
-        let key = lock_key(root, &path.sidecar());
         let (root, path, expected) = (root.to_owned(), path.clone(), expected.map(str::to_owned));
         tokio::task::spawn_blocking(move || {
+            let key = lock_key(&root, &path.sidecar());
             LOCKS.run(&key, || {
-                written_sidecar(Path::new(&root), &path, &text, expected.as_deref())
+                written_sidecar(DISK, Path::new(&root), &path, &text, expected.as_deref())
             })
         })
         .await
@@ -651,7 +685,7 @@ mod tests {
                     std::io::ErrorKind::PermissionDenied,
                 )))
             } else {
-                sidecar_text(root, path)
+                Ok(sidecar_text(DISK, root, path))
             }
         };
         let scan = read_sidecars(dir.path(), &paths, 1000, &read_one).unwrap();
@@ -659,6 +693,95 @@ mod tests {
         assert_eq!(scan.files.len(), 2);
         assert_eq!(scan.files[0], (paths[0].clone(), SidecarRead::Unreadable));
         assert!(matches!(&scan.files[1], (_, SidecarRead::Text { text, .. }) if text == "{}"));
+    }
+
+    fn denied_open(_: &Path, _: &str, _: u64) -> std::io::Result<ReadText> {
+        Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+    }
+
+    fn denied_look(_: &Path, _: &DocPath) -> std::io::Result<bool> {
+        Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+    }
+
+    fn vanished_open(_: &Path, _: &str, _: u64) -> std::io::Result<ReadText> {
+        Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+    }
+
+    #[test]
+    fn a_comments_file_the_system_will_not_open_reads_as_unreadable_and_is_never_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let [path, _] = two_documents(&dir);
+        let sidecar = dir.path().join(path.sidecar());
+        fs::write(&sidecar, "{}").unwrap();
+        let io = SidecarIo {
+            open: denied_open,
+            ..DISK
+        };
+        assert_eq!(
+            read_sidecar(io, dir.path(), &path).unwrap(),
+            SidecarRead::Unreadable
+        );
+        // a writer that read the file, and one that saw none, are both behind the times
+        for expected in [Some(sidecar_hash("{}")), None] {
+            let written =
+                written_sidecar(io, dir.path(), &path, "mine", expected.as_deref()).unwrap();
+            assert_eq!(written, SidecarWrite::Stale);
+        }
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), "{}");
+    }
+
+    #[test]
+    fn a_comments_file_that_vanishes_while_it_is_opened_reads_as_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let [path, _] = two_documents(&dir);
+        let io = SidecarIo {
+            open: vanished_open,
+            ..DISK
+        };
+        assert_eq!(
+            read_sidecar(io, dir.path(), &path).unwrap(),
+            SidecarRead::Missing
+        );
+    }
+
+    #[test]
+    fn a_document_the_system_will_not_look_at_has_comments_that_read_as_unreadable() {
+        let dir = tempfile::tempdir().unwrap();
+        let [path, _] = two_documents(&dir);
+        let io = SidecarIo {
+            document_is_there: denied_look,
+            ..DISK
+        };
+        assert_eq!(
+            read_sidecar(io, dir.path(), &path).unwrap(),
+            SidecarRead::Unreadable
+        );
+        let written = written_sidecar(io, dir.path(), &path, "mine", None).unwrap();
+        assert_eq!(written, SidecarWrite::Stale);
+        assert!(!dir.path().join(path.sidecar()).exists());
+    }
+
+    #[test]
+    fn two_spellings_of_one_checkout_share_the_lock_of_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("elsewhere")).unwrap();
+        let plain = dir.path().to_str().unwrap().to_owned();
+        let dotted = dir.path().join(".").to_str().unwrap().to_owned();
+        let around = dir
+            .path()
+            .join("elsewhere")
+            .join("..")
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let key = lock_key(&plain, "docs/adr/a.comments.json");
+        assert_eq!(lock_key(&dotted, "docs/adr/a.comments.json"), key);
+        assert_eq!(lock_key(&around, "docs/adr/a.comments.json"), key);
+        assert_eq!(lock_key(&plain, "docs/adr/A.comments.json"), key);
+        assert_ne!(lock_key(&plain, "docs/adr/b.comments.json"), key);
+        // a root that is not there is a key of its own spelling
+        let gone = dir.path().join("gone").to_str().unwrap().to_owned();
+        assert!(lock_key(&gone, "a.md").ends_with("a.md"));
     }
 
     #[tokio::test]

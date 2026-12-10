@@ -14260,7 +14260,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Agents may resolve; `resolvedBy` names the agent or the person */
+            /** @description Agents may resolve; `resolvedBy` names the person, or the label of the agent run, or `claude` */
             200: {
                 headers: {
                     [name: string]: unknown;

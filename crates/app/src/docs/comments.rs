@@ -7,7 +7,7 @@ use nullradix_domain::{
     Id, NewDocComment, Project, Version,
 };
 
-use super::comment_file::{self, NotACommentsFile};
+use super::comment_file::{self, Comments, NotACommentsFile};
 use super::{DocsService, SidecarRead, SidecarWrite, doc_not_found};
 use crate::boards::checkout_missing;
 use crate::{AppError, FieldProblem, IdGenerator};
@@ -126,7 +126,7 @@ pub struct NewComment<'a> {
 
 /// The comments of one document as read, with the hash a write must prove nothing changed.
 struct Loaded {
-    comments: Vec<DocComment>,
+    comments: Comments,
     /// None when the document has no comments file yet.
     hash: Option<String>,
 }
@@ -134,7 +134,7 @@ struct Loaded {
 struct ScannedFile {
     path: DocPath,
     hash: String,
-    comments: Vec<DocComment>,
+    comments: Comments,
 }
 
 struct Scan {
@@ -147,7 +147,7 @@ struct Scan {
 struct Target {
     path: DocPath,
     hash: String,
-    comments: Vec<DocComment>,
+    comments: Comments,
     at: usize,
 }
 
@@ -184,6 +184,7 @@ impl DocCommentService {
         let loaded = self.load(&root, &name, &path).await?;
         let items = loaded
             .comments
+            .into_items()
             .into_iter()
             .filter(|comment| filter.keeps(comment))
             .map(|comment| LocatedComment {
@@ -207,7 +208,7 @@ impl DocCommentService {
         let scan = self.scan(root, name).await?;
         let mut items = Vec::new();
         for file in scan.files {
-            for comment in file.comments {
+            for comment in file.comments.into_items() {
                 if filter.keeps(&comment) {
                     items.push(LocatedComment {
                         path: file.path.clone(),
@@ -254,11 +255,11 @@ impl DocCommentService {
         let (root, name) = self.docs.ready(project, board).await?;
         let path = DocPath::parse(input.path).map_err(|_| doc_not_found())?;
         let loaded = self.load(&root, &name, &path).await?;
-        if loaded.comments.len() >= COMMENTS_PER_DOC_MAX {
+        if loaded.comments.items().len() >= COMMENTS_PER_DOC_MAX {
             return Err(doc_comments_full());
         }
         let scan = self.scan(&root, &name).await?;
-        let id = self.fresh_id(&loaded.comments, &scan)?;
+        let id = self.fresh_id(loaded.comments.items(), &scan)?;
         let comment = DocComment::new(
             id,
             &NewDocComment {
@@ -360,7 +361,7 @@ impl DocCommentService {
     async fn load(&self, root: &str, name: &str, path: &DocPath) -> Result<Loaded, AppError> {
         match self.docs.files.read_sidecar(root, path).await? {
             SidecarRead::Missing => Ok(Loaded {
-                comments: Vec::new(),
+                comments: Comments::default(),
                 hash: None,
             }),
             SidecarRead::Text { text, hash } => Ok(Loaded {
@@ -427,6 +428,7 @@ impl DocCommentService {
         for file in scan.files {
             if let Some(at) = file
                 .comments
+                .items()
                 .iter()
                 .position(|comment| comment.record().id == id)
             {
@@ -448,7 +450,11 @@ impl DocCommentService {
             let id = DocCommentId::from_bits(u32::try_from(low & 0xffff_ffff).unwrap_or_default());
             let taken = own
                 .iter()
-                .chain(scan.files.iter().flat_map(|file| file.comments.iter()))
+                .chain(
+                    scan.files
+                        .iter()
+                        .flat_map(|file| file.comments.items().iter()),
+                )
                 .any(|comment| comment.record().id == id);
             if !taken {
                 return Ok(id);
@@ -484,7 +490,7 @@ impl DocCommentService {
         name: &str,
         board: Id<Board>,
         path: &DocPath,
-        comments: &[DocComment],
+        comments: &Comments,
         expected: Option<&str>,
     ) -> Result<(), AppError> {
         let text = comment_file::render(comments)?;
@@ -510,6 +516,7 @@ impl Target {
     fn current(&self, version: Version, id: &str) -> Result<&DocComment, AppError> {
         let comment = self
             .comments
+            .items()
             .get(self.at)
             .ok_or_else(doc_comment_not_found)?;
         if comment.record().version == version {
@@ -520,20 +527,17 @@ impl Target {
     }
 
     fn replace(&mut self, comment: DocComment) {
-        if let Some(slot) = self.comments.get_mut(self.at) {
-            *slot = comment;
-        }
+        self.comments.replace(self.at, comment);
     }
 
     fn remove(&mut self) {
-        if self.at < self.comments.len() {
-            self.comments.remove(self.at);
-        }
+        self.comments.remove(self.at);
     }
 
     fn into_located(self) -> Result<LocatedComment, AppError> {
         let comment = self
             .comments
+            .into_items()
             .into_iter()
             .nth(self.at)
             .ok_or_else(doc_comment_not_found)?;
