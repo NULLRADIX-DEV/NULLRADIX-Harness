@@ -169,7 +169,17 @@ export function DocsBench({ board, boards }: { board: Board; boards: readonly Bo
     if (!ready) return <EmptyState title={sourceTitle(source)} />;
     if (items.length === 0) return <EmptyState title="No documents yet." hint={NO_DOCUMENTS} />;
     if (path === null) return <EmptyState title="Choose a document to read." />;
-    return <DocViewer key={path} path={path} item={item} file={file} articleRef={article} />;
+    return (
+      <DocViewer
+        key={path}
+        projectId={board.projectId}
+        boardId={board.id}
+        path={path}
+        item={item}
+        file={file}
+        articleRef={article}
+      />
+    );
   }
 
   return (

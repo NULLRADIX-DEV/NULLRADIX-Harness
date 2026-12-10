@@ -1,6 +1,6 @@
-import { queryOptions } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api, type components } from '../../shared/api/client';
-import { unwrap } from '../../shared/api/errors';
+import { ApiProblemError, unwrap } from '../../shared/api/errors';
 import type { ChangeRegistry } from '../../shared/live/registry';
 
 export type DocList = components['schemas']['DocListDto'];
@@ -9,6 +9,7 @@ export type DocFile = components['schemas']['DocFileDto'];
 export type DocSection = components['schemas']['DocSectionDto'];
 export type DocGroup = components['schemas']['DocGroupDto'];
 export type DocSource = components['schemas']['DocSourceDto'];
+export type WriteSectionInput = components['schemas']['WriteSection'];
 
 export const docKeys = {
   all: ['docs'] as const,
@@ -51,5 +52,65 @@ export function docFileQuery(projectId: string, boardId: string, path: string, m
       previousQuery?.queryKey[2] === boardId && previousQuery.queryKey[3] === path
         ? previous
         : undefined,
+  });
+}
+
+// The daemon refused a section write because the document changed since it was read.
+export function isDocChanged(error: unknown): error is ApiProblemError {
+  return error instanceof ApiProblemError && error.code === 'doc-changed';
+}
+
+// Puts a document the daemon just answered with into the caches, so the page shows it at once.
+function storeFile(queryClient: QueryClient, boardId: string, data: DocFile) {
+  queryClient.setQueryData(docKeys.file(boardId, data.path, data.modifiedAt), data);
+  queryClient.setQueryData<DocList>(docKeys.list(boardId), (list) =>
+    list === undefined
+      ? list
+      : {
+          ...list,
+          items: list.items.map((item) =>
+            item.path === data.path
+              ? { ...item, modifiedAt: data.modifiedAt, title: data.title }
+              : item,
+          ),
+        },
+  );
+}
+
+// Reads the document again now, whatever the caches hold, and shows it.
+export async function reloadDocFile(
+  queryClient: QueryClient,
+  projectId: string,
+  boardId: string,
+  path: string,
+): Promise<DocFile> {
+  const data = unwrap(
+    await api.GET('/api/v1/projects/{projectId}/boards/{boardId}/docs/file', {
+      params: { path: { projectId, boardId }, query: { path } },
+    }),
+  );
+  storeFile(queryClient, boardId, data);
+  await queryClient.invalidateQueries({ queryKey: docKeys.list(boardId) });
+  return data;
+}
+
+export type WriteSectionVars = WriteSectionInput & { projectId: string; boardId: string };
+
+export function useWriteSection() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ projectId, boardId, ...body }: WriteSectionVars) =>
+      unwrap(
+        await api.PUT('/api/v1/projects/{projectId}/boards/{boardId}/docs/section', {
+          params: { path: { projectId, boardId } },
+          body,
+        }),
+      ),
+    onSuccess: (data, { boardId }) => {
+      storeFile(queryClient, boardId, data);
+    },
+    // a refused write means the document is newer than the list shows
+    onSettled: (_data, _error, { boardId }) =>
+      queryClient.invalidateQueries({ queryKey: docKeys.list(boardId) }),
   });
 }

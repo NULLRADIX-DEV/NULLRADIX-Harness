@@ -20,7 +20,7 @@ export function headingLabel(text: string): string {
 }
 
 // The text of a heading for matching: no marks, one space between words.
-function plain(text: string): string {
+export function plain(text: string): string {
   return text
     .replace(/[*_`~]/g, '')
     .replace(/\s+/g, ' ')
