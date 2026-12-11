@@ -1,4 +1,4 @@
-//! Where NULLRADIX keeps its own secrets; the database only stores references.
+//! Where NULLRADIX keeps its secrets: sealed in the database, the data key in the platform store.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -9,7 +9,6 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::AppError;
 
-pub mod migration;
 pub mod repository;
 pub mod service;
 pub mod testing;

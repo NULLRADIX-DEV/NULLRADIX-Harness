@@ -7,8 +7,8 @@ use async_trait::async_trait;
 use nullradix_domain::{Account, Id, RemoteChannel, Timestamp, Version};
 
 use super::repository::{
-    ChannelSecretWrite, LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultInit,
-    VaultRecord, VaultReset,
+    ChannelSecretWrite, SecretRepository, SecretWrite, StoredSecret, VaultInit, VaultRecord,
+    VaultReset,
 };
 use super::service::SecretVault;
 use super::vault::{Plaintext, SecretPurpose, SecretStoreKeys, VaultId};
@@ -223,10 +223,6 @@ impl SecretRepository for CountingRepository {
         holders: &[(Account, Version)],
     ) -> Result<VaultReset, AppError> {
         self.counted().reset_vault(record, holders).await
-    }
-
-    async fn list_legacy(&self) -> Result<Vec<LegacyToken>, AppError> {
-        self.counted().list_legacy().await
     }
 }
 

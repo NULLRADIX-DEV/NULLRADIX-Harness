@@ -16,8 +16,8 @@ use nullradix_app::notification_settings::{
     SettingsWriter, StoredNotifications,
 };
 use nullradix_app::secrets::repository::{
-    ChannelSecretWrite, LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultInit,
-    VaultRecord, VaultReset,
+    ChannelSecretWrite, SecretRepository, SecretWrite, StoredSecret, VaultInit, VaultRecord,
+    VaultReset,
 };
 use nullradix_app::secrets::service::SecretVault;
 use nullradix_app::secrets::testing::{FailingSecretStore, counted_vault, memory_vault};
@@ -729,10 +729,6 @@ impl SecretRepository for FaultyPut {
         holders: &[(Account, Version)],
     ) -> Result<VaultReset, AppError> {
         self.inner.reset_vault(record, holders).await
-    }
-
-    async fn list_legacy(&self) -> Result<Vec<LegacyToken>, AppError> {
-        self.inner.list_legacy().await
     }
 }
 

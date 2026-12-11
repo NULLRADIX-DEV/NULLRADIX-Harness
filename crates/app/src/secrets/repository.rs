@@ -68,14 +68,6 @@ pub enum VaultReset {
     Stale,
 }
 
-/// An account whose run token is still referenced in the platform secret store.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LegacyToken {
-    pub account: Account,
-    /// The sealed run token is in the database already; only the old entry and reference remain.
-    pub sealed: bool,
-}
-
 /// Secrets by (account, purpose); every change moves the account row in the same transaction.
 #[async_trait]
 pub trait SecretRepository: Send + Sync {
@@ -153,7 +145,4 @@ pub trait SecretRepository: Send + Sync {
         record: &VaultRecord,
         holders: &[(Account, Version)],
     ) -> Result<VaultReset, AppError>;
-
-    /// Every account with a token reference, and whether its run token is sealed already.
-    async fn list_legacy(&self) -> Result<Vec<LegacyToken>, AppError>;
 }

@@ -9,11 +9,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use nullradix_app::accounts::{AccountFolders, AccountPatch, AccountRepository, AccountService};
+use nullradix_app::accounts::{AccountFolders, AccountPatch, AccountService};
 use nullradix_app::auth::CommandRefusal;
 use nullradix_app::secrets::repository::{
-    ChannelSecretWrite, LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultInit,
-    VaultRecord, VaultReset,
+    ChannelSecretWrite, SecretRepository, SecretWrite, StoredSecret, VaultInit, VaultRecord,
+    VaultReset,
 };
 use nullradix_app::secrets::service::{SecretVault, VaultStatus};
 use nullradix_app::secrets::testing::{CountingStore, FailingSecretStore};
@@ -63,36 +63,12 @@ impl AccountFolders for NoFolders {
     }
 }
 
-/// Platform store that holds what it has but cannot delete.
-#[derive(Default)]
-struct Stubborn(MemorySecretStore);
-
-#[async_trait]
-impl SecretStore for Stubborn {
-    async fn get(&self, key: &str) -> Result<Option<SecretValue>, AppError> {
-        self.0.get(key).await
-    }
-
-    async fn put(&self, key: &str, value: &SecretValue) -> Result<(), AppError> {
-        self.0.put(key, value).await
-    }
-
-    async fn delete(&self, _key: &str) -> Result<(), AppError> {
-        FailingSecretStore.delete("any").await
-    }
-}
-
 struct Fixture {
     store: Arc<Store>,
-    legacy: Arc<MemorySecretStore>,
     accounts: AccountService,
 }
 
-fn service(
-    store: &Arc<Store>,
-    legacy: Arc<dyn SecretStore>,
-    keys: Arc<dyn SecretStore>,
-) -> AccountService {
+fn service(store: &Arc<Store>, keys: Arc<dyn SecretStore>) -> AccountService {
     let rows: Arc<dyn SecretRepository> = store.clone();
     let vault = Arc::new(SecretVault::new(
         rows,
@@ -101,7 +77,6 @@ fn service(
     ));
     AccountService::new(
         store.clone(),
-        legacy,
         vault,
         Arc::new(NoFolders),
         Arc::new(SystemClock),
@@ -112,21 +87,12 @@ fn service(
 
 async fn fixture() -> Fixture {
     let store = Arc::new(Store::in_memory().await.unwrap());
-    let legacy = Arc::new(MemorySecretStore::new());
-    let accounts = service(&store, legacy.clone(), Arc::new(MemorySecretStore::new()));
-    Fixture {
-        store,
-        legacy,
-        accounts,
-    }
+    let accounts = service(&store, Arc::new(MemorySecretStore::new()));
+    Fixture { store, accounts }
 }
 
 async fn sealed(store: &Store, account: &Account) -> bool {
     store.has_secret(account.id(), RUN_TOKEN).await.unwrap()
-}
-
-fn legacy_key(id: Id<Account>) -> String {
-    format!("account-token/{id}")
 }
 
 /// Records what the tracing macros write.
@@ -153,19 +119,19 @@ impl<'a> MakeWriter<'a> for Captured {
 }
 
 #[tokio::test]
-async fn a_run_token_is_not_plaintext_in_the_database_file_nor_in_the_platform_store() {
+async fn a_run_token_is_not_plaintext_in_the_database_file_and_the_key_store_holds_only_the_key() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nullradix.db");
     let store = Arc::new(Store::open(&path).await.unwrap());
-    let legacy = Arc::new(MemorySecretStore::new());
-    let accounts = service(&store, legacy.clone(), Arc::new(MemorySecretStore::new()));
+    let keys = Arc::new(MemorySecretStore::new());
+    let accounts = service(&store, keys.clone());
     let max = accounts.create("Max", None, None).await.unwrap();
     let set = accounts
         .set_token(max.id(), TOKEN, max.version(), None)
         .await
         .unwrap();
     assert!(sealed(&store, &set).await);
-    assert_eq!(legacy.keys(), Vec::<String>::new());
+    assert!(keys.keys().iter().all(|key| key.starts_with("data-key/")));
     store.close().await;
     let mut seen = 0;
     for entry in std::fs::read_dir(dir.path()).unwrap() {
@@ -193,7 +159,6 @@ async fn a_set_token_comes_back_from_run_token_and_the_flag_follows() {
         .unwrap();
     assert!(set.has_run_token());
     assert_eq!(set.version(), max.version().next());
-    assert_eq!(set.token_ref(), None);
     let found = f.accounts.run_token(max.id()).await.unwrap().unwrap();
     assert_eq!(found.expose(), TOKEN);
     let listed = f.accounts.list().await.unwrap();
@@ -269,7 +234,6 @@ async fn a_late_set_after_the_removal_is_not_found_and_stores_nothing() {
         .unwrap_err();
     assert_eq!(error.code(), "account-not-found");
     assert!(!f.store.has_any_secret().await.unwrap());
-    assert_eq!(f.legacy.keys(), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -423,209 +387,40 @@ async fn the_kind_is_chosen_at_creation_and_never_changes() {
         ]
     );
 }
-
 #[tokio::test]
-async fn a_token_still_in_the_platform_store_is_found_until_it_is_moved() {
-    let f = fixture().await;
-    let max = f.accounts.create("Max", None, None).await.unwrap();
-    let reference = legacy_key(max.id());
-    f.legacy
-        .put(&reference, &SecretValue::new("sk-ant-oat01-from-before"))
-        .await
-        .unwrap();
-    let pointed = max
-        .with_token_ref(Some(reference.clone()), Timestamp::from_millis(99))
-        .unwrap();
-    AccountRepository::update(f.store.as_ref(), &pointed, max.version())
-        .await
-        .unwrap();
-    let old = f.accounts.get(max.id()).await.unwrap();
-    assert!(old.has_run_token());
-    assert!(!sealed(&f.store, &old).await);
-    assert_eq!(
-        f.accounts
-            .run_token(max.id())
-            .await
-            .unwrap()
-            .unwrap()
-            .expose(),
-        "sk-ant-oat01-from-before"
-    );
-
-    let set = f
-        .accounts
-        .set_token(max.id(), TOKEN, old.version(), None)
-        .await
-        .unwrap();
-    assert_eq!(set.token_ref(), None);
-    assert_eq!(
-        f.legacy.keys(),
-        Vec::<String>::new(),
-        "the old entry is gone"
-    );
-    assert_eq!(
-        f.accounts
-            .run_token(max.id())
-            .await
-            .unwrap()
-            .unwrap()
-            .expose(),
-        TOKEN
-    );
-
-    let again = set
-        .with_token_ref(Some(reference.clone()), Timestamp::from_millis(120))
-        .unwrap();
-    f.legacy
-        .put(&reference, &SecretValue::new("sk-ant-oat01-from-before"))
-        .await
-        .unwrap();
-    AccountRepository::update(f.store.as_ref(), &again, set.version())
-        .await
-        .unwrap();
-    assert_eq!(
-        f.accounts
-            .run_token(max.id())
-            .await
-            .unwrap()
-            .unwrap()
-            .expose(),
-        TOKEN,
-        "the vault wins over an old entry"
-    );
-    let set = again;
-
-    let cleared = f
-        .accounts
-        .clear_token(max.id(), set.version(), None)
-        .await
-        .unwrap();
-    assert!(!cleared.has_run_token());
-    assert_eq!(cleared.token_ref(), None);
-    assert_eq!(f.legacy.keys(), Vec::<String>::new());
-    assert!(!sealed(&f.store, &max).await);
-}
-
-#[tokio::test]
-async fn a_stray_entry_without_a_row_reference_is_cleared_and_removed_too() {
-    let f = fixture().await;
-    let max = f.accounts.create("Max", None, None).await.unwrap();
-    let key = legacy_key(max.id());
-    let stray = SecretValue::new("sk-ant-oat01-stray");
-    f.legacy.put(&key, &stray).await.unwrap();
-    let cleared = f
-        .accounts
-        .clear_token(max.id(), max.version(), None)
-        .await
-        .unwrap();
-    assert_eq!(cleared.version(), max.version());
-    assert_eq!(f.legacy.keys(), Vec::<String>::new());
-
-    f.legacy.put(&key, &stray).await.unwrap();
-    f.accounts
-        .remove(max.id(), max.version(), false, None)
-        .await
-        .unwrap();
-    assert_eq!(f.legacy.keys(), Vec::<String>::new());
-}
-
-#[tokio::test]
-async fn a_set_clears_a_stray_entry_too() {
-    let f = fixture().await;
-    let max = f.accounts.create("Max", None, None).await.unwrap();
-    f.legacy
-        .put(
-            &legacy_key(max.id()),
-            &SecretValue::new("sk-ant-oat01-stray"),
-        )
-        .await
-        .unwrap();
-    f.accounts
-        .set_token(max.id(), TOKEN, max.version(), None)
-        .await
-        .unwrap();
-    assert_eq!(f.legacy.keys(), Vec::<String>::new());
-}
-
-#[tokio::test]
-async fn a_stale_clear_leaves_the_row_the_reference_and_the_old_entry() {
+async fn a_stale_clear_leaves_the_sealed_row_and_the_feed_as_they_were() {
     let f = fixture().await;
     let max = f.accounts.create("Max", None, None).await.unwrap();
     let set = f
         .accounts
         .set_token(max.id(), TOKEN, max.version(), None)
-        .await
-        .unwrap();
-    let reference = legacy_key(max.id());
-    f.legacy
-        .put(&reference, &SecretValue::new("sk-ant-oat01-from-before"))
-        .await
-        .unwrap();
-    let pointed = set
-        .with_token_ref(Some(reference.clone()), Timestamp::from_millis(150))
-        .unwrap();
-    AccountRepository::update(f.store.as_ref(), &pointed, set.version())
         .await
         .unwrap();
     let changes = f.store.changes_since(0, 100).await.unwrap().len();
 
     let stale = f
         .accounts
-        .clear_token(max.id(), set.version(), None)
+        .clear_token(max.id(), max.version(), None)
         .await
         .unwrap_err();
     assert_eq!(stale.code(), "version-conflict");
-    let kept = f.accounts.get(max.id()).await.unwrap();
-    assert_eq!(kept, pointed);
-    assert_eq!(kept.token_ref(), Some(reference.as_str()));
-    assert!(sealed(&f.store, &kept).await);
-    assert_eq!(f.legacy.keys(), vec![reference]);
+    assert_eq!(f.accounts.get(max.id()).await.unwrap(), set);
+    assert!(sealed(&f.store, &max).await);
     assert_eq!(f.store.changes_since(0, 100).await.unwrap().len(), changes);
 
     let cleared = f
         .accounts
-        .clear_token(max.id(), pointed.version(), None)
+        .clear_token(max.id(), set.version(), None)
         .await
         .unwrap();
-    assert_eq!(cleared.version(), pointed.version().next());
-    assert_eq!(cleared.token_ref(), None);
-    assert!(!sealed(&f.store, &kept).await);
-    assert_eq!(f.legacy.keys(), Vec::<String>::new());
-}
-
-#[tokio::test]
-async fn a_token_only_in_the_platform_store_is_cleared_too() {
-    let f = fixture().await;
-    let max = f.accounts.create("Max", None, None).await.unwrap();
-    let reference = legacy_key(max.id());
-    f.legacy
-        .put(&reference, &SecretValue::new("sk-ant-oat01-from-before"))
-        .await
-        .unwrap();
-    let pointed = max
-        .with_token_ref(Some(reference), Timestamp::from_millis(99))
-        .unwrap();
-    AccountRepository::update(f.store.as_ref(), &pointed, max.version())
-        .await
-        .unwrap();
-    let cleared = f
-        .accounts
-        .clear_token(max.id(), pointed.version(), None)
-        .await
-        .unwrap();
-    assert!(!cleared.has_run_token());
-    assert_eq!(f.legacy.keys(), Vec::<String>::new());
-    assert_eq!(f.accounts.run_token(max.id()).await.unwrap(), None);
+    assert_eq!(cleared.version(), set.version().next());
+    assert!(!sealed(&f.store, &max).await);
 }
 
 #[tokio::test]
 async fn an_unreachable_key_store_fails_the_set_and_changes_nothing() {
     let store = Arc::new(Store::in_memory().await.unwrap());
-    let accounts = service(
-        &store,
-        Arc::new(MemorySecretStore::new()),
-        Arc::new(FailingSecretStore),
-    );
+    let accounts = service(&store, Arc::new(FailingSecretStore));
     let max = accounts.create("Max", None, None).await.unwrap();
     let error = accounts
         .set_token(max.id(), TOKEN, max.version(), None)
@@ -646,7 +441,7 @@ async fn a_token_over_the_size_limit_is_refused_before_the_key_store_is_asked() 
     let store = Arc::new(Store::in_memory().await.unwrap());
     let calls = Arc::new(AtomicUsize::new(0));
     let keys = CountingStore::new(Arc::new(MemorySecretStore::new()), calls.clone());
-    let accounts = service(&store, Arc::new(MemorySecretStore::new()), Arc::new(keys));
+    let accounts = service(&store, Arc::new(keys));
     let max = accounts.create("Max", None, None).await.unwrap();
     let longest = format!("sk-ant-oat01-{}", "a".repeat(MAX_PLAINTEXT_LEN - 13));
     let too_long = format!("{longest}a");
@@ -685,24 +480,12 @@ async fn the_token_never_shows_in_events_debug_output_errors_or_logs() {
     let _logging = tracing::subscriber::set_default(subscriber);
 
     let store = Arc::new(Store::in_memory().await.unwrap());
-    let stubborn = Arc::new(Stubborn::default());
-    let accounts = service(&store, stubborn.clone(), Arc::new(MemorySecretStore::new()));
+    let accounts = service(&store, Arc::new(MemorySecretStore::new()));
     let max = accounts.create("Max", None, None).await.unwrap();
-    let reference = legacy_key(max.id());
-    stubborn
-        .put(&reference, &SecretValue::new(TOKEN))
-        .await
-        .unwrap();
-    let pointed = max
-        .with_token_ref(Some(reference), Timestamp::from_millis(99))
-        .unwrap();
-    AccountRepository::update(store.as_ref(), &pointed, max.version())
-        .await
-        .unwrap();
 
     let mut seen = Vec::new();
     let set = accounts
-        .set_token(max.id(), TOKEN, pointed.version(), None)
+        .set_token(max.id(), TOKEN, max.version(), None)
         .await
         .unwrap();
     seen.push(format!("{set:?}"));
@@ -727,21 +510,13 @@ async fn the_token_never_shows_in_events_debug_output_errors_or_logs() {
     let rendered = seen.join("\n");
     assert!(!rendered.contains(TOKEN));
     let logs = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
-    assert!(
-        logs.contains("token left in the secret store"),
-        "the failing delete was logged: {logs}"
-    );
     assert!(!logs.contains(TOKEN));
 }
 
 #[tokio::test]
 async fn racing_token_writes_leave_the_token_of_the_one_that_won() {
     let store = Arc::new(Store::in_memory().await.unwrap());
-    let accounts = Arc::new(service(
-        &store,
-        Arc::new(MemorySecretStore::new()),
-        Arc::new(MemorySecretStore::new()),
-    ));
+    let accounts = Arc::new(service(&store, Arc::new(MemorySecretStore::new())));
     let max = accounts.create("Max", None, None).await.unwrap();
     let (id, version) = (max.id(), max.version());
     let first = tokio::spawn({
@@ -878,10 +653,6 @@ impl SecretRepository for HoldingPut {
     ) -> Result<VaultReset, AppError> {
         self.inner.reset_vault(record, holders).await
     }
-
-    async fn list_legacy(&self) -> Result<Vec<LegacyToken>, AppError> {
-        self.inner.list_legacy().await
-    }
 }
 
 #[tokio::test]
@@ -893,7 +664,7 @@ async fn a_database_next_to_an_empty_key_provider_refuses_set_and_open_and_says_
         .await
         .unwrap();
     let empty = Arc::new(MemorySecretStore::new());
-    let copied = service(&f.store, f.legacy.clone(), empty.clone());
+    let copied = service(&f.store, empty.clone());
     let current = copied.get(max.id()).await.unwrap();
 
     let set = copied
@@ -933,7 +704,7 @@ async fn a_reset_clears_the_secrets_moves_their_accounts_and_lets_set_work_again
         .await
         .unwrap();
     let empty = Arc::new(MemorySecretStore::new());
-    let copied = service(&f.store, f.legacy.clone(), empty.clone());
+    let copied = service(&f.store, empty.clone());
     let feed = f.store.changes_since(0, 1000).await.unwrap().len();
 
     assert_eq!(copied.reset_secrets(None).await.unwrap(), 1);
@@ -998,7 +769,6 @@ async fn a_set_that_sealed_before_a_reset_is_a_conflict_and_stores_nothing() {
     ));
     let accounts = Arc::new(AccountService::new(
         store.clone(),
-        Arc::new(MemorySecretStore::new()),
         vault,
         Arc::new(NoFolders),
         Arc::new(SystemClock),
@@ -1033,4 +803,123 @@ async fn a_set_that_sealed_before_a_reset_is_a_conflict_and_stores_nothing() {
     );
     assert!(!store.has_any_secret().await.unwrap());
     assert!(!accounts.get(max.id()).await.unwrap().has_run_token());
+}
+
+fn cleaning(store: &Arc<Store>, old: Arc<dyn SecretStore>) -> AccountService {
+    service(store, Arc::new(MemorySecretStore::new())).with_token_cleanup(old)
+}
+
+fn old_key(account: &Account) -> String {
+    format!("account-token/{}", account.id())
+}
+
+#[tokio::test]
+async fn removing_an_account_deletes_a_token_that_never_moved() {
+    let store = Arc::new(Store::in_memory().await.unwrap());
+    let old = Arc::new(MemorySecretStore::new());
+    let accounts = cleaning(&store, old.clone());
+    let max = accounts.create("Max", None, None).await.unwrap();
+    let other = accounts.create("Other", None, None).await.unwrap();
+    for account in [&max, &other] {
+        old.put(&old_key(account), &SecretValue::new(TOKEN))
+            .await
+            .unwrap();
+    }
+    accounts
+        .remove(max.id(), max.version(), false, None)
+        .await
+        .unwrap();
+    assert_eq!(old.keys(), vec![old_key(&other)]);
+    assert_eq!(
+        accounts.get(max.id()).await.unwrap_err().code(),
+        "account-not-found"
+    );
+}
+
+#[tokio::test]
+async fn removing_the_run_token_deletes_a_token_that_never_moved() {
+    let store = Arc::new(Store::in_memory().await.unwrap());
+    let old = Arc::new(MemorySecretStore::new());
+    let accounts = cleaning(&store, old.clone());
+    let max = accounts.create("Max", None, None).await.unwrap();
+    let set = accounts
+        .set_token(max.id(), TOKEN, max.version(), None)
+        .await
+        .unwrap();
+    old.put(&old_key(&max), &SecretValue::new(TOKEN))
+        .await
+        .unwrap();
+    let cleared = accounts
+        .clear_token(max.id(), set.version(), None)
+        .await
+        .unwrap();
+    assert!(!cleared.has_run_token());
+    assert!(!sealed(&store, &max).await);
+    assert_eq!(old.keys(), Vec::<String>::new());
+
+    let plain = accounts.create("Plain", None, None).await.unwrap();
+    old.put(&old_key(&plain), &SecretValue::new(TOKEN))
+        .await
+        .unwrap();
+    let untouched = accounts
+        .clear_token(plain.id(), plain.version(), None)
+        .await
+        .unwrap();
+    assert_eq!(untouched.version(), plain.version());
+    assert_eq!(old.keys(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_stale_clear_keeps_the_old_entry() {
+    let store = Arc::new(Store::in_memory().await.unwrap());
+    let old = Arc::new(MemorySecretStore::new());
+    let accounts = cleaning(&store, old.clone());
+    let max = accounts.create("Max", None, None).await.unwrap();
+    accounts
+        .set_token(max.id(), TOKEN, max.version(), None)
+        .await
+        .unwrap();
+    old.put(&old_key(&max), &SecretValue::new(TOKEN))
+        .await
+        .unwrap();
+    let stale = accounts
+        .clear_token(max.id(), max.version(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(stale.code(), "version-conflict");
+    assert_eq!(old.keys(), vec![old_key(&max)]);
+}
+
+#[tokio::test]
+async fn a_failing_delete_in_the_old_store_is_logged_and_stops_nothing() {
+    let captured = Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(captured.clone())
+        .with_max_level(tracing::Level::TRACE)
+        .finish();
+    let _logging = tracing::subscriber::set_default(subscriber);
+
+    let store = Arc::new(Store::in_memory().await.unwrap());
+    let accounts = cleaning(&store, Arc::new(FailingSecretStore));
+    let max = accounts.create("Max", None, None).await.unwrap();
+    let set = accounts
+        .set_token(max.id(), TOKEN, max.version(), None)
+        .await
+        .unwrap();
+    let cleared = accounts
+        .clear_token(max.id(), set.version(), None)
+        .await
+        .unwrap();
+    assert!(!sealed(&store, &max).await);
+    accounts
+        .remove(max.id(), cleared.version(), false, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        accounts.get(max.id()).await.unwrap_err().code(),
+        "account-not-found"
+    );
+    let logs = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    assert!(logs.contains("left in the secret store"), "{logs}");
+    assert!(!logs.contains(TOKEN));
 }
