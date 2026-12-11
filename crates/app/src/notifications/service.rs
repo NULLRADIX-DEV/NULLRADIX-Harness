@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 
 use super::attention::{AttentionTracker, SessionFacts, collected};
 use super::channel::{ChannelFailure, ChannelKind, NoticeChannel, NoticeMessage};
+use super::redact;
 use crate::dispatch::local_time::{LocalTime, minute_with_offset};
 use crate::notification_settings::{NotificationSettingsService, NotificationState};
 use crate::notifier::{Notice, NoticeKind, NoticeSubject, Notifier};
@@ -441,15 +442,12 @@ impl Sending {
     }
 }
 
-/// The failure with every occurrence of the secret replaced, so no text carries it.
+/// The failure with the secret replaced in every form it may come back in.
 fn redact(mut failure: ChannelFailure, secret: Option<&Plaintext>) -> ChannelFailure {
     let Some(secret) = secret else {
         return failure;
     };
-    let text = String::from_utf8_lossy(secret.expose());
-    if !text.is_empty() {
-        failure.text = failure.text.replace(text.as_ref(), "[secret]");
-    }
+    failure.text = redact::redact(&failure.text, &String::from_utf8_lossy(secret.expose()));
     failure
 }
 

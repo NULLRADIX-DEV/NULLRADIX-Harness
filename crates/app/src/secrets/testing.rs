@@ -11,9 +11,15 @@ use super::repository::{
     VaultRecord, VaultReset,
 };
 use super::service::SecretVault;
-use super::vault::{SecretPurpose, SecretStoreKeys, VaultId};
+use super::vault::{Plaintext, SecretPurpose, SecretStoreKeys, VaultId};
 use super::{MemorySecretStore, SecretStore, SecretValue, secret_store_failed};
 use crate::{AppError, SystemClock};
+
+/// A secret holding `bytes`, as an opened one does.
+#[must_use]
+pub fn plaintext(bytes: &[u8]) -> Plaintext {
+    Plaintext::new(bytes.to_vec())
+}
 
 /// A vault over `repository` with its data key in a memory store.
 #[must_use]

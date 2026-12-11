@@ -71,9 +71,10 @@ use nullradix_codemap::{FsCodeSource, TreeSitterParser};
 use nullradix_domain::{Actor, ConfigDir, NetworkShares, Reach, Timestamp};
 use nullradix_os::Paths;
 use nullradix_runner::{
-    CurlAssetFetcher, CurlCatalogFetcher, CurlTokenEndpoint, CurlUsageApi, LocalAccountFolders,
-    LocalChecks, LocalClaudeLogins, LocalDetached, LocalLoginRenewal, LocalLoginRunner,
-    LocalRunner, LocalSetup, SupervisorCommand, TranscriptRoots,
+    CurlAssetFetcher, CurlCatalogFetcher, CurlPost, CurlTokenEndpoint, CurlUsageApi,
+    DiscordChannel, LocalAccountFolders, LocalChecks, LocalClaudeLogins, LocalDetached,
+    LocalLoginRenewal, LocalLoginRunner, LocalRunner, LocalSetup, NtfyChannel, Post,
+    SupervisorCommand, TranscriptRoots,
 };
 use nullradix_store::Store;
 use tokio::net::TcpListener;
@@ -1176,7 +1177,7 @@ async fn start_plugin_refresh(
     }
 }
 
-/// Notices through the settings; a home override, as tests use, has no desktop toast.
+/// Notices through the settings; a home override has no desktop toast, remote channels stay opt-in.
 async fn start_notifier(
     config: &Config,
     settings: &Arc<NotificationSettingsService>,
@@ -1187,6 +1188,9 @@ async fn start_notifier(
         let toasts = ToastNotifier::new(config.profile, config.paths.data.clone()).await;
         channels.insert(ChannelKind::Desktop, Arc::new(toasts));
     }
+    let post: Arc<dyn Post> = Arc::new(CurlPost::new());
+    channels.insert(ChannelKind::Ntfy, Arc::new(NtfyChannel::new(post.clone())));
+    channels.insert(ChannelKind::Discord, Arc::new(DiscordChannel::new(post)));
     Arc::new(NotificationService::new(
         settings.clone(),
         vault.clone(),
