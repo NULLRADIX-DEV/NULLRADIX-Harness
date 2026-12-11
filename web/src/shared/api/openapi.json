@@ -9805,7 +9805,7 @@
             }
           },
           "404": {
-            "description": "`project-not-found` or `board-not-found`",
+            "description": "`project-not-found`, `board-not-found` or `doc-not-found`: the path is no document of the board",
             "content": {
               "application/json": {
                 "schema": {
@@ -9825,7 +9825,7 @@
             }
           },
           "422": {
-            "description": "`ticket-draft-text-invalid` with field `text`: empty or over 32768 characters; `input-invalid`: an unknown field or a body that is not the expected JSON; `dispatch-profile-unknown`: the planning profile is gone; `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call",
+            "description": "`ticket-draft-source-invalid`: not exactly one of `text` and `document`; `doc-too-large`: the document has over 200000 characters; `board-repository-missing` or `checkout-missing`: the board has no documents here; `ticket-draft-text-invalid` with field `text`: empty or over 32768 characters; `input-invalid`: an unknown field or a body that is not the expected JSON; `dispatch-profile-unknown`: the planning profile is gone; `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call",
             "content": {
               "application/json": {
                 "schema": {
@@ -9954,7 +9954,7 @@
             }
           },
           "422": {
-            "description": "`ticket-draft-invalid` with fields `drafts.<i>.<field>`: a draft breaks a ticket rule, or there are not 1 to 15; `ticket-draft-cycle`: the dependencies run in a circle; `input-invalid`: an unknown field or a body that is not the expected JSON",
+            "description": "`ticket-draft-invalid` with fields `drafts.<i>.<field>`: a draft breaks a ticket rule, or there are not 1 to 15, or with field `document.path`: the path is no document of the board; `ticket-draft-cycle`: the dependencies run in a circle; `input-invalid`: an unknown field or a body that is not the expected JSON",
             "content": {
               "application/json": {
                 "schema": {
@@ -18266,6 +18266,17 @@
           "drafts"
         ],
         "properties": {
+          "document": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DraftDocument",
+                "description": "The document the drafts were written from: the tickets get it as spec and a source line."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "drafts": {
             "type": "array",
             "items": {
@@ -23365,6 +23376,20 @@
           "spec"
         ]
       },
+      "DraftDocument": {
+        "type": "object",
+        "description": "A document of the board, by its path in the checkout.",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "For example `docs/superpowers/plans/2026-01-02-login.md`."
+          }
+        },
+        "additionalProperties": false
+      },
       "DraftFailureDto": {
         "type": "object",
         "description": "Why a draft run gave no drafts.",
@@ -23381,6 +23406,34 @@
             "type": "string"
           }
         }
+      },
+      "DraftSourceDto": {
+        "type": "object",
+        "description": "The place in a document a draft comes from.",
+        "required": [
+          "startLine",
+          "endLine"
+        ],
+        "properties": {
+          "endLine": {
+            "type": "integer",
+            "description": "Included.",
+            "minimum": 0
+          },
+          "heading": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The text of the heading, or null before the first one."
+          },
+          "startLine": {
+            "type": "integer",
+            "description": "From 1.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "DropNote": {
         "type": "object",
@@ -30268,13 +30321,24 @@
       },
       "StartTicketDraft": {
         "type": "object",
-        "description": "The rough description to turn into tickets.",
-        "required": [
-          "text"
-        ],
+        "description": "What to turn into tickets: a rough description or a document, exactly one of them.",
         "properties": {
+          "document": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DraftDocument",
+                "description": "A document of the board, read from its checkout."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "text": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "1 to 32768 characters after trimming."
           }
         },
@@ -31327,6 +31391,17 @@
               "type": "string"
             }
           },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DraftSourceDto",
+                "description": "Where in the document the draft comes from; used with `document`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "steps": {
             "type": "array",
             "items": {
@@ -31374,6 +31449,17 @@
             "items": {
               "type": "string"
             }
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DraftSourceDto",
+                "description": "Set for drafts written from a document."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "steps": {
             "type": "array",

@@ -308,8 +308,9 @@ mod tests {
         }
     }
 
+    /// Generous: a cold PowerShell on a busy Windows runner can take more than 20 s to start.
     fn wait_for_file(path: &std::path::Path) -> String {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(90);
         loop {
             if let Ok(text) = fs::read_to_string(path)
                 && !text.trim().is_empty()
