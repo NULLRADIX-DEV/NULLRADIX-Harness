@@ -217,14 +217,14 @@ impl AccountPatch {
 
 pub struct AccountService {
     repository: Arc<dyn AccountRepository>,
-    /// Only for run tokens kept here before the vault; they are read and cleaned up, never written.
-    secrets: Arc<dyn SecretStore>,
     vault: Arc<SecretVault>,
     folders: Arc<dyn AccountFolders>,
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
     signal: ChangeSignal,
     renewal: Option<Arc<dyn LoginRenewal>>,
+    /// Where a run token that never moved into the vault may still sit under its default key.
+    token_cleanup: Option<Arc<dyn SecretStore>>,
     /// One lock per account; token and row changes of an account never interleave.
     locks: Mutex<HashMap<Id<Account>, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -235,25 +235,10 @@ impl std::fmt::Debug for AccountService {
     }
 }
 
-/// Key of an account's run token in the platform secret store before the vault.
-fn token_key(id: Id<Account>) -> String {
-    format!("account-token/{id}")
-}
-
-/// Every key an old run token may sit under: the one by id, and the row's own reference.
-pub(crate) fn legacy_refs(id: Id<Account>, account: &Account) -> Vec<String> {
-    let key = token_key(id);
-    match account.token_ref() {
-        Some(reference) if reference != key => vec![key, reference.to_owned()],
-        _ => vec![key],
-    }
-}
-
 impl AccountService {
     #[must_use]
     pub fn new(
         repository: Arc<dyn AccountRepository>,
-        secrets: Arc<dyn SecretStore>,
         vault: Arc<SecretVault>,
         folders: Arc<dyn AccountFolders>,
         clock: Arc<dyn Clock>,
@@ -262,13 +247,13 @@ impl AccountService {
     ) -> Self {
         Self {
             repository,
-            secrets,
             vault,
             folders,
             clock,
             ids,
             signal,
             renewal: None,
+            token_cleanup: None,
             locks: Mutex::new(HashMap::new()),
         }
     }
@@ -277,6 +262,13 @@ impl AccountService {
     #[must_use]
     pub fn with_renewal(mut self, renewal: Arc<dyn LoginRenewal>) -> Self {
         self.renewal = Some(renewal);
+        self
+    }
+
+    /// Lets removing an account or its run token delete a token left in the platform store.
+    #[must_use]
+    pub fn with_token_cleanup(mut self, store: Arc<dyn SecretStore>) -> Self {
+        self.token_cleanup = Some(store);
         self
     }
 
@@ -451,7 +443,7 @@ impl AccountService {
             .delete(id, expected, self.clock.now())
             .await?;
         self.signal.notify(&change);
-        self.drop_legacy_token(&current).await;
+        self.drop_unmoved_token(&current).await;
         self.locks.lock().remove(&id);
         Ok(())
     }
@@ -507,8 +499,7 @@ impl AccountService {
         }
         let next = current
             .secret_changed(self.clock.now())
-            .with_sealed_run_token(true)
-            .without_token_ref();
+            .with_sealed_run_token(true);
         match self
             .vault
             .put(&next, purpose, plaintext.as_bytes(), expected)
@@ -516,7 +507,6 @@ impl AccountService {
         {
             SecretWrite::Applied(change) => {
                 self.signal.notify(&change);
-                self.drop_legacy_token(&current).await;
                 Ok(next)
             }
             SecretWrite::Stale | SecretWrite::Absent => {
@@ -527,7 +517,7 @@ impl AccountService {
         }
     }
 
-    /// Removes a secret of the account, and with it a run token still in the platform store.
+    /// Removes a secret of the account, and a run token left under its default platform key.
     pub async fn clear_secret(
         &self,
         id: Id<Account>,
@@ -545,8 +535,7 @@ impl AccountService {
         let current = self.current(id, expected).await?;
         let next = current
             .secret_changed(self.clock.now())
-            .with_sealed_run_token(false)
-            .without_token_ref();
+            .with_sealed_run_token(false);
         let account = if self.vault.has(id, purpose).await? {
             match self.vault.delete(&next, purpose, expected).await? {
                 SecretWrite::Applied(change) => {
@@ -559,14 +548,10 @@ impl AccountService {
                 SecretWrite::NoAccount => return Err(not_found(id)),
                 SecretWrite::VaultChanged => return Err(vault_changed()),
             }
-        } else if current.token_ref().is_some() {
-            let change = self.repository.update(&next, expected).await?;
-            self.signal.notify(&change);
-            next
         } else {
             current.clone()
         };
-        self.drop_legacy_token(&current).await;
+        self.drop_unmoved_token(&current).await;
         Ok(account)
     }
 
@@ -617,7 +602,7 @@ impl AccountService {
         Ok(holders.len())
     }
 
-    /// The token runs start with, from the vault or else the platform store; none without one.
+    /// The token runs start with, from the vault; none without one.
     pub async fn run_token(&self, id: Id<Account>) -> Result<Option<SecretValue>, AppError> {
         let account = self.get(id).await?;
         if !account.enabled() {
@@ -627,24 +612,17 @@ impl AccountService {
             let text = std::str::from_utf8(token.expose()).map_err(AppError::internal)?;
             return Ok(Some(SecretValue::new(text)));
         }
-        let Some(reference) = account.token_ref() else {
-            return Ok(None);
-        };
-        match self.secrets.get(reference).await? {
-            Some(token) => Ok(Some(token)),
-            None => Err(unavailable(
-                account.slug(),
-                "its token is missing from the secret store",
-            )),
-        }
+        Ok(None)
     }
 
-    /// Deletes a run token left in the platform store; a failure leaves only the stale entry.
-    async fn drop_legacy_token(&self, account: &Account) {
-        for reference in legacy_refs(account.id(), account) {
-            if let Err(error) = self.secrets.delete(&reference).await {
-                tracing::warn!(account = %account.slug(), code = error.code(), "token left in the secret store");
-            }
+    /// Deletes the default-key token an old install never moved; a failure only leaves it there.
+    async fn drop_unmoved_token(&self, account: &Account) {
+        let Some(store) = &self.token_cleanup else {
+            return;
+        };
+        let key = format!("account-token/{}", account.id());
+        if let Err(error) = store.delete(&key).await {
+            tracing::warn!(account = %account.slug(), code = error.code(), "an old run token is left in the secret store");
         }
     }
 
@@ -772,11 +750,5 @@ mod tests {
         let changes = patch.checked().unwrap();
         assert_eq!(changes.limit_five_hour, Some(None));
         assert_eq!(changes.limit_week.flatten().map(Limit::percent), Some(80));
-    }
-
-    #[test]
-    fn token_keys_are_built_from_the_account_id() {
-        let id = Id::from_uuid(uuid::Uuid::from_u128(7));
-        assert_eq!(token_key(id), format!("account-token/{id}"));
     }
 }

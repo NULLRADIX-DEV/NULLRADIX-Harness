@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id: Uuid\", slug, kind, name, config_dir, enabled, is_fallback, position,\n                      limit_five_hour_pct, limit_week_pct, token_secret_ref,\n                      EXISTS (SELECT 1 FROM account_secrets\n                              WHERE account_id = claude_accounts.id AND purpose = 'run-token')\n                        AS \"sealed_run_token!: i64\",\n                      created_at, updated_at, version\n               FROM claude_accounts WHERE id = ?",
+  "query": "SELECT id AS \"id: Uuid\", slug, kind, name, config_dir, enabled, is_fallback, position,\n                      limit_five_hour_pct, limit_week_pct,\n                      EXISTS (SELECT 1 FROM account_secrets\n                              WHERE account_id = claude_accounts.id AND purpose = 'run-token')\n                        AS \"sealed_run_token!: i64\",\n                      created_at, updated_at, version\n               FROM claude_accounts ORDER BY position, created_at, slug",
   "describe": {
     "columns": [
       {
@@ -114,25 +114,14 @@
         }
       },
       {
-        "name": "token_secret_ref",
-        "ordinal": 10,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "claude_accounts",
-            "name": "token_secret_ref"
-          }
-        }
-      },
-      {
         "name": "sealed_run_token!: i64",
-        "ordinal": 11,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": "Expression"
       },
       {
         "name": "created_at",
-        "ordinal": 12,
+        "ordinal": 11,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -143,7 +132,7 @@
       },
       {
         "name": "updated_at",
-        "ordinal": 13,
+        "ordinal": 12,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -154,7 +143,7 @@
       },
       {
         "name": "version",
-        "ordinal": 14,
+        "ordinal": 13,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -165,7 +154,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 0
     },
     "nullable": [
       false,
@@ -178,12 +167,11 @@
       false,
       true,
       true,
-      true,
       false,
       false,
       false,
       false
     ]
   },
-  "hash": "8d8ebbddabc1c15ed07c260e5292bef5343037f8fe854c66200365784e2bef17"
+  "hash": "10c8be589e7c33db2bc8728297ec78941d4d68d3eaf9d1ef5c6e848d60485586"
 }

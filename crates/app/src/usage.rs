@@ -856,12 +856,7 @@ mod tests {
     }
 
     fn with_token(account: &Account) -> Account {
-        account
-            .with_token_ref(
-                Some(String::from("account-token/1")),
-                Timestamp::from_millis(2),
-            )
-            .unwrap()
+        account.clone().with_sealed_run_token(true)
     }
 
     /// An expired login read three times as expired, then as renewed.
@@ -886,17 +881,6 @@ mod tests {
     async fn an_expired_login_of_a_token_account_is_renewed_before_asking() {
         let (rig, renewer) = renewing(Renewal::Renewed);
         let usage = rig.service.usage(&with_token(&account(true)), false).await;
-        assert!(usage.available());
-        assert_eq!(*rig.api.tokens.lock(), ["new"]);
-        assert_eq!(*renewer.calls.lock(), 1);
-    }
-
-    #[tokio::test]
-    async fn an_expired_login_of_an_account_with_only_a_sealed_token_is_renewed() {
-        let (rig, renewer) = renewing(Renewal::Renewed);
-        let sealed = account(true).with_sealed_run_token(true);
-        assert_eq!(sealed.token_ref(), None);
-        let usage = rig.service.usage(&sealed, false).await;
         assert!(usage.available());
         assert_eq!(*rig.api.tokens.lock(), ["new"]);
         assert_eq!(*renewer.calls.lock(), 1);

@@ -1353,7 +1353,6 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let accounts = Arc::new(AccountService::new(
             store.clone(),
-            Arc::new(nullradix_app::secrets::MemorySecretStore::new()),
             vault,
             Arc::new(nullradix_runner::LocalAccountFolders::new(
                 dir.path().join("accounts"),

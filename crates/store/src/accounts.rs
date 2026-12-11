@@ -1,11 +1,10 @@
 use async_trait::async_trait;
 use nullradix_app::accounts::{self, AccountRepository};
-use nullradix_app::secrets::repository::LegacyToken;
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
     Account, AccountKind, AccountName, AccountSlug, ConfigDir, Id, Limit, Timestamp, Version,
 };
-use sqlx::{SqliteConnection, SqlitePool};
+use sqlx::SqliteConnection;
 use uuid::Uuid;
 
 use crate::error::{database, missed_guard, unique_violation};
@@ -22,7 +21,6 @@ struct Row {
     position: i64,
     limit_five_hour_pct: Option<i64>,
     limit_week_pct: Option<i64>,
-    token_secret_ref: Option<String>,
     sealed_run_token: i64,
     created_at: i64,
     updated_at: i64,
@@ -58,7 +56,6 @@ impl Row {
                 limit(self.limit_five_hour_pct, "5 hours")?,
                 limit(self.limit_week_pct, "the week")?,
             ),
-            self.token_secret_ref,
             (
                 Timestamp::from_millis(self.created_at),
                 Timestamp::from_millis(self.updated_at),
@@ -81,33 +78,6 @@ async fn missed(connection: &mut SqliteConnection, id: Id<Account>) -> AppError 
     )
 }
 
-/// Accounts with a token reference, in list order, each with whether its run token is sealed.
-pub(crate) async fn legacy_tokens(reader: &SqlitePool) -> Result<Vec<LegacyToken>, AppError> {
-    let rows = sqlx::query_as!(
-        Row,
-        r#"SELECT id AS "id: Uuid", slug, kind, name, config_dir, enabled, is_fallback, position,
-                  limit_five_hour_pct, limit_week_pct, token_secret_ref,
-                  EXISTS (SELECT 1 FROM account_secrets
-                          WHERE account_id = claude_accounts.id AND purpose = 'run-token')
-                    AS "sealed_run_token!: i64",
-                  created_at, updated_at, version
-           FROM claude_accounts
-           WHERE token_secret_ref IS NOT NULL
-           ORDER BY position, created_at, slug"#
-    )
-    .fetch_all(reader)
-    .await
-    .map_err(database)?;
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            let sealed = row.sealed_run_token != 0;
-            row.into_account()
-                .map(|account| LegacyToken { account, sealed })
-        })
-        .collect::<Result<_, _>>()?)
-}
-
 #[async_trait]
 impl AccountRepository for Store {
     async fn insert(&self, account: &Account) -> Result<Change, AppError> {
@@ -127,9 +97,9 @@ impl AccountRepository for Store {
         let inserted = sqlx::query!(
             "INSERT INTO claude_accounts
                (id, slug, kind, name, config_dir, enabled, is_fallback, position,
-                limit_five_hour_pct, limit_week_pct, token_secret_ref,
+                limit_five_hour_pct, limit_week_pct,
                 created_at, updated_at, version)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             id,
             slug,
             kind,
@@ -140,7 +110,6 @@ impl AccountRepository for Store {
             account.position(),
             limit_five_hour,
             limit_week,
-            account.token_ref(),
             created_at,
             updated_at,
             version,
@@ -169,7 +138,7 @@ impl AccountRepository for Store {
         let rows = sqlx::query_as!(
             Row,
             r#"SELECT id AS "id: Uuid", slug, kind, name, config_dir, enabled, is_fallback, position,
-                      limit_five_hour_pct, limit_week_pct, token_secret_ref,
+                      limit_five_hour_pct, limit_week_pct,
                       EXISTS (SELECT 1 FROM account_secrets
                               WHERE account_id = claude_accounts.id AND purpose = 'run-token')
                         AS "sealed_run_token!: i64",
@@ -190,7 +159,7 @@ impl AccountRepository for Store {
         let row = sqlx::query_as!(
             Row,
             r#"SELECT id AS "id: Uuid", slug, kind, name, config_dir, enabled, is_fallback, position,
-                      limit_five_hour_pct, limit_week_pct, token_secret_ref,
+                      limit_five_hour_pct, limit_week_pct,
                       EXISTS (SELECT 1 FROM account_secrets
                               WHERE account_id = claude_accounts.id AND purpose = 'run-token')
                         AS "sealed_run_token!: i64",
@@ -218,14 +187,13 @@ impl AccountRepository for Store {
         let updated = sqlx::query!(
             "UPDATE claude_accounts
              SET name = ?, enabled = ?, is_fallback = ?, limit_five_hour_pct = ?,
-                 limit_week_pct = ?, token_secret_ref = ?, updated_at = ?, version = ?
+                 limit_week_pct = ?, updated_at = ?, version = ?
              WHERE id = ? AND version = ?",
             name,
             enabled,
             fallback,
             limit_five_hour,
             limit_week,
-            account.token_ref(),
             updated_at,
             version,
             uuid,

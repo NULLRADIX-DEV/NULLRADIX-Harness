@@ -7,9 +7,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use nullradix_app::accounts::{AccountFolders, AccountPatch, AccountRepository, AccountService};
+use nullradix_app::accounts::{AccountFolders, AccountPatch, AccountService};
 use nullradix_app::auth::CommandRefusal;
-use nullradix_app::secrets::MemorySecretStore;
 use nullradix_app::secrets::repository::SecretRepository;
 use nullradix_app::secrets::testing::memory_vault;
 use nullradix_app::secrets::vault::SecretPurpose;
@@ -90,7 +89,6 @@ impl AccountFolders for Folders {
 struct Fixture {
     accounts: AccountService,
     store: Arc<Store>,
-    secrets: Arc<MemorySecretStore>,
     folders: Arc<Folders>,
 }
 
@@ -112,11 +110,9 @@ impl Fixture {
 
 async fn fixture() -> Fixture {
     let store = Arc::new(Store::in_memory().await.unwrap());
-    let secrets = Arc::new(MemorySecretStore::new());
     let folders = Arc::new(Folders::default());
     let accounts = AccountService::new(
         store.clone(),
-        secrets.clone(),
         memory_vault(store.clone()),
         folders.clone(),
         Arc::new(SystemClock),
@@ -126,7 +122,6 @@ async fn fixture() -> Fixture {
     Fixture {
         accounts,
         store,
-        secrets,
         folders,
     }
 }
@@ -536,26 +531,19 @@ async fn tokens_of_the_wrong_shape_are_refused_before_anything_is_stored() {
         .await
         .unwrap_err();
     assert_eq!(code(&stale), (ErrorKind::Conflict, "version-conflict"));
-    assert_eq!(f.secrets.keys(), Vec::<String>::new());
+    assert!(
+        !SecretRepository::has_secret(f.store.as_ref(), max.id(), SecretPurpose::RunToken)
+            .await
+            .unwrap()
+    );
     assert_eq!(f.accounts.get(max.id()).await.unwrap(), max);
 }
 
 #[tokio::test]
-async fn disabled_accounts_and_lost_old_tokens_are_unavailable_for_runs() {
+async fn disabled_accounts_are_unavailable_for_runs() {
     let f = fixture().await;
     let max = f.add("Max").await;
-    let reference = format!("account-token/{}", max.id());
-    let pointed = max
-        .with_token_ref(
-            Some(reference),
-            nullradix_domain::Timestamp::from_millis(99),
-        )
-        .unwrap();
-    AccountRepository::update(f.store.as_ref(), &pointed, max.version())
-        .await
-        .unwrap();
-    let lost = f.accounts.run_token(max.id()).await.unwrap_err();
-    assert_eq!(code(&lost), (ErrorKind::Conflict, "account-unavailable"));
+    assert!(f.accounts.run_token(max.id()).await.unwrap().is_none());
     let off = f
         .accounts
         .update(
@@ -564,7 +552,7 @@ async fn disabled_accounts_and_lost_old_tokens_are_unavailable_for_runs() {
                 enabled: Some(false),
                 ..AccountPatch::default()
             },
-            pointed.version(),
+            max.version(),
         )
         .await
         .unwrap();
@@ -697,7 +685,6 @@ async fn a_removal_holds_the_login_renewal_of_the_folder_until_it_is_done() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let accounts = AccountService::new(
         f.store.clone(),
-        f.secrets.clone(),
         memory_vault(f.store.clone()),
         f.folders.clone(),
         Arc::new(SystemClock),
