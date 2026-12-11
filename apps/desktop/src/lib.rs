@@ -255,7 +255,10 @@ pub(crate) fn tell(text: &str) {
     eprintln!("{text}");
     let text = text.to_owned();
     thread::spawn(move || {
-        if let Err(error) = nullradix_os::show_toast("NULLRADIX", &text, None) {
+        if let Err(error) = nullradix_os::show_toast(
+            &nullradix_os::ToastSpec::plain("NULLRADIX", &text, ""),
+            None,
+        ) {
             report_problem(&format!("cannot show the notice: {error}"));
         }
     });
