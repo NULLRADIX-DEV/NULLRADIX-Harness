@@ -54,7 +54,6 @@ use nullradix_app::questions::QuestionService;
 use nullradix_app::repositories::RunnerService;
 use nullradix_app::review::{ReviewParts, ReviewService};
 use nullradix_app::runs::RunService;
-use nullradix_app::secrets::migration::SecretMigration;
 use nullradix_app::secrets::service::SecretVault;
 use nullradix_app::secrets::vault::SecretStoreKeys;
 use nullradix_app::sessions::SessionService;
@@ -910,20 +909,8 @@ async fn start_accounts(
         Arc::new(SystemClock),
     ));
     spawn_secret_check(vault.clone(), shutdown.clone());
-    spawn_secret_migration(
-        SecretMigration::new(
-            Arc::new(store.clone()),
-            Arc::new(store.clone()),
-            vault.clone(),
-            secret_store.clone(),
-            Arc::new(SystemClock),
-            signal.clone(),
-        ),
-        shutdown.clone(),
-    );
     let accounts = Arc::new(AccountService::new(
         Arc::new(store.clone()),
-        secret_store,
         vault.clone(),
         Arc::new(account_folders(config)),
         Arc::new(SystemClock),
@@ -964,19 +951,6 @@ fn spawn_secret_check(vault: Arc<SecretVault>, shutdown: CancellationToken) {
         tokio::select! {
             () = shutdown.cancelled() => {}
             status = vault.status() => tracing::debug!(?status, "the secret vault was checked"),
-        }
-    });
-}
-
-/// Moves old run tokens into the vault in the background; a pass cut short by a stop is safe.
-fn spawn_secret_migration(migration: SecretMigration, shutdown: CancellationToken) {
-    tokio::spawn(async move {
-        tokio::select! {
-            () = shutdown.cancelled() => {}
-            result = migration.run() => match result {
-                Ok(report) => tracing::debug!(moved = report.moved, skipped = report.skipped, "old run tokens checked"),
-                Err(error) => tracing::warn!(code = error.code(), "old run tokens could not be checked"),
-            },
         }
     });
 }
@@ -1558,7 +1532,6 @@ mod tests {
     use std::time::Duration;
 
     use nullradix_app::runs::RunnerPort;
-    use nullradix_app::secrets::MemorySecretStore;
     use nullradix_app::worktrees::NewWorktree;
 
     use super::*;
@@ -1598,7 +1571,6 @@ mod tests {
         let store = Arc::new(Store::in_memory().await.unwrap());
         Arc::new(AccountService::new(
             store.clone(),
-            Arc::new(MemorySecretStore::new()),
             nullradix_app::secrets::testing::memory_vault(store),
             Arc::new(LocalAccountFolders::new(dir.join("accounts"))),
             Arc::new(SystemClock),

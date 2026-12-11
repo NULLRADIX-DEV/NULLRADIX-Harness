@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE claude_accounts\n             SET name = ?, enabled = ?, is_fallback = ?, limit_five_hour_pct = ?,\n                 limit_week_pct = ?, updated_at = ?, version = ?\n             WHERE id = ? AND version = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "814034889dec65cc298ac643f33fa83f1fcaac28183d190c41936135e681bf83"
+}

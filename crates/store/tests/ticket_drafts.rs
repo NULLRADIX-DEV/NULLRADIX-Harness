@@ -31,7 +31,6 @@ use nullradix_app::runs::{
     OutputLine, OutputStream, RunEnv, RunProgress, RunReport, RunRepository, RunService, RunSpec,
     RunnerPort,
 };
-use nullradix_app::secrets::MemorySecretStore;
 use nullradix_app::secrets::testing::memory_vault;
 use nullradix_app::session_detail::{
     ChangeRequest, DiffRequest, FileDiff, SessionChanges, TranscriptChunk, TranscriptRead,
@@ -453,7 +452,6 @@ async fn fixture_over(store: Arc<Store>) -> Fixture {
     ));
     let accounts = Arc::new(AccountService::new(
         store.clone(),
-        Arc::new(MemorySecretStore::new()),
         memory_vault(store.clone()),
         Arc::new(NoFolders),
         clock,

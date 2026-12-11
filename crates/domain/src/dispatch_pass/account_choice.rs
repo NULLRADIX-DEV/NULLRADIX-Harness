@@ -461,7 +461,6 @@ mod tests {
             fallback,
             0,
             (limit(limits.0), limit(limits.1)),
-            None,
             (at(0), at(0)),
             Version::INITIAL,
         )
@@ -612,7 +611,6 @@ mod tests {
             false,
             0,
             (None, None),
-            None,
             (at(0), at(0)),
             Version::INITIAL,
         );
@@ -919,7 +917,6 @@ mod tests {
             false,
             0,
             (None, None),
-            None,
             (at(0), at(0)),
             Version::INITIAL,
         );

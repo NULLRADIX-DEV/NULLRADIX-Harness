@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use async_trait::async_trait;
 use nullradix_app::accounts::AccountRepository;
 use nullradix_app::secrets::repository::{
-    ChannelSecretWrite, LegacyToken, SecretRepository, SecretWrite, StoredSecret, VaultInit,
-    VaultRecord, VaultReset,
+    ChannelSecretWrite, SecretRepository, SecretWrite, StoredSecret, VaultInit, VaultRecord,
+    VaultReset,
 };
 use nullradix_app::secrets::service::{SecretVault, VaultStatus};
 use nullradix_app::secrets::testing::{FailingSecretStore, ForgetfulStore};
@@ -306,10 +306,6 @@ impl SecretRepository for Observed {
             return Ok(VaultInit::SecretsWithoutVault);
         }
         self.inner.init_vault(record).await
-    }
-
-    async fn list_legacy(&self) -> Result<Vec<LegacyToken>, AppError> {
-        self.inner.list_legacy().await
     }
 }
 

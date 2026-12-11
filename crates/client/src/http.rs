@@ -1991,7 +1991,6 @@ mod tests {
     ) -> Arc<nullradix_app::accounts::AccountService> {
         Arc::new(nullradix_app::accounts::AccountService::new(
             store.clone(),
-            Arc::new(nullradix_app::secrets::MemorySecretStore::new()),
             nullradix_app::secrets::testing::memory_vault(store.clone()),
             Arc::new(nullradix_runner::LocalAccountFolders::new(
                 std::env::temp_dir().join("nullradix-client-tests-accounts"),
