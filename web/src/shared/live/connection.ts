@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { components } from '../api/schema';
 import { KEY_QUERY, readTabKey } from '../api/tabKey';
+import { parseNotice, type NoticeEvent } from './notices';
 import type { ChangeRegistry } from './registry';
 
 export type Change = components['schemas']['ChangeDto'];
@@ -37,6 +38,7 @@ export interface ChangeStreamOptions {
   path?: string;
   onError?: () => void;
   onState?: (state: ConnectionState) => void;
+  onNotice?: (notice: NoticeEvent) => void;
 }
 
 export class ChangeStreamConnection {
@@ -116,6 +118,11 @@ export class ChangeStreamConnection {
       if (!change) return;
       this.lastSeq = change.seq;
       this.invalidateEntity(change.entity);
+    });
+    source.addEventListener('notice', (event) => {
+      // a notice has no id and never moves the position a reconnect resumes from
+      const notice = parseNotice(event.data);
+      if (notice) this.options.onNotice?.(notice);
     });
     source.addEventListener('error', () => {
       if (this.source !== source) return;
