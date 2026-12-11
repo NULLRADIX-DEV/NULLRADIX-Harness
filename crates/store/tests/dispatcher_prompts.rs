@@ -173,7 +173,7 @@ impl Fixture {
         };
         let key = self
             .questions
-            .create(self.board.project(), &input, agent, &self.person)
+            .create(self.board.project(), &input, agent, false, &self.person)
             .await
             .unwrap()
             .view

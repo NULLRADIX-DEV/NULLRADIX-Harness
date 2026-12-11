@@ -6,14 +6,16 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    DisplayState, Favorite, HookEvent, HookKind, Id, Repository, Runner, Session, SessionRef,
-    SessionView, Ticket, TicketKey, TicketStatus, Timestamp, Version, path_within,
-    resumed_favorite, session_prune_before, ticket_names,
+    DisplayState, Favorite, HookEvent, HookKind, Id, Repository, Runner, Session, SessionClient,
+    SessionRef, SessionState, SessionView, Ticket, TicketKey, TicketStatus, Timestamp, Version,
+    path_within, resumed_favorite, session_prune_before, ticket_names,
 };
 use parking_lot::Mutex;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+use crate::notifications::attention::{AttentionKind, SessionFacts};
+use crate::notifications::service::{NotificationService, SessionChange};
 use crate::repositories::RunnerService;
 use crate::session_detail::{
     ChangeRequest, DEFAULT_PAGE_LIMIT, DiffRequest, FileDiff, MAX_PAGE_LIMIT, SessionChanges,
@@ -178,6 +180,7 @@ pub struct SessionService {
     signal: ChangeSignal,
     located: Mutex<HashMap<String, Located>>,
     lookups: Mutex<Vec<JoinHandle<()>>>,
+    notices: Option<Arc<NotificationService>>,
 }
 
 impl std::fmt::Debug for SessionService {
@@ -203,7 +206,15 @@ impl SessionService {
             signal,
             located: Mutex::new(HashMap::new()),
             lookups: Mutex::new(Vec::new()),
+            notices: None,
         }
+    }
+
+    /// Tells the person when an interactive session waits or is done.
+    #[must_use]
+    pub fn with_notices(mut self, notices: Arc<NotificationService>) -> Self {
+        self.notices = Some(notices);
+        self
     }
 
     /// Records the hook event and applies it to its session in one write.
@@ -216,6 +227,7 @@ impl SessionService {
         }
         let id = event.session();
         let current = write.session(id).await?;
+        let before = current.as_ref().map(|stored| stored.record().state);
         let runner = self.runners.local().id();
         let base = current
             .clone()
@@ -250,6 +262,9 @@ impl SessionService {
         for change in change.iter().chain(&followed) {
             self.signal.notify(change);
         }
+        if let (Some(notices), Some(stored)) = (&self.notices, &change) {
+            self.attend(notices, stored.seq, before, &session).await;
+        }
         // the event is stored; a failed lookup must not fail its hook
         if session.record().repository.is_none()
             && let Err(error) = self.locate_later(event.cwd()).await
@@ -257,6 +272,78 @@ impl SessionService {
             tracing::warn!(%error, cwd = event.cwd(), "cannot place the session in its repository");
         }
         Ok(Received { new: true, title })
+    }
+
+    /// Hands the stored change to the notices; runs of NULLRADIX report through the dispatcher.
+    async fn attend(
+        &self,
+        notices: &NotificationService,
+        stamp: i64,
+        before: Option<SessionState>,
+        session: &Session,
+    ) {
+        let record = session.record();
+        if record.client == SessionClient::Nullradix {
+            return;
+        }
+        let facts = if AttentionKind::of(before, record.state).is_some() {
+            self.facts(session).await
+        } else {
+            SessionFacts {
+                id: record.id.as_str().to_owned(),
+                ..SessionFacts::default()
+            }
+        };
+        notices.session_changed(&SessionChange {
+            facts: &facts,
+            stamp,
+            before,
+            after: record.state,
+        });
+    }
+
+    /// What the notice names; a lookup that fails leaves its part out, the hook is stored already.
+    async fn facts(&self, session: &Session) -> SessionFacts {
+        let record = session.record();
+        let ticket = match self.repository.get(&record.id).await {
+            Ok(stored) => stored
+                .and_then(|stored| stored.tickets.into_iter().next())
+                .map(|ticket| (ticket.key.to_string(), ticket.title)),
+            Err(error) => {
+                tracing::warn!(
+                    code = error.code(),
+                    "cannot read the tickets of a session notice"
+                );
+                None
+            }
+        };
+        let repository = match record.repository {
+            Some(id) => self.repository_name(id).await,
+            None => None,
+        };
+        SessionFacts {
+            id: record.id.as_str().to_owned(),
+            title: record.title.clone(),
+            model: record.model.clone(),
+            repository,
+            ticket,
+        }
+    }
+
+    async fn repository_name(&self, id: Id<Repository>) -> Option<String> {
+        match self.runners.repositories().await {
+            Ok(all) => all
+                .into_iter()
+                .find(|summary| summary.repository.id() == id)
+                .map(|summary| summary.repository.name().as_str().to_owned()),
+            Err(error) => {
+                tracing::warn!(
+                    code = error.code(),
+                    "cannot read the repository of a session notice"
+                );
+                None
+            }
+        }
     }
 
     /// A favorite unable to follow is rolled back as a whole and must not fail its hook.
