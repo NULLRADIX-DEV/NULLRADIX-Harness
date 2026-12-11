@@ -4,6 +4,7 @@ mod comment_file;
 mod comments;
 mod files;
 pub mod progress;
+mod revisions;
 mod search;
 
 use std::sync::Arc;
@@ -23,6 +24,9 @@ pub use comments::{
 pub use files::{
     DocEntry, DocFiles, DocListing, DocRead, DocWrite, ListingState, SidecarRead, SidecarScan,
     SidecarWrite,
+};
+pub use revisions::{
+    DocRevisions, NewRevision, RevisionFailure, RevisionStart, RevisionState, RevisionView,
 };
 
 /// Characters a search query has at least.
@@ -299,6 +303,22 @@ impl DocsService {
             DocRead::RootMissing => Err(checkout_missing(board_name)),
             DocRead::Gone => Err(doc_not_found()),
         }
+    }
+
+    /// A document that can be changed through the app, as the disk has it now.
+    pub async fn read_editable(
+        &self,
+        project: Id<Project>,
+        board: Id<Board>,
+        path: &str,
+    ) -> Result<DocFile, AppError> {
+        let (root, name) = self.ready(project, board).await?;
+        let path = DocPath::parse(path).map_err(|_| doc_not_found())?;
+        if !path.group().editable() {
+            return Err(doc_not_editable());
+        }
+        let (text, modified_at) = self.text(&root, &name, &path).await?;
+        Ok(doc_file(path, &text, modified_at))
     }
 
     /// Replaces lines of an editable document that still has the hash the lines were taken from.

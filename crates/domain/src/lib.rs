@@ -25,6 +25,7 @@ mod dispatch_stats;
 mod dispatcher_config;
 pub mod doc;
 pub mod doc_comment;
+pub mod doc_revision;
 mod favorite;
 mod hook;
 mod id;
