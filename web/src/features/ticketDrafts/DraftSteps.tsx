@@ -199,7 +199,7 @@ export function FailedStep({
 }) {
   return (
     <>
-      <StepHeading>Tickets from text</StepHeading>
+      <StepHeading>The draft failed</StepHeading>
       <Alert tone="danger" title="No tickets were written." onRetry={onRetry}>
         {message}
       </Alert>

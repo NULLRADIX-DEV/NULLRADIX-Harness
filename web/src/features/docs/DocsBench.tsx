@@ -124,7 +124,13 @@ export function DocsBench({
     ...docTicketsQuery(board.projectId, board.id, path ?? ''),
     enabled: ready && path !== null && item !== undefined,
   });
-  const ticketDraft = useDocDraft(board.id);
+  // a list that is cut off cannot say a document is gone
+  const listedPaths = useMemo(
+    () =>
+      ready && list.data?.truncated !== true ? new Set(items.map((entry) => entry.path)) : null,
+    [ready, list.data, items],
+  );
+  const ticketDraft = useDocDraft(board.id, listedPaths);
   // the dialog of the drafts: a new run for a document, or the one this browser kept
   const [drafting, setDrafting] = useState<{ document: DraftDocument; resume: boolean } | null>(
     null,
@@ -511,17 +517,24 @@ export function DocsBench({
                 <DocTools
                   key={`tools:${item.path}`}
                   boardId={board.id}
-                  ticketTotal={tickets.isPending ? undefined : (tickets.data?.items.length ?? 0)}
+                  ticketTotal={
+                    tickets.isPending
+                      ? undefined
+                      : tickets.isError
+                        ? null
+                        : tickets.data.items.length
+                  }
                   tooLarge={item.tooLarge}
                   draft={ticketDraft?.path === item.path ? ticketDraft : null}
+                  waiting={ticketDraft?.state === 'ready' ? ticketDraft : null}
                   onCreate={() => {
                     setDrafting({
                       document: { path: item.path, title: item.title },
                       resume: false,
                     });
                   }}
-                  onOpen={() => {
-                    setDrafting({ document: { path: item.path, title: item.title }, resume: true });
+                  onOpen={(kept) => {
+                    setDrafting({ document: { path: kept.path, title: kept.title }, resume: true });
                   }}
                 />
               )}
@@ -603,6 +616,7 @@ export function DocsBench({
       )}
       {drafting !== null && (
         <TicketDraftDialog
+          key={`${drafting.document.path}:${String(drafting.resume)}`}
           board={board}
           document={drafting.document}
           resume={drafting.resume}

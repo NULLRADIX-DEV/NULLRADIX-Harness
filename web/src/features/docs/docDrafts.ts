@@ -16,8 +16,8 @@ export interface DocDraft {
   state: TicketDraftState | null;
 }
 
-// A run the daemon does not know, or that was cancelled, has no draft to open.
-export function useDocDraft(boardId: string): DocDraft | null {
+// A run that is gone, cancelled or has no document in `paths` (null: not known) has no draft.
+export function useDocDraft(boardId: string, paths: ReadonlySet<string> | null): DocDraft | null {
   const stored = useStoredRun(boardId);
   const document = stored?.document ?? null;
   const run = useQuery({
@@ -26,7 +26,8 @@ export function useDocDraft(boardId: string): DocDraft | null {
   });
   const gone =
     (run.error instanceof ApiProblemError && run.error.status === 404) ||
-    run.data?.state === 'cancelled';
+    run.data?.state === 'cancelled' ||
+    (document !== null && paths !== null && !paths.has(document.path));
   const runId = stored?.runId;
   useEffect(() => {
     if (gone && runId !== undefined) forgetDraft(boardId, runId);

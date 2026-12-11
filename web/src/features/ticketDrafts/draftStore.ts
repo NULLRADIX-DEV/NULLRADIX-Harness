@@ -101,8 +101,14 @@ function documentBoards(): string {
 export function useDocumentBoards(): string[] {
   const ids = useSyncExternalStore((listener) => {
     anyChange.add(listener);
+    // another tab keeps or forgets a draft
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key.startsWith(DRAFT_STORAGE_PREFIX)) listener();
+    };
+    window.addEventListener('storage', onStorage);
     return () => {
       anyChange.delete(listener);
+      window.removeEventListener('storage', onStorage);
     };
   }, documentBoards);
   return ids === '' ? [] : ids.split(',');

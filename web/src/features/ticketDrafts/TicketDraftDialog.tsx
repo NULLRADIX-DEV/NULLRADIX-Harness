@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useEffectEvent, useId, useState, type SubmitEvent } from 'react';
 import { ApiProblemError } from '../../shared/api/errors';
 import { Dialog } from '../../shared/ui/Dialog';
@@ -63,6 +63,7 @@ export function TicketDraftDialog({
 }) {
   const titleId = useId();
   const toast = useToast();
+  const client = useQueryClient();
   const starting = document !== undefined && !resume;
   // the last draft of this board resumes where it was
   const [runId, setRunId] = useState<string | null>(() =>
@@ -82,6 +83,13 @@ export function TicketDraftDialog({
   const accept = useAcceptTicketDrafts();
   const query = useQuery({ ...ticketDraftQuery(runId ?? ''), enabled: runId !== null });
   const draft = runId === null ? undefined : query.data;
+  // the kept run that made a start refuse, to see whether it still writes
+  const other = isBusy(start.error) ? storedRun(board.id) : null;
+  const otherRun = useQuery({
+    ...ticketDraftQuery(other?.runId ?? ''),
+    enabled: other !== null,
+    refetchOnMount: 'always',
+  });
   // a draft the daemon does not know, of another board, or cancelled has nothing to resume
   const stale =
     runId !== null &&
@@ -125,6 +133,7 @@ export function TicketDraftDialog({
     accept.reset();
     setRefused(NO_REFUSAL);
     setLeaving(null);
+    setFrom(document ?? null);
     // a document has no text to go back to: the next run starts at once
     if (document !== undefined) generate();
   }
@@ -171,11 +180,18 @@ export function TicketDraftDialog({
       },
       // another tab or visit already writes a draft for this board: follow it
       onError: (error) => {
-        if (!(error instanceof ApiProblemError) || error.code !== 'ticket-draft-running') return;
-        const other = storedRun(board.id);
-        if (other === null) return;
-        // a draft of another document is offered, not opened over this one
-        if (document === undefined || other.document?.path === document.path) follow(other);
+        if (!isBusy(error)) return;
+        const kept = storedRun(board.id);
+        if (kept === null) return;
+        // only a run that still writes is followed; a ready one keeps waiting for its review
+        void client.query({ ...ticketDraftQuery(kept.runId), staleTime: 0 }).then(
+          (run) => {
+            if (run.state !== 'running') return;
+            // a draft of another document is offered, not opened over this one
+            if (document === undefined || kept.document?.path === document.path) follow(kept);
+          },
+          () => undefined,
+        );
       },
     });
   }
@@ -218,17 +234,21 @@ export function TicketDraftDialog({
 
   function body() {
     if (active === null && document !== undefined) {
-      const other = storedRun(board.id);
       if (isBusy(start.error) && other !== null) {
-        return (
-          <BusyStep
-            other={other.document}
-            onOpen={() => {
-              follow(other);
-            }}
-            onClose={onClose}
-          />
-        );
+        if (otherRun.data === undefined || otherRun.isFetching) {
+          return <StartingStep title={document.title} onClose={onClose} />;
+        }
+        if (otherRun.data.state === 'running') {
+          return (
+            <BusyStep
+              other={other.document}
+              onOpen={() => {
+                follow(other);
+              }}
+              onClose={onClose}
+            />
+          );
+        }
       }
       if (start.isError) {
         return (
@@ -279,12 +299,14 @@ export function TicketDraftDialog({
             pending={cancel.isPending}
             problem={cancelProblem(cancel.error)}
             onCancel={() => {
-              // a document has no text to go back to, so Cancel ends the draft
-              if (from !== null)
+              // a document has no text to go back to; a run that ended meanwhile shows its result
+              if (from !== null) {
                 stop(() => {
                   leave(true);
-                }, true);
-              else stop(toText, false);
+                }, false);
+              } else {
+                stop(toText, false);
+              }
             }}
             onDiscard={() => {
               stop(() => {
