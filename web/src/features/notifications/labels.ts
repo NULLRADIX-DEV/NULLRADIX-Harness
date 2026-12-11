@@ -33,3 +33,27 @@ export const NOTIFICATION_TEXT = {
   sendTest: 'Send a test',
   allowNotices: 'Allow notices',
 } as const;
+
+// Texts of the channel cards: shown there and found by the filter.
+export const CHANNEL_TEXT = {
+  group: 'Phone and chat',
+  ready: 'Ready',
+  notSetUp: 'Not set up',
+  enabled: 'Enabled',
+  sendTest: 'Send a test',
+  server: 'Server',
+  topic: 'Topic',
+  generate: 'Generate',
+  accessToken: 'Access token',
+  botToken: 'Bot token',
+  chatId: 'Chat id',
+  findChat: 'Find chat',
+  webhook: 'Webhook URL',
+  saved: 'Saved',
+  replace: 'Replace',
+  remove: 'Remove',
+  save: 'Save',
+  cancel: 'Cancel',
+} as const;
+
+export const CHANNEL_NAME = { ntfy: 'ntfy', telegram: 'Telegram', discord: 'Discord' } as const;

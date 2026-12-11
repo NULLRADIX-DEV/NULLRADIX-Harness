@@ -114,3 +114,133 @@
     color: GrayText;
   }
 }
+
+/* Channel cards: ntfy, Telegram and Discord under one heading */
+.channel-group {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.channel-group > h3,
+.channel-group > p {
+  margin: 0;
+}
+
+.channel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.channel-head h4 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.channel-enable {
+  margin-left: auto;
+  gap: var(--space-2);
+}
+
+.channel-enable label {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.channel-card .setting-control {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.channel-info {
+  max-width: 60ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.channel-legend {
+  padding: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.channel-events .check {
+  min-width: 0;
+}
+
+.secret-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.secret-confirm,
+.channel-ask,
+.chat-picker {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-alt);
+}
+
+.secret-confirm p,
+.channel-ask p,
+.chat-picker p {
+  margin: 0;
+}
+
+.chat-picker > .btn {
+  justify-self: start;
+}
+
+.chat-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  text-align: left;
+}
+
+@media (forced-colors: active) {
+  .secret-confirm,
+  .channel-ask,
+  .chat-picker {
+    border-color: CanvasText;
+  }
+}
+
+.contents {
+  display: contents;
+}
+
+.channel-card .contents > input {
+  width: 240px;
+  max-width: 100%;
+}
+
+.secret-confirm > .btn {
+  justify-self: start;
+}
+
+@media (max-width: 600px) {
+  .channel-card .contents > input {
+    width: 100%;
+  }
+}

@@ -1,11 +1,10 @@
 import { useState } from 'react';
 import { fieldErrors, hasUnplacedProblem } from '../../shared/api/fieldErrors';
-import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import { Panel } from '../../shared/ui/Panel';
 import { Switch } from '../../shared/ui/Switch';
 import { SettingRow } from '../settings/SettingRow';
-import type { NotificationControls } from './controls';
+import { saveMessage, type NotificationControls } from './controls';
 import { NOTIFICATION_TEXT } from './labels';
 
 type Edge = 'from' | 'to';
@@ -92,7 +91,7 @@ export function QuietHoursPanel({ controls }: { controls: NotificationControls }
     >
       <h3 id="notifications-quiet-heading">{NOTIFICATION_TEXT.quietHours}</h3>
       {problem !== undefined && hasUnplacedProblem(problem, [EDGE_FIELDS.from, EDGE_FIELDS.to]) && (
-        <FormError message={problemMessage(problem, {}, 'Could not save the quiet hours.')} />
+        <FormError message={saveMessage(problem, {}, 'Could not save the quiet hours.')} />
       )}
       <SettingRow
         label={NOTIFICATION_TEXT.quietHours}
