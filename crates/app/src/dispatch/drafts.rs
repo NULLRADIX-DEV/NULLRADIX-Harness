@@ -8,7 +8,7 @@ use nullradix_domain::{Actor, Board, Id, Project, Run, TicketKey, Timestamp};
 use uuid::Uuid;
 
 use super::accounts::AccountPicker;
-use super::answer_runs::{AnswerFailureKind, AnswerParts, AnswerRuns, AnswerState};
+use super::answer_runs::{AnswerFailureKind, AnswerParts, AnswerRuns, AnswerState, new_marker};
 use super::draft_answer::parse_answer;
 use crate::accounts::AccountService;
 use crate::boards::{self, BoardRepository};
@@ -238,7 +238,12 @@ impl TicketDrafts {
             return Err(boards::missing(self.parts.projects.as_ref(), project, board).await);
         };
         let text = ticket_draft::draft_text(text).map_err(|error| text_invalid(&error))?;
-        let prompt = ticket_draft::prompt(found.board.name().as_str(), &found.project_key, &text);
+        let prompt = ticket_draft::prompt(
+            found.board.name().as_str(),
+            &found.project_key,
+            &text,
+            &new_marker()?,
+        );
         let run = self
             .answers
             .start(&label_of(board), prompt, running(board))

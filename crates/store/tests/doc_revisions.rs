@@ -648,6 +648,18 @@ async fn wait_until_finished(runs: &RunService, id: Id<Run>) -> Run {
     panic!("run did not finish");
 }
 
+/// The marker a prompt names in its rules: the text after `between <<<` up to the next space.
+fn marker_of(prompt: &str) -> String {
+    let rest = prompt.split("between <<<").nth(1).unwrap();
+    let marker = rest.split(' ').next().unwrap();
+    assert_eq!(marker.len(), 32, "{marker}");
+    assert!(
+        marker.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "{marker}"
+    );
+    marker.to_owned()
+}
+
 fn code(error: &AppError) -> (ErrorKind, &'static str) {
     (error.kind(), error.code())
 }
@@ -691,6 +703,7 @@ async fn a_start_writes_a_plain_run_with_the_draft_call_and_leaves_the_document(
     assert_eq!(spec.env.set["CLAUDE_CONFIG_DIR"], "/accounts/work");
     assert_eq!(spec.env.set["NULLRADIX_RUN"], started.run.to_string());
     let prompt = spec.stdin.unwrap();
+    let marker = marker_of(&prompt);
     assert!(
         prompt.starts_with(&format!(
             "You revise lines of the Markdown document \"{SPEC}\"."
@@ -698,7 +711,9 @@ async fn a_start_writes_a_plain_run_with_the_draft_call_and_leaves_the_document(
         "{prompt}"
     );
     assert!(
-        prompt.contains("Context:\n<<<\n## Flow\n\nStep one.\n\n>>>"),
+        prompt.contains(&format!(
+            "Context:\n<<<{marker}\n## Flow\n\nStep one.\n\n{marker}>>>"
+        )),
         "{prompt}"
     );
     assert!(
@@ -706,11 +721,15 @@ async fn a_start_writes_a_plain_run_with_the_draft_call_and_leaves_the_document(
         "only the narrowest section is context: {prompt}"
     );
     assert!(
-        prompt.contains("Lines to replace:\n<<<\n## Flow\n\nStep one.\n>>>"),
+        prompt.contains(&format!(
+            "Lines to replace:\n<<<{marker}\n## Flow\n\nStep one.\n{marker}>>>"
+        )),
         "{prompt}"
     );
     assert!(
-        prompt.contains("The person's wish for these lines:\n<<<\nMake it shorter.\n>>>"),
+        prompt.contains(&format!(
+            "The person's wish for these lines:\n<<<{marker}\nMake it shorter.\n{marker}>>>"
+        )),
         "{prompt}"
     );
     assert_eq!(fx.text(), TEXT, "a start writes nothing");
@@ -723,8 +742,10 @@ async fn a_second_start_on_a_board_waits_for_the_first_but_another_board_goes() 
     let error = fx.start("two").await.unwrap_err();
     assert_eq!(code(&error), (ErrorKind::Conflict, "doc-revision-running"));
     assert_eq!(fx.runner.specs.lock().unwrap().len(), 1);
+    let first_marker = marker_of(&fx.last_spec().stdin.unwrap());
     let other = fx.start_on(fx.other, (5, 7), "three").await.unwrap();
     assert_ne!(other.run, first.run);
+    assert_ne!(marker_of(&fx.last_spec().stdin.unwrap()), first_marker);
     assert_eq!(
         fx.runs.get(other.run).await.unwrap().label().as_str(),
         format!("doc-revision {}", fx.other)
@@ -840,7 +861,8 @@ async fn the_document_the_range_and_the_instruction_are_checked_before_a_run_sta
     let last = fx.start_doc(SPEC, (12, 12), &long, &hash).await.unwrap();
     assert_eq!(last.original, "");
     let prompt = fx.last_spec().stdin.unwrap();
-    assert!(prompt.contains(&format!("<<<\n{long}\n>>>")));
+    let marker = marker_of(&prompt);
+    assert!(prompt.contains(&format!("<<<{marker}\n{long}\n{marker}>>>")));
 
     let missing = Id::from_uuid(uuid::Uuid::now_v7());
     let error = fx
@@ -859,6 +881,26 @@ async fn the_document_the_range_and_the_instruction_are_checked_before_a_run_sta
         .await
         .unwrap_err();
     assert_eq!(code(&error), (ErrorKind::NotFound, "board-not-found"));
+}
+
+#[tokio::test]
+async fn lines_over_the_answer_cap_are_refused_before_a_run_starts() {
+    let fx = fixture().await;
+    let cap = 256 * 1024;
+    let big = format!("# Big\n{}\n", "x".repeat(cap + 1));
+    fx.put(SPEC, &big);
+    let hash = doc_hash(&big);
+    let error = fx.start_doc(SPEC, (2, 2), "x", &hash).await.unwrap_err();
+    assert_eq!(code(&error), (ErrorKind::Invalid, "doc-range-invalid"));
+    assert_eq!(field(&error), ["endLine"]);
+    assert_eq!(fx.runs.list(10).await.unwrap(), Vec::new());
+    assert!(fx.runner.specs.lock().unwrap().is_empty());
+    // lines of exactly the cap are fine
+    let edge = format!("# Edge\n{}\n", "x".repeat(cap));
+    fx.put(SPEC, &edge);
+    fx.start_doc(SPEC, (2, 2), "x", &doc_hash(&edge))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

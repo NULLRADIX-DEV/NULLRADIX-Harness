@@ -242,6 +242,7 @@ mod tests {
     use axum::http::Request;
     use serde_json::{Value, json};
 
+    use super::REVISION_BODY_MAX;
     use crate::tests::{TestApi, bearer, in_run, in_session, send, test_api};
 
     const SPEC: &str = "docs/superpowers/specs/a.md";
@@ -470,5 +471,57 @@ mod tests {
             (status, problem["code"].as_str()),
             (409, Some("run-finished"))
         );
+    }
+
+    /// POSTs `text` as it is, so a test controls the bytes of the body.
+    async fn post_raw(api: &TestApi, url: &str, text: String) -> (u16, Value) {
+        let request = bearer(Request::post(url), &api.token)
+            .header("content-type", "application/json")
+            .body(Body::from(text))
+            .unwrap();
+        let (status, _, json) = send(&api.router, request).await;
+        (status.as_u16(), json)
+    }
+
+    fn raw_body(hash: &str, instruction: &str) -> String {
+        format!(
+            r#"{{"path":"{SPEC}","startLine":3,"endLine":4,"instruction":"{instruction}","expectedHash":"{hash}"}}"#
+        )
+    }
+
+    #[tokio::test]
+    async fn a_body_over_the_limit_is_refused_and_one_at_the_top_end_is_read() {
+        let api = test_api().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (base, _) = board_with_spec(&api, &dir).await;
+        let url = format!("{base}/revisions");
+        let (_, file) = call(Request::get(format!("{base}/file?path={SPEC}")), &api, None).await;
+        let hash = file["hash"].as_str().unwrap().to_owned();
+
+        let over = raw_body(&hash, &"x".repeat(REVISION_BODY_MAX));
+        assert!(over.len() > REVISION_BODY_MAX);
+        // like the other doc routes, ApiJson renders the limit as 422 input-invalid
+        let (status, problem) = post_raw(&api, &url, over).await;
+        assert_eq!(
+            (status, problem["code"].as_str()),
+            (422, Some("input-invalid"))
+        );
+        let (_, list) = call(Request::get("/api/v1/runs"), &api, None).await;
+        assert_eq!(list["items"], json!([]));
+
+        // 2000 four-byte characters are 4000 units; escaped as surrogate pairs they take 24 KB
+        let escaped = "\\ud83d\\ude00".repeat(2000);
+        let top = raw_body(&hash, &escaped);
+        assert!(
+            top.len() > 24_000 && top.len() < REVISION_BODY_MAX,
+            "{}",
+            top.len()
+        );
+        std::fs::create_dir_all(api.runs_dir.path().join("drafts")).unwrap();
+        let (status, problem) = post_raw(&api, &url, top).await;
+        // the test runner cannot start anything: the body passed the limit and the checks
+        assert_eq!(status, 503, "{problem}");
+        let (_, list) = call(Request::get("/api/v1/runs"), &api, None).await;
+        assert_eq!(list["items"].as_array().unwrap().len(), 1);
     }
 }

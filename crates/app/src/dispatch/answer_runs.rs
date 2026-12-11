@@ -70,6 +70,17 @@ pub enum AnswerState {
     Cancelled,
 }
 
+/// A random marker for the text blocks of one prompt; nothing a person wrote can guess it.
+pub fn new_marker() -> Result<String, AppError> {
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes).map_err(|error| {
+        AppError::internal(std::io::Error::other(format!(
+            "no system randomness: {error}"
+        )))
+    })?;
+    Ok(crate::auth::hex(&bytes))
+}
+
 pub struct AnswerRuns {
     parts: AnswerParts,
     /// Labels whose run is being started; a second start under one fails.

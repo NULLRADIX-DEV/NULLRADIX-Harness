@@ -8,7 +8,7 @@ use nullradix_domain::{Board, Id, Project, Run};
 use uuid::Uuid;
 
 use super::{DocsService, doc_changed, doc_range_invalid};
-use crate::dispatch::answer_runs::{AnswerFailureKind, AnswerRuns, AnswerState};
+use crate::dispatch::answer_runs::{AnswerFailureKind, AnswerRuns, AnswerState, new_marker};
 use crate::runs::{DOC_REVISION_LABEL_PREFIX, RunService};
 use crate::{AppError, FieldProblem};
 
@@ -103,6 +103,18 @@ fn instruction_invalid(error: &RevisionError) -> AppError {
     }])
 }
 
+/// Claude cannot answer with more than the answer cap, so lines over it are not revised.
+fn original_too_large() -> AppError {
+    let message = format!(
+        "the lines have more than {} bytes: choose fewer lines",
+        doc_revision::ANSWER_MAX
+    );
+    AppError::invalid("doc-range-invalid", message.clone()).with_fields(vec![FieldProblem {
+        field: String::from("endLine"),
+        message,
+    }])
+}
+
 impl DocRevisions {
     #[must_use]
     pub fn new(docs: Arc<DocsService>, answers: Arc<AnswerRuns>, runs: Arc<RunService>) -> Self {
@@ -126,6 +138,9 @@ impl DocRevisions {
         }
         let original = line_range(&file.content, input.start_line, input.end_line)
             .map_err(doc_range_invalid)?;
+        if original.len() > doc_revision::ANSWER_MAX {
+            return Err(original_too_large());
+        }
         let instruction = doc_revision::revision_text(input.instruction)
             .map_err(|error| instruction_invalid(&error))?;
         let context = doc_revision::context(
@@ -134,7 +149,13 @@ impl DocRevisions {
             input.start_line,
             input.end_line,
         );
-        let prompt = doc_revision::prompt(file.path.as_str(), &context, &original, &instruction);
+        let prompt = doc_revision::prompt(
+            file.path.as_str(),
+            &context,
+            &original,
+            &instruction,
+            &new_marker()?,
+        );
         let run = self
             .answers
             .start(&label_of(board), prompt, running(board))
