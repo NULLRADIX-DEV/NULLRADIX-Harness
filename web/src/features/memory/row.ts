@@ -18,7 +18,10 @@ function fileName(path: string): string {
   );
 }
 
-// Where the entry comes from: person, source file, import, or the run or session of an agent.
+// An interactive Claude Code session writes as claude-code:KEY, KEY being its project or none.
+const CLAUDE_CODE_PREFIX = 'claude-code:';
+
+// Where the entry comes from: person, file, import, Claude Code session, or agent run or session.
 export function sourceLabel(entry: {
   origin: string;
   proposedBy?: string | null;
@@ -31,9 +34,12 @@ export function sourceLabel(entry: {
       : `File (${fileName(entry.sourcePath)})`;
   }
   if (entry.origin !== 'agent') return 'Person';
-  return entry.proposedBy == null || entry.proposedBy === ''
-    ? 'Agent'
-    : `Agent (${entry.proposedBy})`;
+  const writer = entry.proposedBy ?? '';
+  if (writer.startsWith(CLAUDE_CODE_PREFIX)) {
+    const project = writer.slice(CLAUDE_CODE_PREFIX.length);
+    return project === '' || project === 'none' ? 'Claude Code' : `Claude Code (${project})`;
+  }
+  return writer === '' ? 'Agent' : `Agent (${writer})`;
 }
 
 // What a row says: the title, or for a slug title (no space) its summary, then the other muted.

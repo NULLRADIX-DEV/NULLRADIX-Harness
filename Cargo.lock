@@ -1624,6 +1624,7 @@ dependencies = [
  "nullradix-runner",
  "nullradix-store",
  "parking_lot 0.13.0",
+ "percent-encoding",
  "serde",
  "serde_json",
  "sha2",

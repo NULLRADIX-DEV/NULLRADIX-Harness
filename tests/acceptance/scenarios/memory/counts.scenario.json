@@ -75,7 +75,7 @@
       }
     },
     {
-      "name": "an agent rule is a proposal",
+      "name": "an agent rule is active at once",
       "http": {
         "method": "POST",
         "path": "/api/v1/memory",
@@ -92,7 +92,7 @@
       "http": { "method": "GET", "path": "/api/v1/memory/counts?state=active" }
     },
     {
-      "name": "the proposals",
+      "name": "no proposal is left",
       "http": { "method": "GET", "path": "/api/v1/memory/counts?state=proposed" }
     },
     {

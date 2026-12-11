@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use nullradix_app::memory::{
     AreaCount, GraphFilter, GraphLookup, GraphNode, GraphRows, MATCH_END, MATCH_START,
     MemoryCursor, MemoryFilter, MemoryPage, MemoryRepository, MemorySummary, MemoryView,
-    MemoryWrite, ProposalTotals, ScopeFilter, SourceFileState, missing,
+    MemoryWrite, ScopeFilter, SourceFileState, WriteTotals, missing,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
@@ -585,18 +585,24 @@ impl MemoryWrite for Write {
         Ok(load(&mut self.0, id).await?.map(|view| view.entry))
     }
 
-    async fn proposed_by(&mut self, proposer: &str) -> Result<ProposalTotals, AppError> {
+    async fn written_by(
+        &mut self,
+        writer: &str,
+        since: Timestamp,
+    ) -> Result<WriteTotals, AppError> {
+        let since = since.as_millis();
         let totals = sqlx::query!(
             r#"SELECT COUNT(*) AS "count!: i64",
                    COALESCE(SUM(length(CAST(body AS BLOB))), 0) AS "bytes!: i64"
                FROM memory_entries
-               WHERE proposed_by = ? AND decided_at IS NULL AND state IN ('proposed', 'active')"#,
-            proposer,
+               WHERE proposed_by = ? AND origin = 'agent' AND created_at > ?"#,
+            writer,
+            since,
         )
         .fetch_one(&mut *self.0)
         .await
         .map_err(database)?;
-        Ok(ProposalTotals {
+        Ok(WriteTotals {
             count: u64::try_from(totals.count).map_err(|_| corrupt("count"))?,
             bytes: u64::try_from(totals.bytes).map_err(|_| corrupt("size"))?,
         })

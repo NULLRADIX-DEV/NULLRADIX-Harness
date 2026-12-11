@@ -210,7 +210,7 @@
     }
   },
   {
-    "name": "an agent rule is a proposal",
+    "name": "an agent rule is active at once",
     "request": {
       "body": {
         "body": "Commit with hooks on.",
@@ -238,7 +238,7 @@
         "projectKey": null,
         "proposedBy": "session:s-1",
         "scope": "global",
-        "state": "proposed",
+        "state": "active",
         "tags": [],
         "title": "Never skip hooks",
         "updatedAt": "<TIME>",
@@ -260,7 +260,7 @@
       "json": {
         "items": [
           {
-            "count": 2,
+            "count": 3,
             "projectKey": null
           },
           {
@@ -282,7 +282,7 @@
       "json": {
         "items": [
           {
-            "count": 2,
+            "count": 3,
             "projectKey": null
           },
           {
@@ -295,19 +295,14 @@
     }
   },
   {
-    "name": "the proposals",
+    "name": "no proposal is left",
     "request": {
       "method": "GET",
       "path": "/api/v1/memory/counts?state=proposed"
     },
     "response": {
       "json": {
-        "items": [
-          {
-            "count": 1,
-            "projectKey": null
-          }
-        ]
+        "items": []
       },
       "status": 200
     }
@@ -325,7 +320,7 @@
       "json": {
         "items": [
           {
-            "count": 1,
+            "count": 2,
             "projectKey": null
           },
           {
@@ -382,7 +377,7 @@
       "json": {
         "items": [
           {
-            "count": 2,
+            "count": 3,
             "projectKey": null
           },
           {

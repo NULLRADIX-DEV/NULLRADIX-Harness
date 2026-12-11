@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { summary } from '../../test/memoryServer';
-import { rowText } from './row';
+import { rowText, sourceLabel } from './row';
 
 describe('rowText', () => {
   it('puts the title first and mutes the summary', () => {
@@ -22,5 +22,22 @@ describe('rowText', () => {
       main: 'zumble-mute-404',
       muted: '',
     });
+  });
+});
+
+describe('sourceLabel', () => {
+  it('names a person, a file, an import and an agent run', () => {
+    expect(sourceLabel({ origin: 'person' })).toBe('Person');
+    expect(sourceLabel({ origin: 'import' })).toBe('Import');
+    expect(sourceLabel({ origin: 'file', sourcePath: 'docs/RULES.md' })).toBe('File (RULES.md)');
+    expect(sourceLabel({ origin: 'agent' })).toBe('Agent');
+    expect(sourceLabel({ origin: 'agent', proposedBy: 'run:abc' })).toBe('Agent (run:abc)');
+  });
+
+  it('names an interactive Claude Code session by its project', () => {
+    expect(sourceLabel({ origin: 'agent', proposedBy: 'claude-code:ARC' })).toBe(
+      'Claude Code (ARC)',
+    );
+    expect(sourceLabel({ origin: 'agent', proposedBy: 'claude-code:none' })).toBe('Claude Code');
   });
 });
