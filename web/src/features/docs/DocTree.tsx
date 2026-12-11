@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ChevronRightIcon } from '../../shared/ui/icons';
+import { ClaudeMark } from '../board/ClaudeMark';
 import { FileGlyph, FolderGlyph } from './DocIcons';
 import {
   ancestorIds,
@@ -32,6 +33,7 @@ export function DocTree({
   currentPath,
   since,
   progress,
+  writing,
   href,
   onNavigate,
 }: {
@@ -43,6 +45,8 @@ export function DocTree({
   since: number | null;
   // the spec progress rows by spec; a document with a row shows its pie in place of its icon
   progress?: ReadonlyMap<string, SpecProgress> | undefined;
+  // the document Claude writes tickets for now, if any; its row carries a pulsing mark
+  writing?: string | null | undefined;
   href: (path: string) => string;
   // a document was chosen, by the pointer or the keys
   onNavigate?: () => void;
@@ -158,7 +162,9 @@ export function DocTree({
     const named = fresh
       ? `${node.label}, ${node.kind === 'file' ? 'new' : 'has new documents'}`
       : node.label;
-    const label = counts === null ? named : `${named}, ${progressText(counts)}`;
+    const drafting = node.kind === 'file' && node.doc.path === writing;
+    const counted = counts === null ? named : `${named}, ${progressText(counts)}`;
+    const label = drafting ? `${counted}, Claude is writing tickets` : counted;
     const content = (
       <>
         {node.kind === 'folder' ? (
@@ -176,6 +182,11 @@ export function DocTree({
           <SpecProgressPie counts={counts} />
         )}
         <span className="docs-tree-label">{node.label}</span>
+        {drafting && (
+          <span className="docs-claude" aria-hidden="true">
+            <ClaudeMark />
+          </span>
+        )}
         {fresh && <span className="docs-new-dot" aria-hidden="true" />}
       </>
     );

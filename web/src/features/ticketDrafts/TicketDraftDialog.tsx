@@ -1,24 +1,29 @@
-import { useQuery } from '@tanstack/react-query';
-import { useEffect, useId, useState, type SubmitEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useEffectEvent, useId, useState, type SubmitEvent } from 'react';
 import { ApiProblemError } from '../../shared/api/errors';
 import { Dialog } from '../../shared/ui/Dialog';
 import { useToast } from '../../shared/ui/Toast';
 import type { Board } from '../boards/queries';
 import { ReviewStep, type Leaving } from './DraftReview';
 import {
+  BusyStep,
   FailedStep,
   LoadFailedStep,
   LoadingStep,
+  StartingStep,
   TextStep,
   WaitingStep,
   textLength,
 } from './DraftSteps';
 import { TEXT_MAX, canCreate, inputOf, isEdited, rowsOf, type DraftRow } from './draftModel';
-import { forgetDraft, storedDraft } from './draftStore';
+import { forgetDraft, showRun, storedRun, type DraftDocument, type StoredRun } from './draftStore';
 import {
+  GONE_MESSAGE,
   acceptProblem,
   cancelProblem,
   createdMessage,
+  isBusy,
+  isOver,
   rowProblems,
   startProblem,
   textProblem,
@@ -36,13 +41,6 @@ function isGone(error: unknown): boolean {
   return error instanceof ApiProblemError && error.status === 404;
 }
 
-// A cancel that came too late: the run ended or was never there.
-function isOver(error: unknown): boolean {
-  return (
-    error instanceof ApiProblemError && (error.code === 'run-finished' || error.status === 404)
-  );
-}
-
 const NO_REFUSAL: RowProblems = new Map();
 
 interface Edit {
@@ -50,12 +48,31 @@ interface Edit {
   rows: DraftRow[];
 }
 
-// A rough text becomes drafts in a daemon run; nothing is written to the board before Create.
-export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: () => void }) {
+// A text or a document becomes drafts in a daemon run; nothing is written before Create.
+export function TicketDraftDialog({
+  board,
+  document,
+  resume = false,
+  onClose,
+}: {
+  board: Board;
+  document?: DraftDocument;
+  // show the draft this browser kept for the board instead of starting one
+  resume?: boolean;
+  onClose: () => void;
+}) {
   const titleId = useId();
   const toast = useToast();
+  const client = useQueryClient();
+  const starting = document !== undefined && !resume;
   // the last draft of this board resumes where it was
-  const [runId, setRunId] = useState<string | null>(() => storedDraft(board.id));
+  const [runId, setRunId] = useState<string | null>(() =>
+    starting ? null : (storedRun(board.id)?.runId ?? null),
+  );
+  // the document of the run on show; the tickets are created for it
+  const [from, setFrom] = useState<DraftDocument | null>(() =>
+    starting ? document : (storedRun(board.id)?.document ?? document ?? null),
+  );
   const [text, setText] = useState('');
   const [edit, setEdit] = useState<Edit | null>(null);
   const [leaving, setLeaving] = useState<Leaving | null>(null);
@@ -66,6 +83,13 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
   const accept = useAcceptTicketDrafts();
   const query = useQuery({ ...ticketDraftQuery(runId ?? ''), enabled: runId !== null });
   const draft = runId === null ? undefined : query.data;
+  // the kept run that made a start refuse, to see whether it still writes
+  const other = isBusy(start.error) ? storedRun(board.id) : null;
+  const otherRun = useQuery({
+    ...ticketDraftQuery(other?.runId ?? ''),
+    enabled: other !== null,
+    refetchOnMount: 'always',
+  });
   // a draft the daemon does not know, of another board, or cancelled has nothing to resume
   const stale =
     runId !== null &&
@@ -78,6 +102,17 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
   useEffect(() => {
     if (stale) forgetDraft(board.id, runId);
   }, [stale, runId, board.id]);
+
+  // the ready toast stays away from a run this dialog shows
+  useEffect(() => (active === null ? undefined : showRun(active)), [active]);
+
+  const begin = useEffectEvent(() => {
+    generate();
+  });
+  // only the first start is automatic; Try again starts the next
+  useEffect(() => {
+    if (starting) begin();
+  }, [starting]);
 
   if (shown?.state === 'ready' && edit?.runId !== shown.runId) {
     setEdit({ runId: shown.runId, rows: rowsOf(shown.drafts) });
@@ -98,6 +133,9 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
     accept.reset();
     setRefused(NO_REFUSAL);
     setLeaving(null);
+    setFrom(document ?? null);
+    // a document has no text to go back to: the next run starts at once
+    if (document !== undefined) generate();
   }
 
   function close() {
@@ -126,24 +164,36 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
     });
   }
 
+  function follow(other: StoredRun) {
+    setRunId(other.runId);
+    setFrom(other.document);
+    // the refusal is answered: it must not show again when the text comes back
+    start.reset();
+  }
+
   function generate() {
-    start.mutate(
-      { projectId: board.projectId, boardId: board.id, text },
-      {
-        onSuccess: (started) => {
-          setRunId(started.runId);
-        },
-        // another tab or visit already writes a draft for this board: follow it
-        onError: (error) => {
-          if (!(error instanceof ApiProblemError) || error.code !== 'ticket-draft-running') return;
-          const other = storedDraft(board.id);
-          if (other === null) return;
-          setRunId(other);
-          // the refusal is answered: it must not show again when the text comes back
-          start.reset();
-        },
+    const where = { projectId: board.projectId, boardId: board.id };
+    start.mutate(document === undefined ? { ...where, text } : { ...where, document }, {
+      onSuccess: (started) => {
+        setRunId(started.runId);
+        setFrom(document ?? null);
       },
-    );
+      // another tab or visit already writes a draft for this board: follow it
+      onError: (error) => {
+        if (!isBusy(error)) return;
+        const kept = storedRun(board.id);
+        if (kept === null) return;
+        // only a run that still writes is followed; a ready one keeps waiting for its review
+        void client.query({ ...ticketDraftQuery(kept.runId), staleTime: 0 }).then(
+          (run) => {
+            if (run.state !== 'running') return;
+            // a draft of another document is offered, not opened over this one
+            if (document === undefined || kept.document?.path === document.path) follow(kept);
+          },
+          () => undefined,
+        );
+      },
+    });
   }
 
   function create() {
@@ -157,6 +207,7 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
         boardId: board.id,
         runId: shown.runId,
         drafts: rows.map(inputOf),
+        ...(from === null ? {} : { document: { path: from.path } }),
       },
       {
         onSuccess: (created) => {
@@ -182,6 +233,38 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
   }
 
   function body() {
+    if (active === null && document !== undefined) {
+      if (isBusy(start.error) && other !== null) {
+        if (otherRun.data === undefined || otherRun.isFetching) {
+          return <StartingStep title={document.title} onClose={onClose} />;
+        }
+        if (otherRun.data.state === 'running') {
+          return (
+            <BusyStep
+              other={other.document}
+              onOpen={() => {
+                follow(other);
+              }}
+              onClose={onClose}
+            />
+          );
+        }
+      }
+      if (start.isError) {
+        return (
+          <FailedStep
+            message={startProblem(start.error) ?? GONE_MESSAGE}
+            onRetry={generate}
+            onClose={onClose}
+          />
+        );
+      }
+      // a resumed run that is gone has nothing to show; a new start is not made unasked
+      if (resume && start.isIdle) {
+        return <FailedStep message={GONE_MESSAGE} onRetry={generate} onClose={onClose} />;
+      }
+      return <StartingStep title={document.title} onClose={onClose} />;
+    }
     if (active === null) {
       return (
         <TextStep
@@ -212,10 +295,18 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
         return (
           <WaitingStep
             since={shown.createdAt}
+            fromDocument={from !== null}
             pending={cancel.isPending}
             problem={cancelProblem(cancel.error)}
             onCancel={() => {
-              stop(toText, false);
+              // a document has no text to go back to; a run that ended meanwhile shows its result
+              if (from !== null) {
+                stop(() => {
+                  leave(true);
+                }, false);
+              } else {
+                stop(toText, false);
+              }
             }}
             onDiscard={() => {
               stop(() => {
@@ -287,7 +378,7 @@ export function TicketDraftDialog({ board, onClose }: { board: Board; onClose: (
       backdropDirty={(active === null && text.trim() !== '') || edited}
       backdropPending={pending}
     >
-      <h2 id={titleId}>Tickets from text</h2>
+      <h2 id={titleId}>{from === null ? 'Tickets from text' : `Tickets from ${from.title}`}</h2>
       {body()}
     </Dialog>
   );
