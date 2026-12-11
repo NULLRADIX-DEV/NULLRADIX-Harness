@@ -112,5 +112,7 @@ FunctionEnd
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  ; the sender of the toasts, written by the daemon at start
+  DeleteRegKey HKCU "Software\Classes\AppUserModelId\NULLRADIX.Notifications"
   !insertmacro NULLRADIX_STEP path-remove "Removing NULLRADIX from the PATH"
 !macroend

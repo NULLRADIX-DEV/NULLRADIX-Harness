@@ -107,6 +107,19 @@ fn the_installer_carries_the_images_and_icon_of_legacy() {
 }
 
 #[test]
+fn the_uninstaller_removes_the_toast_sender_of_the_release_only() {
+    let uninstall = HOOKS
+        .split("!macro NSIS_HOOK_POSTUNINSTALL")
+        .nth(1)
+        .and_then(|rest| rest.split("!macroend").next())
+        .unwrap();
+    let key = r#"DeleteRegKey HKCU "Software\Classes\AppUserModelId\NULLRADIX.Notifications""#;
+    assert!(uninstall.contains(key), "{uninstall}");
+    // the dev sender belongs to no install and is never touched
+    assert!(!HOOKS.contains("NULLRADIX.Notifications.Dev"));
+}
+
+#[test]
 fn the_installer_files_are_ascii() {
     // NSIS and Windows PowerShell 5 read files without a BOM in the ANSI code page
     assert!(HOOKS.is_ascii());

@@ -324,7 +324,8 @@ async fn serve(
         Arc::new(SystemClock),
         signal.clone(),
     ));
-    let notifications = start_notifier(config, &notification_settings, &account_services.vault);
+    let notifications =
+        start_notifier(config, &notification_settings, &account_services.vault).await;
     let notice_worker = notifications.start();
     let board = start_board(&store, &runners, &signal, &notifications).await?;
     let (code_map_service, mut code_map) =
@@ -1176,14 +1177,15 @@ async fn start_plugin_refresh(
 }
 
 /// Notices through the settings; a home override, as tests use, has no desktop toast.
-fn start_notifier(
+async fn start_notifier(
     config: &Config,
     settings: &Arc<NotificationSettingsService>,
     vault: &Arc<SecretVault>,
 ) -> Arc<NotificationService> {
     let mut channels = Channels::new();
     if !config.isolated {
-        channels.insert(ChannelKind::Desktop, Arc::new(ToastNotifier::new()));
+        let toasts = ToastNotifier::new(config.profile, config.paths.data.clone()).await;
+        channels.insert(ChannelKind::Desktop, Arc::new(toasts));
     }
     Arc::new(NotificationService::new(
         settings.clone(),
