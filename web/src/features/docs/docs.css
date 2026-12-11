@@ -385,12 +385,14 @@
 }
 
 .docs-md.is-editable {
-  padding-right: var(--space-7);
+  padding-right: calc(2 * var(--space-7));
 }
 
 .docs-heading-edit {
   position: absolute;
   right: 0;
+  display: flex;
+  gap: var(--space-1);
   transform: translateY(-50%);
   user-select: none;
 }

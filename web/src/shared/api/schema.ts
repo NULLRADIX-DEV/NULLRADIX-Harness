@@ -1193,6 +1193,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/notifications/telegram/chats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["telegram_chats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/notifications/test": {
         parameters: {
             query?: never;
@@ -7280,6 +7296,16 @@ export interface components {
             /** @description Such as `origin/release`, or the branch or commit of the main checkout. */
             from: string;
         };
+        /** @description A chat the Telegram bot saw lately. */
+        TelegramChatDto: {
+            /** @description The chat id as text: group ids are negative. */
+            id: string;
+            title: string;
+        };
+        /** @description The chats of the Telegram bot, newest first, at most 20. */
+        TelegramChatList: {
+            items: components["schemas"]["TelegramChatDto"][];
+        };
         TelegramDto: {
             chatId: string;
             enabled: boolean;
@@ -12844,6 +12870,70 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    telegram_chats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The chats the bot saw in its recent updates, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramChatList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a token, a run or a session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `notification-channel-not-ready`: no bot token is stored, or Telegram is not available on this machine; `vault-changed` when the secret vault changed meanwhile */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `notification-failed`: Telegram did not answer or refused; the detail holds its answer, or says that the bot uses a webhook or that another program reads its updates */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The secret store did not answer: `secret-store-failed` */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
