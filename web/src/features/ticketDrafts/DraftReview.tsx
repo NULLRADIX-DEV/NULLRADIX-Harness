@@ -19,7 +19,8 @@ export type Leaving = 'close' | 'discard' | 'retry';
 
 const NO_PROBLEMS: ReadonlyMap<string, string> = new Map();
 
-function LeftOut({ dropped }: { dropped: readonly DroppedDraft[] }) {
+// Shared with the question review: both lists name a suggestion by its place and a reason.
+export function LeftOut({ dropped }: { dropped: readonly DroppedDraft[] }) {
   if (dropped.length === 0) return null;
   return (
     <Alert tone="info" title={leftOutTitle(dropped.length)}>

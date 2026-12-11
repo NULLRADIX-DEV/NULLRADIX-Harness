@@ -136,10 +136,18 @@ export function BusyStep({
   );
 }
 
-export function LoadFailedStep({ onRetry, onClose }: { onRetry: () => void; onClose: () => void }) {
+export function LoadFailedStep({
+  title = 'Tickets from text',
+  onRetry,
+  onClose,
+}: {
+  title?: string;
+  onRetry: () => void;
+  onClose: () => void;
+}) {
   return (
     <>
-      <StepHeading>Tickets from text</StepHeading>
+      <StepHeading>{title}</StepHeading>
       <Alert tone="danger" title="Could not load the draft." onRetry={onRetry} />
       <div className="actions">
         <Button type="button" onClick={onClose}>
@@ -151,6 +159,7 @@ export function LoadFailedStep({ onRetry, onClose }: { onRetry: () => void; onCl
 }
 
 export function WaitingStep({
+  heading = 'Writing tickets...',
   since,
   fromDocument = false,
   pending,
@@ -158,6 +167,7 @@ export function WaitingStep({
   onCancel,
   onDiscard,
 }: {
+  heading?: string;
   since: number;
   // a document has no text to go back to, so Cancel is the only way out
   fromDocument?: boolean;
@@ -168,7 +178,7 @@ export function WaitingStep({
 }) {
   return (
     <>
-      <StepHeading>Writing tickets...</StepHeading>
+      <StepHeading>{heading}</StepHeading>
       <p className="muted draft-elapsed">
         Claude is reading the {fromDocument ? 'document' : 'description'}. Elapsed{' '}
         <Elapsed since={since} />
@@ -189,10 +199,12 @@ export function WaitingStep({
 }
 
 export function FailedStep({
+  summary = 'No tickets were written.',
   message,
   onRetry,
   onClose,
 }: {
+  summary?: string;
   message: string;
   onRetry: () => void;
   onClose: () => void;
@@ -200,7 +212,7 @@ export function FailedStep({
   return (
     <>
       <StepHeading>The draft failed</StepHeading>
-      <Alert tone="danger" title="No tickets were written." onRetry={onRetry}>
+      <Alert tone="danger" title={summary} onRetry={onRetry}>
         {message}
       </Alert>
       <div className="actions">
