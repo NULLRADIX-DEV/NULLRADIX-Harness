@@ -126,7 +126,7 @@ fn document_too_large() -> AppError {
         "doc-too-large",
         format!(
             "the document has more than {} characters",
-            ticket_draft::DOC_DRAFT_TEXT_MAX
+            nullradix_domain::doc_draft::DOC_DRAFT_TEXT_MAX
         ),
     )
 }
