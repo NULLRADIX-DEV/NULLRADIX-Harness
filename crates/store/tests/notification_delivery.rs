@@ -56,6 +56,8 @@ struct Fake {
     entered: Notify,
     /// Fails with a text that holds the secret twice, as a careless service would.
     echoes: bool,
+    /// Fails with the secret in other forms: encoded, in pieces, in another case.
+    echoes_forms: bool,
 }
 
 impl Fake {
@@ -69,6 +71,13 @@ impl Fake {
     fn echoing() -> Arc<Self> {
         Arc::new(Self {
             echoes: true,
+            ..Self::default()
+        })
+    }
+
+    fn echoing_forms() -> Arc<Self> {
+        Arc::new(Self {
+            echoes_forms: true,
             ..Self::default()
         })
     }
@@ -99,6 +108,21 @@ impl NoticeChannel for Fake {
         self.entered.notify_one();
         if let Some(gate) = &self.gate {
             gate.acquire().await.unwrap().forget();
+        }
+        if self.echoes_forms {
+            let secret = secret.map_or_else(String::new, |secret| {
+                String::from_utf8_lossy(secret.expose()).into_owned()
+            });
+            let token = secret.rsplit('/').next().unwrap_or_default().to_owned();
+            let encoded = secret.replace(':', "%3A").replace('/', "%2F");
+            return Err(ChannelFailure::new(
+                "rejected",
+                format!(
+                    "bad {encoded} at /api/webhooks/12345/{} and {}",
+                    token.to_ascii_uppercase(),
+                    token.replace('-', "%2D")
+                ),
+            ));
         }
         if self.echoes {
             let secret = secret.map_or_else(String::new, |secret| {
@@ -758,6 +782,32 @@ async fn a_failure_text_never_carries_the_secret_even_where_the_cut_would_split_
     assert_eq!(text.chars().count(), 300);
     // the worker's path through the same send logs and goes on
     f.service.deliver(&notice(NoticeKind::Blocked)).await;
+}
+
+#[tokio::test]
+async fn a_failure_text_never_carries_the_secret_in_another_form() {
+    let fakes = Fakes::plain().with(ChannelKind::Discord, Fake::echoing_forms());
+    let f = build(fakes, 0, None, LONG).await;
+    f.patch(NotificationPatch {
+        discord: Some(DiscordPatch {
+            enabled: Some(true),
+            ..DiscordPatch::default()
+        }),
+        ..NotificationPatch::default()
+    })
+    .await;
+    f.seed(RemoteChannel::Discord, WEBHOOK).await;
+    let error = f.service.test(ChannelKind::Discord).await.unwrap_err();
+    let text = error.message();
+    assert!(text.contains("[secret]"), "{text}");
+    for part in [
+        "webhook-token-value",
+        "webhook%2Dtoken",
+        "WEBHOOK-TOKEN",
+        "%2F12345%2F",
+    ] {
+        assert!(!text.contains(part), "{text}");
+    }
 }
 
 #[tokio::test]

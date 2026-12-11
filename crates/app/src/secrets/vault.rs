@@ -236,6 +236,12 @@ impl fmt::Debug for Sealed {
 pub struct Plaintext(Zeroizing<Vec<u8>>);
 
 impl Plaintext {
+    /// Wraps bytes, so they are wiped on drop; for the test doubles of `testing`.
+    #[must_use]
+    pub(super) fn new(bytes: Vec<u8>) -> Self {
+        Self(Zeroizing::new(bytes))
+    }
+
     #[must_use]
     pub fn expose(&self) -> &[u8] {
         &self.0

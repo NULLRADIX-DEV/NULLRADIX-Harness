@@ -1,18 +1,15 @@
 //! Downloads catalog indexes and theme packages through `curl`; every supported system ships it.
 
-use std::fmt::Write as _;
-use std::net::IpAddr;
 use std::process::Stdio;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_app::theme_catalog::{CatalogFetcher, FetchError};
 use nullradix_app::theme_fetch::{AssetFetcher, Hop};
-use nullradix_domain::{
-    CatalogUrl, EndpointHost, MAX_ASSET_BYTES, MAX_INDEX_BYTES, MAX_PREVIEW_BYTES, Reach,
-    is_public_address,
-};
+use nullradix_domain::{CatalogUrl, MAX_ASSET_BYTES, MAX_INDEX_BYTES, MAX_PREVIEW_BYTES, Reach};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use crate::curl::{self, Pin, PinError, Resolve, SystemResolver};
 
 /// Whole download of a package, across redirects and the lookup of host names.
 const PACKAGE_LIMIT: Duration = Duration::from_secs(60);
@@ -30,22 +27,6 @@ const ARCHIVE_LIMIT: Duration = Duration::from_secs(120);
 const TRAILER_ROOM: u64 = 16 * 1024;
 const USER_AGENT: &str = "nullradix-catalog";
 
-/// Looks up the addresses of a host name.
-#[async_trait]
-trait Resolve: Send + Sync {
-    async fn resolve(&self, host: &str, port: u16) -> std::io::Result<Vec<IpAddr>>;
-}
-
-struct SystemResolver;
-
-#[async_trait]
-impl Resolve for SystemResolver {
-    async fn resolve(&self, host: &str, port: u16) -> std::io::Result<Vec<IpAddr>> {
-        let addresses = tokio::net::lookup_host((host, port)).await?;
-        Ok(addresses.map(|address| address.ip()).collect())
-    }
-}
-
 /// Fetches with curl; each hop is checked and the host is pinned to the checked address.
 pub struct CurlCatalogFetcher {
     reach: Reach,
@@ -59,9 +40,6 @@ impl std::fmt::Debug for CurlCatalogFetcher {
             .finish_non_exhaustive()
     }
 }
-
-/// Host, port and every checked address of the host.
-type Pin = (String, u16, Vec<IpAddr>);
 
 struct Answer {
     status: u16,
@@ -80,23 +58,12 @@ impl CurlCatalogFetcher {
 
     /// The address curl connects to; a name must resolve to public addresses only.
     async fn pin(&self, url: &CatalogUrl) -> Result<Option<Pin>, FetchError> {
-        let endpoint = url.endpoint().ok_or(FetchError::Refused)?;
-        let host = match endpoint.host {
-            EndpointHost::Address(_) => return Ok(None),
-            EndpointHost::Name(name) => name,
-        };
-        let addresses = self
-            .resolver
-            .resolve(&host, endpoint.port)
+        curl::pin_host(self.resolver.as_ref(), self.reach, url)
             .await
-            .map_err(|_| FetchError::Unreachable)?;
-        if self.reach == Reach::Public && addresses.iter().any(|ip| !is_public_address(*ip)) {
-            return Err(FetchError::Refused);
-        }
-        if addresses.is_empty() {
-            return Err(FetchError::Unreachable);
-        }
-        Ok(Some((host, endpoint.port, addresses)))
+            .map_err(|error| match error {
+                PinError::Refused => FetchError::Refused,
+                PinError::Unreachable => FetchError::Unreachable,
+            })
     }
 
     /// The request as a curl config; nothing about it appears on a command line.
@@ -117,20 +84,8 @@ impl CurlCatalogFetcher {
             quoted(url.as_str()),
             limit.as_secs(),
         );
-        if let Some((host, port, addresses)) = pin {
-            let addresses: Vec<String> = addresses
-                .iter()
-                .map(|address| match address {
-                    IpAddr::V4(address) => address.to_string(),
-                    IpAddr::V6(address) => format!("[{address}]"),
-                })
-                .collect();
-            let _ = writeln!(
-                config,
-                "resolve = \"{}:{port}:{}\"",
-                quoted(host),
-                addresses.join(",")
-            );
+        if let Some(pin) = pin {
+            config.push_str(&curl::resolve_line(pin));
         }
         config
     }
@@ -315,7 +270,7 @@ impl AssetFetcher for CurlAssetFetcher {
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::net::{IpAddr, TcpListener};
     use std::sync::mpsc;
     use std::thread;
 

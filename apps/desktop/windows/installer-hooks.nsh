@@ -112,5 +112,10 @@ FunctionEnd
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  ; an update keeps the sender of the toasts; an uninstall by another user clears only that user's HKCU
+  StrCmp $UpdateMode 1 nullradix_sender_kept
+  StrCmp $EXEDIR $INSTDIR nullradix_sender_kept
+  DeleteRegKey HKCU "Software\Classes\AppUserModelId\NULLRADIX.Notifications"
+  nullradix_sender_kept:
   !insertmacro NULLRADIX_STEP path-remove "Removing NULLRADIX from the PATH"
 !macroend

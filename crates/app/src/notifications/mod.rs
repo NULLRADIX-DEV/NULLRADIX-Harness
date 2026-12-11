@@ -2,5 +2,6 @@
 
 pub mod attention;
 pub mod channel;
+pub mod redact;
 pub mod service;
 pub mod texts;
