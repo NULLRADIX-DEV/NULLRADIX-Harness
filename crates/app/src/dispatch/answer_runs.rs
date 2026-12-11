@@ -121,21 +121,45 @@ impl AnswerRuns {
         prompt: String,
         running: AppError,
     ) -> Result<Run, AppError> {
-        if !self.starting.lock().insert(label.to_owned()) {
+        self.start_guarded(label, label, false, prompt, running)
+            .await
+    }
+
+    /// Like `start`, but any running run whose label starts with `prefix` also gets `running`.
+    pub async fn start_under(
+        &self,
+        prefix: &str,
+        label: &str,
+        prompt: String,
+        running: AppError,
+    ) -> Result<Run, AppError> {
+        self.start_guarded(prefix, label, true, prompt, running)
+            .await
+    }
+
+    async fn start_guarded(
+        &self,
+        guard: &str,
+        label: &str,
+        by_prefix: bool,
+        prompt: String,
+        running: AppError,
+    ) -> Result<Run, AppError> {
+        if !self.starting.lock().insert(guard.to_owned()) {
             return Err(running);
         }
         let _place = Starting {
             set: &self.starting,
-            label: label.to_owned(),
+            label: guard.to_owned(),
         };
-        if self
-            .parts
-            .runs
-            .active()
-            .await?
-            .iter()
-            .any(|run| run.label().as_str() == label)
-        {
+        if self.parts.runs.active().await?.iter().any(|run| {
+            let active = run.label().as_str();
+            if by_prefix {
+                active.starts_with(guard)
+            } else {
+                active == guard
+            }
+        }) {
             return Err(running);
         }
         let config = self.parts.config.get().await?.config;

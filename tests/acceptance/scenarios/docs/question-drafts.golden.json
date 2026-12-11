@@ -1,0 +1,629 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a second board",
+    "request": {
+      "body": {
+        "name": "Other"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-4>",
+        "name": "Other",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "field": "items.0.local",
+    "name": "the local runner",
+    "reached": true,
+    "wait": "/api/v1/runners"
+  },
+  {
+    "name": "init a repository",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "-b",
+          "main",
+          "arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "init a repository",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-5>",
+        "label": "init a repository",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "init a repository finished",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-5>"
+  },
+  {
+    "file": "<WORK>/arches/docs/superpowers/specs/2026-01-02-login-design.md",
+    "lines": 0,
+    "name": "a spec"
+  },
+  {
+    "file": "<WORK>/arches/docs/superpowers/plans/2026-01-03-slow.md",
+    "lines": 0,
+    "name": "a plan that sleeps"
+  },
+  {
+    "file": "<WORK>/arches/docs/superpowers/specs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md",
+    "lines": 0,
+    "name": "a document with a long path"
+  },
+  {
+    "name": "repository",
+    "request": {
+      "body": {
+        "path": "<WORK>/arches",
+        "runnerId": "<ID-6>",
+        "version": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/repository"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": "<ID-7>",
+        "repositoryName": "arches",
+        "updatedAt": "<TIME>",
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "repository of the second board",
+    "request": {
+      "body": {
+        "path": "<WORK>/arches",
+        "runnerId": "<ID-6>",
+        "version": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-4>/repository"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-4>",
+        "name": "Other",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": "<ID-7>",
+        "repositoryName": "arches",
+        "updatedAt": "<TIME>",
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "start question drafts",
+    "request": {
+      "body": {
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/question-drafts"
+    },
+    "response": {
+      "json": {
+        "boardId": "<ID-2>",
+        "drafts": [],
+        "dropped": [],
+        "failure": null,
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "runId": "<ID-8>",
+        "state": "running"
+      },
+      "location": "/api/v1/question-drafts/<ID-8>",
+      "status": 202
+    }
+  },
+  {
+    "field": "state",
+    "name": "the drafts are ready",
+    "reached": "ready",
+    "wait": "/api/v1/question-drafts/<ID-8>"
+  },
+  {
+    "name": "the drafts and what was left out",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/question-drafts/<ID-8>"
+    },
+    "response": {
+      "json": {
+        "boardId": "<ID-2>",
+        "drafts": [
+          {
+            "description": "The text names no store. Options: keychain or file.",
+            "source": {
+              "endLine": 7,
+              "heading": "Open questions",
+              "startLine": 7
+            },
+            "title": "Which store keeps the keys?"
+          },
+          {
+            "description": "",
+            "source": null,
+            "title": "Who rotates the keys?"
+          }
+        ],
+        "dropped": [
+          {
+            "index": 1,
+            "reason": "the title is missing"
+          },
+          {
+            "index": 2,
+            "reason": "source left out: the lines must start at 1 or more and not end before they start"
+          }
+        ],
+        "failure": null,
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "runId": "<ID-8>",
+        "state": "ready"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the run is a plain run with a label",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/runs/<ID-8>"
+    },
+    "response": {
+      "json": {
+        "dispatch": null,
+        "label": "question-draft <ID-2> docs/superpowers/specs/2026-01-02-login-design.md",
+        "status": "succeeded"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "start one that sleeps",
+    "request": {
+      "body": {
+        "path": "docs/superpowers/plans/2026-01-03-slow.md"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/question-drafts"
+    },
+    "response": {
+      "json": {
+        "boardId": "<ID-2>",
+        "drafts": [],
+        "dropped": [],
+        "failure": null,
+        "path": "docs/superpowers/plans/2026-01-03-slow.md",
+        "runId": "<ID-9>",
+        "state": "running"
+      },
+      "location": "/api/v1/question-drafts/<ID-9>",
+      "status": 202
+    }
+  },
+  {
+    "name": "a second start on the board",
+    "request": {
+      "body": {
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/question-drafts"
+    },
+    "response": {
+      "json": {
+        "code": "question-draft-running",
+        "detail": "a question draft for board <ID-2> is running already",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:question-draft-running"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "another board can start",
+    "request": {
+      "body": {
+        "path": "docs/superpowers/plans/2026-01-03-slow.md"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-4>/docs/question-drafts"
+    },
+    "response": {
+      "json": {
+        "boardId": "<ID-4>",
+        "drafts": [],
+        "dropped": [],
+        "failure": null,
+        "path": "docs/superpowers/plans/2026-01-03-slow.md",
+        "runId": "<ID-10>",
+        "state": "running"
+      },
+      "location": "/api/v1/question-drafts/<ID-10>",
+      "status": 202
+    }
+  },
+  {
+    "name": "the sleeper is running",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/question-drafts/<ID-9>"
+    },
+    "response": {
+      "json": {
+        "boardId": "<ID-2>",
+        "drafts": [],
+        "dropped": [],
+        "failure": null,
+        "path": "docs/superpowers/plans/2026-01-03-slow.md",
+        "runId": "<ID-9>",
+        "state": "running"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an agent cannot cancel it",
+    "request": {
+      "headers": {
+        "X-Nullradix-Run": "run-1"
+      },
+      "method": "DELETE",
+      "path": "/api/v1/question-drafts/<ID-9>"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "finding open questions stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "cancel it",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/question-drafts/<ID-9>"
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "field": "state",
+    "name": "the draft is cancelled",
+    "reached": "cancelled",
+    "wait": "/api/v1/question-drafts/<ID-9>"
+  },
+  {
+    "name": "the cancelled draft",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/question-drafts/<ID-9>"
+    },
+    "response": {
+      "json": {
+        "boardId": "<ID-2>",
+        "drafts": [],
+        "dropped": [],
+        "failure": null,
+        "path": "docs/superpowers/plans/2026-01-03-slow.md",
+        "runId": "<ID-9>",
+        "state": "cancelled"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "cancel again",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/question-drafts/<ID-9>"
+    },
+    "response": {
+      "json": {
+        "code": "run-finished",
+        "detail": "run <ID-9> has already finished",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:run-finished"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "cancel the other board",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/question-drafts/<ID-10>"
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "field": "state",
+    "name": "the other board is cancelled",
+    "reached": "cancelled",
+    "wait": "/api/v1/question-drafts/<ID-10>"
+  },
+  {
+    "name": "a path that is no document",
+    "request": {
+      "body": {
+        "path": "docs/superpowers/specs/none.md"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/question-drafts"
+    },
+    "response": {
+      "json": {
+        "code": "doc-not-found",
+        "detail": "the path is not a document of this board",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:doc-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "a path outside the checkout",
+    "request": {
+      "body": {
+        "path": "../secret.md"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/question-drafts"
+    },
+    "response": {
+      "json": {
+        "code": "doc-not-found",
+        "detail": "the path is not a document of this board",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:doc-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "a path too long for the run label",
+    "request": {
+      "body": {
+        "path": "docs/superpowers/specs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/question-drafts"
+    },
+    "response": {
+      "json": {
+        "code": "doc-path-too-long",
+        "detail": "the path is too long to name a question draft run",
+        "errors": [
+          {
+            "field": "path",
+            "message": "the path is too long to name a question draft run"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:doc-path-too-long"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown field",
+    "request": {
+      "body": {
+        "extra": true,
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/question-drafts"
+    },
+    "response": {
+      "json": {
+        "code": "input-invalid",
+        "detail": "Failed to deserialize the JSON body into the target type: extra: unknown field `extra`, expected `path` at line 2 column 9",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:input-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "no path",
+    "request": {
+      "body": {},
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/question-drafts"
+    },
+    "response": {
+      "json": {
+        "code": "input-invalid",
+        "detail": "Failed to deserialize the JSON body into the target type: missing field `path` at line 1 column 2",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:input-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an agent cannot start one",
+    "request": {
+      "body": {
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md"
+      },
+      "headers": {
+        "X-Nullradix-Run": "run-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/question-drafts"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "finding open questions stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an unknown draft",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/question-drafts/<ID-11>"
+    },
+    "response": {
+      "json": {
+        "code": "question-draft-not-found",
+        "detail": "there is no question draft <ID-11>",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:question-draft-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "a run that is no draft",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/question-drafts/<ID-5>"
+    },
+    "response": {
+      "json": {
+        "code": "question-draft-not-found",
+        "detail": "there is no question draft <ID-5>",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:question-draft-not-found"
+      },
+      "status": 404
+    }
+  }
+]
