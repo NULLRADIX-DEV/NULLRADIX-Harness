@@ -55,4 +55,6 @@ pub use source_walk::{
     FolderFile, FolderFiles, ReadText, WalkError, WalkRules, Walked, plain_file, plain_files,
     read_file, read_markdown, read_markdown_head, replace_markdown, walk_markdown,
 };
-pub use toast::show_toast;
+#[cfg(windows)]
+pub use toast::register_toast_app;
+pub use toast::{ToastSpec, show_toast};

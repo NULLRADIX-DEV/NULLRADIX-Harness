@@ -45,12 +45,11 @@ use windows_sys::Win32::System::JobObjects::{
 };
 #[cfg(test)]
 use windows_sys::Win32::System::Registry::{
-    HKEY, KEY_READ, REG_EXPAND_SZ, REG_SZ, RegCloseKey, RegDeleteTreeW, RegOpenKeyExW,
-    RegSetKeyValueW,
+    HKEY, KEY_READ, RegCloseKey, RegDeleteTreeW, RegOpenKeyExW,
 };
 use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_EXPAND_SZ as EXPAND_TYPE, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ,
-    RRF_RT_REG_SZ, RegGetValueW,
+    HKEY_CURRENT_USER, REG_EXPAND_SZ as EXPAND_TYPE, REG_SZ, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ,
+    RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_SUSPENDED,
@@ -384,8 +383,7 @@ fn expand_environment(text: &str) -> String {
     String::from_utf16_lossy(&buffer[..units.min(buffer.len())])
 }
 
-/// Sets a text value below `HKCU`, creating the key; only tests write there, under their own key.
-#[cfg(test)]
+/// Sets a text value below `HKCU`, creating the key.
 pub(crate) fn registry_write_string(
     subkey: &str,
     name: &str,
@@ -400,7 +398,7 @@ pub(crate) fn registry_write_string(
             HKEY_CURRENT_USER,
             subkey.as_ptr(),
             name.as_ptr(),
-            if expandable { REG_EXPAND_SZ } else { REG_SZ },
+            if expandable { EXPAND_TYPE } else { REG_SZ },
             value.as_ptr().cast::<c_void>(),
             size,
         )
