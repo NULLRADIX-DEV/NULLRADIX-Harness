@@ -1,0 +1,116 @@
+/* Delivery cards: choose by clicking; the radio inside is the control */
+.delivery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+.delivery-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast),
+    box-shadow var(--duration-fast);
+}
+
+.delivery-card:hover {
+  border-color: var(--accent);
+}
+
+.delivery-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.delivery-card:has(.delivery-select:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.delivery-card.unavailable {
+  border-style: dashed;
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.delivery-card.unavailable:hover {
+  border-color: var(--line);
+}
+
+.delivery-select {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.delivery-icon {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.delivery-card strong {
+  font-size: var(--text-md);
+}
+
+.delivery-hint {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+/* The events of desktop and browser notices in two columns that fold on a narrow page */
+.event-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-3) var(--space-5);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.event-list:disabled .check {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.setting-control > input[type='time'] {
+  width: 128px;
+}
+
+@media (forced-colors: active) {
+  .event-list:disabled .check {
+    color: GrayText;
+    opacity: 1;
+  }
+
+  .delivery-card.active {
+    outline: 2px solid Highlight;
+  }
+
+  .delivery-card.unavailable {
+    border-color: GrayText;
+    color: GrayText;
+  }
+}

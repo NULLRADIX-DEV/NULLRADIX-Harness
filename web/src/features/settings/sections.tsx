@@ -8,6 +8,12 @@ import { CustomizationsSection } from '../customizations/CustomizationsSection';
 import { CUSTOMIZATION_LABEL } from '../customizations/labels';
 import { DispatcherSection } from '../dispatcher/DispatcherSection';
 import { DISPATCHER_PAGES } from '../dispatcher/pages';
+import {
+  NOTIFICATION_EVENT_LABEL,
+  NOTIFICATION_TEXT,
+  NOTIFICATIONS_LABEL,
+} from '../notifications/labels';
+import { NotificationsSection } from '../notifications/NotificationsSection';
 import { MEMORY_SOURCE_LABEL } from '../memory/sources/labels';
 import { MemorySourcesSection } from '../memory/sources/MemorySourcesSection';
 import { PROJECT_LABEL } from '../projects/labels';
@@ -117,6 +123,24 @@ export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = 
       'Pill',
     ],
     Component: InterfaceSection,
+  },
+  {
+    id: 'notifications',
+    group: 'app',
+    title: NOTIFICATIONS_LABEL,
+    hint: 'Desktop, browser and phone notices',
+    icon: 'M6 9a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 21a2 2 0 0 0 4 0',
+    keywords: [
+      ...Object.values(NOTIFICATION_TEXT),
+      ...Object.values(NOTIFICATION_EVENT_LABEL),
+      'notification',
+      'toast',
+      'ntfy',
+      'telegram',
+      'discord',
+      'quiet',
+    ],
+    Component: NotificationsSection,
   },
   {
     id: 'themes',
