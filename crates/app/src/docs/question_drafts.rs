@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
+use nullradix_domain::doc_draft::numbered_lines;
 use nullradix_domain::question_draft::{
-    self, DroppedQuestion, QuestionDraft, QuestionDraftError, document_text_fits, numbered_lines,
+    self, DroppedQuestion, QuestionDraft, QuestionDraftError, document_text_fits,
 };
 use nullradix_domain::{Board, Id, Project, Run};
 use uuid::Uuid;

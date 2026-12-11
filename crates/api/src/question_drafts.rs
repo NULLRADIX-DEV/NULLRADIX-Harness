@@ -6,7 +6,8 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use nullradix_app::auth::decision_needs_person;
 use nullradix_app::docs::{QuestionDraftFailure, QuestionDraftState, QuestionDraftView};
 use nullradix_domain::Id;
-use nullradix_domain::question_draft::{DroppedQuestion, QuestionDraft, QuestionSource};
+use nullradix_domain::doc_draft::DraftSource;
+use nullradix_domain::question_draft::{DroppedQuestion, QuestionDraft};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -55,8 +56,8 @@ fn line_number(line: usize) -> u32 {
     u32::try_from(line).unwrap_or(u32::MAX)
 }
 
-impl From<QuestionSource> for QuestionSourceDto {
-    fn from(source: QuestionSource) -> Self {
+impl From<DraftSource> for QuestionSourceDto {
+    fn from(source: DraftSource) -> Self {
         Self {
             heading: source.heading,
             start_line: line_number(source.start_line),

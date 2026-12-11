@@ -1,8 +1,9 @@
 //! Reads the answer of a question run: the JSON array of questions, typed field by field.
 
+use nullradix_domain::doc_draft::ReadSource;
 use nullradix_domain::question_draft::{
     QUESTION_ANSWER_MAX, QUESTION_DRAFTS_MAX, QuestionDraftError, QuestionDraftSet, QuestionFields,
-    QuestionSource, assemble, read_draft, read_source,
+    assemble, read_draft, read_source,
 };
 use serde_json::{Map, Value};
 
@@ -49,7 +50,7 @@ fn text<'a>(item: &'a Map<String, Value>, name: &str) -> Result<Option<&'a str>,
 }
 
 /// The place of an item; what is wrong with it leaves the place out, never the item.
-fn source(item: &Map<String, Value>) -> Option<Result<QuestionSource, String>> {
+fn source(item: &Map<String, Value>) -> Option<Result<ReadSource, String>> {
     match item.get("source") {
         None | Some(Value::Null) => None,
         Some(Value::Object(place)) => Some(place_of(place)),
@@ -57,7 +58,7 @@ fn source(item: &Map<String, Value>) -> Option<Result<QuestionSource, String>> {
     }
 }
 
-fn place_of(place: &Map<String, Value>) -> Result<QuestionSource, String> {
+fn place_of(place: &Map<String, Value>) -> Result<ReadSource, String> {
     let heading = match place.get("heading") {
         None | Some(Value::Null) => None,
         Some(Value::String(heading)) => Some(heading.as_str()),
@@ -73,6 +74,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use nullradix_domain::doc_draft::DraftSource;
 
     fn item(title: &str) -> Value {
         json!({
@@ -113,7 +115,7 @@ mod tests {
         assert_eq!(set.drafts[0].description, "About A");
         assert_eq!(
             set.drafts[0].source,
-            Some(QuestionSource {
+            Some(DraftSource {
                 heading: Some(String::from("Open")),
                 start_line: 3,
                 end_line: 4,
@@ -268,7 +270,7 @@ mod tests {
         assert_eq!(
             kept,
             [
-                false, false, false, false, false, false, false, false, false, true, true, false
+                false, false, false, false, false, false, true, false, false, true, true, false
             ]
         );
         assert_eq!(
@@ -288,12 +290,20 @@ mod tests {
                 (5, "source left out: the heading is not text"),
                 (
                     6,
-                    "source left out: the heading has more than 400 characters"
+                    "source heading left out: it has more than 400 characters"
                 ),
                 (7, "source left out: the source is not an object"),
                 (8, "source left out: the lines are not whole numbers"),
             ]
         );
+        // a heading over the limit loses only itself, its lines stay
+        let lines = |n: usize| {
+            set.drafts[n]
+                .source
+                .as_ref()
+                .map(|s| (s.heading.clone(), s.start_line))
+        };
+        assert_eq!(lines(6), Some((None, 1)));
         assert_eq!(set.drafts[9].source.as_ref().unwrap().heading, None);
     }
 
