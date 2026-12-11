@@ -15,6 +15,9 @@ import {
   type TreeNode,
 } from './docTreeModel';
 import { readToggled, saveToggled } from './docsStorage';
+import { progressOf, progressText } from './progress/progress';
+import type { SpecProgress } from './progress/queries';
+import { SpecProgressPie } from './progress/SpecProgressBar';
 import type { DocItem } from './queries';
 
 function indent(level: number): number {
@@ -28,6 +31,7 @@ export function DocTree({
   filter,
   currentPath,
   since,
+  progress,
   href,
   onNavigate,
 }: {
@@ -37,6 +41,8 @@ export function DocTree({
   currentPath: string | null;
   // documents changed after this time carry a dot; null marks none
   since: number | null;
+  // the spec progress rows by spec; a document with a row shows its pie in place of its icon
+  progress?: ReadonlyMap<string, SpecProgress> | undefined;
   href: (path: string) => string;
   // a document was chosen, by the pointer or the keys
   onNavigate?: () => void;
@@ -147,9 +153,12 @@ export function DocTree({
     const current = node.kind === 'file' && node.doc.path === currentPath;
     // a folded folder shows the dot of what it hides
     const fresh = since !== null && (node.kind === 'file' || !open) && newestIn(node) > since;
-    const label = fresh
+    const counts =
+      node.kind === 'file' && progress ? progressOf(node.doc.specNames, progress) : null;
+    const named = fresh
       ? `${node.label}, ${node.kind === 'file' ? 'new' : 'has new documents'}`
       : node.label;
+    const label = counts === null ? named : `${named}, ${progressText(counts)}`;
     const content = (
       <>
         {node.kind === 'folder' ? (
@@ -161,8 +170,10 @@ export function DocTree({
         )}
         {node.kind === 'folder' ? (
           <FolderGlyph open={open} />
-        ) : (
+        ) : counts === null ? (
           <FileGlyph group={node.doc.group} />
+        ) : (
+          <SpecProgressPie counts={counts} />
         )}
         <span className="docs-tree-label">{node.label}</span>
         {fresh && <span className="docs-new-dot" aria-hidden="true" />}

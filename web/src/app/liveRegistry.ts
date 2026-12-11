@@ -5,6 +5,7 @@ import { budgetsLive } from '../features/costs/budgetQueries';
 import { costsLive } from '../features/costs/queries';
 import { boardsLive } from '../features/boards/queries';
 import { dispatcherLive } from '../features/dispatcher/queries';
+import { progressLive } from '../features/docs/progress/queries';
 import { docsLive } from '../features/docs/queries';
 import { inboxLive } from '../features/inbox/queries';
 import { knownValuesLive } from '../features/knownValues/queries';
@@ -63,6 +64,7 @@ export const liveRegistry = defineChangeRegistry(
   pluginLive,
   memorySourcesLive,
   docsLive,
+  progressLive,
   searchLive,
   costsLive,
   budgetsLive,

@@ -37,6 +37,7 @@ mod limits;
 mod login;
 mod mcp;
 mod mcp_code;
+mod mcp_docs;
 mod memory;
 mod memory_sources;
 mod merge;
@@ -203,7 +204,7 @@ pub use dispatcher_prompts::{
 };
 pub use doc_comments::{
     CreateDocComment, DocCommentDto, DocCommentFilterDto, DocCommentListDto, DocCommentStatusDto,
-    EditDocComment, ReopenDocComment, ResolveDocComment,
+    EditDocComment, ReopenDocComment, ResolveDocComment, comment_text, no_comments,
 };
 pub use doc_revisions::{
     DocRevisionDto, DocRevisionFailureDto, DocRevisionStateDto, StartDocRevision,
@@ -1011,7 +1012,30 @@ pub(crate) mod tests {
 
     use super::*;
 
+    /// The kinds of the notices the questions of a test API sent.
+    #[derive(Debug, Default)]
+    pub(crate) struct NoticeLog(std::sync::Mutex<Vec<nullradix_app::notifier::NoticeKind>>);
+
+    impl NoticeLog {
+        /// What was sent since the last call.
+        pub(crate) fn taken(&self) -> Vec<nullradix_app::notifier::NoticeKind> {
+            std::mem::take(&mut *self.0.lock().unwrap())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl nullradix_app::notifier::Notifier for NoticeLog {
+        async fn notify(
+            &self,
+            notice: &nullradix_app::notifier::Notice,
+        ) -> Result<(), nullradix_app::AppError> {
+            self.0.lock().unwrap().push(notice.kind);
+            Ok(())
+        }
+    }
+
     pub(crate) struct TestApi {
+        pub(crate) notices: Arc<NoticeLog>,
         pub(crate) router: Router,
         pub(crate) token: Secret,
         pub(crate) auth: Arc<AuthService>,
@@ -1063,6 +1087,7 @@ pub(crate) mod tests {
         store: &Arc<Store>,
         runners: &Arc<RunnerService>,
         signal: &ChangeSignal,
+        notices: &Arc<NoticeLog>,
     ) -> TicketServices {
         let tickets = Arc::new(TicketService::new(
             store.clone(),
@@ -1079,15 +1104,18 @@ pub(crate) mod tests {
             Arc::new(UuidV7Generator),
             signal.clone(),
         ));
-        let questions = Arc::new(QuestionService::new(
-            store.clone(),
-            store.clone(),
-            store.clone(),
-            store.clone(),
-            Arc::new(SystemClock),
-            Arc::new(UuidV7Generator),
-            signal.clone(),
-        ));
+        let questions = Arc::new(
+            QuestionService::new(
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                Arc::new(UuidV7Generator),
+                signal.clone(),
+            )
+            .with_notifier(notices.clone()),
+        );
         let worktrees = Arc::new(WorktreeService::new(
             tickets.clone(),
             store.clone(),
@@ -1407,8 +1435,9 @@ pub(crate) mod tests {
             Arc::new(UuidV7Generator),
             signal.clone(),
         ));
+        let notices = Arc::new(NoticeLog::default());
         let (tickets, comments, questions, worktrees, notes) =
-            ticket_services(&store, &runners, &signal);
+            ticket_services(&store, &runners, &signal, &notices);
         let reviews = Arc::new(ReviewService::new(nullradix_app::review::ReviewParts {
             tickets: tickets.clone(),
             worktrees: store.clone(),
@@ -1758,6 +1787,7 @@ pub(crate) mod tests {
         TestApi {
             router,
             token,
+            notices,
             auth,
             projects,
             boards,
