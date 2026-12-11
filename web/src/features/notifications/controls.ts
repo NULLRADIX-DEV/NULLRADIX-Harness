@@ -1,4 +1,6 @@
 import { useCallback, useState } from 'react';
+import { fieldErrors } from '../../shared/api/fieldErrors';
+import { problemMessage } from '../../shared/api/problemMessage';
 import {
   useNotificationSettings,
   usePatchNotificationSettings,
@@ -7,7 +9,14 @@ import {
 } from './queries';
 
 // The groups of settings that show a refusal of their own.
-export type SettingsArea = 'delivery' | 'heroImage' | 'events' | 'quietHours';
+export type SettingsArea = 'delivery' | 'heroImage' | 'events' | 'quietHours' | ChannelArea;
+
+// The settings of a channel card that show a refusal where they sit.
+export type ChannelArea =
+  | `${'ntfy' | 'telegram' | 'discord'}.${'enabled' | 'events'}`
+  | 'ntfy.server'
+  | 'ntfy.topic'
+  | 'telegram.chatId';
 
 export interface NotificationControls {
   settings: NotificationSettings;
@@ -43,4 +52,14 @@ export function useNotificationControls(): NotificationControls {
   );
   const problemOf = useCallback((area: SettingsArea) => problems[area], [problems]);
   return { settings, ready, loadFailed, save, problemOf, forget };
+}
+
+// What a refused save of one field says: the daemon's text for the field, else for the whole save.
+export function fieldProblem(problem: unknown, field: string): string | undefined {
+  if (problem === undefined) return undefined;
+  return (
+    fieldErrors(problem)[field] ??
+    problemMessage(problem, {}, 'Could not save the setting.') ??
+    undefined
+  );
 }
