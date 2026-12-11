@@ -8892,6 +8892,86 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/tickets": {
+      "get": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "doc_tickets",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "Path of the document relative to the checkout, such as `docs/adr/0001-x.md`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tickets of the project whose spec is the path, the file name without `.md` or the topic of the document; `heading` and lines only when their `Source:` line names this document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocTicketsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of a board",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`query-invalid`, `path-invalid` for an id that is no UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/boards/{boardId}/known-values": {
       "get": {
         "tags": [
@@ -10053,6 +10133,76 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/spec-progress": {
+      "get": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "spec_progress",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "query",
+            "description": "Lists only the specs with a ticket on this board; the counts stay project-wide.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpecProgressListDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`, `board-not-found` for a board of another project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`path-invalid` or `query-invalid` for an id that is no UUID",
             "content": {
               "application/json": {
                 "schema": {
@@ -22714,6 +22864,75 @@
           "checkout-gone"
         ]
       },
+      "DocTicketDto": {
+        "type": "object",
+        "description": "A ticket whose spec points at a document, with the place of the document it came from.",
+        "required": [
+          "key",
+          "title",
+          "status",
+          "column"
+        ],
+        "properties": {
+          "column": {
+            "$ref": "#/components/schemas/ColumnDto"
+          },
+          "endLine": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Included; none without a source line.",
+            "minimum": 0
+          },
+          "heading": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The heading of its `Source:` line; none without a heading or a source line."
+          },
+          "key": {
+            "type": "string"
+          },
+          "startLine": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "From 1; none without a source line.",
+            "minimum": 0
+          },
+          "status": {
+            "$ref": "#/components/schemas/TicketStatusDto"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "DocTicketsDto": {
+        "type": "object",
+        "required": [
+          "items",
+          "truncated"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocTicketDto"
+            },
+            "description": "By start line, tickets without a source last, then by key; at most 500."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "More than 500 tickets matched; the lowest numbers are listed."
+          }
+        }
+      },
       "DoneGroupingDto": {
         "type": "string",
         "enum": [
@@ -29326,6 +29545,79 @@
           "custom",
           "standard"
         ]
+      },
+      "SpecProgressDto": {
+        "type": "object",
+        "description": "The tickets of one spec by group; every ticket is in one group.",
+        "required": [
+          "spec",
+          "total",
+          "done",
+          "blocked",
+          "waiting",
+          "inProgress",
+          "open",
+          "notNeeded"
+        ],
+        "properties": {
+          "blocked": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "done": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "inProgress": {
+            "type": "integer",
+            "format": "int32",
+            "description": "In planning or in progress.",
+            "minimum": 0
+          },
+          "notNeeded": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "open": {
+            "type": "integer",
+            "format": "int32",
+            "description": "In the backlog or planned, with every dependency met.",
+            "minimum": 0
+          },
+          "spec": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Every group but `notNeeded`.",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Still ahead of the work and waiting on a dependency that is open.",
+            "minimum": 0
+          }
+        }
+      },
+      "SpecProgressListDto": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpecProgressDto"
+            },
+            "description": "By spec."
+          }
+        }
       },
       "StartDispatchRunBody": {
         "type": "object",

@@ -2283,6 +2283,9 @@ mod tests {
             dependency_graph: Arc::new(
                 nullradix_app::dependency_graph::DependencyGraphService::new(store.clone()),
             ),
+            spec_progress: Arc::new(nullradix_app::docs::progress::SpecProgressService::new(
+                store.clone(),
+            )),
             comments,
             questions,
             worktrees,

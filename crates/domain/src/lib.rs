@@ -49,6 +49,7 @@ mod search;
 mod search_logs;
 mod session;
 mod snippet;
+mod spec_progress;
 pub mod step;
 mod text;
 mod theme;
@@ -277,6 +278,7 @@ pub use snippet::{
     SNIPPET_CSS_MAX, SNIPPET_ID_MAX, SNIPPET_ID_MIN, SNIPPET_NAME_MAX, Snippet, SnippetCss,
     SnippetError, SnippetId, SnippetName, SnippetRecord, active_stylesheet,
 };
+pub use spec_progress::{Bucket, SpecProgress, SpecedTicket, bucket, spec_progress};
 pub use step::{STEP_MAX, Step, StepEdit, StepError};
 pub use text::{TextError, optional_text, required_text, utf16_len, utf16_prefix};
 pub use theme::{
