@@ -1,12 +1,11 @@
 import { useId, useState } from 'react';
-import { problemMessage } from '../../shared/api/problemMessage';
 import { inDesktopShell } from '../../shared/lib/desktop';
 import { Alert } from '../../shared/ui/Alert';
 import { Button } from '../../shared/ui/Button';
 import { Panel } from '../../shared/ui/Panel';
 import { Switch } from '../../shared/ui/Switch';
 import { SettingRow } from '../settings/SettingRow';
-import type { NotificationControls } from './controls';
+import { saveMessage, type NotificationControls } from './controls';
 import { NOTIFICATION_TEXT } from './labels';
 import './notifications.css';
 import { canShowNotices, noticePermission, requestNoticePermission } from './permission';
@@ -150,7 +149,7 @@ export function DeliveryPanel({ controls }: { controls: NotificationControls }) 
       )}
       {deliveryProblem !== undefined && (
         <Alert tone="danger" title="Could not change the delivery">
-          {problemMessage(deliveryProblem, {}, SAVE_FALLBACK)}
+          {saveMessage(deliveryProblem, {}, SAVE_FALLBACK)}
         </Alert>
       )}
       {delivery === 'browser' && !shell && canShowNotices() && permission === 'default' && (
@@ -175,7 +174,7 @@ export function DeliveryPanel({ controls }: { controls: NotificationControls }) 
         <SettingRow
           label={NOTIFICATION_TEXT.heroImage}
           hint="Windows only"
-          error={heroProblem === undefined ? null : problemMessage(heroProblem, {}, SAVE_FALLBACK)}
+          error={heroProblem === undefined ? null : saveMessage(heroProblem, {}, SAVE_FALLBACK)}
         >
           {(control) => (
             <Switch

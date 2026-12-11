@@ -1,7 +1,6 @@
-import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import { Panel } from '../../shared/ui/Panel';
-import type { NotificationControls } from './controls';
+import { saveMessage, type NotificationControls } from './controls';
 import { NOTIFICATION_EVENT_LABEL, NOTIFICATION_TEXT } from './labels';
 import { NOTIFICATION_EVENTS, type NotificationEvent } from './queries';
 
@@ -29,7 +28,7 @@ export function EventsPanel({ controls }: { controls: NotificationControls }) {
           : 'The notices that Desktop or Browser delivery shows.'}
       </p>
       {problem !== undefined && (
-        <FormError message={problemMessage(problem, {}, 'Could not save the events.')} />
+        <FormError message={saveMessage(problem, {}, 'Could not save the events.')} />
       )}
       <fieldset className="event-list" disabled={!ready || settings.delivery === 'off'}>
         <legend className="visually-hidden">{NOTIFICATION_TEXT.eventsLegend}</legend>

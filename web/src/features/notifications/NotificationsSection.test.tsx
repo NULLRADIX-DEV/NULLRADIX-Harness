@@ -48,8 +48,9 @@ function card(name: string) {
   return screen.getByRole('radio', { name });
 }
 
+// An event of the Desktop and Browser notices; the channel cards have their own.
 function box(name: string) {
-  return screen.getByRole('checkbox', { name });
+  return within(screen.getByRole('region', { name: 'Events' })).getByRole('checkbox', { name });
 }
 
 // A time typed into a field and left, which is when it is saved.
