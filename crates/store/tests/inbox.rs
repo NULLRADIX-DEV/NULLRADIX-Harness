@@ -144,7 +144,13 @@ async fn reads_waiting_tickets_open_questions_and_notes_in_one_snapshot() {
         ..NewQuestion::default()
     };
     f.questions
-        .create(f.board.project(), &question, Author::default(), &f.person)
+        .create(
+            f.board.project(),
+            &question,
+            Author::default(),
+            false,
+            &f.person,
+        )
         .await
         .unwrap();
     let note = NewNote {

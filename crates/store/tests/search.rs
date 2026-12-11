@@ -247,7 +247,7 @@ impl Fixture {
             ..NewQuestion::default()
         };
         self.questions
-            .create(project, &input, PERSON, &self.person)
+            .create(project, &input, PERSON, false, &self.person)
             .await
             .unwrap()
             .view
