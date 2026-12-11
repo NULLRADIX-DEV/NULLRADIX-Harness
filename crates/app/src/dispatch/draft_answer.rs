@@ -1,7 +1,7 @@
 //! Reads the answer of a draft run: the JSON array of tickets, typed field by field.
 
 use nullradix_domain::ticket_draft::{
-    DRAFT_ANSWER_MAX, DRAFTS_MAX, DraftError, DraftFields, DraftSet, DraftSource, assemble,
+    DRAFT_ANSWER_MAX, DRAFTS_MAX, DraftError, DraftFields, DraftSet, ReadSource, assemble,
     read_draft, read_source,
 };
 use serde_json::{Map, Value};
@@ -45,7 +45,7 @@ fn fields(item: &Value) -> Result<DraftFields<'_>, String> {
 }
 
 /// The place of the item in a document; a wrong one never drops the item, only itself.
-fn source(item: &Map<String, Value>) -> Option<Result<DraftSource, String>> {
+fn source(item: &Map<String, Value>) -> Option<Result<ReadSource, String>> {
     let value = match item.get("source") {
         None | Some(Value::Null) => return None,
         Some(value) => value,
@@ -379,9 +379,8 @@ mod tests {
             placed(json!({ "heading": "Goal", "startLine": 1 })),
             placed(json!({ "heading": 7, "startLine": 1, "endLine": 2 })),
             placed(json!("lines 1-2")),
-            placed(json!({ "heading": "x".repeat(401), "startLine": 1, "endLine": 2 })),
         ]);
-        assert_eq!(set.drafts.len(), 9);
+        assert_eq!(set.drafts.len(), 8);
         assert!(set.drafts.iter().all(|draft| draft.source.is_none()));
         let range =
             "source left out: the lines must start at 1 or more and not end before they start";
@@ -397,11 +396,30 @@ mod tests {
                 (5, whole),
                 (6, "source left out: the heading is not text"),
                 (7, "source left out: it is not an object"),
-                (
-                    8,
-                    "source left out: the heading has more than 400 characters"
-                ),
             ]
+        );
+    }
+
+    #[test]
+    fn a_heading_over_the_limit_loses_only_itself() {
+        let set = parse(&[placed(
+            json!({ "heading": "x".repeat(401), "startLine": 3, "endLine": 5 }),
+        )]);
+        let source = set.drafts[0].source.as_ref().unwrap();
+        assert_eq!(
+            (
+                source.heading.as_deref(),
+                source.start_line,
+                source.end_line
+            ),
+            (None, 3, 5)
+        );
+        assert_eq!(
+            reasons(&set),
+            [(
+                0,
+                "source heading left out: it has more than 400 characters"
+            )]
         );
     }
 

@@ -151,12 +151,19 @@ pub fn document_text_fits(text: &str) -> Result<(), DraftError> {
     Ok(())
 }
 
-/// The place a draft names, checked: lines from 1, the start not after the end, a short heading.
+/// A source read from an answer and a note when its heading was left out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadSource {
+    pub source: DraftSource,
+    pub note: Option<String>,
+}
+
+/// The place a draft names; a heading over the title limit is left out and noted.
 pub fn read_source(
     heading: Option<&str>,
     start_line: Option<u64>,
     end_line: Option<u64>,
-) -> Result<DraftSource, String> {
+) -> Result<ReadSource, String> {
     let (Some(start_line), Some(end_line)) = (start_line, end_line) else {
         return Err(String::from("the lines are not whole numbers"));
     };
@@ -164,24 +171,31 @@ pub fn read_source(
     else {
         return Err(String::from("the lines are not whole numbers"));
     };
+    let heading = heading.map(str::trim).filter(|heading| !heading.is_empty());
+    let too_long = heading.is_some_and(|heading| utf16_len(heading) > TITLE_MAX);
     let source = DraftSource {
-        heading: heading
-            .map(str::trim)
-            .filter(|heading| !heading.is_empty())
-            .map(str::to_owned),
+        heading: heading.filter(|_| !too_long).map(str::to_owned),
         start_line,
         end_line,
     };
-    source_problem(&source).map_or(Ok(source), Err)
+    if let Some(problem) = lines_problem(&source) {
+        return Err(problem);
+    }
+    let note = too_long
+        .then(|| format!("source heading left out: it has more than {TITLE_MAX} characters"));
+    Ok(ReadSource { source, note })
+}
+
+fn lines_problem(source: &DraftSource) -> Option<String> {
+    (source.start_line < 1 || source.end_line < source.start_line)
+        .then(|| String::from("the lines must start at 1 or more and not end before they start"))
 }
 
 /// Why a source breaks its rules, if it does.
 #[must_use]
 pub fn source_problem(source: &DraftSource) -> Option<String> {
-    if source.start_line < 1 || source.end_line < source.start_line {
-        return Some(String::from(
-            "the lines must start at 1 or more and not end before they start",
-        ));
+    if let Some(problem) = lines_problem(source) {
+        return Some(problem);
     }
     source
         .heading
@@ -201,7 +215,7 @@ pub struct DraftFields<'a> {
     /// Positions in the answer; none for an entry that is no position.
     pub depends_on: Vec<Option<usize>>,
     /// The place of a draft from a document; an error is why it is left out.
-    pub source: Option<Result<DraftSource, String>>,
+    pub source: Option<Result<ReadSource, String>>,
 }
 
 /// One item of the answer that passed its field rules; its dependencies are not resolved yet.
@@ -228,7 +242,7 @@ pub fn read_draft(fields: &DraftFields<'_>) -> Result<ReadDraft, String> {
     let (steps, long_steps, extra_steps) = read_steps(&fields.steps);
     let (labels, bad_labels) = read_labels(&fields.labels);
     let (source, source_note) = match &fields.source {
-        Some(Ok(source)) => (Some(source.clone()), None),
+        Some(Ok(read)) => (Some(read.source.clone()), read.note.clone()),
         Some(Err(reason)) => (None, Some(format!("source left out: {reason}"))),
         None => (None, None),
     };
@@ -1182,14 +1196,20 @@ mod tests {
         let read = |heading, start, end| read_source(heading, start, end);
         assert_eq!(
             read(Some("  Goal "), Some(3), Some(3)),
-            Ok(DraftSource {
-                heading: Some(String::from("Goal")),
-                start_line: 3,
-                end_line: 3,
+            Ok(ReadSource {
+                source: DraftSource {
+                    heading: Some(String::from("Goal")),
+                    start_line: 3,
+                    end_line: 3,
+                },
+                note: None,
             })
         );
-        assert_eq!(read(Some(" "), Some(1), Some(9)).unwrap().heading, None);
-        assert_eq!(read(None, Some(1), Some(2)).unwrap().heading, None);
+        assert_eq!(
+            read(Some(" "), Some(1), Some(9)).unwrap().source.heading,
+            None
+        );
+        assert_eq!(read(None, Some(1), Some(2)).unwrap().source.heading, None);
         for (start, end) in [(Some(0), Some(2)), (Some(4), Some(3))] {
             assert_eq!(
                 read(None, start, end),
@@ -1205,10 +1225,43 @@ mod tests {
             );
         }
         let at_cap = "x".repeat(TITLE_MAX);
-        assert!(read(Some(&at_cap), Some(1), Some(1)).is_ok());
+        let at = read(Some(&at_cap), Some(1), Some(1)).unwrap();
         assert_eq!(
-            read(Some(&format!("{at_cap}x")), Some(1), Some(1)),
-            Err(format!("the heading has more than {TITLE_MAX} characters"))
+            (at.source.heading.as_deref(), at.note),
+            (Some(at_cap.as_str()), None)
+        );
+    }
+
+    #[test]
+    fn a_heading_over_the_limit_is_left_out_and_the_lines_stay() {
+        let long = "x".repeat(TITLE_MAX + 1);
+        let read = read_source(Some(&long), Some(4), Some(6)).unwrap();
+        assert_eq!(
+            read.source,
+            DraftSource {
+                heading: None,
+                start_line: 4,
+                end_line: 6,
+            }
+        );
+        assert_eq!(
+            read.note.as_deref(),
+            Some("source heading left out: it has more than 400 characters")
+        );
+        // bad lines still drop the whole source, whatever the heading
+        assert!(read_source(Some(&long), Some(6), Some(4)).is_err());
+        let item = DraftFields {
+            source: Some(Ok(read)),
+            ..fields("A")
+        };
+        let set = set(&[item]);
+        assert_eq!(set.drafts[0].source.as_ref().map(|s| s.start_line), Some(4));
+        assert_eq!(
+            reasons(&set),
+            [(
+                0,
+                "source heading left out: it has more than 400 characters"
+            )]
         );
     }
 

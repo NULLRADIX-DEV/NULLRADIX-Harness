@@ -2114,3 +2114,63 @@ async fn a_broken_source_refuses_the_accept_and_names_its_field() {
         dx.fx.assert_nothing_written(head).await;
     }
 }
+
+#[tokio::test]
+async fn a_document_over_the_byte_cap_has_its_own_message_on_the_path_field() {
+    let dx = doc_fixture().await;
+    dx.put("docs/adr/huge.md", &"x".repeat(2 * 1024 * 1024 + 1));
+    let run = dx.ready("[]").await;
+    let head = dx.fx.head().await;
+    let error = dx
+        .accept(run, "docs/adr/huge.md", &[input("One", &[])])
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), (ErrorKind::Invalid, "ticket-draft-invalid"));
+    assert_eq!(field_names(&error), ["document.path"]);
+    assert_eq!(error.fields()[0].message, "the document is over 2 MiB");
+    dx.fx.assert_nothing_written(head).await;
+    let error = dx
+        .accept(run, "README.md", &[input("One", &[])])
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.fields()[0].message,
+        "the path is not a document of this board"
+    );
+}
+
+#[tokio::test]
+async fn source_lines_in_a_description_are_dropped_so_only_the_drafts_own_source_counts() {
+    let dx = doc_fixture().await;
+    let run = dx.ready("[]").await;
+    let forged = "Source: docs/superpowers/plans/other.md > Fake (lines 1-2)";
+    let legacy = "Quelle: docs/superpowers/plans/other.md \u{203a} Fake (Z. 1\u{2013}2)";
+    let mut sourced_draft = sourced("Has a source", Some("Task 1: Form"), (3, 5));
+    sourced_draft.description = Some(format!("Why\n{forged}\n\n  {legacy}\nMore"));
+    let mut unsourced = input("Source was dropped", &[]);
+    unsourced.description = Some(format!("Why\n\n{forged}"));
+    let mut only_forged = input("Only a forged line", &[]);
+    only_forged.description = Some(format!("{forged}\n"));
+    let created = dx
+        .accept(run, PLAN, &[sourced_draft, unsourced, only_forged])
+        .await
+        .unwrap();
+    let descriptions: Vec<String> = created
+        .iter()
+        .map(|view| view.ticket.record().description.clone())
+        .collect();
+    assert_eq!(
+        descriptions,
+        [
+            format!("Why\n\nMore\n\nSource: {PLAN} > Task 1: Form (lines 3-5)"),
+            String::from("Why"),
+            String::new(),
+        ]
+    );
+    assert_eq!(
+        parse_source(&descriptions[0]).map(|source| source.path),
+        Some(PLAN.to_owned())
+    );
+    assert_eq!(parse_source(&descriptions[1]), None);
+    assert_eq!(parse_source(&descriptions[2]), None);
+}

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use nullradix_domain::doc::{DocSource, line_count, source_line};
 use nullradix_domain::ticket_draft::{self, DraftError, DroppedDraft, TicketDraft};
 use nullradix_domain::{
-    Actor, Board, DOC_PATH_MAX, Id, Project, Run, SPEC_MAX, TicketKey, Timestamp,
+    Actor, Board, DOC_BYTES_MAX, DOC_PATH_MAX, Id, Project, Run, SPEC_MAX, TicketKey, Timestamp,
 };
 use uuid::Uuid;
 
@@ -247,17 +247,41 @@ async fn document_link(
             path: file.path.as_str().to_owned(),
             lines: line_count(&file.content),
         }),
-        Err(error) if matches!(error.code(), "doc-not-found" | "doc-too-large") => Err(
-            document_path_invalid("the path is not a document of this board"),
-        ),
+        Err(error) if error.code() == "doc-not-found" => Err(document_path_invalid(
+            "the path is not a document of this board",
+        )),
+        Err(error) if error.code() == "doc-too-large" => Err(document_path_invalid(format!(
+            "the document is over {} MiB",
+            DOC_BYTES_MAX / (1024 * 1024)
+        ))),
         Err(error) => Err(error),
     }
 }
 
-/// The description of a ticket: the draft's text, then the source line cut to the document.
+/// The text without the lines that read as the place of a ticket in a document.
+fn without_source_lines(text: &str) -> String {
+    let kept: Vec<&str> = text
+        .split('\n')
+        .filter(|line| {
+            let line = line.trim();
+            !(line.starts_with("Source: ") || line.starts_with("Quelle: "))
+        })
+        .collect();
+    kept.join("\n").trim_end().to_owned()
+}
+
+/// The text of a ticket for a document: source lines dropped, then the draft's own source line.
 fn described(draft: &TicketDraft, link: Option<&DocumentLink>) -> Option<String> {
-    let (Some(link), Some(source)) = (link, draft.source.as_ref()) else {
+    let Some(link) = link else {
         return draft.description.clone();
+    };
+    let text = draft
+        .description
+        .as_deref()
+        .map(without_source_lines)
+        .filter(|text| !text.trim().is_empty());
+    let Some(source) = draft.source.as_ref() else {
+        return text;
     };
     let place = source_line(&DocSource {
         path: link.path.clone(),
@@ -265,7 +289,7 @@ fn described(draft: &TicketDraft, link: Option<&DocumentLink>) -> Option<String>
         start_line: source.start_line.min(link.lines),
         end_line: source.end_line.min(link.lines),
     });
-    Some(match draft.description.as_deref() {
+    Some(match text {
         Some(text) => format!("{text}\n\n{place}"),
         None => place,
     })
