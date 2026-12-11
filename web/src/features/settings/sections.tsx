@@ -9,6 +9,8 @@ import { CUSTOMIZATION_LABEL } from '../customizations/labels';
 import { DispatcherSection } from '../dispatcher/DispatcherSection';
 import { DISPATCHER_PAGES } from '../dispatcher/pages';
 import {
+  CHANNEL_NAME,
+  CHANNEL_TEXT,
   NOTIFICATION_EVENT_LABEL,
   NOTIFICATION_TEXT,
   NOTIFICATIONS_LABEL,
@@ -133,6 +135,8 @@ export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = 
     keywords: [
       ...Object.values(NOTIFICATION_TEXT),
       ...Object.values(NOTIFICATION_EVENT_LABEL),
+      ...Object.values(CHANNEL_TEXT),
+      ...Object.values(CHANNEL_NAME),
       'notification',
       'toast',
       'ntfy',

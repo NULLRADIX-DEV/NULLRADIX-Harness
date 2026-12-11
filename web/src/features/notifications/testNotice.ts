@@ -7,10 +7,13 @@ export interface TestFailure {
 }
 
 // Says why a test notice did not go: the channel is not ready, it refused, or something else.
-export function testFailure(error: unknown): TestFailure {
+export function testFailure(
+  error: unknown,
+  noun: 'delivery' | 'channel' = 'delivery',
+): TestFailure {
   if (error instanceof ApiProblemError) {
     if (error.code === 'notification-channel-not-ready') {
-      return { title: 'This delivery is not ready', detail: error.detail };
+      return { title: `This ${noun} is not ready`, detail: error.detail };
     }
     if (error.code === 'notification-failed') {
       return { title: 'The notice did not arrive', detail: error.detail };
