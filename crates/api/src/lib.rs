@@ -253,7 +253,9 @@ pub use notification_settings::{
     SetChannelSecret, TelegramDto, UpdateDiscord, UpdateNotificationSettings, UpdateNtfy,
     UpdateQuietHours, UpdateTelegram,
 };
-pub use notifications::{NotificationChannelDto, TestNotification};
+pub use notifications::{
+    NotificationChannelDto, TelegramChatDto, TelegramChatList, TestNotification,
+};
 pub use plugin::{
     PluginAccountDto, PluginAccountResultDto, PluginAccountStateDto, PluginDto, PluginInstallDto,
     PluginOutcomeDto,
@@ -489,6 +491,7 @@ fn extension_routes(router: OpenApiRouter<ApiState>) -> OpenApiRouter<ApiState> 
             notification_settings::clear_channel_secret
         ))
         .routes(routes!(notifications::test_notification))
+        .routes(routes!(notifications::telegram_chats))
         .routes(routes!(autostart::autostart, autostart::set_autostart))
         .routes(routes!(plugin::plugin))
         .routes(routes!(plugin::install_plugin))
@@ -1368,6 +1371,23 @@ pub(crate) mod tests {
         test_api_around(store, dir, None, Limits::default(), Some(vault)).await
     }
 
+    /// The Telegram bot of the test daemon: it saw one group and one person.
+    struct FixedChats;
+
+    #[async_trait::async_trait]
+    impl nullradix_app::notification_settings::TelegramChats for FixedChats {
+        async fn recent_chats(
+            &self,
+            _token: &str,
+        ) -> Result<Vec<nullradix_app::notification_settings::TelegramChat>, String> {
+            let chat = |id: &str, title: &str| nullradix_app::notification_settings::TelegramChat {
+                id: id.to_owned(),
+                title: title.to_owned(),
+            };
+            Ok(vec![chat("-1001234567890", "Team"), chat("42", "Ada")])
+        }
+    }
+
     async fn test_api_on(
         store: Store,
         dir: tempfile::TempDir,
@@ -1564,12 +1584,15 @@ pub(crate) mod tests {
             Arc::new(SystemClock),
             signal.clone(),
         ));
-        let notification_settings = Arc::new(NotificationSettingsService::new(
-            store.clone(),
-            vault.clone(),
-            Arc::new(SystemClock),
-            signal.clone(),
-        ));
+        let notification_settings = Arc::new(
+            NotificationSettingsService::new(
+                store.clone(),
+                vault.clone(),
+                Arc::new(SystemClock),
+                signal.clone(),
+            )
+            .with_telegram_chats(Arc::new(FixedChats)),
+        );
         let notifications = Arc::new(NotificationService::new(
             notification_settings.clone(),
             vault.clone(),

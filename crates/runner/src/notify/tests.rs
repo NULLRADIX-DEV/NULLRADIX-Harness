@@ -678,3 +678,5 @@ fn failures_are_judged_by_status_and_hide_the_secret() {
         assert_eq!(failure.text, format!("x answered {status}: no"));
     }
 }
+
+mod telegram;

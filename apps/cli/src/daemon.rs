@@ -74,7 +74,7 @@ use nullradix_runner::{
     CurlAssetFetcher, CurlCatalogFetcher, CurlPost, CurlTokenEndpoint, CurlUsageApi,
     DiscordChannel, LocalAccountFolders, LocalChecks, LocalClaudeLogins, LocalDetached,
     LocalLoginRenewal, LocalLoginRunner, LocalRunner, LocalSetup, NtfyChannel, Post,
-    SupervisorCommand, TranscriptRoots,
+    SupervisorCommand, TelegramChannel, TranscriptRoots,
 };
 use nullradix_store::Store;
 use tokio::net::TcpListener;
@@ -319,14 +319,23 @@ async fn serve(
     let roots =
         start_transcript_roots(config, &account_services.accounts, &signal, &shutdown).await?;
     let (runner, runners) = start_runners(config, &store, &signal, roots).await?;
-    let notification_settings = Arc::new(NotificationSettingsService::new(
-        Arc::new(store.clone()),
-        account_services.vault.clone(),
-        Arc::new(SystemClock),
-        signal.clone(),
-    ));
-    let notifications =
-        start_notifier(config, &notification_settings, &account_services.vault).await;
+    let telegram = Arc::new(TelegramChannel::new(Arc::new(CurlPost::new())));
+    let notification_settings = Arc::new(
+        NotificationSettingsService::new(
+            Arc::new(store.clone()),
+            account_services.vault.clone(),
+            Arc::new(SystemClock),
+            signal.clone(),
+        )
+        .with_telegram_chats(telegram.clone()),
+    );
+    let notifications = start_notifier(
+        config,
+        &notification_settings,
+        &account_services.vault,
+        telegram,
+    )
+    .await;
     let notice_worker = notifications.start();
     let board = start_board(&store, &runners, &signal, &notifications).await?;
     let (code_map_service, mut code_map) =
@@ -1182,6 +1191,7 @@ async fn start_notifier(
     config: &Config,
     settings: &Arc<NotificationSettingsService>,
     vault: &Arc<SecretVault>,
+    telegram: Arc<TelegramChannel>,
 ) -> Arc<NotificationService> {
     let mut channels = Channels::new();
     if !config.isolated {
@@ -1191,6 +1201,7 @@ async fn start_notifier(
     let post: Arc<dyn Post> = Arc::new(CurlPost::new());
     channels.insert(ChannelKind::Ntfy, Arc::new(NtfyChannel::new(post.clone())));
     channels.insert(ChannelKind::Discord, Arc::new(DiscordChannel::new(post)));
+    channels.insert(ChannelKind::Telegram, telegram);
     Arc::new(NotificationService::new(
         settings.clone(),
         vault.clone(),
