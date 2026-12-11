@@ -24,7 +24,11 @@ use nullradix_app::dispatch::drafts::{DraftParts, DraftState, TicketDrafts};
 use nullradix_app::dispatch::local_time::UtcTime;
 use nullradix_app::dispatch::state::DispatcherStateService;
 use nullradix_app::dispatcher_config::DispatcherConfigService;
+use nullradix_app::docs::{
+    DocFiles, DocListing, DocRead, DocWrite, DocsService, SidecarRead, SidecarScan, SidecarWrite,
+};
 use nullradix_app::projects::ProjectService;
+use nullradix_app::repositories::RunnerService;
 use nullradix_app::repositories::{BranchCreation, Located};
 use nullradix_app::review::{BranchChanges, BranchFile, FilePatch, ReviewRequest};
 use nullradix_app::runs::{
@@ -48,10 +52,12 @@ use nullradix_app::worktrees::{
 use nullradix_app::{
     AppError, ChangeFeed, ChangeOp, ChangeSignal, Entity, ErrorKind, SystemClock, UuidV7Generator,
 };
-use nullradix_domain::ticket_draft::TicketDraft;
+use nullradix_domain::doc::{DocSource, parse_source};
+use nullradix_domain::ticket_draft::{DraftSource, TicketDraft};
 use nullradix_domain::{
-    Account, AccountSlug, Actor, Board, ConfigDir, DispatchRun, Id, Priority, Project, Run, RunEnd,
-    RunKind, RunLabel, RunOutcome, RunProfile, RunStatus, RunTrigger, TicketKey, TicketStatus,
+    Account, AccountSlug, Actor, Board, ConfigDir, DispatchRun, DocPath, Id, Priority, Project,
+    Run, RunEnd, RunKind, RunLabel, RunOutcome, RunProfile, RunStatus, RunTrigger, TicketKey,
+    TicketStatus, Version,
 };
 use nullradix_store::Store;
 use serde_json::json;
@@ -307,6 +313,7 @@ struct Fixture {
     config: Arc<DispatcherConfigService>,
     accounts: Arc<AccountService>,
     boards: Arc<BoardService>,
+    runners: Arc<RunnerService>,
     tickets: Arc<TicketService>,
     person: Actor,
     drafts: Arc<TicketDrafts>,
@@ -428,7 +435,7 @@ async fn fixture_over(store: Arc<Store>) -> Fixture {
         store.clone(),
         store.clone(),
         store.clone(),
-        runners,
+        runners.clone(),
         clock.clone(),
         ids.clone(),
         signal.clone(),
@@ -474,6 +481,7 @@ async fn fixture_over(store: Arc<Store>) -> Fixture {
         config,
         accounts,
         boards,
+        runners,
         tickets,
         person,
         drafts,
@@ -1182,6 +1190,7 @@ fn input(title: &str, depends_on: &[usize]) -> TicketDraft {
         steps: Vec::new(),
         labels: Vec::new(),
         depends_on: depends_on.to_vec(),
+        source: None,
     }
 }
 
@@ -1254,6 +1263,7 @@ async fn drafts_become_tickets_in_dependency_order_with_the_dependencies_between
             steps: vec![String::from("Form"), String::from("Check")],
             labels: vec![String::from("ui"), String::from("web, api")],
             depends_on: vec![1],
+            source: None,
         },
         input("Check the password", &[]),
         input("Lock the account", &[0]),
@@ -1701,4 +1711,406 @@ async fn a_failure_in_the_third_insert_leaves_no_ticket_and_takes_no_number() {
     // the numbers the first two took went back with them
     let created = fx.accept(run, &[input("One", &[])]).await.unwrap();
     assert_eq!(keys(&created), ["ARC-0001"]);
+}
+
+const PLAN: &str = "docs/superpowers/plans/2026-01-02-login.md";
+/// Ten lines: the final newline starts an empty tenth one.
+const PLAN_TEXT: &str = "# Login plan\n\n## Task 1: Form\n\nBuild the form.\n\n## Task 2: Check\n\nCheck the password.\n";
+
+/// Reads the folder `real` whatever root it is asked for.
+struct Mapped {
+    inner: Arc<Store>,
+    real: String,
+}
+
+#[async_trait]
+impl DocFiles for Mapped {
+    async fn list(&self, _root: &str) -> Result<DocListing, AppError> {
+        DocFiles::list(self.inner.as_ref(), &self.real).await
+    }
+
+    async fn read(&self, _root: &str, path: &DocPath) -> Result<DocRead, AppError> {
+        DocFiles::read(self.inner.as_ref(), &self.real, path).await
+    }
+
+    async fn read_many(
+        &self,
+        _root: &str,
+        paths: Vec<DocPath>,
+    ) -> Result<Vec<(DocPath, String)>, AppError> {
+        DocFiles::read_many(self.inner.as_ref(), &self.real, paths).await
+    }
+
+    async fn write(
+        &self,
+        _root: &str,
+        path: &DocPath,
+        text: String,
+        expected_hash: &str,
+    ) -> Result<DocWrite, AppError> {
+        DocFiles::write(self.inner.as_ref(), &self.real, path, text, expected_hash).await
+    }
+
+    async fn read_sidecar(&self, _root: &str, path: &DocPath) -> Result<SidecarRead, AppError> {
+        DocFiles::read_sidecar(self.inner.as_ref(), &self.real, path).await
+    }
+
+    async fn read_sidecars(
+        &self,
+        _root: &str,
+        paths: Vec<DocPath>,
+        budget: u64,
+    ) -> Result<SidecarScan, AppError> {
+        DocFiles::read_sidecars(self.inner.as_ref(), &self.real, paths, budget).await
+    }
+
+    async fn write_sidecar(
+        &self,
+        _root: &str,
+        path: &DocPath,
+        text: String,
+        expected: Option<&str>,
+    ) -> Result<SidecarWrite, AppError> {
+        DocFiles::write_sidecar(self.inner.as_ref(), &self.real, path, text, expected).await
+    }
+}
+
+/// The fixture with both boards pointing at a repository whose checkout is a temp folder.
+struct DocFixture {
+    fx: Fixture,
+    docs: Arc<DocsService>,
+    dir: tempfile::TempDir,
+}
+
+async fn doc_fixture() -> DocFixture {
+    let fx = fixture().await;
+    for board in [fx.board.id(), fx.other.id()] {
+        fx.boards
+            .set_repository(
+                fx.project,
+                board,
+                fx.runners.local().id(),
+                "/work/Arches",
+                Version::INITIAL,
+            )
+            .await
+            .unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let docs = Arc::new(DocsService::new(
+        fx.boards.clone(),
+        fx.runners.clone(),
+        Arc::new(Mapped {
+            inner: fx.store.clone(),
+            real: dir.path().to_str().unwrap().to_owned(),
+        }),
+        fx.store.clone(),
+        Arc::new(SystemClock),
+        fx.signal.clone(),
+    ));
+    let doc_fx = DocFixture { fx, docs, dir };
+    doc_fx.put(PLAN, PLAN_TEXT);
+    doc_fx.put("GLOSSARY.md", "# Glossary\n\nTerm: meaning.\n");
+    doc_fx
+}
+
+impl DocFixture {
+    fn put(&self, relative: &str, text: &str) {
+        let path = self.dir.path().join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    async fn start(
+        &self,
+        board: Id<Board>,
+        path: &str,
+    ) -> Result<nullradix_app::dispatch::drafts::TicketDraftView, AppError> {
+        self.fx
+            .drafts
+            .start_document(&self.docs, self.fx.project, board, path)
+            .await
+    }
+
+    /// A draft run over the plan that answered `answer`.
+    async fn ready(&self, answer: &str) -> Id<Run> {
+        let view = self.start(self.fx.board.id(), PLAN).await.unwrap();
+        self.fx
+            .finish(view.run, answered(answer), Some(RunOutcome::Succeeded))
+            .await;
+        view.run
+    }
+
+    async fn accept(
+        &self,
+        run: Id<Run>,
+        path: &str,
+        drafts: &[TicketDraft],
+    ) -> Result<Vec<TicketView>, AppError> {
+        self.fx
+            .drafts
+            .accept_document(
+                &self.docs,
+                path,
+                (self.fx.project, self.fx.board.id(), run),
+                drafts,
+                &self.fx.person,
+            )
+            .await
+    }
+}
+
+fn sourced(title: &str, heading: Option<&str>, lines: (usize, usize)) -> TicketDraft {
+    TicketDraft {
+        source: Some(DraftSource {
+            heading: heading.map(str::to_owned),
+            start_line: lines.0,
+            end_line: lines.1,
+        }),
+        ..input(title, &[])
+    }
+}
+
+#[tokio::test]
+async fn a_document_draft_prompts_with_the_numbered_lines_of_the_board_checkout() {
+    let dx = doc_fixture().await;
+    let view = dx.start(dx.fx.board.id(), PLAN).await.unwrap();
+    assert_eq!(view.state, DraftState::Running);
+    let run = dx.fx.runs.get(view.run).await.unwrap();
+    assert_eq!(
+        run.label().as_str(),
+        format!("ticket-draft {}", dx.fx.board.id())
+    );
+    let prompt = dx.fx.last_spec().stdin.unwrap();
+    assert!(
+        prompt.starts_with(&format!(
+            "You turn the Markdown document \"{PLAN}\" into tickets for the board \"Main\" of project ARC."
+        )),
+        "{prompt}"
+    );
+    let marker = prompt
+        .split("between <<<")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .unwrap();
+    assert_eq!(marker.len(), 32, "{marker}");
+    let numbered = "1\t# Login plan\n2\t\n3\t## Task 1: Form\n4\t\n5\tBuild the form.\n6\t\n7\t## Task 2: Check\n8\t\n9\tCheck the password.\n10\t";
+    assert!(
+        prompt.ends_with(&format!("Document:\n<<<{marker}\n{numbered}\n{marker}>>>")),
+        "{prompt}"
+    );
+    // the file is read at each start: a change on disk shows in the next run
+    dx.fx.runs.cancel(view.run).await.unwrap();
+    dx.put(PLAN, "# Changed on disk\n");
+    dx.start(dx.fx.other.id(), PLAN).await.unwrap();
+    let prompt = dx.fx.last_spec().stdin.unwrap();
+    assert!(prompt.contains("1\t# Changed on disk\n2\t"), "{prompt}");
+    assert!(!prompt.contains("Build the form"), "{prompt}");
+}
+
+#[tokio::test]
+async fn a_document_over_the_character_cap_is_refused_and_one_at_the_cap_goes() {
+    let dx = doc_fixture().await;
+    dx.put("docs/adr/big.md", &"\u{e9}".repeat(200_000));
+    dx.put("docs/adr/bigger.md", &"\u{e9}".repeat(200_001));
+    let error = dx
+        .start(dx.fx.board.id(), "docs/adr/bigger.md")
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), (ErrorKind::Invalid, "doc-too-large"));
+    assert!(
+        dx.fx.runner.specs.lock().unwrap().is_empty(),
+        "nothing was started"
+    );
+    dx.start(dx.fx.board.id(), "docs/adr/big.md").await.unwrap();
+    assert_eq!(dx.fx.runner.specs.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_path_that_is_no_document_of_the_board_starts_nothing() {
+    let dx = doc_fixture().await;
+    for path in [
+        "docs/superpowers/plans/missing.md",
+        "README.md",
+        "../outside.md",
+        "docs/superpowers/plans/sub/deep.md",
+    ] {
+        let error = dx.start(dx.fx.board.id(), path).await.unwrap_err();
+        assert_eq!(
+            code(&error),
+            (ErrorKind::NotFound, "doc-not-found"),
+            "{path}"
+        );
+    }
+    assert!(dx.fx.runner.specs.lock().unwrap().is_empty());
+    // a read-only document can be drafted from
+    dx.start(dx.fx.board.id(), "GLOSSARY.md").await.unwrap();
+    // a board of another project or a missing one answers as boards do
+    let error = dx
+        .fx
+        .drafts
+        .start_document(
+            &dx.docs,
+            dx.fx.project,
+            Id::from_uuid(uuid::Uuid::now_v7()),
+            PLAN,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), (ErrorKind::NotFound, "board-not-found"));
+}
+
+#[tokio::test]
+async fn a_second_document_draft_on_a_board_is_refused_like_a_text_draft() {
+    let dx = doc_fixture().await;
+    dx.start(dx.fx.board.id(), PLAN).await.unwrap();
+    let error = dx.start(dx.fx.board.id(), PLAN).await.unwrap_err();
+    assert_eq!(code(&error), (ErrorKind::Conflict, "ticket-draft-running"));
+    let error = dx.fx.start("text").await.unwrap_err();
+    assert_eq!(code(&error), (ErrorKind::Conflict, "ticket-draft-running"));
+    dx.start(dx.fx.other.id(), PLAN).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_ready_document_draft_shows_its_sources_and_leaves_a_wrong_one_out() {
+    let dx = doc_fixture().await;
+    let answer = json!([
+        {"title": "Build the form", "source": {"heading": "Task 1: Form", "startLine": 3, "endLine": 5}},
+        {"title": "Check the password", "source": {"heading": "Task 2: Check", "startLine": 9, "endLine": 7}},
+        {"title": "No source"}
+    ])
+    .to_string();
+    let run = dx.ready(&answer).await;
+    let read = dx.fx.drafts.read(run).await.unwrap();
+    assert_eq!(read.state, DraftState::Ready);
+    let sources: Vec<_> = read
+        .drafts
+        .iter()
+        .map(|draft| draft.source.clone())
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            Some(DraftSource {
+                heading: Some(String::from("Task 1: Form")),
+                start_line: 3,
+                end_line: 5,
+            }),
+            None,
+            None
+        ]
+    );
+    assert_eq!(read.dropped.len(), 1);
+    assert_eq!(read.dropped[0].index, 1);
+    assert!(read.dropped[0].reason.starts_with("source left out"));
+}
+
+#[tokio::test]
+async fn accepted_drafts_get_the_document_as_spec_and_a_source_line_clamped_to_its_length() {
+    let dx = doc_fixture().await;
+    let run = dx.ready("[]").await;
+    let mut form = sourced("Build the form", Some("Task 1: Form"), (3, 5));
+    form.description = Some(String::from("Why"));
+    let drafts = [
+        form,
+        sourced("Check the password", None, (3, 99)),
+        sourced("Past the end", Some("Gone"), (50, 60)),
+        input("No source", &[]),
+    ];
+    let created = dx.accept(run, PLAN, &drafts).await.unwrap();
+    let described: Vec<_> = created
+        .iter()
+        .map(|view| {
+            (
+                view.ticket.record().spec.clone(),
+                view.ticket.record().description.clone(),
+            )
+        })
+        .collect();
+    let spec = Some(PLAN.to_owned());
+    assert_eq!(
+        described,
+        [
+            (
+                spec.clone(),
+                format!("Why\n\nSource: {PLAN} > Task 1: Form (lines 3-5)")
+            ),
+            (spec.clone(), format!("Source: {PLAN} (lines 3-10)")),
+            (spec.clone(), format!("Source: {PLAN} > Gone (lines 10-10)")),
+            (spec, String::new()),
+        ]
+    );
+    assert_eq!(
+        parse_source(&created[0].ticket.record().description),
+        Some(DocSource {
+            path: PLAN.to_owned(),
+            heading: Some(String::from("Task 1: Form")),
+            start_line: 3,
+            end_line: 5,
+        })
+    );
+}
+
+#[tokio::test]
+async fn an_accept_without_a_document_leaves_spec_and_description_alone() {
+    let dx = doc_fixture().await;
+    let run = dx.ready("[]").await;
+    let mut draft = sourced("Build the form", Some("Task 1: Form"), (3, 5));
+    draft.description = Some(String::from("Why"));
+    let created = dx
+        .fx
+        .accept(run, std::slice::from_ref(&draft))
+        .await
+        .unwrap();
+    assert_eq!(created[0].ticket.record().spec, None);
+    assert_eq!(created[0].ticket.record().description, "Why");
+}
+
+#[tokio::test]
+async fn an_unlisted_path_refuses_the_accept_and_creates_nothing() {
+    let dx = doc_fixture().await;
+    let run = dx.ready("[]").await;
+    let head = dx.fx.head().await;
+    let long = format!("docs/adr/{}.md", "a".repeat(200));
+    for path in [
+        "docs/superpowers/plans/missing.md",
+        "README.md",
+        "../outside.md",
+        "",
+        long.as_str(),
+    ] {
+        let error = dx
+            .accept(run, path, &[sourced("One", None, (1, 2))])
+            .await
+            .unwrap_err();
+        assert_eq!(
+            code(&error),
+            (ErrorKind::Invalid, "ticket-draft-invalid"),
+            "{path}"
+        );
+        assert_eq!(field_names(&error), ["document.path"], "{path}");
+        dx.fx.assert_nothing_written(head).await;
+    }
+    // the same drafts go through with a listed path
+    let created = dx
+        .accept(run, PLAN, &[sourced("One", None, (1, 2))])
+        .await
+        .unwrap();
+    assert_eq!(created.len(), 1);
+}
+
+#[tokio::test]
+async fn a_broken_source_refuses_the_accept_and_names_its_field() {
+    let dx = doc_fixture().await;
+    let run = dx.ready("[]").await;
+    let head = dx.fx.head().await;
+    for lines in [(0, 2), (5, 4)] {
+        let error = dx
+            .accept(run, PLAN, &[sourced("One", None, lines)])
+            .await
+            .unwrap_err();
+        assert_eq!(code(&error), (ErrorKind::Invalid, "ticket-draft-invalid"));
+        assert_eq!(field_names(&error), ["drafts.0.source"]);
+        dx.fx.assert_nothing_written(head).await;
+    }
 }

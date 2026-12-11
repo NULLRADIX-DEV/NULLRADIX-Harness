@@ -3,16 +3,20 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use nullradix_domain::doc::{DocSource, line_count, source_line};
 use nullradix_domain::ticket_draft::{self, DraftError, DroppedDraft, TicketDraft};
-use nullradix_domain::{Actor, Board, Id, Project, Run, TicketKey, Timestamp};
+use nullradix_domain::{
+    Actor, Board, DOC_PATH_MAX, Id, Project, Run, SPEC_MAX, TicketKey, Timestamp,
+};
 use uuid::Uuid;
 
 use super::accounts::AccountPicker;
 use super::answer_runs::{AnswerFailureKind, AnswerParts, AnswerRuns, AnswerState, new_marker};
 use super::draft_answer::parse_answer;
 use crate::accounts::AccountService;
-use crate::boards::{self, BoardRepository};
+use crate::boards::{self, BoardRepository, BoardSummary};
 use crate::dispatcher_config::DispatcherConfigService;
+use crate::docs::DocsService;
 use crate::projects::ProjectRepository;
 use crate::runs::{DRAFT_LABEL_PREFIX, RunService};
 use crate::tickets::{
@@ -108,6 +112,36 @@ fn text_invalid(error: &ticket_draft::DraftError) -> AppError {
     ])
 }
 
+/// A start or accept that names neither or both of a text and a document.
+#[must_use]
+pub fn source_invalid() -> AppError {
+    AppError::invalid(
+        "ticket-draft-source-invalid",
+        "give either a text or a document, not both and not neither",
+    )
+}
+
+fn document_too_large() -> AppError {
+    AppError::invalid(
+        "doc-too-large",
+        format!(
+            "the document has more than {} characters",
+            ticket_draft::DOC_DRAFT_TEXT_MAX
+        ),
+    )
+}
+
+fn document_path_invalid(message: impl Into<String>) -> AppError {
+    let message = message.into();
+    AppError::invalid("ticket-draft-invalid", message.clone()).with_fields(vec![FieldProblem {
+        field: String::from("document.path"),
+        message,
+    }])
+}
+
+// a listed document path always fits a spec
+const _: () = assert!(DOC_PATH_MAX <= SPEC_MAX);
+
 fn not_ready(state: DraftState) -> AppError {
     let state = match state {
         DraftState::Running => "still running",
@@ -195,6 +229,48 @@ fn answer_invalid(message: impl Into<String>) -> DraftFailure {
     }
 }
 
+/// The document accepted drafts belong to, as it is when they are accepted.
+struct DocumentLink {
+    path: String,
+    lines: usize,
+}
+
+/// The listed document at `path` and its length; anything else is a problem of `document.path`.
+async fn document_link(
+    docs: &DocsService,
+    project: Id<Project>,
+    board: Id<Board>,
+    path: &str,
+) -> Result<DocumentLink, AppError> {
+    match docs.read(project, board, path).await {
+        Ok(file) => Ok(DocumentLink {
+            path: file.path.as_str().to_owned(),
+            lines: line_count(&file.content),
+        }),
+        Err(error) if matches!(error.code(), "doc-not-found" | "doc-too-large") => Err(
+            document_path_invalid("the path is not a document of this board"),
+        ),
+        Err(error) => Err(error),
+    }
+}
+
+/// The description of a ticket: the draft's text, then the source line cut to the document.
+fn described(draft: &TicketDraft, link: Option<&DocumentLink>) -> Option<String> {
+    let (Some(link), Some(source)) = (link, draft.source.as_ref()) else {
+        return draft.description.clone();
+    };
+    let place = source_line(&DocSource {
+        path: link.path.clone(),
+        heading: source.heading.clone(),
+        start_line: source.start_line.min(link.lines),
+        end_line: source.end_line.min(link.lines),
+    });
+    Some(match draft.description.as_deref() {
+        Some(text) => format!("{text}\n\n{place}"),
+        None => place,
+    })
+}
+
 /// A draft run found by id: the run and the board its label names.
 struct Found {
     run: Run,
@@ -228,15 +304,7 @@ impl TicketDrafts {
         board: Id<Board>,
         text: &str,
     ) -> Result<TicketDraftView, AppError> {
-        let found = self
-            .parts
-            .boards
-            .get(board)
-            .await?
-            .filter(|found| found.board.project() == project);
-        let Some(found) = found else {
-            return Err(boards::missing(self.parts.projects.as_ref(), project, board).await);
-        };
+        let found = self.board_of(project, board).await?;
         let text = ticket_draft::draft_text(text).map_err(|error| text_invalid(&error))?;
         let prompt = ticket_draft::prompt(
             found.board.name().as_str(),
@@ -244,6 +312,54 @@ impl TicketDrafts {
             &text,
             &new_marker()?,
         );
+        self.begin(project, board, prompt).await
+    }
+
+    /// Starts a draft run over a document of the board, read from its checkout now.
+    pub async fn start_document(
+        &self,
+        docs: &DocsService,
+        project: Id<Project>,
+        board: Id<Board>,
+        path: &str,
+    ) -> Result<TicketDraftView, AppError> {
+        let found = self.board_of(project, board).await?;
+        let file = docs.read(project, board, path).await?;
+        ticket_draft::document_text_fits(&file.content).map_err(|_| document_too_large())?;
+        let prompt = ticket_draft::document_prompt(
+            found.board.name().as_str(),
+            &found.project_key,
+            file.path.as_str(),
+            &file.content,
+            &new_marker()?,
+        );
+        self.begin(project, board, prompt).await
+    }
+
+    /// The board, checked to belong to `project`.
+    async fn board_of(
+        &self,
+        project: Id<Project>,
+        board: Id<Board>,
+    ) -> Result<BoardSummary, AppError> {
+        let found = self
+            .parts
+            .boards
+            .get(board)
+            .await?
+            .filter(|found| found.board.project() == project);
+        match found {
+            Some(found) => Ok(found),
+            None => Err(boards::missing(self.parts.projects.as_ref(), project, board).await),
+        }
+    }
+
+    async fn begin(
+        &self,
+        project: Id<Project>,
+        board: Id<Board>,
+        prompt: String,
+    ) -> Result<TicketDraftView, AppError> {
         let run = self
             .answers
             .start(&label_of(board), prompt, running(board))
@@ -317,6 +433,30 @@ impl TicketDrafts {
         drafts: &[TicketDraft],
         actor: &Actor,
     ) -> Result<Vec<TicketView>, AppError> {
+        self.accept_from(None, (project, board, run), drafts, actor)
+            .await
+    }
+
+    /// As `accept` for drafts written from the document at `path`: the tickets get it as spec.
+    pub async fn accept_document(
+        &self,
+        docs: &DocsService,
+        path: &str,
+        ids: (Id<Project>, Id<Board>, Id<Run>),
+        drafts: &[TicketDraft],
+        actor: &Actor,
+    ) -> Result<Vec<TicketView>, AppError> {
+        self.accept_from(Some((docs, path)), ids, drafts, actor)
+            .await
+    }
+
+    async fn accept_from(
+        &self,
+        document: Option<(&DocsService, &str)>,
+        (project, board, run): (Id<Project>, Id<Board>, Id<Run>),
+        drafts: &[TicketDraft],
+        actor: &Actor,
+    ) -> Result<Vec<TicketView>, AppError> {
         let view = self.read(run).await?;
         if view.board != board || view.project != project {
             return Err(not_found(run));
@@ -332,6 +472,10 @@ impl TicketDrafts {
         if let Some((first, again)) = ticket_draft::repeated_title(drafts) {
             return Err(repeated(again, first));
         }
+        let link = match document {
+            Some((docs, path)) => Some(document_link(docs, project, board, path).await?),
+            None => None,
+        };
         let tickets = &self.parts.tickets;
         let mut write = tickets.repository().begin().await?;
         let found = write
@@ -359,7 +503,8 @@ impl TicketDrafts {
             let draft = &drafts[index];
             let input = NewTicket {
                 title: draft.title.clone(),
-                description: draft.description.clone(),
+                description: described(draft, link.as_ref()),
+                spec: link.as_ref().map(|link| link.path.clone()),
                 acceptance: draft.acceptance.clone(),
                 labels: draft.labels.clone(),
                 depends_on: created_keys(&draft.depends_on, &created)?,

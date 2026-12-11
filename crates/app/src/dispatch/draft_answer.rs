@@ -1,7 +1,8 @@
 //! Reads the answer of a draft run: the JSON array of tickets, typed field by field.
 
 use nullradix_domain::ticket_draft::{
-    DRAFT_ANSWER_MAX, DRAFTS_MAX, DraftError, DraftFields, DraftSet, assemble, read_draft,
+    DRAFT_ANSWER_MAX, DRAFTS_MAX, DraftError, DraftFields, DraftSet, DraftSource, assemble,
+    read_draft, read_source,
 };
 use serde_json::{Map, Value};
 
@@ -39,7 +40,26 @@ fn fields(item: &Value) -> Result<DraftFields<'_>, String> {
         steps: texts(item, "steps")?,
         labels: texts(item, "labels")?,
         depends_on: positions(item)?,
+        source: source(item),
     })
+}
+
+/// The place of the item in a document; a wrong one never drops the item, only itself.
+fn source(item: &Map<String, Value>) -> Option<Result<DraftSource, String>> {
+    let value = match item.get("source") {
+        None | Some(Value::Null) => return None,
+        Some(value) => value,
+    };
+    let Some(place) = value.as_object() else {
+        return Some(Err(String::from("it is not an object")));
+    };
+    let heading = match place.get("heading") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(heading)) => Some(heading.as_str()),
+        Some(_) => return Some(Err(String::from("the heading is not text"))),
+    };
+    let line = |name: &str| place.get(name).and_then(Value::as_u64);
+    Some(read_source(heading, line("startLine"), line("endLine")))
 }
 
 fn text<'a>(item: &'a Map<String, Value>, name: &str) -> Result<Option<&'a str>, String> {
@@ -307,6 +327,82 @@ mod tests {
             "]".repeat(depth)
         );
         assert_eq!(parse_answer(&inside), Err(DraftError::AnswerNotArray));
+    }
+
+    fn placed(source: Value) -> Value {
+        with(item("A"), "source", source)
+    }
+
+    #[test]
+    fn a_source_is_read_with_its_heading_and_lines() {
+        let set = parse(&[
+            placed(json!({ "heading": " Goal ", "startLine": 3, "endLine": 9 })),
+            placed(json!({ "heading": null, "startLine": 1, "endLine": 1 })),
+            placed(json!({ "startLine": 2, "endLine": 2 })),
+            with(item("D"), "source", Value::Null),
+            item("E"),
+        ]);
+        assert_eq!(set.dropped, Vec::new());
+        let places: Vec<_> = set
+            .drafts
+            .iter()
+            .map(|draft| {
+                draft.source.as_ref().map(|source| {
+                    (
+                        source.heading.as_deref(),
+                        source.start_line,
+                        source.end_line,
+                    )
+                })
+            })
+            .collect();
+        assert_eq!(
+            places,
+            [
+                Some((Some("Goal"), 3, 9)),
+                Some((None, 1, 1)),
+                Some((None, 2, 2)),
+                None,
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wrong_source_is_left_out_with_a_reason_and_never_the_draft() {
+        let set = parse(&[
+            placed(json!({ "heading": "Goal", "startLine": 5, "endLine": 4 })),
+            placed(json!({ "heading": "Goal", "startLine": 0, "endLine": 4 })),
+            placed(json!({ "heading": "Goal", "startLine": 1.5, "endLine": 4 })),
+            placed(json!({ "heading": "Goal", "startLine": -1, "endLine": 4 })),
+            placed(json!({ "heading": "Goal", "startLine": "1", "endLine": 4 })),
+            placed(json!({ "heading": "Goal", "startLine": 1 })),
+            placed(json!({ "heading": 7, "startLine": 1, "endLine": 2 })),
+            placed(json!("lines 1-2")),
+            placed(json!({ "heading": "x".repeat(401), "startLine": 1, "endLine": 2 })),
+        ]);
+        assert_eq!(set.drafts.len(), 9);
+        assert!(set.drafts.iter().all(|draft| draft.source.is_none()));
+        let range =
+            "source left out: the lines must start at 1 or more and not end before they start";
+        let whole = "source left out: the lines are not whole numbers";
+        assert_eq!(
+            reasons(&set),
+            [
+                (0, range),
+                (1, range),
+                (2, whole),
+                (3, whole),
+                (4, whole),
+                (5, whole),
+                (6, "source left out: the heading is not text"),
+                (7, "source left out: it is not an object"),
+                (
+                    8,
+                    "source left out: the heading has more than 400 characters"
+                ),
+            ]
+        );
     }
 
     #[test]
