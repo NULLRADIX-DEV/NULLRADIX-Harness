@@ -453,6 +453,11 @@ async fn serve(
         deciding.drafts.answers(),
         runs.clone(),
     ));
+    let question_drafts = Arc::new(nullradix_app::docs::QuestionDrafts::new(
+        docs.clone(),
+        deciding.drafts.answers(),
+        runs.clone(),
+    ));
     let limits = Limits::default();
     let state = ApiState {
         auth,
@@ -492,6 +497,7 @@ async fn serve(
         docs,
         doc_comments,
         doc_revisions,
+        question_drafts,
         boards: board.boards,
         tickets: board.tickets,
         dependency_graph: Arc::new(DependencyGraphService::new(Arc::new(store.clone()))),

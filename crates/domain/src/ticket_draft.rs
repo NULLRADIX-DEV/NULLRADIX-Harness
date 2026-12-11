@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use crate::cycles::{Link, break_cycles};
-use crate::doc::normalized;
+use crate::doc_draft::{self, DOC_DRAFT_TEXT_MAX, DraftSource, ReadSource, numbered_lines};
 use crate::{
     LABEL_MAX, STEP_MAX, TITLE_MAX, TextError, TicketTitle, normalize_labels, required_text,
     utf16_len,
@@ -17,8 +17,6 @@ pub const DRAFT_STEPS_MAX: usize = 30;
 pub const DRAFT_TEXT_MAX: usize = 32768;
 /// The answer of the model, in bytes.
 pub const DRAFT_ANSWER_MAX: usize = 256 * 1024;
-/// A document drafts are written from, in characters.
-pub const DOC_DRAFT_TEXT_MAX: usize = 200_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DraftError {
@@ -34,14 +32,6 @@ pub enum DraftError {
     UnknownDependency { draft: usize, depends_on: usize },
     #[error("the document has more than {DOC_DRAFT_TEXT_MAX} characters")]
     DocumentTooLarge,
-}
-
-/// Where in a document a draft comes from; lines count from 1 and the end is included.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DraftSource {
-    pub heading: Option<String>,
-    pub start_line: usize,
-    pub end_line: usize,
 }
 
 /// One ticket the model suggested; `depends_on` holds 0-based positions in the draft list.
@@ -98,22 +88,6 @@ pub fn draft_text(text: &str) -> Result<String, DraftError> {
         .map_err(DraftError::Text)
 }
 
-/// The document as the prompt shows it: `<n>\t<line>` per line, counting as the section tools do.
-#[must_use]
-pub fn numbered_lines(text: &str) -> String {
-    let plain = normalized(text);
-    let mut numbered = String::with_capacity(plain.len() + plain.len() / 8);
-    for (index, line) in plain.split('\n').enumerate() {
-        if index > 0 {
-            numbered.push('\n');
-        }
-        numbered.push_str(&(index + 1).to_string());
-        numbered.push('\t');
-        numbered.push_str(line);
-    }
-    numbered
-}
-
 /// The prompt of a draft run over a document; the lines sit between `<<<marker` and `marker>>>`.
 #[must_use]
 pub fn document_prompt(
@@ -145,17 +119,11 @@ Document:
 
 /// A document of this many characters or fewer can be drafted from.
 pub fn document_text_fits(text: &str) -> Result<(), DraftError> {
-    if text.chars().count() > DOC_DRAFT_TEXT_MAX {
-        return Err(DraftError::DocumentTooLarge);
+    if doc_draft::text_fits(text) {
+        Ok(())
+    } else {
+        Err(DraftError::DocumentTooLarge)
     }
-    Ok(())
-}
-
-/// A source read from an answer and a note when its heading was left out.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReadSource {
-    pub source: DraftSource,
-    pub note: Option<String>,
 }
 
 /// The place a draft names; a heading over the title limit is left out and noted.
@@ -164,44 +132,13 @@ pub fn read_source(
     start_line: Option<u64>,
     end_line: Option<u64>,
 ) -> Result<ReadSource, String> {
-    let (Some(start_line), Some(end_line)) = (start_line, end_line) else {
-        return Err(String::from("the lines are not whole numbers"));
-    };
-    let (Ok(start_line), Ok(end_line)) = (usize::try_from(start_line), usize::try_from(end_line))
-    else {
-        return Err(String::from("the lines are not whole numbers"));
-    };
-    let heading = heading.map(str::trim).filter(|heading| !heading.is_empty());
-    let too_long = heading.is_some_and(|heading| utf16_len(heading) > TITLE_MAX);
-    let source = DraftSource {
-        heading: heading.filter(|_| !too_long).map(str::to_owned),
-        start_line,
-        end_line,
-    };
-    if let Some(problem) = lines_problem(&source) {
-        return Err(problem);
-    }
-    let note = too_long
-        .then(|| format!("source heading left out: it has more than {TITLE_MAX} characters"));
-    Ok(ReadSource { source, note })
-}
-
-fn lines_problem(source: &DraftSource) -> Option<String> {
-    (source.start_line < 1 || source.end_line < source.start_line)
-        .then(|| String::from("the lines must start at 1 or more and not end before they start"))
+    doc_draft::read_source(heading, start_line, end_line, TITLE_MAX)
 }
 
 /// Why a source breaks its rules, if it does.
 #[must_use]
 pub fn source_problem(source: &DraftSource) -> Option<String> {
-    if let Some(problem) = lines_problem(source) {
-        return Some(problem);
-    }
-    source
-        .heading
-        .as_deref()
-        .filter(|heading| utf16_len(heading) > TITLE_MAX)
-        .map(|_| format!("the heading has more than {TITLE_MAX} characters"))
+    doc_draft::source_problem(source, TITLE_MAX)
 }
 
 /// The fields of one item of the answer, typed by the caller; none is a missing or null field.
@@ -1159,13 +1096,6 @@ mod tests {
             document_prompt("Main", "ARC", "docs/plan.md", "# Plan\n\nDo {it}\n", "m1"),
             expected
         );
-    }
-
-    #[test]
-    fn document_lines_count_on_the_normalized_text_as_the_section_tools_do() {
-        assert_eq!(numbered_lines("\u{feff}a\r\nb"), "1\ta\n2\tb");
-        assert_eq!(numbered_lines(""), "1\t");
-        assert_eq!(numbered_lines("a\n"), "1\ta\n2\t");
     }
 
     #[test]

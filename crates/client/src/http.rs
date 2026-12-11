@@ -2288,6 +2288,11 @@ mod tests {
             assembled.drafts.answers(),
             runs.clone(),
         ));
+        let question_drafts = Arc::new(nullradix_app::docs::QuestionDrafts::new(
+            docs.clone(),
+            assembled.drafts.answers(),
+            runs.clone(),
+        ));
         ApiState {
             auth,
             projects,
@@ -2342,6 +2347,7 @@ mod tests {
                 Arc::new(nullradix_app::UuidV7Generator),
             )),
             doc_revisions,
+            question_drafts,
             boards,
             tickets,
             dependency_graph: Arc::new(

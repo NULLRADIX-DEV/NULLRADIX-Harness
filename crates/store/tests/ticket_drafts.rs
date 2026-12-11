@@ -53,7 +53,8 @@ use nullradix_app::{
     AppError, ChangeFeed, ChangeOp, ChangeSignal, Entity, ErrorKind, SystemClock, UuidV7Generator,
 };
 use nullradix_domain::doc::{DocSource, parse_source};
-use nullradix_domain::ticket_draft::{DraftSource, TicketDraft};
+use nullradix_domain::doc_draft::DraftSource;
+use nullradix_domain::ticket_draft::TicketDraft;
 use nullradix_domain::{
     Account, AccountSlug, Actor, Board, ConfigDir, DispatchRun, DocPath, Id, Priority, Project,
     Run, RunEnd, RunKind, RunLabel, RunOutcome, RunProfile, RunStatus, RunTrigger, TicketKey,

@@ -1,8 +1,9 @@
 //! Reads the answer of a draft run: the JSON array of tickets, typed field by field.
 
+use nullradix_domain::doc_draft::ReadSource;
 use nullradix_domain::ticket_draft::{
-    DRAFT_ANSWER_MAX, DRAFTS_MAX, DraftError, DraftFields, DraftSet, ReadSource, assemble,
-    read_draft, read_source,
+    DRAFT_ANSWER_MAX, DRAFTS_MAX, DraftError, DraftFields, DraftSet, assemble, read_draft,
+    read_source,
 };
 use serde_json::{Map, Value};
 
