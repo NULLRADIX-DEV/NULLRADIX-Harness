@@ -870,7 +870,7 @@ async fn deleting_a_source_keeps_its_entries_as_plain_entries() {
 async fn agents_may_not_touch_sources_sync_export_or_import() {
     let fx = fixture().await;
     let agent = MemoryActor::Agent {
-        proposer: Some(String::from("run:r1")),
+        writer: Some(String::from("run:r1")),
     };
     let dir = tempfile::tempdir().unwrap();
     let id = "00000000-0000-0000-0000-000000000001";

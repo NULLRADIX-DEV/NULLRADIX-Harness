@@ -69,7 +69,7 @@
       }
     },
     {
-      "name": "an agent proposal that names the rule by id",
+      "name": "an agent entry that names the rule by id",
       "http": {
         "method": "POST",
         "path": "/api/v1/memory",
@@ -103,7 +103,7 @@
       }
     },
     {
-      "name": "the active and proposed entries and what they refer to",
+      "name": "the entries and what they refer to",
       "http": { "method": "GET", "path": "/api/v1/memory/graph" }
     },
     {
@@ -111,7 +111,7 @@
       "http": { "method": "GET", "path": "/api/v1/memory/graph?state=archived" }
     },
     {
-      "name": "only the proposals",
+      "name": "no proposal is left",
       "http": { "method": "GET", "path": "/api/v1/memory/graph?state=proposed" }
     },
     {

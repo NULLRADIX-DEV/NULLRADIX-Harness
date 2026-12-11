@@ -321,3 +321,72 @@ async fn a_second_checkout_at_the_same_key_is_refused() {
     assert_eq!(found, first);
     assert_eq!(fx.ops(Entity::Repository).await, [ChangeOp::Insert]);
 }
+
+#[tokio::test]
+async fn a_folder_names_a_project_only_when_one_project_claims_its_repository() {
+    let fx = fixture().await;
+    let (local, none) = (fx.local(), None::<String>);
+    let key_at = |path: &'static str| {
+        let boards = &fx.boards;
+        async move { boards.project_key_at(local, path).await.unwrap() }
+    };
+    let main = fx.board("ARC", "Main").await;
+    let side = fx.board("ARC", "Side").await;
+    let other = fx.board("BRV", "Main").await;
+    // no board points to a repository yet
+    assert_eq!(key_at("/work/Arches").await, none);
+    for (board, path) in [(&main, "/work/Arches/src"), (&other, "/work/Bravo")] {
+        fx.boards
+            .set_repository(
+                board.board.project(),
+                board.board.id(),
+                local,
+                path,
+                Version::INITIAL,
+            )
+            .await
+            .unwrap();
+    }
+    // a folder below the checkout, in any spelling, belongs to the project of its boards
+    assert_eq!(key_at("/work/arches/docs").await.as_deref(), Some("ARC"));
+    assert_eq!(key_at("/work/Bravo").await.as_deref(), Some("BRV"));
+    // two boards of one project on a repository are still one project
+    fx.boards
+        .set_repository(
+            side.board.project(),
+            side.board.id(),
+            local,
+            "/work/Arches",
+            Version::INITIAL,
+        )
+        .await
+        .unwrap();
+    assert_eq!(key_at("/work/Arches").await.as_deref(), Some("ARC"));
+    // a repository two projects claim names none
+    let shared = fx.board("CHR", "Main").await;
+    fx.boards
+        .set_repository(
+            shared.board.project(),
+            shared.board.id(),
+            local,
+            "/work/Arches",
+            Version::INITIAL,
+        )
+        .await
+        .unwrap();
+    assert_eq!(key_at("/work/Arches").await, none);
+    // folders no repository holds, relative ones and empty ones name none, without an error
+    for path in ["/elsewhere", "work/Arches", " "] {
+        assert_eq!(key_at(path).await, none, "{path:?}");
+    }
+    // a runner that fails to locate the folder, for any reason, names none and fails nothing
+    assert_eq!(key_at("/work/unreachable").await, none);
+    let unknown = Id::from_uuid(uuid::Uuid::from_u128(9));
+    assert_eq!(
+        fx.boards
+            .project_key_at(unknown, "/work/Arches")
+            .await
+            .unwrap(),
+        none
+    );
+}

@@ -13,7 +13,7 @@ import { useBoardName } from './useScopeLabel';
 
 const EMPTY_HINTS = {
   active: 'Add one with New entry.',
-  proposed: 'Proposals of agents wait here for your decision.',
+  proposed: 'Proposals from before agents wrote at once wait here for your decision.',
   archived: 'Archived entries stay out of the prompts.',
   rejected: 'Rejected proposals are kept here.',
 } as const;
@@ -120,8 +120,9 @@ export function MemoryList({
   const searching = filter.q.trim() !== '';
   const everywhere = searchesAllAreas(filter);
   const sections = sectionsOf(items, {
-    ranked: searching,
-    boards: !everywhere && filter.project !== '' && filter.board === '',
+    // a search keeps its ranking and the agents filter its newest-first order: no groups
+    ranked: searching || filter.agents,
+    boards: !everywhere && filter.project !== '' && filter.board === '' && !filter.agents,
     boardLabel: boardName,
   });
   // a search never folds a section; a group without a label never folds either

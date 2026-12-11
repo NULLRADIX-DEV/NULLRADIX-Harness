@@ -4,7 +4,7 @@ use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use nullradix_client::{Client, ClientError};
+use nullradix_client::{AgentContext, Client, ClientError};
 use serde_json::{Value, json};
 
 use crate::config::Profile;
@@ -64,13 +64,19 @@ fn failure(id: &Value, code: i64, message: &str) -> Value {
 struct Daemon<'a> {
     profile: Profile,
     home: Option<&'a Path>,
+    /// Who the bridge speaks for; sent on every request of every connection.
+    context: AgentContext,
     client: Option<Client>,
 }
 
 impl Daemon<'_> {
     fn client(&mut self) -> anyhow::Result<&Client> {
         if self.client.is_none() {
-            self.client = Some(connect::connect(self.profile, self.home)?);
+            self.client = Some(connect::connect_as(
+                self.profile,
+                self.home,
+                self.context.clone(),
+            )?);
         }
         self.client
             .as_ref()
@@ -120,6 +126,14 @@ fn reply(daemon: &mut Daemon<'_>, line: &[u8]) -> Option<Value> {
     }
 }
 
+/// The caller the bridge speaks for: its run or session, else an interactive Claude Code session.
+fn bridge_context() -> AgentContext {
+    let cwd = std::env::current_dir()
+        .ok()
+        .and_then(|folder| folder.to_str().map(str::to_owned));
+    AgentContext::from_env().or_claude_code(cwd)
+}
+
 /// Serves stdin until it closes.
 pub(crate) fn run(profile: Profile, home: Option<&Path>) -> anyhow::Result<ExitCode> {
     // Claude Code keeps the stderr of its MCP servers in its own logs
@@ -127,6 +141,7 @@ pub(crate) fn run(profile: Profile, home: Option<&Path>) -> anyhow::Result<ExitC
     let mut daemon = Daemon {
         profile,
         home,
+        context: bridge_context(),
         client: None,
     };
     let mut input = io::stdin().lock();
@@ -195,6 +210,7 @@ mod tests {
         let mut daemon = Daemon {
             profile: Profile::Release,
             home: None,
+            context: AgentContext::default(),
             client: Some(client),
         };
         let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
@@ -202,6 +218,59 @@ mod tests {
         server.join().unwrap();
         assert_eq!(code_of(&error), UNAUTHORIZED, "{error:#}");
         assert!(daemon.client.is_none());
+    }
+
+    #[test]
+    fn the_bridge_of_a_claude_code_session_names_the_client_and_its_folder() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = io::BufReader::new(stream.try_clone().unwrap());
+            let mut head = String::new();
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                request.read_line(&mut line).unwrap();
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse::<usize>().unwrap();
+                }
+                head.push_str(&line.to_ascii_lowercase());
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut body = vec![0_u8; length];
+            request.read_exact(&mut body).unwrap();
+            let answer = "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            stream.write_all(answer.as_bytes()).unwrap();
+            head
+        });
+        let client = Client::new(
+            address,
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_secs(5),
+        )
+        .with_token(nullradix_app::auth::Secret::parse(&"d".repeat(64)).unwrap())
+        .with_context(bridge_context());
+        let mut daemon = Daemon {
+            profile: Profile::Release,
+            home: None,
+            context: AgentContext::default(),
+            client: Some(client),
+        };
+        let note = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+        assert_eq!(daemon.forward(&note).unwrap(), None);
+        let head = server.join().unwrap();
+        assert!(
+            head.contains("x-nullradix-client: claude-code\r\n"),
+            "{head}"
+        );
+        let folder = std::env::current_dir().unwrap();
+        let cwd = nullradix_api::cwd_header_value(folder.to_str().unwrap());
+        let cwd = format!("x-nullradix-cwd: {cwd}\r\n").to_lowercase();
+        assert!(head.contains(&cwd), "{head}");
+        assert!(!head.contains("x-nullradix-run"), "{head}");
     }
 
     #[test]

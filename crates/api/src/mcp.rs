@@ -13,13 +13,13 @@ use nullradix_app::memory::{
     MATCH_END, MATCH_START, MemoryActor, MemoryFilter, MemoryInput, MemorySummary, MemoryView,
     ScopeFilter, ScopeInput, memory_invalid, scope_label, scope_refused,
 };
-use nullradix_domain::{MemoryKind, MemoryQuery, MemoryState, memory_tags};
+use nullradix_domain::{MemoryKind, MemoryQuery, memory_tags};
 use serde_json::{Map, Value, json};
 use strum::VariantArray as _;
 
 use crate::auth::{RUN_HEADER, SESSION_HEADER, require_token};
 use crate::mcp_code::{self, Origin};
-use crate::memory::agent;
+use crate::memory::{agent, may_write, writing_agent};
 use crate::{ApiError, ApiState, Problem};
 
 /// Versions answered as asked; any other gets the first. 2025-03-26 asks for batches.
@@ -40,9 +40,8 @@ const INSTRUCTIONS: &str = "Memory of NULLRADIX: rules, constraints, decisions, 
     settled and read hits with memory_get. The code of the project is mapped: code_overview, \
     code_find, code_outline and code_deps tell where things are defined and who uses them, so \
     ask them before you search or read many files.";
-const PROPOSE_INSTRUCTIONS: &str = " Propose what you learn with memory_propose. Rules, \
-    constraints, decisions, knowledge and docs wait for the person; a plain experience counts \
-    at once.";
+const WRITE_INSTRUCTIONS: &str = " Write what you learn with memory_propose; every entry counts \
+    at once, always ones included, and the person can edit or archive it later.";
 
 fn error(id: &Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
@@ -68,8 +67,21 @@ fn kind_schema(description: &str) -> Value {
     json!({ "type": "string", "enum": kinds, "description": description })
 }
 
-/// The tools with their input schemas; proposing needs a run or session to name.
-fn tools(actor: &MemoryActor) -> Value {
+/// Who calls: the agent the headers name, and the headers for naming a writer on demand.
+struct Caller<'a> {
+    actor: MemoryActor,
+    headers: &'a HeaderMap,
+}
+
+impl Caller<'_> {
+    /// Whether the caller names a run, a session or an interactive Claude Code session.
+    fn can_write(&self) -> bool {
+        may_write(&self.actor, self.headers)
+    }
+}
+
+/// The tools with their input schemas; writing needs a run, session or Claude Code client.
+fn tools(caller: &Caller<'_>) -> Value {
     let mut tools = json!([
         {
             "name": "memory_search",
@@ -95,7 +107,7 @@ fn tools(actor: &MemoryActor) -> Value {
         {
             "name": "memory_get",
             "title": "Read a memory entry",
-            "description": "Returns one memory entry in full: an active one or a proposal of your own.",
+            "description": "Returns one active memory entry in full.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "id": string_schema("Id of the entry") },
@@ -106,10 +118,10 @@ fn tools(actor: &MemoryActor) -> Value {
         },
         {
             "name": "memory_propose",
-            "title": "Propose a memory entry",
-            "description": "Proposes an entry to the person. Rules, constraints, decisions, knowledge \
-                and docs wait for their confirmation; an experience counts at once unless it asks \
-                for always. Always entries go into every run prompt of their scope.",
+            "title": "Write a memory entry",
+            "description": "Writes an entry to the memory. It counts at once, an always entry \
+                included, and goes into every run prompt of its scope; the person can edit or \
+                archive it later. At most 200 entries and 4 MiB of text per day.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -122,7 +134,7 @@ fn tools(actor: &MemoryActor) -> Value {
                         "description": "Where it applies, global when left out" },
                     "project": string_schema("Project key or id, for a project scope"),
                     "board": string_schema("Board id, for a board scope"),
-                    "always": { "type": "boolean", "description": "Ask for it in every run prompt" },
+                    "always": { "type": "boolean", "description": "Put it into every run prompt of its scope" },
                     "validFrom": { "type": "integer", "description": "Unix milliseconds" },
                     "validUntil": { "type": "integer", "description": "Unix milliseconds" }
                 },
@@ -133,7 +145,7 @@ fn tools(actor: &MemoryActor) -> Value {
                 "idempotentHint": false, "openWorldHint": false }
         }
     ]);
-    if !can_propose(actor)
+    if !caller.can_write()
         && let Some(list) = tools.as_array_mut()
     {
         list.retain(|tool| tool["name"] != "memory_propose");
@@ -142,10 +154,6 @@ fn tools(actor: &MemoryActor) -> Value {
         list.extend(code);
     }
     tools
-}
-
-fn can_propose(actor: &MemoryActor) -> bool {
-    matches!(actor, MemoryActor::Agent { proposer: Some(_) })
 }
 
 /// What a tool call ends in: its text, the data behind it and whether it failed.
@@ -366,9 +374,9 @@ fn tags_argument(arguments: &Map<String, Value>) -> Result<Vec<String>, AppError
     }
 }
 
-async fn propose(
+async fn write_entry(
     state: &ApiState,
-    actor: &MemoryActor,
+    caller: &Caller<'_>,
     arguments: &Map<String, Value>,
 ) -> Result<Outcome, AppError> {
     let required = |name: &str| {
@@ -394,22 +402,16 @@ async fn propose(
         valid_from: number_argument(arguments, "validFrom")?,
         valid_until: number_argument(arguments, "validUntil")?,
     };
-    let view = state.memory.create(actor, &input).await?;
+    // a Claude Code session is named by the project of its folder only when it writes
+    let actor = writing_agent(state, caller.headers).await?;
+    let view = state.memory.create(&actor, &input).await?;
     let record = view.entry.record();
-    let text = if record.state == MemoryState::Active {
-        format!(
+    Ok(Outcome {
+        text: format!(
             "Stored {} as an active {}.",
             record.id,
             record.kind.as_str()
-        )
-    } else {
-        format!(
-            "Proposed {}; it waits for the person to confirm it.",
-            record.id
-        )
-    };
-    Ok(Outcome {
-        text,
+        ),
         data: entry_data(&view)?,
         failed: false,
     })
@@ -417,7 +419,7 @@ async fn propose(
 
 async fn call(
     state: &ApiState,
-    actor: &MemoryActor,
+    caller: &Caller<'_>,
     origin: &Origin<'_>,
     id: &Value,
     params: &Value,
@@ -432,9 +434,9 @@ async fn call(
         Some(_) => return error(id, INVALID_PARAMS, "the arguments must be an object"),
     };
     let outcome = match name {
-        "memory_search" => search(state, actor, arguments).await,
-        "memory_get" => get(state, actor, arguments).await,
-        "memory_propose" => propose(state, actor, arguments).await,
+        "memory_search" => search(state, &caller.actor, arguments).await,
+        "memory_get" => get(state, &caller.actor, arguments).await,
+        "memory_propose" => write_entry(state, caller, arguments).await,
         code if mcp_code::is_code_tool(code) => mcp_code::call(state, origin, code, arguments)
             .await
             .map(|answer| Outcome {
@@ -448,7 +450,7 @@ async fn call(
     result(id, outcome.into_result())
 }
 
-fn initialize(actor: &MemoryActor, id: &Value, params: &Value) -> Value {
+fn initialize(caller: &Caller<'_>, id: &Value, params: &Value) -> Value {
     let asked = params.get("protocolVersion").and_then(Value::as_str);
     let version = PROTOCOL_VERSIONS
         .iter()
@@ -460,8 +462,8 @@ fn initialize(actor: &MemoryActor, id: &Value, params: &Value) -> Value {
             "protocolVersion": version,
             "capabilities": { "tools": { "listChanged": false } },
             "serverInfo": { "name": "nullradix-memory", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": if can_propose(actor) {
-                format!("{INSTRUCTIONS}{PROPOSE_INSTRUCTIONS}")
+            "instructions": if caller.can_write() {
+                format!("{INSTRUCTIONS}{WRITE_INSTRUCTIONS}")
             } else {
                 INSTRUCTIONS.to_owned()
             },
@@ -472,7 +474,7 @@ fn initialize(actor: &MemoryActor, id: &Value, params: &Value) -> Value {
 /// The answer to one message; none for notifications and for responses.
 async fn answer(
     state: &ApiState,
-    actor: &MemoryActor,
+    caller: &Caller<'_>,
     origin: &Origin<'_>,
     message: &Value,
 ) -> Option<Value> {
@@ -503,10 +505,10 @@ async fn answer(
     }
     let params = object.get("params").unwrap_or(&Value::Null);
     Some(match method {
-        "initialize" => initialize(actor, id, params),
+        "initialize" => initialize(caller, id, params),
         "ping" => result(id, json!({})),
-        "tools/list" => result(id, json!({ "tools": tools(actor) })),
-        "tools/call" => call(state, actor, origin, id, params).await,
+        "tools/list" => result(id, json!({ "tools": tools(caller) })),
+        "tools/call" => call(state, caller, origin, id, params).await,
         other => error(id, METHOD_NOT_FOUND, &format!("there is no method {other}")),
     })
 }
@@ -552,12 +554,15 @@ pub(crate) async fn mcp(
         return Ok((StatusCode::BAD_REQUEST, Json(answer)).into_response());
     };
     // every caller of the memory tools is an agent, headers or not
-    let actor = agent(&state, &headers).await?;
+    let caller = Caller {
+        actor: agent(&state, &headers).await?,
+        headers: &headers,
+    };
     let origin = Origin {
         run: header_text(&headers, RUN_HEADER),
         session: header_text(&headers, SESSION_HEADER),
     };
-    Ok(match answer(&state, &actor, &origin, &message).await {
+    Ok(match answer(&state, &caller, &origin, &message).await {
         Some(answer) => Json(answer).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
     })
@@ -570,10 +575,12 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::MCP_MESSAGE_MAX;
-    use crate::RUN_HEADER;
     use crate::tests::{TestApi, as_person, bearer, open_session, send, test_api};
+    use crate::{
+        CLAUDE_CODE_CLIENT, CLIENT_HEADER, CWD_HEADER, RUN_HEADER, SESSION_HEADER, cwd_header_value,
+    };
 
-    /// What a caller who cannot propose is offered.
+    /// What a caller who cannot write is offered.
     const MEMORY_AND_CODE: [&str; 6] = [
         "memory_search",
         "memory_get",
@@ -583,7 +590,7 @@ mod tests {
         "code_deps",
     ];
 
-    /// A test daemon with a work run whose agent may propose.
+    /// A test daemon with a work run whose agent may write.
     struct McpApi {
         api: TestApi,
         run: String,
@@ -667,14 +674,19 @@ mod tests {
         runs["items"][0]["id"].as_str().unwrap().to_owned()
     }
 
-    async fn post_as(api: &TestApi, body: String, run: Option<&str>) -> (u16, Value) {
+    async fn post_with(api: &TestApi, body: String, headers: &[(&str, &str)]) -> (u16, Value) {
         let mut request = bearer(Request::post("/api/v1/memory/rpc"), &api.token)
             .header(header::CONTENT_TYPE, "application/json");
-        if let Some(run) = run {
-            request = request.header(RUN_HEADER, run);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
         }
         let (status, _, json) = send(&api.router, request.body(Body::from(body)).unwrap()).await;
         (status.as_u16(), json)
+    }
+
+    async fn post_as(api: &TestApi, body: String, run: Option<&str>) -> (u16, Value) {
+        let headers: Vec<(&str, &str)> = run.map(|run| (RUN_HEADER, run)).into_iter().collect();
+        post_with(api, body, &headers).await
     }
 
     async fn post(api: &McpApi, body: String, run: bool) -> (u16, Value) {
@@ -768,7 +780,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_caller_without_a_run_or_session_is_not_offered_to_propose() {
+    async fn a_caller_without_a_run_or_session_is_not_offered_to_write() {
         let api = mcp_api().await;
         let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
         let (_, answer) = post(&api, list.to_string(), false).await;
@@ -787,7 +799,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_running_work_and_merge_runs_propose() {
+    async fn only_running_work_and_merge_runs_write() {
         let api = mcp_api().await;
         let plan = running_run(&api, "plan").await;
         let finished = dispatched_run(&api, "work").await;
@@ -814,7 +826,7 @@ mod tests {
             }});
             let (_, answer) = post_as(&api, call.to_string(), run).await;
             assert_eq!(
-                answer["result"]["structuredContent"]["code"], "memory-proposer-unknown",
+                answer["result"]["structuredContent"]["code"], "memory-writer-unknown",
                 "{run:?}"
             );
         }
@@ -909,17 +921,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_proposed_rule_waits_and_a_plain_experience_is_found_at_once() {
+    async fn a_written_rule_counts_at_once_and_so_does_an_always_one() {
         let api = mcp_api().await;
         let rule = tool(
             &api,
             "memory_propose",
-            json!({ "kind": "rule", "title": "Never skip hooks", "body": "Commit with hooks on." }),
+            json!({ "kind": "rule", "title": "Never skip hooks", "body": "Commit with hooks on.",
+                "always": true }),
         )
         .await;
         assert_eq!(rule["isError"], false, "{rule}");
-        assert_eq!(rule["structuredContent"]["state"], "proposed");
-        assert!(text(&rule).contains("waits for the person"), "{rule}");
+        assert_eq!(rule["structuredContent"]["state"], "active");
+        assert_eq!(rule["structuredContent"]["always"], true);
+        assert!(text(&rule).contains("as an active rule"), "{rule}");
         let experience = tool(
             &api,
             "memory_propose",
@@ -931,9 +945,9 @@ mod tests {
 
         let found = tool(&api, "memory_search", json!({ "query": "hooks" })).await;
         let items = found["structuredContent"]["items"].as_array().unwrap();
-        assert_eq!(items.len(), 1, "{found}");
-        assert_eq!(items[0]["title"], "Hooks take a second");
-        assert_eq!(items[0]["tags"], json!(["git"]));
+        assert_eq!(items.len(), 2, "{found}");
+        let tags: Vec<&Value> = items.iter().map(|item| &item["tags"]).collect();
+        assert!(tags.contains(&&json!(["git"])), "{found}");
         assert!(text(&found).contains("[experience, global] Hooks take a second"));
 
         let id = rule["structuredContent"]["id"].as_str().unwrap();
@@ -942,10 +956,11 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(stored["proposedBy"], format!("run:{}", api.run));
         assert_eq!(stored["origin"], "agent");
+        assert_eq!(stored["state"], "active");
     }
 
     #[tokio::test]
-    async fn a_caller_without_a_run_or_session_cannot_propose() {
+    async fn a_caller_without_a_run_or_session_cannot_write() {
         let api = mcp_api().await;
         let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
             "name": "memory_propose",
@@ -955,13 +970,14 @@ mod tests {
         assert_eq!(answer["result"]["isError"], true);
         assert_eq!(
             answer["result"]["structuredContent"]["code"],
-            "memory-proposer-unknown"
+            "memory-writer-unknown"
         );
     }
 
     #[tokio::test]
-    async fn get_shows_entries_in_force_and_own_proposals_only() {
+    async fn get_shows_entries_in_force_to_every_caller_and_no_proposal() {
         let api = mcp_api().await;
+        let waiting = leave_a_proposal(&api, "Waiting").await;
         let own = tool(
             &api,
             "memory_propose",
@@ -975,30 +991,66 @@ mod tests {
         assert!(text(&read).ends_with("One commit."), "{read}");
         assert_eq!(read["structuredContent"]["body"], Value::Null);
 
-        let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
-            "name": "memory_get", "arguments": { "id": id }
-        }});
-        let (_, other) = post(&api, message.to_string(), false).await;
-        assert_eq!(other["result"]["isError"], true);
-        assert_eq!(
-            other["result"]["structuredContent"]["code"],
-            "memory-not-found"
-        );
-
-        let confirm = json!({ "version": 1 });
-        let path = format!("/api/v1/memory/{id}/confirm");
-        assert_eq!(http(&api, "POST", &path, confirm).await.0, 200);
-        let (_, other) = post(&api, message.to_string(), false).await;
+        let message = |id: &str| {
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                "name": "memory_get", "arguments": { "id": id }
+            }})
+            .to_string()
+        };
+        // a caller naming no run reads it too
+        let (_, other) = post(&api, message(&id), false).await;
         assert_eq!(other["result"]["isError"], false);
+        // a proposal left from before is read by nobody, its writer included
+        for as_run in [false, true] {
+            let (_, answer) = post(&api, message(&waiting), as_run).await;
+            assert_eq!(answer["result"]["isError"], true);
+            assert_eq!(
+                answer["result"]["structuredContent"]["code"],
+                "memory-not-found"
+            );
+        }
+    }
+
+    /// Stores a rule as agents proposed them before they wrote at once; returns its id.
+    async fn leave_a_proposal(api: &TestApi, title: &str) -> String {
+        use nullradix_app::memory::MemoryRepository as _;
+        use nullradix_domain::{
+            Id, MemoryDraft, MemoryEntry, MemoryKind, MemoryScope, MemoryState, Timestamp, Validity,
+        };
+        let draft = MemoryDraft::new(
+            MemoryScope::Global,
+            MemoryKind::Rule,
+            title,
+            "fact",
+            &[] as &[&str],
+            false,
+            Validity::default(),
+        )
+        .unwrap();
+        let id = Id::from_uuid(uuid::Uuid::now_v7());
+        let mut record = MemoryEntry::by_agent(
+            id,
+            draft,
+            String::from("run:old"),
+            Timestamp::from_millis(1),
+        )
+        .record()
+        .clone();
+        record.state = MemoryState::Proposed;
+        let mut write = api.store.begin().await.unwrap();
+        write.insert(&MemoryEntry::restore(record)).await.unwrap();
+        write.commit().await.unwrap();
+        id.to_string()
     }
 
     #[tokio::test]
     async fn search_leaves_out_proposals_expired_and_archived_entries() {
         let api = mcp_api().await;
+        leave_a_proposal(&api, "Proposed fact").await;
         tool(
             &api,
             "memory_propose",
-            json!({ "kind": "rule", "title": "Proposed fact", "body": "fact" }),
+            json!({ "kind": "rule", "title": "Agent fact", "body": "fact" }),
         )
         .await;
         let entry = |title: &str, until: Option<i64>| json!({ "kind": "knowledge", "title": title, "body": "fact", "validUntil": until });
@@ -1027,7 +1079,8 @@ mod tests {
             .iter()
             .map(|item| item["title"].as_str().unwrap())
             .collect();
-        assert_eq!(titles, ["Current fact"]);
+        assert_eq!(titles.len(), 2, "{titles:?}");
+        assert!(titles.contains(&"Current fact") && titles.contains(&"Agent fact"));
         let none = tool(&api, "memory_search", json!({ "query": "absent" })).await;
         assert_eq!(text(&none), "No memory entry matches.\n");
     }
@@ -1154,5 +1207,223 @@ mod tests {
         )
         .await;
         assert_eq!(same["isError"], false, "{same}");
+    }
+
+    /// Headers of an interactive Claude Code session working in `folder`.
+    fn claude_code(folder: &str) -> Vec<(&'static str, String)> {
+        vec![
+            (CLIENT_HEADER, String::from(CLAUDE_CODE_CLIENT)),
+            (CWD_HEADER, cwd_header_value(folder)),
+        ]
+    }
+
+    async fn call_with(api: &TestApi, headers: &[(&str, &str)], message: Value) -> Value {
+        let (status, answer) = post_with(api, message.to_string(), headers).await;
+        assert_eq!(status, 200, "{answer}");
+        answer
+    }
+
+    /// The writer an entry stored by `answer` names.
+    async fn writer_of(api: &TestApi, answer: &Value) -> String {
+        assert_eq!(answer["result"]["isError"], false, "{answer}");
+        let id = answer["result"]["structuredContent"]["id"]
+            .as_str()
+            .unwrap();
+        let (status, stored) = http(api, "GET", &format!("/api/v1/memory/{id}"), Value::Null).await;
+        assert_eq!(status, 200);
+        assert_eq!(stored["origin"], "agent");
+        assert_eq!(stored["state"], "active");
+        stored["proposedBy"].as_str().unwrap().to_owned()
+    }
+
+    fn borrowed<'a>(headers: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
+        headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect()
+    }
+
+    fn list_message() -> Value {
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })
+    }
+
+    fn write_message(title: &str) -> Value {
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "memory_propose",
+            "arguments": { "kind": "rule", "title": title, "body": "Always.", "always": true }
+        }})
+    }
+
+    /// A git repository below a folder with a non-ASCII name, bound to a board of project `key`.
+    async fn repository_of_project(api: &TestApi, key: &str) -> (tempfile::TempDir, String) {
+        let project = api.projects.create(key, key).await.unwrap();
+        let board = api
+            .boards
+            .create(project.id(), "Main", &api.person)
+            .await
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let repository = dir.path().join("\u{c4}rch\u{e9}s");
+        std::fs::create_dir_all(repository.join("src")).unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repository)
+            .status()
+            .unwrap();
+        assert!(init.success());
+        let get = bearer(Request::get("/api/v1/runners"), &api.token)
+            .body(Body::empty())
+            .unwrap();
+        let (_, _, runners) = send(&api.router, get).await;
+        let runner = runners["items"][0]["id"].as_str().unwrap().to_owned();
+        let folder = repository.join("src").to_string_lossy().into_owned();
+        let put = bearer(
+            Request::put(format!(
+                "/api/v1/projects/{}/boards/{}/repository",
+                project.id().as_uuid(),
+                board.board.id().as_uuid()
+            )),
+            &api.token,
+        )
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "runnerId": runner, "path": folder, "version": 1 }).to_string(),
+        ))
+        .unwrap();
+        let (status, _, bound) = send(&api.router, put).await;
+        assert_eq!(status, 200, "{bound}");
+        (dir, folder)
+    }
+
+    #[tokio::test]
+    async fn a_claude_code_session_is_offered_to_write_and_writes_as_the_project_of_its_folder() {
+        let api = mcp_api().await;
+        let (_dir, folder) = repository_of_project(&api, "ARC").await;
+        let headers = claude_code(&folder);
+        let headers = borrowed(&headers);
+        let list = call_with(&api, &headers, list_message()).await;
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 7);
+        let start = json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize",
+            "params": { "protocolVersion": "2025-06-18", "capabilities": {} } });
+        let answer = call_with(&api, &headers, start).await;
+        let instructions = answer["result"]["instructions"].as_str().unwrap();
+        assert!(instructions.contains("memory_propose"), "{instructions}");
+
+        let answer = call_with(&api, &headers, write_message("Hooks stay on")).await;
+        assert_eq!(writer_of(&api, &answer).await, "claude-code:ARC");
+        assert_eq!(answer["result"]["structuredContent"]["always"], true);
+    }
+
+    #[tokio::test]
+    async fn a_claude_code_session_whose_folder_names_no_project_writes_as_none() {
+        let api = mcp_api().await;
+        let (dir, _) = repository_of_project(&api, "ARC").await;
+        let outside = dir.path().to_string_lossy().into_owned();
+        let long = "a".repeat(5000);
+        let client = || (CLIENT_HEADER, String::from(CLAUDE_CODE_CLIENT));
+        let cases = [
+            ("a folder no repository holds", claude_code(&outside)),
+            ("a relative folder", claude_code("work/src")),
+            ("a folder too long", claude_code(&long)),
+            ("no folder", vec![client()]),
+            (
+                "a folder that is no UTF-8",
+                vec![client(), (CWD_HEADER, String::from("%FF%FE"))],
+            ),
+        ];
+        for (what, headers) in cases {
+            let answer = call_with(&api, &borrowed(&headers), write_message(what)).await;
+            assert_eq!(writer_of(&api, &answer).await, "claude-code:none", "{what}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_claude_code_client_alone_names_a_session_of_its_own() {
+        let api = mcp_api().await;
+        let plan = running_run(&api, "plan").await;
+        let client = (CLIENT_HEADER, CLAUDE_CODE_CLIENT);
+        for (what, headers) in [
+            ("another client", vec![(CLIENT_HEADER, "curl")]),
+            (
+                "a plan run says it is claude code",
+                vec![client, (RUN_HEADER, plan.as_str())],
+            ),
+            ("a made up run says it", vec![client, (RUN_HEADER, "run-1")]),
+            ("an empty run header", vec![client, (RUN_HEADER, "")]),
+        ] {
+            let list = call_with(&api, &headers, list_message()).await;
+            assert_eq!(
+                list["result"]["tools"].as_array().unwrap().len(),
+                6,
+                "{what}"
+            );
+            let answer = call_with(&api, &headers, write_message(what)).await;
+            assert_eq!(
+                answer["result"]["structuredContent"]["code"], "memory-writer-unknown",
+                "{what}"
+            );
+        }
+        // a session of its own is a session even when the client says claude code
+        let named = [client, (SESSION_HEADER, "s-1")];
+        let answer = call_with(&api, &named, write_message("Named")).await;
+        assert_eq!(writer_of(&api, &answer).await, "session:s-1");
+        // a running work run keeps its own name
+        let work = [client, (RUN_HEADER, api.run.as_str())];
+        let answer = call_with(&api, &work, write_message("Run")).await;
+        assert_eq!(writer_of(&api, &answer).await, format!("run:{}", api.run));
+    }
+
+    #[tokio::test]
+    async fn a_claude_code_session_decides_nothing_over_the_api() {
+        let api = mcp_api().await;
+        let (_, entry) = http(
+            &api,
+            "POST",
+            "/api/v1/memory",
+            json!({ "kind": "rule", "title": "Person", "body": "x" }),
+        )
+        .await;
+        let id = entry["id"].as_str().unwrap();
+        let claude = |method: &'static str, path: String, body: Value| {
+            let request = bearer(Request::builder().method(method).uri(path), &api.token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(CLIENT_HEADER, CLAUDE_CODE_CLIENT)
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let router = api.router.clone();
+            async move {
+                let (status, _, problem) = send(&router, request).await;
+                (status.as_u16(), problem["code"].as_str().map(str::to_owned))
+            }
+        };
+        let base = format!("/api/v1/memory/{id}");
+        let refusal = (403, Some(String::from("decision-needs-person")));
+        let version = json!({ "version": 1 });
+        for (method, path, body) in [
+            (
+                "PATCH",
+                base.clone(),
+                json!({ "title": "Mine", "version": 1 }),
+            ),
+            ("POST", format!("{base}/archive"), version.clone()),
+            ("POST", format!("{base}/restore"), version.clone()),
+            ("POST", format!("{base}/confirm"), version.clone()),
+            ("POST", format!("{base}/reject"), version),
+            ("DELETE", format!("{base}?version=1"), Value::Null),
+        ] {
+            assert_eq!(
+                claude(method, path.clone(), body).await,
+                refusal,
+                "{method} {path}"
+            );
+        }
+        // a Claude Code session without a project still writes, as none
+        let created = claude(
+            "POST",
+            String::from("/api/v1/memory"),
+            json!({ "kind": "rule", "title": "From Claude Code", "body": "x" }),
+        )
+        .await;
+        assert_eq!(created.0, 201, "{created:?}");
     }
 }

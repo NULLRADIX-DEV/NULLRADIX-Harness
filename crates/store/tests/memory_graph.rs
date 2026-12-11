@@ -20,8 +20,9 @@ use nullradix_app::{
     AppError, ChangeFeed, ChangeSignal, Clock, IdGenerator, SystemClock, UuidV7Generator,
 };
 use nullradix_domain::{
-    Board, GRAPH_EDGES_MAX, GRAPH_EDGES_PER_ENTRY_MAX, GRAPH_NODES_MAX, Id, MemoryEdgeKind,
-    MemoryEntry, MemorySource, MemorySourceKind, MemoryState, Project, Timestamp, source_path,
+    Board, GRAPH_EDGES_MAX, GRAPH_EDGES_PER_ENTRY_MAX, GRAPH_NODES_MAX, Id, MemoryDraft,
+    MemoryEdgeKind, MemoryEntry, MemoryKind, MemoryScope, MemorySource, MemorySourceKind,
+    MemoryState, Project, Timestamp, Validity, source_path,
 };
 use nullradix_store::Store;
 
@@ -79,7 +80,7 @@ const PERSON: MemoryActor = MemoryActor::Person;
 
 fn agent() -> MemoryActor {
     MemoryActor::Agent {
-        proposer: Some(String::from("run:r1")),
+        writer: Some(String::from("run:r1")),
     }
 }
 
@@ -94,6 +95,29 @@ fn entry(kind: &str, title: &str, body: &str) -> MemoryInput {
         body: body.to_owned(),
         ..MemoryInput::default()
     }
+}
+
+/// Stores a global rule as agents proposed them before they wrote at once.
+async fn leave_a_proposal(fx: &Fixture, title: &str, body: &str) -> Id<MemoryEntry> {
+    let draft = MemoryDraft::new(
+        MemoryScope::Global,
+        MemoryKind::Rule,
+        title,
+        body,
+        &[] as &[&str],
+        false,
+        Validity::default(),
+    )
+    .unwrap();
+    let id = Id::from_uuid(uuid::Uuid::now_v7());
+    let mut record = MemoryEntry::by_agent(id, draft, String::from("run:old"), SystemClock.now())
+        .record()
+        .clone();
+    record.state = MemoryState::Proposed;
+    let mut write = MemoryRepository::begin(fx.store.as_ref()).await.unwrap();
+    write.insert(&MemoryEntry::restore(record)).await.unwrap();
+    write.commit().await.unwrap();
+    id
 }
 
 async fn create(fx: &Fixture, title: &str, body: &str) -> Id<MemoryEntry> {
@@ -224,10 +248,7 @@ async fn kind_tag_and_scope_narrow_the_graph() {
 async fn an_agent_sees_only_entries_in_force_whatever_the_filter_asks_for() {
     let fx = fixture().await;
     create(&fx, "Active", "Plain.").await;
-    fx.memory
-        .create(&agent(), &entry("rule", "Proposal", "Plain."))
-        .await
-        .unwrap();
+    leave_a_proposal(&fx, "Proposal", "Plain.").await;
     let asking = GraphFilter {
         states: vec![MemoryState::Proposed],
         ..GraphFilter::default()
@@ -245,10 +266,7 @@ async fn links_to_what_an_agent_may_not_see_are_broken_for_it_and_fine_for_the_p
     let fx = fixture().await;
     create(&fx, "One", "See [[Draft]] and [[Expired]] and [[Fine]].").await;
     create(&fx, "Fine", "Plain.").await;
-    fx.memory
-        .create(&agent(), &entry("rule", "Draft", "Plain."))
-        .await
-        .unwrap();
+    leave_a_proposal(&fx, "Draft", "Plain.").await;
     let mut expired = entry("knowledge", "Expired", "Plain.");
     expired.valid_until = Some(1);
     fx.memory.create(&PERSON, &expired).await.unwrap();

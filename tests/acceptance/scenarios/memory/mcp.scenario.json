@@ -83,7 +83,7 @@
       }
     },
     {
-      "name": "a work run whose agent may propose",
+      "name": "a work run whose agent may write",
       "http": {
         "method": "POST",
         "path": "/api/v1/dispatcher/runs",
@@ -102,7 +102,7 @@
       "wait": { "path": "/api/v1/runs/{{run}}", "field": "status", "equals": "running" }
     },
     {
-      "name": "a work run lists the tools, proposes a rule and searches through the bridge",
+      "name": "a work run lists the tools, writes a rule and searches through the bridge",
       "cli": {
         "args": ["mcp"],
         "env": { "NULLRADIX_RUN": "{{run}}" },
@@ -118,8 +118,15 @@
       }
     },
     {
-      "name": "the proposal names the run and waits",
-      "http": { "method": "GET", "path": "/api/v1/memory?state=proposed" }
+      "name": "an interactive Claude Code session writes through the bridge without a run or session",
+      "cli": {
+        "args": ["mcp"],
+        "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"memory_propose\",\"arguments\":{\"kind\":\"knowledge\",\"title\":\"Session note\",\"body\":\"Written from a terminal session.\"}}}\n"
+      }
+    },
+    {
+      "name": "the rule is active at once and names the run",
+      "http": { "method": "GET", "path": "/api/v1/memory?state=active" }
     },
     {
       "name": "no tool confirms",

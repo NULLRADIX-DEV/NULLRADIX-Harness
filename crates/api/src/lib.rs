@@ -140,8 +140,9 @@ pub use accounts::{
     AccountDto, AccountKindDto, AccountList, CreateAccount, SetRunToken, UpdateAccount,
 };
 pub use auth::{
-    Elevation, Handoff, KEY_HEADER, Me, PrincipalKind, RUN_HEADER, RedeemStepUp, SESSION_COOKIE,
-    SESSION_HEADER, SetStepUp, StepUpCode, StepUpSetting, TurnOffCode,
+    CLAUDE_CODE_CLIENT, CLIENT_HEADER, CWD_HEADER, Elevation, Handoff, KEY_HEADER, Me,
+    PrincipalKind, RUN_HEADER, RedeemStepUp, SESSION_COOKIE, SESSION_HEADER, SetStepUp, StepUpCode,
+    StepUpSetting, TurnOffCode, cwd_header_value,
 };
 pub use autostart::{AutostartDto, SetAutostart};
 pub use backups::{
