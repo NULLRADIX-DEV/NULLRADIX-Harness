@@ -258,7 +258,7 @@ impl Fence {
     }
 }
 
-fn fence_marker(line: &str) -> Option<(char, usize)> {
+pub(crate) fn fence_marker(line: &str) -> Option<(char, usize)> {
     let mark = line
         .chars()
         .next()
@@ -397,6 +397,27 @@ pub fn replace_lines(
         return Err(DocRangeError::TooLarge);
     }
     Ok(result)
+}
+
+/// The lines `start..=end` (from 1) of the normalized text, joined with LF.
+pub fn line_range(text: &str, start: usize, end: usize) -> Result<String, DocRangeError> {
+    let plain = normalized(text);
+    let count = line_count(&plain);
+    if start < 1 {
+        return Err(DocRangeError::StartBeforeFirst);
+    }
+    if end < start {
+        return Err(DocRangeError::EndBeforeStart);
+    }
+    if end > count {
+        return Err(DocRangeError::PastEnd(count));
+    }
+    let lines: Vec<&str> = plain
+        .split('\n')
+        .skip(start - 1)
+        .take(end - start + 1)
+        .collect();
+    Ok(lines.join("\n"))
 }
 
 /// The narrowest section that holds the whole range.
@@ -761,6 +782,17 @@ mod tests {
             Err(DocRangeError::PastEnd(3))
         );
         assert!(replace_lines(text, 3, 3, "x").is_ok());
+    }
+
+    #[test]
+    fn a_line_range_reads_the_lines_and_refuses_what_a_write_refuses() {
+        let text = "\u{feff}a\r\nb\r\nc\r\n";
+        assert_eq!(line_range(text, 2, 3).unwrap(), "b\nc");
+        assert_eq!(line_range(text, 1, 1).unwrap(), "a");
+        assert_eq!(line_range(text, 4, 4).unwrap(), "");
+        assert_eq!(line_range(text, 0, 1), Err(DocRangeError::StartBeforeFirst));
+        assert_eq!(line_range(text, 3, 2), Err(DocRangeError::EndBeforeStart));
+        assert_eq!(line_range(text, 1, 5), Err(DocRangeError::PastEnd(4)));
     }
 
     #[test]

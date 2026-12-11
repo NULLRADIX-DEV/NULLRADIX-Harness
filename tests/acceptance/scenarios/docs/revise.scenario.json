@@ -1,0 +1,397 @@
+{
+  "title": "Document revisions: Claude proposes new text for lines, cancel, refusals",
+  "env": {
+    "FAKE_CLAUDE_REPLY": "\n\n```markdown\n## Flow\n\nStep one.\nStep two.\n```\n"
+  },
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": {
+          "key": "ARC",
+          "name": "Arches"
+        }
+      },
+      "save": {
+        "project": "json.id"
+      }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Main"
+        }
+      },
+      "save": {
+        "board": "json.id"
+      }
+    },
+    {
+      "name": "a second board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Other"
+        }
+      },
+      "save": {
+        "other": "json.id"
+      }
+    },
+    {
+      "name": "the local runner",
+      "wait": {
+        "path": "/api/v1/runners",
+        "field": "items.0.local",
+        "equals": true
+      },
+      "save": {
+        "runner": "json.items.0.id"
+      }
+    },
+    {
+      "name": "init a repository",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "init a repository",
+          "program": "git",
+          "args": ["init", "-q", "-b", "main", "arches"],
+          "cwd": "{{WORK}}",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "init": "json.id"
+      }
+    },
+    {
+      "name": "init a repository finished",
+      "wait": {
+        "path": "/api/v1/runs/{{init}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "a spec",
+      "file": {
+        "path": "{{WORK}}/arches/docs/superpowers/specs/2026-01-02-login-design.md",
+        "text": "# Login\n\nIntro.\n\n## Flow\n\nStep one.\n\n## Limits\n\nNothing.\n"
+      }
+    },
+    {
+      "name": "the glossary",
+      "file": {
+        "path": "{{WORK}}/arches/GLOSSARY.md",
+        "text": "# Glossary\n"
+      }
+    },
+    {
+      "name": "repository",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/repository",
+        "body": {
+          "runnerId": "{{runner}}",
+          "path": "{{WORK}}/arches",
+          "version": 1
+        }
+      }
+    },
+    {
+      "name": "repository of the second board",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/projects/{{project}}/boards/{{other}}/repository",
+        "body": {
+          "runnerId": "{{runner}}",
+          "path": "{{WORK}}/arches",
+          "version": 1
+        }
+      }
+    },
+    {
+      "name": "read the spec",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/file?path=docs/superpowers/specs/2026-01-02-login-design.md"
+      },
+      "save": {
+        "hash": "json.hash"
+      }
+    },
+    {
+      "name": "start a revision",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/revisions",
+        "body": {
+          "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+          "startLine": 5,
+          "endLine": 7,
+          "instruction": "Add a second step. [fake-claude:reply]",
+          "expectedHash": "{{hash}}"
+        }
+      },
+      "save": {
+        "revision": "json.runId"
+      }
+    },
+    {
+      "name": "the revision is ready",
+      "wait": {
+        "path": "/api/v1/doc-revisions/{{revision}}",
+        "field": "state",
+        "equals": "ready"
+      }
+    },
+    {
+      "name": "the proposal has no fence",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/doc-revisions/{{revision}}"
+      }
+    },
+    {
+      "name": "the run is a plain run with a label",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/runs/{{revision}}",
+        "keep": ["label", "status", "dispatch"]
+      }
+    },
+    {
+      "name": "the spec is unchanged",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/file?path=docs/superpowers/specs/2026-01-02-login-design.md"
+      }
+    },
+    {
+      "name": "start a revision that sleeps",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/revisions",
+        "body": {
+          "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+          "startLine": 5,
+          "endLine": 7,
+          "instruction": "Take your time. [fake-claude:sleep]",
+          "expectedHash": "{{hash}}"
+        }
+      },
+      "save": {
+        "sleeper": "json.runId"
+      }
+    },
+    {
+      "name": "a second start on the board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/revisions",
+        "body": {
+          "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+          "startLine": 5,
+          "endLine": 7,
+          "instruction": "Another one.",
+          "expectedHash": "{{hash}}"
+        }
+      }
+    },
+    {
+      "name": "another board can start",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{other}}/docs/revisions",
+        "body": {
+          "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+          "startLine": 5,
+          "endLine": 7,
+          "instruction": "Elsewhere. [fake-claude:sleep]",
+          "expectedHash": "{{hash}}"
+        }
+      },
+      "save": {
+        "elsewhere": "json.runId"
+      }
+    },
+    {
+      "name": "the sleeper is running",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/doc-revisions/{{sleeper}}"
+      }
+    },
+    {
+      "name": "an agent cannot cancel it",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/doc-revisions/{{sleeper}}",
+        "headers": {
+          "X-Nullradix-Run": "run-1"
+        }
+      }
+    },
+    {
+      "name": "cancel it",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/doc-revisions/{{sleeper}}"
+      }
+    },
+    {
+      "name": "the revision is cancelled",
+      "wait": {
+        "path": "/api/v1/doc-revisions/{{sleeper}}",
+        "field": "state",
+        "equals": "cancelled"
+      }
+    },
+    {
+      "name": "the cancelled revision",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/doc-revisions/{{sleeper}}"
+      }
+    },
+    {
+      "name": "cancel again",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/doc-revisions/{{sleeper}}"
+      }
+    },
+    {
+      "name": "cancel the other board",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/doc-revisions/{{elsewhere}}"
+      }
+    },
+    {
+      "name": "the other board is cancelled",
+      "wait": {
+        "path": "/api/v1/doc-revisions/{{elsewhere}}",
+        "field": "state",
+        "equals": "cancelled"
+      }
+    },
+    {
+      "name": "a stale hash",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/revisions",
+        "body": {
+          "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+          "startLine": 5,
+          "endLine": 7,
+          "instruction": "Add a second step.",
+          "expectedHash": "0000"
+        }
+      }
+    },
+    {
+      "name": "the glossary cannot be revised",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/revisions",
+        "body": {
+          "path": "GLOSSARY.md",
+          "startLine": 5,
+          "endLine": 7,
+          "instruction": "Add a second step.",
+          "expectedHash": "{{hash}}"
+        }
+      }
+    },
+    {
+      "name": "a range past the end",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/revisions",
+        "body": {
+          "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+          "startLine": 5,
+          "endLine": 99,
+          "instruction": "Add a second step.",
+          "expectedHash": "{{hash}}"
+        }
+      }
+    },
+    {
+      "name": "an empty instruction",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/revisions",
+        "body": {
+          "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+          "startLine": 5,
+          "endLine": 7,
+          "instruction": "  ",
+          "expectedHash": "{{hash}}"
+        }
+      }
+    },
+    {
+      "name": "an unknown field",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/revisions",
+        "body": {
+          "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+          "startLine": 5,
+          "endLine": 7,
+          "instruction": "Add a second step.",
+          "expectedHash": "{{hash}}",
+          "extra": true
+        }
+      }
+    },
+    {
+      "name": "an agent cannot start one",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/revisions",
+        "body": {
+          "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+          "startLine": 5,
+          "endLine": 7,
+          "instruction": "Add a second step.",
+          "expectedHash": "{{hash}}"
+        },
+        "headers": {
+          "X-Nullradix-Run": "run-1"
+        }
+      }
+    },
+    {
+      "name": "an unknown revision",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/doc-revisions/00000000-0000-7000-8000-000000000001"
+      }
+    },
+    {
+      "name": "a run that is no revision",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/doc-revisions/{{init}}"
+      }
+    },
+    {
+      "name": "the spec at the end",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/file?path=docs/superpowers/specs/2026-01-02-login-design.md"
+      }
+    }
+  ]
+}
