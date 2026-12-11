@@ -31,6 +31,7 @@ use nullradix_app::dispatch::start::TicketStarter;
 use nullradix_app::dispatch::stats::DispatchStatsService;
 use nullradix_app::dispatcher_config::DispatcherConfigService;
 use nullradix_app::dispatcher_prompts::DispatcherPromptService;
+use nullradix_app::docs::progress::SpecProgressService;
 use nullradix_app::favorites::FavoriteService;
 use nullradix_app::hooks::HookService;
 use nullradix_app::images::ImageService;
@@ -474,6 +475,7 @@ async fn serve(
         boards: board.boards,
         tickets: board.tickets,
         dependency_graph: Arc::new(DependencyGraphService::new(Arc::new(store.clone()))),
+        spec_progress: Arc::new(SpecProgressService::new(Arc::new(store.clone()))),
         comments: board.comments,
         questions: board.questions,
         worktrees: board.worktrees,

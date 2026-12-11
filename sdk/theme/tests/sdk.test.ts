@@ -22,8 +22,8 @@ describe('SDK_VERSION', () => {
     expect(SDK_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
-  it('is 2.1.0 (additive: the settings gain density and claudeUsage)', () => {
-    expect(SDK_VERSION).toBe('2.1.0');
+  it('is 2.2.0 (additive: the navigation icon setup)', () => {
+    expect(SDK_VERSION).toBe('2.2.0');
   });
 
   it('matches the version in package.json', () => {

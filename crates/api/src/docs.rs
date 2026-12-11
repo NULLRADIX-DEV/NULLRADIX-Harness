@@ -3,6 +3,7 @@
 use axum::extract::State;
 use axum::{Extension, Json};
 use nullradix_app::auth::decision_needs_person;
+use nullradix_app::docs::progress::DocTicket;
 use nullradix_app::docs::{
     DocFile, DocHit, DocItem, DocList, DocSearch, SectionWrite, SourceState,
 };
@@ -12,6 +13,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::auth::{AgentContext, refuse_agent};
+use crate::tickets::{ColumnDto, TicketStatusDto};
 use crate::{ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
 /// Largest body of the docs routes: 2x a document covers escaped quotes and backslashes.
@@ -330,6 +332,78 @@ pub(crate) async fn search_docs(
         )
         .await?;
     Ok(Json(found.into()))
+}
+
+/// A ticket whose spec points at a document, with the place of the document it came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DocTicketDto {
+    pub key: String,
+    pub title: String,
+    pub status: TicketStatusDto,
+    pub column: ColumnDto,
+    /// The heading of its `Source:` line; none without a heading or a source line.
+    pub heading: Option<String>,
+    /// From 1; none without a source line.
+    pub start_line: Option<u32>,
+    /// Included; none without a source line.
+    pub end_line: Option<u32>,
+}
+
+impl From<DocTicket> for DocTicketDto {
+    fn from(ticket: DocTicket) -> Self {
+        let line = |number: usize| u32::try_from(number).unwrap_or(u32::MAX);
+        let source = ticket.source;
+        Self {
+            key: ticket.key.to_string(),
+            title: ticket.title,
+            status: ticket.status.into(),
+            column: ticket.column.into(),
+            start_line: source.as_ref().map(|source| line(source.start_line)),
+            end_line: source.as_ref().map(|source| line(source.end_line)),
+            heading: source.and_then(|source| source.heading),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DocTicketsDto {
+    /// By start line, tickets without a source last, then by key; at most 500.
+    pub items: Vec<DocTicketDto>,
+    /// More than 500 tickets matched; the lowest numbers are listed.
+    pub truncated: bool,
+}
+
+#[utoipa::path(
+    get,
+    path = "/projects/{projectId}/boards/{boardId}/docs/tickets",
+    tag = "docs",
+    params(DocsPath, DocFileQuery),
+    responses(
+        (status = 200, description = "The tickets of the project whose spec is the path, the file name without `.md` or the topic of the document; `heading` and lines only when their `Source:` line names this document", body = DocTicketsDto),
+        (status = 401, body = Problem),
+        (status = 404, description = "`project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of a board", body = Problem),
+        (status = 422, description = "`query-invalid`, `path-invalid` for an id that is no UUID", body = Problem),
+    )
+)]
+pub(crate) async fn doc_tickets(
+    State(state): State<ApiState>,
+    ApiPath(path): ApiPath<DocsPath>,
+    ApiQuery(query): ApiQuery<DocFileQuery>,
+) -> Result<Json<DocTicketsDto>, ApiError> {
+    let tickets = state
+        .spec_progress
+        .document_tickets(
+            Id::from_uuid(path.project_id),
+            Id::from_uuid(path.board_id),
+            &query.path,
+        )
+        .await?;
+    Ok(Json(DocTicketsDto {
+        items: tickets.items.into_iter().map(Into::into).collect(),
+        truncated: tickets.truncated,
+    }))
 }
 
 /// Lines of a document to replace; they count on the content the read gave.

@@ -1,6 +1,6 @@
 {
   "name": "@nullradix/theme-sdk",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "description": "Types, hooks and parts of the contract between the NULLRADIX host and a theme",
   "license": "SEE LICENSE IN LICENSE.md",
