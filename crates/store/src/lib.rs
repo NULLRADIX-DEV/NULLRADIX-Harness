@@ -44,6 +44,7 @@ mod search_runs;
 mod secrets;
 mod sessions;
 mod snippets;
+mod spec_progress;
 pub mod swap;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;

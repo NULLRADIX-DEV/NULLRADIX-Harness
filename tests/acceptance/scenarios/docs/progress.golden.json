@@ -1,0 +1,1105 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "main board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "side board",
+    "request": {
+      "body": {
+        "name": "Side"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-4>",
+        "name": "Side",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "name": "other project",
+    "request": {
+      "body": {
+        "key": "WEB",
+        "name": "Web"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-5>",
+        "key": "WEB",
+        "name": "Web",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "name": "other board",
+    "request": {
+      "body": {
+        "name": "Web"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-5>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-6>",
+        "name": "Web",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-5>",
+        "projectKey": "WEB",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-5>/boards/<ID-6>",
+      "status": 201
+    }
+  },
+  {
+    "name": "no tickets, no progress",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/spec-progress"
+    },
+    "response": {
+      "json": {
+        "items": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a finished ticket of the spec by path",
+    "request": {
+      "body": {
+        "acceptance": "The choice is in the spec",
+        "description": "Decide where the keys live.\n\nSource: docs/superpowers/specs/2026-01-02-login-design.md > Open questions (lines 14-16)",
+        "spec": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "status": "done",
+        "title": "Pick the key store"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "The choice is in the spec",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-2>",
+        "branch": null,
+        "column": "done",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "Decide where the keys live.\n\nSource: docs/superpowers/specs/2026-01-02-login-design.md > Open questions (lines 14-16)",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-7>",
+        "key": "ARC-0001",
+        "labels": [],
+        "needsPlanning": true,
+        "number": 1,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-1>",
+        "spec": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "specTask": null,
+        "status": "done",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Pick the key store",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0001",
+      "status": 201
+    }
+  },
+  {
+    "name": "a ticket whose dependency is finished is open",
+    "request": {
+      "body": {
+        "dependsOn": [
+          "ARC-1"
+        ],
+        "description": "A form without a password field.\n\nQuelle: docs/superpowers/specs/2026-01-02-login-design.md › Goal (Z. 10–12)",
+        "needsPlanning": false,
+        "spec": "2026-01-02-login-design",
+        "status": "planned",
+        "title": "Build the form"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-2>",
+        "branch": null,
+        "column": "planned",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [
+          "ARC-0001"
+        ],
+        "dependsOpen": [],
+        "description": "A form without a password field.\n\nQuelle: docs/superpowers/specs/2026-01-02-login-design.md › Goal (Z. 10–12)",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-8>",
+        "key": "ARC-0002",
+        "labels": [],
+        "needsPlanning": false,
+        "number": 2,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-1>",
+        "spec": "2026-01-02-login-design",
+        "specTask": null,
+        "status": "planned",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Build the form",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0002",
+      "status": 201
+    }
+  },
+  {
+    "name": "a ticket of the topic waiting on an open one",
+    "request": {
+      "body": {
+        "dependsOn": [
+          "ARC-2"
+        ],
+        "needsPlanning": false,
+        "spec": "login",
+        "status": "planned",
+        "title": "Ship it"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-4>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-4>",
+        "branch": null,
+        "column": "waiting",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [
+          "ARC-0002"
+        ],
+        "dependsOpen": [
+          "ARC-0002"
+        ],
+        "description": "",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-9>",
+        "key": "ARC-0003",
+        "labels": [],
+        "needsPlanning": false,
+        "number": 3,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-1>",
+        "spec": "login",
+        "specTask": null,
+        "status": "planned",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Ship it",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": true,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0003",
+      "status": 201
+    }
+  },
+  {
+    "name": "a blocked ticket",
+    "request": {
+      "body": {
+        "description": "Needs a key from the vendor.",
+        "spec": "login",
+        "status": "blocked",
+        "title": "Wait for the vendor"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-4>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-4>",
+        "branch": null,
+        "column": "blocked",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "Needs a key from the vendor.",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-10>",
+        "key": "ARC-0004",
+        "labels": [],
+        "needsPlanning": true,
+        "number": 4,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-1>",
+        "spec": "login",
+        "specTask": null,
+        "status": "blocked",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Wait for the vendor",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0004",
+      "status": 201
+    }
+  },
+  {
+    "name": "a ticket of the topic whose source is the spec",
+    "request": {
+      "body": {
+        "description": "Source: docs/superpowers/specs/2026-01-02-login-design.md > Flow (lines 5-8)",
+        "needsPlanning": false,
+        "spec": "login",
+        "status": "planned",
+        "title": "Describe the flow"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-4>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-4>",
+        "branch": null,
+        "column": "planned",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "Source: docs/superpowers/specs/2026-01-02-login-design.md > Flow (lines 5-8)",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-11>",
+        "key": "ARC-0005",
+        "labels": [],
+        "needsPlanning": false,
+        "number": 5,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-1>",
+        "spec": "login",
+        "specTask": null,
+        "status": "planned",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Describe the flow",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0005",
+      "status": 201
+    }
+  },
+  {
+    "name": "a ticket of the topic whose source is the plan",
+    "request": {
+      "body": {
+        "description": "Source: docs/superpowers/plans/2026-02-03-login.md > Steps (lines 3-4)",
+        "needsPlanning": false,
+        "spec": "login",
+        "status": "planned",
+        "title": "Order the work"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-4>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-4>",
+        "branch": null,
+        "column": "planned",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "Source: docs/superpowers/plans/2026-02-03-login.md > Steps (lines 3-4)",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-12>",
+        "key": "ARC-0006",
+        "labels": [],
+        "needsPlanning": false,
+        "number": 6,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-1>",
+        "spec": "login",
+        "specTask": null,
+        "status": "planned",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Order the work",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0006",
+      "status": 201
+    }
+  },
+  {
+    "name": "a person decides a ticket is not needed",
+    "request": {
+      "auth": "session",
+      "body": {
+        "spec": "login",
+        "status": "not-needed",
+        "title": "Old idea"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-4>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-4>",
+        "branch": null,
+        "column": "not-needed",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-13>",
+        "key": "ARC-0007",
+        "labels": [],
+        "needsPlanning": true,
+        "number": 7,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-1>",
+        "spec": "login",
+        "specTask": null,
+        "status": "not-needed",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Old idea",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0007",
+      "status": 201
+    }
+  },
+  {
+    "name": "a ticket of another spec",
+    "request": {
+      "body": {
+        "spec": "logout",
+        "status": "in-progress",
+        "title": "Unrelated"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-4>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-4>",
+        "branch": null,
+        "column": "in-progress",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-14>",
+        "key": "ARC-0008",
+        "labels": [],
+        "needsPlanning": true,
+        "number": 8,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-1>",
+        "spec": "logout",
+        "specTask": null,
+        "status": "in-progress",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Unrelated",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0008",
+      "status": 201
+    }
+  },
+  {
+    "name": "a ticket without a spec",
+    "request": {
+      "body": {
+        "title": "No spec"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-4>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-4>",
+        "branch": null,
+        "column": "backlog",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-15>",
+        "key": "ARC-0009",
+        "labels": [],
+        "needsPlanning": true,
+        "number": 9,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-1>",
+        "spec": null,
+        "specTask": null,
+        "status": "backlog",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "No spec",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/ARC-0009",
+      "status": 201
+    }
+  },
+  {
+    "name": "a ticket of another project with the same spec",
+    "request": {
+      "body": {
+        "needsPlanning": false,
+        "spec": "login",
+        "status": "planned",
+        "title": "Web login"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-5>/boards/<ID-6>/tickets"
+    },
+    "response": {
+      "json": {
+        "acceptance": "",
+        "assignee": null,
+        "blockedReason": null,
+        "boardId": "<ID-6>",
+        "branch": null,
+        "column": "planned",
+        "consumes": [],
+        "createdAt": "<TIME>",
+        "createdById": "<ID-3>",
+        "createdByName": "tester",
+        "dependents": [],
+        "dependsOn": [],
+        "dependsOpen": [],
+        "description": "",
+        "diagram": "",
+        "handbook": "",
+        "id": "<ID-16>",
+        "key": "WEB-0001",
+        "labels": [],
+        "needsPlanning": false,
+        "number": 1,
+        "openQuestions": [],
+        "plan": "",
+        "plannedAt": null,
+        "plannedBy": null,
+        "planningClaimAt": null,
+        "planningClaimBy": null,
+        "priority": "normal",
+        "produces": [],
+        "projectId": "<ID-5>",
+        "spec": "login",
+        "specTask": null,
+        "status": "planned",
+        "stepsDone": 0,
+        "stepsTotal": 0,
+        "targetBranch": null,
+        "title": "Web login",
+        "touches": [],
+        "unlocks": [],
+        "updatedAt": "<TIME>",
+        "version": 1,
+        "waiting": false,
+        "worktree": null
+      },
+      "location": "/api/v1/tickets/WEB-0001",
+      "status": 201
+    }
+  },
+  {
+    "name": "progress of the project",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/spec-progress"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "blocked": 0,
+            "done": 0,
+            "inProgress": 0,
+            "notNeeded": 0,
+            "open": 1,
+            "spec": "2026-01-02-login-design",
+            "total": 1,
+            "waiting": 0
+          },
+          {
+            "blocked": 0,
+            "done": 1,
+            "inProgress": 0,
+            "notNeeded": 0,
+            "open": 0,
+            "spec": "docs/superpowers/specs/2026-01-02-login-design.md",
+            "total": 1,
+            "waiting": 0
+          },
+          {
+            "blocked": 1,
+            "done": 0,
+            "inProgress": 0,
+            "notNeeded": 1,
+            "open": 2,
+            "spec": "login",
+            "total": 4,
+            "waiting": 1
+          },
+          {
+            "blocked": 0,
+            "done": 0,
+            "inProgress": 1,
+            "notNeeded": 0,
+            "open": 0,
+            "spec": "logout",
+            "total": 1,
+            "waiting": 0
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "progress of the specs on the side board",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/spec-progress?boardId=<ID-4>"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "blocked": 1,
+            "done": 0,
+            "inProgress": 0,
+            "notNeeded": 1,
+            "open": 2,
+            "spec": "login",
+            "total": 4,
+            "waiting": 1
+          },
+          {
+            "blocked": 0,
+            "done": 0,
+            "inProgress": 1,
+            "notNeeded": 0,
+            "open": 0,
+            "spec": "logout",
+            "total": 1,
+            "waiting": 0
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "progress of a board of another project",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/spec-progress?boardId=<ID-6>"
+    },
+    "response": {
+      "json": {
+        "code": "board-not-found",
+        "detail": "board <ID-6> does not exist",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:board-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "progress of an unknown project",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-17>/spec-progress"
+    },
+    "response": {
+      "json": {
+        "code": "project-not-found",
+        "detail": "project <ID-17> does not exist",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:project-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "tickets of a document by path, file name and topic",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/tickets?path=docs/superpowers/specs/2026-01-02-login-design.md"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "column": "planned",
+            "endLine": 8,
+            "heading": "Flow",
+            "key": "ARC-0005",
+            "startLine": 5,
+            "status": "planned",
+            "title": "Describe the flow"
+          },
+          {
+            "column": "planned",
+            "endLine": 12,
+            "heading": "Goal",
+            "key": "ARC-0002",
+            "startLine": 10,
+            "status": "planned",
+            "title": "Build the form"
+          },
+          {
+            "column": "done",
+            "endLine": 16,
+            "heading": "Open questions",
+            "key": "ARC-0001",
+            "startLine": 14,
+            "status": "done",
+            "title": "Pick the key store"
+          },
+          {
+            "column": "waiting",
+            "endLine": null,
+            "heading": null,
+            "key": "ARC-0003",
+            "startLine": null,
+            "status": "planned",
+            "title": "Ship it"
+          },
+          {
+            "column": "blocked",
+            "endLine": null,
+            "heading": null,
+            "key": "ARC-0004",
+            "startLine": null,
+            "status": "blocked",
+            "title": "Wait for the vendor"
+          },
+          {
+            "column": "planned",
+            "endLine": null,
+            "heading": null,
+            "key": "ARC-0006",
+            "startLine": null,
+            "status": "planned",
+            "title": "Order the work"
+          },
+          {
+            "column": "not-needed",
+            "endLine": null,
+            "heading": null,
+            "key": "ARC-0007",
+            "startLine": null,
+            "status": "not-needed",
+            "title": "Old idea"
+          }
+        ],
+        "truncated": false
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "tickets of a plan with the same topic",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-4>/docs/tickets?path=docs/superpowers/plans/2026-02-03-login.md"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "column": "planned",
+            "endLine": 4,
+            "heading": "Steps",
+            "key": "ARC-0006",
+            "startLine": 3,
+            "status": "planned",
+            "title": "Order the work"
+          },
+          {
+            "column": "waiting",
+            "endLine": null,
+            "heading": null,
+            "key": "ARC-0003",
+            "startLine": null,
+            "status": "planned",
+            "title": "Ship it"
+          },
+          {
+            "column": "blocked",
+            "endLine": null,
+            "heading": null,
+            "key": "ARC-0004",
+            "startLine": null,
+            "status": "blocked",
+            "title": "Wait for the vendor"
+          },
+          {
+            "column": "planned",
+            "endLine": null,
+            "heading": null,
+            "key": "ARC-0005",
+            "startLine": null,
+            "status": "planned",
+            "title": "Describe the flow"
+          },
+          {
+            "column": "not-needed",
+            "endLine": null,
+            "heading": null,
+            "key": "ARC-0007",
+            "startLine": null,
+            "status": "not-needed",
+            "title": "Old idea"
+          }
+        ],
+        "truncated": false
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a document nobody wrote tickets for",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/tickets?path=docs/adr/0001-record.md"
+    },
+    "response": {
+      "json": {
+        "items": [],
+        "truncated": false
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a path that is no document",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/tickets?path=README.md"
+    },
+    "response": {
+      "json": {
+        "code": "doc-not-found",
+        "detail": "the path is not a document of this board",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:doc-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "no path",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/tickets"
+    },
+    "response": {
+      "json": {
+        "code": "query-invalid",
+        "detail": "Failed to deserialize query string: missing field `path`",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:query-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "tickets of a document of a board of another project",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-6>/docs/tickets?path=docs/adr/0001-record.md"
+    },
+    "response": {
+      "json": {
+        "code": "board-not-found",
+        "detail": "board <ID-6> does not exist",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:board-not-found"
+      },
+      "status": 404
+    }
+  }
+]
