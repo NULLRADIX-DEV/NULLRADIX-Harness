@@ -156,6 +156,53 @@ describe('MemoryPage list', () => {
     });
   });
 
+  it('asks for the entries of agents, newest first, and keeps the daemon order', async () => {
+    const api = memoryServer({
+      [`GET ${LIST}`]: () =>
+        page([
+          summary({ id: ENTRY_ID, kind: 'knowledge', title: 'Newer note', origin: 'agent' }),
+          summary({ id: OTHER_ID, kind: 'rule', title: 'Older rule', origin: 'agent' }),
+        ]),
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp('/memory');
+    await screen.findByRole('button', { name: /Newer note/ });
+    expect(params(listRequests(api).at(-1)).has('origin')).toBe(false);
+
+    await user.click(screen.getByRole('checkbox', { name: 'New from agents' }));
+    await waitFor(() => {
+      expect(params(listRequests(api).at(-1)).get('origin')).toBe('agent');
+    });
+    expect(router.state.location.search).toContain('agents=1');
+    // no kind groups: a rule would stand before the knowledge entry in them
+    const rows = within(screen.getByRole('list', { name: 'Memory entries' })).getAllByRole(
+      'button',
+    );
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('Newer note'),
+      expect.stringContaining('Older rule'),
+    ]);
+    expect(screen.queryByRole('heading', { level: 4 })).not.toBeInTheDocument();
+  });
+
+  it('starts from an address with the agents filter and clears it', async () => {
+    const api = memoryServer();
+    const user = userEvent.setup();
+    const { router } = renderApp('/memory?agents=1');
+    await screen.findByRole('button', { name: /Use pnpm/ });
+    expect(screen.getByRole('checkbox', { name: 'New from agents' })).toBeChecked();
+    expect(params(listRequests(api)[0]).get('origin')).toBe('agent');
+
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    await waitFor(() => {
+      expect(router.state.location.search).not.toContain('agents');
+    });
+    expect(screen.getByRole('checkbox', { name: 'New from agents' })).not.toBeChecked();
+    await waitFor(() => {
+      expect(params(listRequests(api).at(-1)).has('origin')).toBe(false);
+    });
+  });
+
   it('starts from the address: kind, tag, project and board', async () => {
     const api = memoryServer();
     renderApp(`/memory?kind=decision&tag=ci&project=ARC&board=${BOARD_ID}&state=proposed`);

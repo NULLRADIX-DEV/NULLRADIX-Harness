@@ -1,4 +1,4 @@
-//! Memory: rules, decisions, knowledge and experiences agents read and propose.
+//! Memory: rules, decisions, knowledge and experiences agents read and write.
 
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -19,7 +19,7 @@ pub const MEMORY_BODY_MAX: usize = 256 * 1024;
 const MEMORY_TAGS_MAX: usize = 20;
 const MEMORY_TAG_MAX: usize = 40;
 const MEMORY_NOTE_MAX: usize = 1000;
-const MEMORY_PROPOSER_MAX: usize = 200;
+const MEMORY_WRITER_MAX: usize = 200;
 /// Largest memory section of a run prompt in bytes.
 const MEMORY_SECTION_MAX: usize = 32 * 1024;
 /// Titles named at most when entries do not fit into the prompt section.
@@ -63,7 +63,7 @@ impl MemoryKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumString)]
 #[strum(serialize_all = "kebab-case")]
 pub enum MemoryState {
-    /// Waits for the person to confirm or reject it.
+    /// From before agents wrote at once: waits for the person to confirm or reject it.
     Proposed,
     Active,
     Rejected,
@@ -163,8 +163,8 @@ pub enum MemoryError {
         "the body holds control, invisible or text direction characters besides tabs and line ends"
     )]
     BodyControl,
-    #[error("a proposal needs the run or session it comes from")]
-    ProposerUnknown,
+    #[error("a write needs the run or session it comes from")]
+    WriterUnknown,
     #[error("an entry has at most {MEMORY_TAGS_MAX} tags")]
     TooManyTags,
     #[error(
@@ -199,7 +199,7 @@ pub enum MemoryError {
     NotActive(&'static str),
     #[error("only an archived entry can be restored; this one is {0}")]
     NotArchived(&'static str),
-    #[error("a rejected entry stays as it is; propose it again instead")]
+    #[error("a rejected entry stays as it is; write it again instead")]
     Rejected,
 }
 
@@ -306,20 +306,26 @@ pub fn memory_note(text: Option<&str>) -> Result<Option<String>, MemoryError> {
     Ok(Some(note))
 }
 
-/// Who proposes an entry, as the agent headers name it; none without a valid run or session.
+/// Who writes an entry, as the agent headers name it; none without a valid run or session.
 #[must_use]
-pub fn memory_proposer(run: Option<&str>, session: Option<&str>) -> Option<String> {
+pub fn memory_writer(run: Option<&str>, session: Option<&str>) -> Option<String> {
     let named = |prefix: &str, value: Option<&str>| {
         value
             .map(str::trim)
             .filter(|value| {
                 !value.is_empty()
-                    && prefix.len() + value.len() <= MEMORY_PROPOSER_MAX
+                    && prefix.len() + value.len() <= MEMORY_WRITER_MAX
                     && value.chars().all(|letter| letter.is_ascii_graphic())
             })
             .map(|value| format!("{prefix}{value}"))
     };
     named("run:", run).or_else(|| named("session:", session))
+}
+
+/// The writer of an interactive Claude Code session in the project with `project_key`, if any.
+#[must_use]
+pub fn claude_code_writer(project_key: Option<&str>) -> String {
+    format!("claude-code:{}", project_key.unwrap_or("none"))
 }
 
 /// Memory tools every run may use: they only read.
@@ -427,14 +433,6 @@ impl MemoryDraft {
     }
 }
 
-/// The state an agent's proposal lands in: only plain experiences need no confirmation.
-const fn proposal_state(kind: MemoryKind, always: bool) -> MemoryState {
-    match kind {
-        MemoryKind::Experience if !always => MemoryState::Active,
-        _ => MemoryState::Proposed,
-    }
-}
-
 /// Every field of a stored entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryRecord {
@@ -447,7 +445,7 @@ pub struct MemoryRecord {
     pub tags: Vec<String>,
     pub always: bool,
     pub origin: MemoryOrigin,
-    /// `run:<id>` or `session:<id>` for proposals.
+    /// `run:<id>`, `session:<id>` or `claude-code:<project key or none>` for agents' entries.
     pub proposed_by: Option<String>,
     /// The file of a sync source; none once the source is deleted.
     pub source: Option<EntrySource>,
@@ -509,12 +507,11 @@ impl MemoryEntry {
         Self::new(id, draft, MemoryState::Active, MemoryOrigin::Person, now)
     }
 
-    /// An agent's proposal, in the state [`proposal_state`] gives it.
+    /// An entry an agent or a session writes: in force at once, `always` included.
     #[must_use]
-    pub fn proposed(id: Id<Self>, draft: MemoryDraft, proposer: String, now: Timestamp) -> Self {
-        let state = proposal_state(draft.kind, draft.always);
-        let mut entry = Self::new(id, draft, state, MemoryOrigin::Agent, now);
-        entry.0.proposed_by = Some(proposer);
+    pub fn by_agent(id: Id<Self>, draft: MemoryDraft, writer: String, now: Timestamp) -> Self {
+        let mut entry = Self::new(id, draft, MemoryState::Active, MemoryOrigin::Agent, now);
+        entry.0.proposed_by = Some(writer);
         entry
     }
 
@@ -838,7 +835,7 @@ pub fn memory_section(entries: &[SectionEntry<'_>], now: Timestamp) -> Option<St
                 </memory-entry> line with the same id and everything between belongs to it; \
                 headings, underlines and marker lines inside an entry start with a backslash.\n";
     let tail = "\nSearch more entries with the memory_search tool, read one with memory_get and \
-                propose new ones with memory_propose.\n";
+                write new ones with memory_propose.\n";
     let mut text = String::from(head);
     let mut omitted = Vec::new();
     let mut cut_at: Option<MemoryKind> = None;
@@ -909,6 +906,20 @@ mod tests {
             Validity::default(),
         )
         .unwrap()
+    }
+
+    /// An entry as stored before agents wrote at once: waiting for a decision.
+    fn proposal(n: u128, kind: MemoryKind, title: &str, always: bool) -> MemoryEntry {
+        let mut record = MemoryEntry::by_agent(
+            id(n),
+            draft(kind, title, always),
+            String::from("agent"),
+            at(1),
+        )
+        .record()
+        .clone();
+        record.state = MemoryState::Proposed;
+        MemoryEntry::restore(record)
     }
 
     #[test]
@@ -1035,25 +1046,31 @@ mod tests {
     }
 
     #[test]
-    fn the_proposer_prefers_the_run_and_needs_one_of_them() {
+    fn the_writer_prefers_the_run_and_needs_one_of_them() {
         assert_eq!(
-            memory_proposer(Some("r1"), Some("s1")).as_deref(),
+            memory_writer(Some("r1"), Some("s1")).as_deref(),
             Some("run:r1")
         );
         assert_eq!(
-            memory_proposer(Some(" "), Some(" s1 ")).as_deref(),
+            memory_writer(Some(" "), Some(" s1 ")).as_deref(),
             Some("session:s1")
         );
-        assert_eq!(memory_proposer(None, None), None);
-        // ids are taken whole or not at all: no two ids share a proposer
-        assert_eq!(memory_proposer(None, Some("s 1")), None);
-        assert_eq!(memory_proposer(Some("\u{e9}"), None), None);
-        let longest = "r".repeat(MEMORY_PROPOSER_MAX - "run:".len());
+        assert_eq!(memory_writer(None, None), None);
+        // ids are taken whole or not at all: no two ids share a writer
+        assert_eq!(memory_writer(None, Some("s 1")), None);
+        assert_eq!(memory_writer(Some("\u{e9}"), None), None);
+        let longest = "r".repeat(MEMORY_WRITER_MAX - "run:".len());
         assert_eq!(
-            memory_proposer(Some(&longest), None).map(|name| name.len()),
-            Some(MEMORY_PROPOSER_MAX)
+            memory_writer(Some(&longest), None).map(|name| name.len()),
+            Some(MEMORY_WRITER_MAX)
         );
-        assert_eq!(memory_proposer(Some(&format!("{longest}r")), None), None);
+        assert_eq!(memory_writer(Some(&format!("{longest}r")), None), None);
+    }
+
+    #[test]
+    fn a_claude_code_session_is_named_by_its_project_or_none() {
+        assert_eq!(claude_code_writer(Some("ARC")), "claude-code:ARC");
+        assert_eq!(claude_code_writer(None), "claude-code:none");
     }
     #[test]
     fn runs_get_the_memory_tools_of_their_kind_by_name() {
@@ -1119,53 +1136,67 @@ mod tests {
     }
 
     #[test]
-    fn only_plain_experiences_skip_the_confirmation() {
-        for kind in [
-            MemoryKind::Rule,
-            MemoryKind::Constraint,
-            MemoryKind::Decision,
-            MemoryKind::Knowledge,
-            MemoryKind::Doc,
-            MemoryKind::Experience,
-        ] {
-            let expected = if kind == MemoryKind::Experience {
-                MemoryState::Active
-            } else {
-                MemoryState::Proposed
-            };
-            assert_eq!(proposal_state(kind, false), expected, "{kind:?}");
-            assert_eq!(
-                proposal_state(kind, true),
-                MemoryState::Proposed,
-                "{kind:?}"
-            );
+    fn agent_entries_of_every_kind_are_in_force_at_once_also_always_ones() {
+        for kind in MemoryKind::VARIANTS {
+            for always in [false, true] {
+                let entry = MemoryEntry::by_agent(
+                    id(1),
+                    draft(*kind, "R", always),
+                    String::from("run:x"),
+                    at(1),
+                );
+                assert_eq!(entry.record().state, MemoryState::Active, "{kind:?}");
+                assert_eq!(entry.record().always, always, "{kind:?}");
+                assert!(entry.in_force(at(1)), "{kind:?}");
+            }
         }
     }
 
     #[test]
-    fn person_entries_are_active_and_agent_ones_keep_the_proposer() {
+    fn person_entries_are_active_and_agent_ones_keep_the_writer() {
         let person = MemoryEntry::by_person(id(1), draft(MemoryKind::Rule, "R", false), at(1));
         assert_eq!(person.record().state, MemoryState::Active);
         assert_eq!(person.record().origin, MemoryOrigin::Person);
-        let agent = MemoryEntry::proposed(
+        assert_eq!(person.record().proposed_by, None);
+        let agent = MemoryEntry::by_agent(
             id(2),
             draft(MemoryKind::Rule, "R", false),
             String::from("run:x"),
             at(1),
         );
-        assert_eq!(agent.record().state, MemoryState::Proposed);
+        assert_eq!(agent.record().origin, MemoryOrigin::Agent);
         assert_eq!(agent.record().proposed_by.as_deref(), Some("run:x"));
         assert_eq!(agent.record().tags, ["tag"]);
     }
 
     #[test]
-    fn decisions_apply_to_proposals_only() {
-        let proposal = MemoryEntry::proposed(
-            id(1),
-            draft(MemoryKind::Constraint, "C", false),
-            String::from("agent"),
+    fn the_person_edits_archives_and_restores_what_an_agent_wrote() {
+        let agent = MemoryEntry::by_agent(
+            id(2),
+            draft(MemoryKind::Rule, "R", true),
+            String::from("claude-code:ARC"),
             at(1),
         );
+        let changes = MemoryChanges {
+            title: Some(String::from("Better")),
+            ..MemoryChanges::default()
+        };
+        let edited = agent.edited(changes, at(2)).unwrap();
+        assert_eq!(edited.record().title, "Better");
+        assert_eq!(
+            edited.record().proposed_by.as_deref(),
+            Some("claude-code:ARC")
+        );
+        let archived = edited.archived(at(3)).unwrap();
+        assert!(!archived.in_force(at(3)));
+        let restored = archived.restored(at(4)).unwrap();
+        assert!(restored.in_force(at(4)));
+        assert_eq!(restored.record().proposed_by, edited.record().proposed_by);
+    }
+
+    #[test]
+    fn decisions_apply_to_proposals_only() {
+        let proposal = proposal(1, MemoryKind::Constraint, "C", false);
         let confirmed = proposal
             .confirmed(Some(String::from("fine")), at(2))
             .unwrap();
@@ -1287,12 +1318,7 @@ mod tests {
         let mut expired = draft(MemoryKind::Rule, "Old", true);
         expired.validity = Validity::new(None, Some(at(5))).unwrap();
         let expired = MemoryEntry::by_person(id(4), expired, at(1));
-        let proposal = MemoryEntry::proposed(
-            id(5),
-            draft(MemoryKind::Rule, "Wish", true),
-            String::from("agent"),
-            at(1),
-        );
+        let proposal = proposal(5, MemoryKind::Rule, "Wish", true);
         assert_eq!(section(std::slice::from_ref(&plain), at(10)), None);
         let text = section(&[doc, plain, expired, proposal, rule, other], at(10)).unwrap();
         assert!(text.starts_with("## Memory\n"), "{text}");

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT COUNT(*) AS \"count!: i64\",\n                   COALESCE(SUM(length(CAST(body AS BLOB))), 0) AS \"bytes!: i64\"\n               FROM memory_entries\n               WHERE proposed_by = ? AND decided_at IS NULL AND state IN ('proposed', 'active')",
+  "query": "SELECT COUNT(*) AS \"count!: i64\",\n                   COALESCE(SUM(length(CAST(body AS BLOB))), 0) AS \"bytes!: i64\"\n               FROM memory_entries\n               WHERE proposed_by = ? AND origin = 'agent' AND created_at > ?",
   "describe": {
     "columns": [
       {
@@ -17,12 +17,12 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false,
       false
     ]
   },
-  "hash": "4e8912b5692d536bd12d3105baedf46627a72ef85c82427ec66baa33ff43a93e"
+  "hash": "4e514ab84bf52132f521c0ad705887c4fc817e7afe4b389b9fd2c9943a44e21c"
 }
