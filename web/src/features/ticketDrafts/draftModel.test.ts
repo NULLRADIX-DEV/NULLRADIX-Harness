@@ -7,6 +7,7 @@ import {
   firstCriterion,
   inputOf,
   isEdited,
+  linesText,
   rowsOf,
   trimText,
   type DraftRow,
@@ -143,5 +144,26 @@ describe('draftFieldOf', () => {
     expect(draftFieldOf('text')).toBeNull();
     expect(draftFieldOf('drafts.x.title')).toBeNull();
     expect(draftFieldOf('drafts.1.steps.2')).toBeNull();
+  });
+});
+
+describe('the source of a draft', () => {
+  const source = { heading: 'Goals', startLine: 5, endLine: 8 };
+
+  it('is kept from the draft to the row and to what is sent', () => {
+    const [row] = rowsOf([{ ...item('a'), source }]);
+    expect(row?.source).toEqual(source);
+    expect(row && inputOf(row)).toEqual(expect.objectContaining({ source }));
+  });
+
+  it('is left out for a draft without one', () => {
+    const [row] = rowsOf([{ ...item('a'), source: null }]);
+    expect(row && 'source' in row).toBe(false);
+    expect(row && 'source' in inputOf(row)).toBe(false);
+  });
+
+  it('says its lines', () => {
+    expect(linesText(source)).toBe('Lines 5-8');
+    expect(linesText({ heading: null, startLine: 9, endLine: 9 })).toBe('Line 9');
   });
 });

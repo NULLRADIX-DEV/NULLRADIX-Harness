@@ -256,6 +256,17 @@
   font-size: var(--text-sm);
 }
 
+.draft-source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.draft-source-heading {
+  overflow-wrap: anywhere;
+}
+
 .draft-meta {
   display: flex;
   flex-wrap: wrap;

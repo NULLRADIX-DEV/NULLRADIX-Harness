@@ -504,3 +504,56 @@
     color: HighlightText;
   }
 }
+
+/* Claude writes tickets for this document: a pulsing mark in the tree */
+.docs-claude {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-left: auto;
+  color: var(--accent);
+  animation: docs-claude-pulse 1600ms var(--ease-in-out) infinite;
+}
+
+.docs-claude > svg {
+  width: 100%;
+  height: 100%;
+}
+
+.docs-claude + .docs-new-dot {
+  margin-left: var(--space-2);
+}
+
+@keyframes docs-claude-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .docs-claude {
+    animation: none;
+  }
+}
+
+/* What Claude can do with the open document */
+.docs-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.docs-actions-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
+}

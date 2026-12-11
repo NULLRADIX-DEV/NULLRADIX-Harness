@@ -34,7 +34,7 @@ const fn heading(kind: NoticeKind) -> &'static str {
         NoticeKind::MergeWaiting => "Merge waiting",
         NoticeKind::Merged => "Merged",
         NoticeKind::Paused => "Dispatcher paused",
-        NoticeKind::BudgetWarning => "Budget at 80 %",
+        NoticeKind::BudgetWarning => "Budget warning",
         NoticeKind::BudgetReached => "Budget reached",
     }
 }
@@ -122,7 +122,7 @@ mod tests {
         (NoticeKind::MergeWaiting, "Merge waiting"),
         (NoticeKind::Merged, "Merged"),
         (NoticeKind::Paused, "Dispatcher paused"),
-        (NoticeKind::BudgetWarning, "Budget at 80 %"),
+        (NoticeKind::BudgetWarning, "Budget warning"),
         (NoticeKind::BudgetReached, "Budget reached"),
     ];
 
@@ -188,6 +188,24 @@ mod tests {
         ));
         assert_eq!(paused.line1, "");
         assert_eq!(paused.line2, "limit reached");
+    }
+
+    #[test]
+    fn a_budget_notice_reads_the_scope_then_the_spend() {
+        for (kind, heading) in [
+            (NoticeKind::BudgetWarning, "Budget warning"),
+            (NoticeKind::BudgetReached, "Budget reached"),
+        ] {
+            let rendered = render(&notice(
+                kind,
+                NoticeSubject::Costs,
+                "Day budget of all runs",
+                "8.00 of 10.00 USD (80 %)",
+            ));
+            assert_eq!(rendered.title, heading);
+            assert_eq!(rendered.line1, "Day budget of all runs");
+            assert_eq!(rendered.line2, "8.00 of 10.00 USD (80 %)");
+        }
     }
 
     #[test]

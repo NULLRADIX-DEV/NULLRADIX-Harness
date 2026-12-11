@@ -3,6 +3,7 @@ import { BrowserNotices } from '../features/notifications/BrowserNotices';
 import { GlobalShortcuts } from '../features/palette/GlobalShortcuts';
 import { SessionRequired } from '../features/session/SessionRequired';
 import { PluginPrompt } from '../features/setup/PluginPrompt';
+import { DraftReadyToasts } from '../features/ticketDrafts/DraftReadyToasts';
 import { SnippetsStylesheet } from '../features/snippets/SnippetsStylesheet';
 import { recheckSession, sessionQuery } from '../features/session/queries';
 import { ChangeStream } from '../shared/live/ChangeStream';
@@ -27,6 +28,7 @@ export function AppShell() {
         <SnippetsStylesheet />
         <GlobalShortcuts />
         <BrowserNotices />
+        <DraftReadyToasts />
         <AppLayout />
         <PluginPrompt />
       </>

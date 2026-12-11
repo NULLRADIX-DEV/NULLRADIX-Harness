@@ -12,6 +12,8 @@ const COMMON: ProblemMessages = {
   'ticket-draft-running': RUNNING_MESSAGE,
   'dispatch-no-account': NO_ACCOUNT_MESSAGE,
   'ticket-draft-not-found': GONE_MESSAGE,
+  'doc-not-found': 'This document no longer exists.',
+  'doc-too-large': 'This document is too large to turn into tickets.',
   'board-not-found': 'This board no longer exists.',
   'project-not-found': 'This project no longer exists.',
   'decision-needs-person': 'Only a person can do this, not an agent.',
@@ -27,6 +29,18 @@ export function textProblem(error: unknown): string | null {
   return error instanceof ApiProblemError && error.code === 'ticket-draft-text-invalid'
     ? TEXT_MESSAGE
     : null;
+}
+
+// Another draft of the board is still being written.
+export function isBusy(error: unknown): boolean {
+  return error instanceof ApiProblemError && error.code === 'ticket-draft-running';
+}
+
+// A cancel that came too late: the run ended or was never there.
+export function isOver(error: unknown): boolean {
+  return (
+    error instanceof ApiProblemError && (error.code === 'run-finished' || error.status === 404)
+  );
 }
 
 export function cancelProblem(error: unknown): string | null {

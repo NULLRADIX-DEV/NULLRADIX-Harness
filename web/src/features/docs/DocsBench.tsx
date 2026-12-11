@@ -14,10 +14,13 @@ import { BoardManagerDialog } from '../board/BoardManagerDialog';
 import { BoardPicker } from '../board/BoardPicker';
 import { chooseBoardId } from '../board/useBoardChoice';
 import type { Board } from '../boards/queries';
+import { TicketDraftDialog } from '../ticketDrafts/TicketDraftDialog';
+import { storedRun, type DraftDocument } from '../ticketDrafts/draftStore';
 import { CommentPanel } from './comments/CommentPanel';
 import { useCommentDraft } from './comments/draft';
 import { docCommentsQuery } from './comments/queries';
 import { DocContents } from './DocContents';
+import { DRAFTS_PARAM, useDocDraft } from './docDrafts';
 import {
   DocSearchResults,
   SEARCH_MAX_CHARS,
@@ -25,6 +28,7 @@ import {
   searchTerm,
   useDocSearch,
 } from './DocSearch';
+import { DocTools } from './DocTools';
 import { DocTree } from './DocTree';
 import { DocViewer } from './DocViewer';
 import type { Editing } from './editTarget';
@@ -120,6 +124,19 @@ export function DocsBench({
     ...docTicketsQuery(board.projectId, board.id, path ?? ''),
     enabled: ready && path !== null && item !== undefined,
   });
+  // a list that is cut off cannot say a document is gone
+  const listedPaths = useMemo(
+    () =>
+      ready && list.data?.truncated !== true ? new Set(items.map((entry) => entry.path)) : null,
+    [ready, list.data, items],
+  );
+  const ticketDraft = useDocDraft(board.id, listedPaths);
+  // the dialog of the drafts: a new run for a document, or the one this browser kept
+  const [drafting, setDrafting] = useState<{ document: DraftDocument; resume: boolean } | null>(
+    null,
+  );
+  const [draftsOnly, setDraftsOnly] = useState(false);
+  const onlyDrafts = draftsOnly && ticketDraft !== null;
   const [filter, setFilter] = useState<DocFilter>(NO_FILTER);
   // a term in the address came from a search, so the page opens in that mode
   const [mode, setMode] = useState<FindMode>(() => (params.get('q') === null ? 'names' : 'text'));
@@ -145,10 +162,34 @@ export function DocsBench({
   const files = useRef<HTMLElement>(null);
   const tools = useRef<HTMLElement>(null);
   const article = useRef<HTMLElement>(null);
+  const listed = useMemo(
+    () => (onlyDrafts ? items.filter((candidate) => candidate.path === ticketDraft.path) : items),
+    [items, onlyDrafts, ticketDraft],
+  );
   const groups = groupsOf(items);
-  const shown = mode === 'names' ? filterDocs(items, filter).length : items.length;
+  const shown = mode === 'names' ? filterDocs(listed, filter).length : items.length;
   const hasDocuments = ready && items.length > 0;
   const names = mode === 'names';
+
+  // a link asks for the drafts of the board once, also on a page already shown
+  const [linked, setLinked] = useState<string | null>(null);
+  if (params.get(DRAFTS_PARAM) === '1' && linked !== location.key) {
+    setLinked(location.key);
+    const kept = storedRun(board.id)?.document ?? null;
+    if (kept !== null) setDrafting({ document: kept, resume: true });
+  }
+  const linkedDrafts = params.has(DRAFTS_PARAM);
+  useEffect(() => {
+    if (!linkedDrafts) return;
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.delete(DRAFTS_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+  }, [linkedDrafts, setParams]);
 
   // a document chosen by name drops the term of an earlier search
   function href(docPath: string, term: string | null = null): string {
@@ -366,21 +407,33 @@ export function DocsBench({
                   }}
                 />
                 {!names && <FieldError id={searchProblemId} message={searchProblem} />}
-                {names && groups.length > 1 && (
+                {names && (groups.length > 1 || ticketDraft !== null) && (
                   <div role="group" aria-label="Kind" className="docs-chips">
                     <GroupChip
                       label="All"
-                      on={filter.group === null}
+                      on={filter.group === null && !onlyDrafts}
                       onClick={() => {
+                        setDraftsOnly(false);
                         setFilter({ ...filter, group: null });
                       }}
                     />
+                    {ticketDraft !== null && (
+                      <GroupChip
+                        label="Drafts"
+                        on={onlyDrafts}
+                        onClick={() => {
+                          setDraftsOnly(true);
+                          setFilter({ ...filter, group: null });
+                        }}
+                      />
+                    )}
                     {GROUPS.filter((group) => groups.includes(group)).map((group) => (
                       <GroupChip
                         key={group}
                         label={GROUP_LABELS[group]}
-                        on={filter.group === group}
+                        on={filter.group === group && !onlyDrafts}
                         onClick={() => {
+                          setDraftsOnly(false);
                           setFilter({ ...filter, group });
                         }}
                       />
@@ -396,11 +449,12 @@ export function DocsBench({
                 <>
                   <DocTree
                     boardId={board.id}
-                    docs={items}
+                    docs={listed}
                     filter={filter}
                     currentPath={path}
                     since={since}
                     progress={progress}
+                    writing={ticketDraft?.state === 'running' ? ticketDraft.path : null}
                     href={href}
                     onNavigate={() => {
                       setPanel('none');
@@ -459,6 +513,31 @@ export function DocsBench({
               }}
             />
             <aside ref={tools} className="docs-tools docs-drawer-scope" aria-label="Tools">
+              {item !== undefined && (
+                <DocTools
+                  key={`tools:${item.path}`}
+                  boardId={board.id}
+                  ticketTotal={
+                    tickets.isPending
+                      ? undefined
+                      : tickets.isError
+                        ? null
+                        : tickets.data.items.length
+                  }
+                  tooLarge={item.tooLarge}
+                  draft={ticketDraft?.path === item.path ? ticketDraft : null}
+                  waiting={ticketDraft?.state === 'ready' ? ticketDraft : null}
+                  onCreate={() => {
+                    setDrafting({
+                      document: { path: item.path, title: item.title },
+                      resume: false,
+                    });
+                  }}
+                  onOpen={(kept) => {
+                    setDrafting({ document: { path: kept.path, title: kept.title }, resume: true });
+                  }}
+                />
+              )}
               {file.data === undefined ? (
                 <>
                   <h2 className="docs-tools-title">Contents</h2>
@@ -532,6 +611,17 @@ export function DocsBench({
             setTimeout(() => {
               if (document.activeElement === document.body) article.current?.focus();
             });
+          }}
+        />
+      )}
+      {drafting !== null && (
+        <TicketDraftDialog
+          key={`${drafting.document.path}:${String(drafting.resume)}`}
+          board={board}
+          document={drafting.document}
+          resume={drafting.resume}
+          onClose={() => {
+            setDrafting(null);
           }}
         />
       )}
