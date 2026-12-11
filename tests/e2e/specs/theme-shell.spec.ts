@@ -93,6 +93,7 @@ test('a theme replaces the shell and the dashboard, and safe mode brings the app
     'Memory',
     'Docs',
     'Sessions',
+    'Guide',
     'Settings',
   ]);
   await expect(nav.getByRole('link', { name: 'Board', exact: true })).toHaveAttribute(

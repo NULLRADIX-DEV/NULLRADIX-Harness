@@ -113,6 +113,7 @@ export function docsServer(initial: Partial<DocsState> = {}, routes: Record<stri
         ? problem(404, 'doc-not-found', 'not a document of this board')
         : json(200, found);
     },
+    [`GET ${LIST}/comments`]: () => json(200, { items: [], truncated: false, unreadable: [] }),
     ...routes,
   });
   return { ...api, state };

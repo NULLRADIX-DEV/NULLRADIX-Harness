@@ -13,7 +13,7 @@ function server() {
   const result = boardServer({
     boards: [board(), board({ id: OTHER_BOARD, name: 'Side' })],
     entries: [
-      entry(ticket({ number: 7, title: 'Style the login', labels: ['ui'] })),
+      entry(ticket({ number: 7, title: 'Style the login', labels: ['frontend'] })),
       entry(ticket({ number: 8, title: 'Price list', boardId: OTHER_BOARD })),
     ],
   });
@@ -145,7 +145,7 @@ describe('CommandPalette', () => {
     server();
     const { router } = renderApp('/inbox');
     await openWithKeys();
-    await userEvent.type(field(), 'ui');
+    await userEvent.type(field(), 'frontend');
     await results().findByRole('option', { name: /ARC-0007/ });
     await userEvent.keyboard('{Enter}');
     expect(palette()).toBeNull();
