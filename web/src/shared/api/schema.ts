@@ -6198,7 +6198,7 @@ export interface components {
         };
         /** @description One open question Claude found. */
         QuestionDraftItemDto: {
-            /** @description Empty when Claude gave none; at most 20000 characters. */
+            /** @description Empty when Claude gave none; at most 19337 characters, so the source line fits a question. */
             description: string;
             source?: components["schemas"]["QuestionSourceDto"] | null;
             /** @description 1 to 400 characters. */

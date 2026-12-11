@@ -71,7 +71,7 @@ impl From<QuestionSource> for QuestionSourceDto {
 pub struct QuestionDraftItemDto {
     /// 1 to 400 characters.
     pub title: String,
-    /// Empty when Claude gave none; at most 20000 characters.
+    /// Empty when Claude gave none; at most 19337 characters, so the source line fits a question.
     pub description: String,
     /// Null when Claude named no usable place.
     pub source: Option<QuestionSourceDto>,

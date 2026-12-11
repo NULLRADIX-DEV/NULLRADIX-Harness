@@ -2,8 +2,8 @@
 
 use crate::doc::normalized;
 use crate::{
-    QUESTION_DESCRIPTION_MAX, QUESTION_TITLE_MAX, TextError, optional_text, required_text,
-    utf16_len,
+    DOC_PATH_MAX, QUESTION_DESCRIPTION_MAX, QUESTION_TITLE_MAX, TextError, optional_text,
+    required_text, utf16_len,
 };
 
 /// Drafts kept from one answer.
@@ -12,6 +12,21 @@ pub const QUESTION_DRAFTS_MAX: usize = 20;
 pub const QUESTION_DOC_TEXT_MAX: usize = 200_000;
 /// The answer of the model, in bytes.
 pub const QUESTION_ANSWER_MAX: usize = 256 * 1024;
+/// Room the line `Source: <path> > <heading> (lines n-n)` and the blank line before it need.
+pub const SOURCE_LINE_RESERVE: usize = 2 // blank line
+    + "Source: ".len()
+    + DOC_PATH_MAX
+    + " > ".len()
+    + QUESTION_TITLE_MAX // the heading cap
+    + " (lines ".len()
+    + 20 // a start line of 20 digits
+    + 1 // the dash
+    + 20 // an end line of 20 digits
+    + 1; // the closing parenthesis
+/// A draft description, in UTF-16 units after trimming, leaving room for the source line.
+pub const QUESTION_DRAFT_DESCRIPTION_MAX: usize = QUESTION_DESCRIPTION_MAX - SOURCE_LINE_RESERVE;
+
+const _: () = assert!(SOURCE_LINE_RESERVE < QUESTION_DESCRIPTION_MAX);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum QuestionDraftError {
@@ -166,9 +181,11 @@ pub fn read_draft(fields: &QuestionFields<'_>) -> Result<ReadQuestion, String> {
         })?;
     let description = optional_text(
         fields.description.unwrap_or_default(),
-        QUESTION_DESCRIPTION_MAX,
+        QUESTION_DRAFT_DESCRIPTION_MAX,
     )
-    .map_err(|_| format!("the description has more than {QUESTION_DESCRIPTION_MAX} characters"))?
+    .map_err(|_| {
+        format!("the description has more than {QUESTION_DRAFT_DESCRIPTION_MAX} characters")
+    })?
     .map_or_else(String::new, str::to_owned);
     let (source, note) = match &fields.source {
         Some(Ok(source)) => (Some(source.clone()), None),
@@ -336,17 +353,35 @@ mod tests {
         assert_eq!(with(None).unwrap().draft.description, "");
         assert_eq!(with(Some("  \n")).unwrap().draft.description, "");
         assert_eq!(with(Some("  Why.  ")).unwrap().draft.description, "Why.");
-        let at_cap = "d".repeat(QUESTION_DESCRIPTION_MAX);
+        let at_cap = "d".repeat(QUESTION_DRAFT_DESCRIPTION_MAX);
         assert_eq!(with(Some(&at_cap)).unwrap().draft.description, at_cap);
         assert_eq!(
             with(Some(&format!("{at_cap}d"))),
             Err(String::from(
-                "the description has more than 20000 characters"
+                "the description has more than 19337 characters"
             ))
         );
-        let units = "\u{1f600}".repeat(QUESTION_DESCRIPTION_MAX / 2);
-        assert!(with(Some(&units)).is_ok());
-        assert!(with(Some(&format!("{units}x"))).is_err());
+        let units = "\u{1f600}".repeat(QUESTION_DRAFT_DESCRIPTION_MAX / 2);
+        assert!(with(Some(&format!("{units}x"))).is_ok());
+        assert!(with(Some(&format!("{units}xx"))).is_err());
+    }
+
+    #[test]
+    fn a_description_at_its_cap_still_fits_a_question_with_the_longest_source_line() {
+        let source = crate::doc::DocSource {
+            path: "p".repeat(DOC_PATH_MAX),
+            heading: Some("h".repeat(QUESTION_TITLE_MAX)),
+            start_line: usize::MAX,
+            end_line: usize::MAX,
+        };
+        let line = crate::doc::source_line(&source);
+        let text = format!("{}\n\n{line}", "d".repeat(QUESTION_DRAFT_DESCRIPTION_MAX));
+        assert!(
+            utf16_len(&text) <= QUESTION_DESCRIPTION_MAX,
+            "{}",
+            utf16_len(&text)
+        );
+        assert!(utf16_len(&line) + 2 <= SOURCE_LINE_RESERVE);
     }
 
     #[test]

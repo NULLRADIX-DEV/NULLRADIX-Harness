@@ -201,8 +201,8 @@ mod tests {
             with(item("C"), "title", Value::Null),
             json!({ "description": "no title at all" }),
             with(item("E"), "title", json!("x".repeat(401))),
-            with(item("F"), "description", json!("d".repeat(20_001))),
-            with(item("G"), "description", json!("d".repeat(20_000))),
+            with(item("F"), "description", json!("d".repeat(19_338))),
+            with(item("G"), "description", json!("d".repeat(19_337))),
         ]);
         assert_eq!(titles(&set), ["A", "G"]);
         assert_eq!(
@@ -212,7 +212,7 @@ mod tests {
                 (2, "the title is missing"),
                 (3, "the title is missing"),
                 (4, "the title has more than 400 characters"),
-                (5, "the description has more than 20000 characters"),
+                (5, "the description has more than 19337 characters"),
             ]
         );
     }

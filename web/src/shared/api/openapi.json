@@ -27785,7 +27785,7 @@
         "properties": {
           "description": {
             "type": "string",
-            "description": "Empty when Claude gave none; at most 20000 characters."
+            "description": "Empty when Claude gave none; at most 19337 characters, so the source line fits a question."
           },
           "source": {
             "oneOf": [
