@@ -1,0 +1,102 @@
+/* The revise dialog: instruction, waiting, review and failure of a change by Claude */
+.db-modal.revise-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: min(860px, 100%);
+}
+
+.revise-dialog h2,
+.revise-step {
+  margin: 0;
+}
+
+.revise-step {
+  font-size: var(--text-base);
+}
+
+.revise-where,
+.revise-lead,
+.revise-elapsed,
+.revise-note,
+.revise-count,
+.revise-nochange {
+  margin: 0;
+}
+
+.revise-where {
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+}
+
+.revise-count {
+  text-align: right;
+  font-size: var(--text-sm);
+}
+
+.revise-original,
+.revise-diff {
+  margin: 0;
+  padding: var(--space-2);
+  max-height: min(40vh, 360px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* every line runs the full width, so a coloured line is one band */
+.revise-diff {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  white-space: pre-wrap;
+}
+
+.revise-line {
+  display: block;
+  padding-left: 2ch;
+  text-indent: -2ch;
+}
+
+.revise-line.is-added {
+  background: var(--diff-add-bg);
+  color: var(--diff-add-fg);
+}
+
+.revise-line.is-removed {
+  background: var(--diff-del-bg);
+  color: var(--diff-del-fg);
+}
+
+.revise-line.is-folded {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.revise-dialog textarea {
+  font-family: var(--font-mono);
+  resize: vertical;
+}
+
+@media (forced-colors: active) {
+  .revise-line.is-added,
+  .revise-line.is-removed {
+    background: Canvas;
+    color: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .revise-line.is-added {
+    border-left: 3px solid Highlight;
+  }
+
+  .revise-line.is-removed {
+    border-left: 3px double CanvasText;
+    text-decoration: line-through;
+  }
+}
