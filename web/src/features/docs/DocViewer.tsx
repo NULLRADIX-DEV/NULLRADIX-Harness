@@ -10,6 +10,7 @@ import type { DocComment } from './comments/queries';
 import { DocOpenMenu, type DocOpener } from './DocOpenMenu';
 import { pickSelection, type Picked } from './docSelection';
 import { startOf, targetOf, type EditTarget, type Editing } from './editTarget';
+import type { DocTicket } from './progress/queries';
 import type { DocFile, DocItem } from './queries';
 import { SelectionPopover } from './SelectionPopover';
 
@@ -35,6 +36,7 @@ export function DocViewer({
   jump,
   onEdit,
   comments,
+  tickets,
   onComment,
 }: {
   path: string;
@@ -49,6 +51,8 @@ export function DocViewer({
   onEdit: (editing: Editing) => void;
   // the open comments, marked in the text, and a comment is wanted on a selection
   comments: readonly DocComment[];
+  // the tickets that came from this document, their chips set at the headings
+  tickets: readonly DocTicket[];
   onComment: (target: CommentTarget) => void;
 }) {
   if (item?.tooLarge === true) return <EmptyState title={TOO_LARGE} />;
@@ -86,6 +90,7 @@ export function DocViewer({
       jump={jump}
       onEdit={onEdit}
       comments={comments}
+      tickets={tickets}
       onComment={onComment}
     />
   );
@@ -101,6 +106,7 @@ function LoadedDoc({
   jump,
   onEdit,
   comments,
+  tickets,
   onComment,
 }: {
   path: string;
@@ -111,6 +117,7 @@ function LoadedDoc({
   jump: string;
   onEdit: (editing: Editing) => void;
   comments: readonly DocComment[];
+  tickets: readonly DocTicket[];
   onComment: (target: CommentTarget) => void;
 }) {
   // the text it was made on, so a newer text of the document drops it
@@ -159,6 +166,7 @@ function LoadedDoc({
             term={term}
             jump={jump}
             comments={comments}
+            tickets={tickets}
             onEdit={
               data.editable
                 ? (index) => {

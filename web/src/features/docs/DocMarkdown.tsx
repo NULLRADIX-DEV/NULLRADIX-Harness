@@ -8,7 +8,11 @@ import { markPassages } from './comments/highlights';
 import type { DocComment } from './comments/queries';
 import { headingLabel, headingsMatch, markHeadings, markedHeadings } from './docHeadings';
 import { markTerm } from './docHighlight';
+import { useHeadingTickets } from './progress/HeadingTickets';
+import type { DocTicket } from './progress/queries';
 import type { DocSection } from './queries';
+
+const NO_TICKETS: readonly DocTicket[] = [];
 
 interface Spot {
   index: number;
@@ -32,6 +36,7 @@ export function DocMarkdown({
   jump = '',
   onEdit,
   comments,
+  tickets,
 }: {
   source: string;
   title: string;
@@ -41,11 +46,14 @@ export function DocMarkdown({
   onEdit?: ((index: number) => void) | undefined;
   // open comments, their passages marked where the browser can
   comments?: readonly DocComment[] | undefined;
+  // tickets that came from a heading, shown as chips at it
+  tickets?: readonly DocTicket[] | undefined;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const jumped = useRef<string | null>(null);
   const [spots, setSpots] = useState<readonly Spot[]>([]);
   const editable = onEdit !== undefined;
+  const chips = useHeadingTickets(root, source, tickets ?? NO_TICKETS);
 
   const place = useCallback(() => {
     const node = root.current;
@@ -106,6 +114,7 @@ export function DocMarkdown({
   return (
     <div ref={root} className={editable ? 'docs-md is-editable' : 'docs-md'}>
       <MarkdownView source={source} diagramTitle={title} />
+      {chips}
       {spots.map((spot) => (
         <span key={spot.index} className="docs-heading-edit" style={{ top: spot.top }}>
           <Tooltip label={`Edit section: ${spot.label}`}>
