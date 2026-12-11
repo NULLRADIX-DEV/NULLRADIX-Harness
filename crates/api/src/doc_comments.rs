@@ -1,5 +1,7 @@
 //! Comments on passages of documents: listed, added, answered and removed.
 
+use std::fmt::Write as _;
+
 use axum::extract::{FromRequestParts, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -135,6 +137,73 @@ impl From<CommentList> for DocCommentListDto {
     }
 }
 
+/// What to say when a list holds no comment.
+#[must_use]
+pub const fn no_comments(filter: DocCommentFilterDto) -> &'static str {
+    match filter {
+        DocCommentFilterDto::Open => "No open comments.",
+        DocCommentFilterDto::Resolved => "No resolved comments.",
+        DocCommentFilterDto::All => "No comments.",
+    }
+}
+
+/// A control character or a Bidi control, which a terminal or a reader would act on.
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        )
+}
+
+/// Text on one line, without control characters.
+fn one_line(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_whitespace() || !is_hidden(*c))
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A labelled text; later lines are indented, hidden characters other than tab are dropped.
+fn labelled(label: &str, text: &str) -> String {
+    let clean: String = text
+        .chars()
+        .filter(|c| matches!(c, '\n' | '\t') || !is_hidden(*c))
+        .collect();
+    format!("  {label}: {}", clean.trim().replace('\n', "\n    "))
+}
+
+/// One comment as the CLI and the MCP list it; a resolved one also gives its answer.
+#[must_use]
+pub fn comment_text(comment: &DocCommentDto) -> String {
+    let mut text = format!("{}  {}", comment.id, comment.path);
+    let heading = one_line(comment.heading.as_deref().unwrap_or_default());
+    if !heading.is_empty() {
+        let _ = write!(text, "  section \"{heading}\"");
+    }
+    if let Some(line) = comment.start_line {
+        let _ = write!(text, "  line {line}");
+    }
+    if comment.status == DocCommentStatusDto::Resolved {
+        text.push_str("  resolved");
+    }
+    let quote = one_line(&comment.quote);
+    if !quote.is_empty() {
+        let _ = write!(text, "\n  Quote: \"{quote}\"");
+    }
+    let _ = write!(text, "\n{}", labelled("Comment", &comment.text));
+    if let Some(answer) = comment
+        .resolution
+        .as_deref()
+        .filter(|answer| !answer.trim().is_empty())
+    {
+        let _ = write!(text, "\n{}", labelled("Answer", answer));
+    }
+    text
+}
+
 /// A new comment; text and quote are trimmed.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -165,7 +234,7 @@ pub struct EditDocComment {
     pub text: String,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolveDocComment {
     /// The version the change is based on.
@@ -279,8 +348,13 @@ impl<S: Send + Sync> FromRequestParts<S> for Person {
 async fn agent_name(state: &ApiState, headers: &HeaderMap) -> Result<String, AppError> {
     let run = headers
         .get(RUN_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|text| text.trim().parse::<Id<Run>>().ok());
+        .and_then(|value| value.to_str().ok());
+    agent_label(state, run).await
+}
+
+/// The name of the agent that works in the run `run` names, else `claude`.
+pub(crate) async fn agent_label(state: &ApiState, run: Option<&str>) -> Result<String, AppError> {
+    let run = run.and_then(|text| text.trim().parse::<Id<Run>>().ok());
     if let Some(run) = run {
         match state.runs.get(run).await {
             Ok(run) => {
@@ -1006,5 +1080,33 @@ mod tests {
             send(&api.router, with_body(&api, Request::post(&base), &body)).await;
         assert_eq!(status, 201);
         assert_eq!(made["quote"].as_str().unwrap().chars().count(), 500);
+    }
+
+    #[test]
+    fn a_listed_comment_has_no_control_or_bidi_characters_but_keeps_its_lines() {
+        let bidi = "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}";
+        let comment = super::DocCommentDto {
+            id: String::from("K-0000000a"),
+            path: String::from("docs/x.md"),
+            status: super::DocCommentStatusDto::Resolved,
+            text: String::from("first\u{1b}[31m red\r\nsecond\u{9b}\u{0}\u{200E}x\n\tthird"),
+            quote: String::from("a\u{0}b\u{200F}c\u{61C}d\nline\u{2066}two\u{2069}"),
+            heading: Some(String::from("Fl\u{1b}[2Jow\u{202E}x\r\ny\u{9b}z")),
+            start_line: Some(3),
+            end_line: Some(3),
+            resolution: Some(format!("a{bidi}b\u{85}\nc")),
+            author: None,
+            created_at: 0,
+            resolved_at: None,
+            resolved_by: None,
+            version: 2,
+        };
+        assert_eq!(
+            super::comment_text(&comment),
+            "K-0000000a  docs/x.md  section \"Fl[2Jowx yz\"  line 3  resolved\n  \
+             Quote: \"abcd linetwo\"\n  \
+             Comment: first[31m red\n    secondx\n    \tthird\n  \
+             Answer: ab\n    c"
+        );
     }
 }
