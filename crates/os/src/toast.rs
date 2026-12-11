@@ -191,7 +191,7 @@ fn toast_xml(spec: &ToastSpec) -> String {
 #[cfg(any(windows, test))]
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
+    for c in text.chars().filter(|c| xml_allows(*c)) {
         match c {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
@@ -202,6 +202,13 @@ fn escape(text: &str) -> String {
         }
     }
     out
+}
+
+/// Whether XML 1.0 takes the character; `LoadXml` throws on controls and noncharacters.
+#[cfg(any(windows, test))]
+fn xml_allows(c: char) -> bool {
+    let code = u32::from(c);
+    !c.is_control() && !(0xFDD0..=0xFDEF).contains(&code) && code & 0xFFFE != 0xFFFE
 }
 
 /// A path as a toast image source: Windows shows no text at all for a `\\?\` path.
@@ -503,6 +510,26 @@ mod tests {
         let calm = toast_xml(&spec());
         assert!(calm.ends_with("<audio src=\"ms-winsoundevent:Notification.Default\"/></toast>"));
         assert!(!calm.contains("Reminder"));
+    }
+
+    #[test]
+    fn characters_xml_refuses_are_dropped_from_texts_and_attributes() {
+        let refused =
+            "a\u{0}\u{1}b\u{FFFE}c\u{FFFF}d\u{FDD0}e\u{FDEF}f\u{1FFFE}g\u{10FFFF}h\u{7F}i";
+        assert_eq!(escape(refused), "abcdefghi");
+        // what XML takes stays, also beyond the first plane
+        assert_eq!(
+            escape("\u{e4}\u{2019}\u{1F600}\u{FFFD}"),
+            "\u{e4}\u{2019}\u{1F600}\u{FFFD}"
+        );
+        let mut hostile = spec();
+        hostile.title = String::from("t\u{FFFE}x\u{FFFF}y\u{FDD0}z\u{1FFFE}");
+        hostile.logo = Some(PathBuf::from(format!("C:\\x{refused}.png")));
+        let xml = toast_xml(&hostile);
+        for c in ['\u{FFFE}', '\u{FFFF}', '\u{FDD0}', '\u{0}', '\u{1FFFE}'] {
+            assert!(!xml.contains(c), "{c:?}");
+        }
+        assert!(xml.contains("<text>txyz</text>"), "{xml}");
     }
 
     #[test]

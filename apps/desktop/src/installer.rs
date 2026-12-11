@@ -114,7 +114,19 @@ fn the_uninstaller_removes_the_toast_sender_of_the_release_only() {
         .and_then(|rest| rest.split("!macroend").next())
         .unwrap();
     let key = r#"DeleteRegKey HKCU "Software\Classes\AppUserModelId\NULLRADIX.Notifications""#;
-    assert!(uninstall.contains(key), "{uninstall}");
+    let delete = uninstall.find(key).unwrap();
+    // an update, in either form the pre-uninstall hook knows, keeps the sender
+    for guard in [
+        "StrCmp $UpdateMode 1 nullradix_sender_kept",
+        "StrCmp $EXEDIR $INSTDIR nullradix_sender_kept",
+    ] {
+        let at = uninstall.find(guard).unwrap_or(usize::MAX);
+        assert!(at < delete, "{guard} must come before the delete");
+    }
+    assert!(
+        uninstall.contains("\n  nullradix_sender_kept:\n"),
+        "{uninstall}"
+    );
     // the dev sender belongs to no install and is never touched
     assert!(!HOOKS.contains("NULLRADIX.Notifications.Dev"));
 }
