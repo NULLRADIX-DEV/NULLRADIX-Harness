@@ -20,12 +20,13 @@ const VOICE: Voice = Voice {
 };
 /// The one host a bot token is ever sent to.
 const HOST: &str = "api.telegram.org";
-/// What Telegram answers to `getUpdates` while a webhook is set.
+/// What Telegram answers to `getUpdates` while a webhook is set or another program reads updates.
 const CONFLICT: u16 = 409;
 const WEBHOOK_SET: &str = "this bot uses a webhook; enter the chat id by hand";
-/// Updates asked for, and chats listed.
-const UPDATES_ASKED: u32 = 50;
+const OTHER_READER: &str = "another program is reading this bot's updates";
+/// Chats listed, and updates asked for: few enough to stay under the answer cap.
 const CHATS_MAX: usize = 20;
+const UPDATES_ASKED: usize = CHATS_MAX;
 /// Longest chat title listed, in characters.
 const TITLE_MAX: usize = 100;
 /// Longest description of Telegram shown in a failure.
@@ -96,18 +97,15 @@ pub(super) fn send_request(
         "chat_id": settings.telegram.chat_id,
         "text": text_of(message),
         "parse_mode": "HTML",
-        "disable_web_page_preview": true,
+        "link_preview_options": { "is_disabled": true },
         "disable_notification": !message.urgent,
     });
     request(method_url(token, "sendMessage"), &body)
 }
 
 fn updates_request(token: &str) -> PostRequest {
-    let body = json!({
-        "limit": UPDATES_ASKED,
-        "timeout": 0,
-        "allowed_updates": ["message", "channel_post", "my_chat_member"],
-    });
+    // no allowed_updates: Telegram keeps that setting for every later reader of the bot
+    let body = json!({ "limit": UPDATES_ASKED, "timeout": 0 });
     request(method_url(token, "getUpdates"), &body)
 }
 
@@ -220,10 +218,27 @@ impl Chat {
             .unwrap_or_else(|| self.id.to_string());
         title
             .chars()
-            .filter(|c| !c.is_control())
+            .filter(|c| !c.is_control() && !is_format(*c))
             .take(TITLE_MAX)
             .collect()
     }
+}
+
+/// Invisible format characters (Unicode category Cf) that reorder or hide text.
+const fn is_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{61c}'
+            | '\u{180e}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{e0001}'
+            | '\u{e0020}'..='\u{e007f}'
+    )
 }
 
 /// The chats of the updates, newest first, each once, at most `CHATS_MAX`.
@@ -251,8 +266,16 @@ impl TelegramChats for TelegramChannel {
         let token = checked(token)
             .ok_or_else(|| String::from("the stored token is not a Telegram bot token"))?;
         let outcome = self.post.post(&updates_request(&token)).await;
-        if matches!(&outcome, Ok(answer) if answer.status == CONFLICT) {
-            return Err(String::from(WEBHOOK_SET));
+        if let Ok(answer) = &outcome
+            && answer.status == CONFLICT
+        {
+            let said = described(Ok(answer.clone())).map_or_else(|_| String::new(), |a| a.body);
+            let reason = if said.to_ascii_lowercase().contains("webhook") {
+                WEBHOOK_SET
+            } else {
+                OTHER_READER
+            };
+            return Err(String::from(reason));
         }
         let answer = VOICE
             .answer(described(outcome), Some(&token))

@@ -12888,7 +12888,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `notification-failed`: Telegram did not answer or refused; the detail holds its answer, or says that the bot uses a webhook */
+            /** @description `notification-failed`: Telegram did not answer or refused; the detail holds its answer, or says that the bot uses a webhook or that another program reads its updates */
             502: {
                 headers: {
                     [name: string]: unknown;

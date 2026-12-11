@@ -57,7 +57,8 @@ async fn a_notice_goes_to_the_chat_over_https_to_the_telegram_host_only() {
     let body = fake.json();
     assert_eq!(body["chat_id"], "-1001234567890");
     assert_eq!(body["parse_mode"], "HTML");
-    assert_eq!(body["disable_web_page_preview"], true);
+    assert_eq!(body["link_preview_options"], json!({ "is_disabled": true }));
+    assert!(body.get("disable_web_page_preview").is_none());
     assert_eq!(
         body["text"],
         "<b>Blocked</b>\nFavorites\nARC-0042 needs you"
@@ -438,12 +439,10 @@ async fn the_chats_come_newest_first_each_once_with_the_title_of_their_kind() {
     assert_eq!(asked.reach, Reach::Public);
     assert_eq!(
         fake.json(),
-        json!({
-            "limit": 50,
-            "timeout": 0,
-            "allowed_updates": ["message", "channel_post", "my_chat_member"]
-        })
+        // no allowed_updates: it would stay set for every later reader of the bot
+        json!({ "limit": 20, "timeout": 0 })
     );
+    assert!(!fake.request().body.contains("allowed_updates"));
 }
 
 #[tokio::test]
@@ -488,6 +487,47 @@ async fn a_bot_with_a_webhook_says_to_enter_the_chat_id_by_hand() {
     let body = r#"{"ok":false,"error_code":409,"description":"Conflict: can't use getUpdates method while webhook is active"}"#;
     let error = chats_with(&Fake::status(409, body)).await.unwrap_err();
     assert_eq!(error, "this bot uses a webhook; enter the chat id by hand");
+    let shouted = r#"{"description":"Conflict: WebHook is active"}"#;
+    let error = chats_with(&Fake::status(409, shouted)).await.unwrap_err();
+    assert_eq!(error, "this bot uses a webhook; enter the chat id by hand");
+}
+
+#[tokio::test]
+async fn a_conflict_without_a_webhook_names_another_reader_of_the_updates() {
+    let body = r#"{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request; make sure that only one bot instance is running"}"#;
+    for body in [body, "", "not json"] {
+        let error = chats_with(&Fake::status(409, body)).await.unwrap_err();
+        assert_eq!(
+            error, "another program is reading this bot's updates",
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn at_most_twenty_updates_are_asked_for() {
+    let fake = Fake::status(200, r#"{"ok":true,"result":[]}"#);
+    chats_with(&fake).await.unwrap();
+    assert_eq!(fake.json()["limit"], 20);
+}
+
+#[tokio::test]
+async fn a_title_drops_bidi_and_other_format_characters() {
+    let tricky = "a\u{202e}b\u{200e}c\u{200f}d\u{2066}e\u{2069}f\u{202a}g\u{200b}h\u{feff}i\u{ad}j\u{e0041}k";
+    let body = json!({ "ok": true, "result": [
+        { "update_id": 1, "message": { "chat": { "id": 1, "title": tricky } } }
+    ] });
+    let chats = chats_with(&Fake::status(200, &body.to_string()))
+        .await
+        .unwrap();
+    assert_eq!(chats[0].title, "abcdefghijk");
+    let plain = json!({ "ok": true, "result": [
+        { "update_id": 1, "message": { "chat": { "id": 1, "title": "Caf\u{e9} \u{1f600} \u{4e2d}\u{6587}" } } }
+    ] });
+    let chats = chats_with(&Fake::status(200, &plain.to_string()))
+        .await
+        .unwrap();
+    assert_eq!(chats[0].title, "Caf\u{e9} \u{1f600} \u{4e2d}\u{6587}");
 }
 
 #[tokio::test]

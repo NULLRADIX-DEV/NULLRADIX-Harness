@@ -99,7 +99,7 @@ pub struct TelegramChatList {
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person` for a token, a run or a session of an agent", body = Problem),
         (status = 409, description = "`notification-channel-not-ready`: no bot token is stored, or Telegram is not available on this machine; `vault-changed` when the secret vault changed meanwhile", body = Problem),
-        (status = 502, description = "`notification-failed`: Telegram did not answer or refused; the detail holds its answer, or says that the bot uses a webhook", body = Problem),
+        (status = 502, description = "`notification-failed`: Telegram did not answer or refused; the detail holds its answer, or says that the bot uses a webhook or that another program reads its updates", body = Problem),
         (status = 503, description = "The secret store did not answer: `secret-store-failed`", body = Problem),
     )
 )]
