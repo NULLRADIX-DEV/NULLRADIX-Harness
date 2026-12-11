@@ -414,6 +414,40 @@ async fn an_event_missing_from_the_list_skips_the_desktop() {
 }
 
 #[tokio::test]
+async fn both_budget_kinds_follow_the_budget_event() {
+    let f = fixture().await;
+    let budget = |kind| Notice {
+        kind,
+        subject: NoticeSubject::Costs,
+        title: String::from("Day budget of all runs"),
+        text: String::from("8.00 of 10.00 USD (80 %)"),
+    };
+    let both = [NoticeKind::BudgetWarning, NoticeKind::BudgetReached];
+    f.patch(NotificationPatch {
+        events: events(&["merged"]),
+        ..NotificationPatch::default()
+    })
+    .await;
+    for kind in both {
+        f.service.deliver(&budget(kind)).await;
+    }
+    assert!(f.desktop().taken().is_empty());
+    f.patch(NotificationPatch {
+        events: events(&["budget"]),
+        ..NotificationPatch::default()
+    })
+    .await;
+    for kind in both {
+        f.service.deliver(&budget(kind)).await;
+    }
+    assert_eq!(f.desktop().titles(), ["Budget at 80 %", "Budget reached"]);
+    let first = &f.desktop().taken()[0].message;
+    assert_eq!(first.line1, "Day budget of all runs");
+    assert_eq!(first.app_link, "nullradix://open/costs");
+    assert_eq!(first.tag, "budget");
+}
+
+#[tokio::test]
 async fn a_remote_channel_needs_to_be_ready_and_to_list_the_event() {
     let f = fixture().await;
     // not switched on

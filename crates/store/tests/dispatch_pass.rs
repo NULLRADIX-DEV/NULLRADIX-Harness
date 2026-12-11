@@ -40,7 +40,7 @@ use nullradix_app::dispatch::setup::{SetupFailure, SetupOutcome, SetupRequest, W
 use nullradix_app::dispatch::titles::SubjectTitles;
 use nullradix_app::dispatcher_config::DispatcherConfigService;
 use nullradix_app::dispatcher_prompts::DispatcherPromptService;
-use nullradix_app::notifier::{Notice, NoticeKind, Notifier};
+use nullradix_app::notifier::{Notice, NoticeKind, NoticeSubject, Notifier};
 use nullradix_app::projects::ProjectService;
 use nullradix_app::questions::{NewQuestion, QuestionService};
 use nullradix_app::repositories::{BranchCreation, Located, RunnerService, not_a_git_project};
@@ -11052,6 +11052,53 @@ async fn a_budget_at_80_percent_warns_once_and_holds_nothing() {
     );
     let status = f.dispatcher.service.status(None).await.unwrap();
     assert_ne!(status.phase, nullradix_domain::DispatcherPhase::Budget);
+}
+
+#[tokio::test]
+async fn the_person_is_told_once_when_a_budget_warns_and_once_when_it_is_reached() {
+    let f = fixture().await;
+    f.enable().await;
+    f.configure(|config| config.wip = 3).await;
+    let budget = f.budget("all", (None, None), "day", 0.50).await;
+    f.spend("First", 0.4321).await;
+    for _ in 0..3 {
+        f.dispatcher.pass.run().await;
+    }
+    let kinds = |f: &Fixture| {
+        let notices = f.notices.0.lock().unwrap();
+        notices
+            .iter()
+            .filter(|notice| notice.subject == NoticeSubject::Costs)
+            .map(|notice| (notice.kind, notice.title.clone(), notice.text.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        kinds(&f),
+        [(
+            NoticeKind::BudgetWarning,
+            String::from("Day budget of all runs"),
+            String::from("0.43 of 0.50 USD (86 %)")
+        )]
+    );
+    // a lower limit reaches it
+    f.budgets
+        .update(
+            budget.budget.record().id,
+            &nullradix_app::budgets::BudgetChanges {
+                limit_usd: nullradix_domain::LimitChange::Set(0.40),
+                limit_tokens: nullradix_domain::LimitChange::Keep,
+            },
+            budget.budget.record().version,
+        )
+        .await
+        .unwrap();
+    for _ in 0..3 {
+        f.dispatcher.pass.run().await;
+    }
+    let told = kinds(&f);
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert_eq!(told[1].0, NoticeKind::BudgetReached);
+    assert_eq!(told[1].2, "0.43 of 0.40 USD (108 %)");
 }
 
 #[tokio::test]

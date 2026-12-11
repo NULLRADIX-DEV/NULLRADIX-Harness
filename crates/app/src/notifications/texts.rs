@@ -191,6 +191,24 @@ mod tests {
     }
 
     #[test]
+    fn a_budget_notice_reads_the_scope_then_the_spend() {
+        for (kind, heading) in [
+            (NoticeKind::BudgetWarning, "Budget at 80 %"),
+            (NoticeKind::BudgetReached, "Budget reached"),
+        ] {
+            let rendered = render(&notice(
+                kind,
+                NoticeSubject::Costs,
+                "Day budget of all runs",
+                "8.00 of 10.00 USD (80 %)",
+            ));
+            assert_eq!(rendered.title, heading);
+            assert_eq!(rendered.line1, "Day budget of all runs");
+            assert_eq!(rendered.line2, "8.00 of 10.00 USD (80 %)");
+        }
+    }
+
+    #[test]
     fn the_collected_notice_brings_its_heading_and_both_lines() {
         let rendered = render(&notice(
             NoticeKind::SessionsWaiting,

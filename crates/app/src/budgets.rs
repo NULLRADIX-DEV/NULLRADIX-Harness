@@ -13,6 +13,7 @@ use parking_lot::Mutex;
 
 use crate::accounts::AccountRepository;
 use crate::dispatch::local_time::{LocalTime, local_day_start};
+use crate::notifier::{Notice, NoticeKind, NoticeSubject, Notifier};
 use crate::projects::ProjectRepository;
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
@@ -179,6 +180,16 @@ pub struct BudgetView {
 #[async_trait]
 pub trait BudgetNotices: Send + Sync {
     async fn warn(&self, message: &str);
+    /// A notice that could not be sent.
+    async fn error(&self, message: &str);
+}
+
+/// The word with its first letter in upper case.
+fn capitalized(word: &str) -> String {
+    let mut letters = word.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
 }
 
 /// How far a budget is along when it is told of.
@@ -197,6 +208,8 @@ struct Crossing {
     /// A released budget has crossed before; it is not told again.
     quiet: bool,
     text: String,
+    /// The notice: the period and scope as its heading, the spend as its text.
+    notice: Notice,
 }
 
 /// Where new runs are held back by a reached budget, with the reason of each hold.
@@ -235,6 +248,7 @@ pub struct BudgetService {
     ids: Arc<dyn IdGenerator>,
     signal: ChangeSignal,
     notices: OnceLock<Arc<dyn BudgetNotices>>,
+    notifier: OnceLock<Arc<dyn Notifier>>,
     /// The period start each budget and level was told of last; a new period tells again.
     told: Mutex<HashMap<(Id<Budget>, Level), Timestamp>>,
 }
@@ -262,6 +276,7 @@ impl BudgetService {
             ids,
             signal,
             notices: OnceLock::new(),
+            notifier: OnceLock::new(),
             told: Mutex::default(),
         }
     }
@@ -269,6 +284,11 @@ impl BudgetService {
     /// Where crossings are told; the first call counts.
     pub fn set_notices(&self, notices: Arc<dyn BudgetNotices>) {
         let _ = self.notices.set(notices);
+    }
+
+    /// Where crossings are sent to the person; the first call counts.
+    pub fn set_notifier(&self, notifier: Arc<dyn Notifier>) {
+        let _ = self.notifier.set(notifier);
     }
 
     /// All budgets with their standing, in display order.
@@ -415,10 +435,10 @@ impl BudgetService {
                 continue;
             }
             let record = view.budget.record();
-            let what = match (&view.project, &view.account_name, record.scope) {
-                (Some(project), _, _) => project.key.clone(),
-                (_, Some(name), _) => format!("account {name}"),
-                _ => String::from("all runs"),
+            let (name, what) = match (&view.project, &view.account_name) {
+                (Some(project), _) => (project.key.clone(), project.key.clone()),
+                (_, Some(name)) => (name.clone(), format!("account {name}")),
+                _ => (String::from("all runs"), String::from("all runs")),
             };
             let period = record.period.as_str();
             let spent =
@@ -443,6 +463,15 @@ impl BudgetService {
                 level,
                 quiet: state == BudgetState::Released,
                 text: text.clone(),
+                notice: Notice {
+                    kind: match level {
+                        Level::Warning => NoticeKind::BudgetWarning,
+                        Level::Reached => NoticeKind::BudgetReached,
+                    },
+                    subject: NoticeSubject::Costs,
+                    title: format!("{} budget of {name}", capitalized(period)),
+                    text: format!("{spent} ({} %)", view.standing.percent),
+                },
             });
             if state != BudgetState::Reached {
                 continue;
@@ -469,29 +498,41 @@ impl BudgetService {
         self.holds(self.clock.now()).await
     }
 
-    /// Tells the log once per budget and period that it reached 80 and that it reached 100 percent.
+    /// Tells the log and the person once per budget, level and period; a released budget is quiet.
     pub async fn announce(&self, holds: &BudgetHolds) {
-        let Some(notices) = self.notices.get() else {
+        let (notices, notifier) = (self.notices.get(), self.notifier.get());
+        if notices.is_none() && notifier.is_none() {
             return;
-        };
-        let fresh: Vec<&str> = {
+        }
+        let fresh: Vec<&Crossing> = {
             let mut told = self.told.lock();
             holds
                 .crossings
                 .iter()
-                .filter_map(|crossing| {
+                .filter(|crossing| {
                     if crossing.level == Level::Reached {
                         told.insert((crossing.budget, Level::Warning), crossing.period_start);
                     }
                     let before =
                         told.insert((crossing.budget, crossing.level), crossing.period_start);
-                    (before != Some(crossing.period_start) && !crossing.quiet)
-                        .then_some(crossing.text.as_str())
+                    before != Some(crossing.period_start) && !crossing.quiet
                 })
                 .collect()
         };
-        for text in fresh {
-            notices.warn(text).await;
+        for crossing in fresh {
+            if let Some(notices) = notices {
+                notices.warn(&crossing.text).await;
+            }
+            let Some(notifier) = notifier else {
+                continue;
+            };
+            if let Err(error) = notifier.notify(&crossing.notice).await
+                && let Some(notices) = notices
+            {
+                notices
+                    .error(&format!("cannot show a notice: {}", error.message()))
+                    .await;
+            }
         }
     }
 
@@ -775,6 +816,8 @@ mod tests {
     #[derive(Default)]
     struct Spends {
         asked: Mutex<Vec<(BudgetScope, Timestamp, Timestamp)>>,
+        /// What every spend costs; 8.00 USD while unset.
+        cost_usd: Mutex<Option<f64>>,
     }
 
     #[async_trait]
@@ -788,7 +831,7 @@ mod tests {
         ) -> Result<Spend, AppError> {
             self.asked.lock().push((scope, from, until));
             Ok(Spend {
-                cost_usd: 8.0,
+                cost_usd: self.cost_usd.lock().unwrap_or(8.0),
                 tokens: 10,
             })
         }
@@ -1379,12 +1422,65 @@ mod tests {
 
     /// Remembers what the log was told.
     #[derive(Default)]
-    struct Told(Mutex<Vec<String>>);
+    struct Told(Mutex<Vec<String>>, Mutex<Vec<String>>);
 
     #[async_trait]
     impl BudgetNotices for Told {
         async fn warn(&self, message: &str) {
             self.0.lock().push(message.to_owned());
+        }
+
+        async fn error(&self, message: &str) {
+            self.1.lock().push(message.to_owned());
+        }
+    }
+
+    /// Remembers the notices; fails each one while `broken`.
+    #[derive(Default)]
+    struct Shown {
+        notices: Mutex<Vec<Notice>>,
+        broken: AtomicBool,
+    }
+
+    #[async_trait]
+    impl Notifier for Shown {
+        async fn notify(&self, notice: &Notice) -> Result<(), AppError> {
+            if self.broken.load(Ordering::SeqCst) {
+                return Err(crate::notifier::toast_failed("no helper"));
+            }
+            self.notices.lock().push(notice.clone());
+            Ok(())
+        }
+    }
+
+    impl Shown {
+        fn kinds(&self) -> Vec<NoticeKind> {
+            self.notices
+                .lock()
+                .iter()
+                .map(|notice| notice.kind)
+                .collect()
+        }
+    }
+
+    fn with_notifier(fixture: &Fixture) -> Arc<Shown> {
+        let shown = Arc::new(Shown::default());
+        fixture.service.set_notifier(shown.clone());
+        shown
+    }
+
+    impl Fixture {
+        async fn announce(&self) {
+            let holds = self.service.holds_now().await.unwrap();
+            self.service.announce(&holds).await;
+        }
+
+        fn spent(&self, cost_usd: f64) {
+            *self.spends.cost_usd.lock() = Some(cost_usd);
+        }
+
+        fn at(&self, moment: &str) {
+            self.clock.0.store(at(moment).as_millis(), Ordering::SeqCst);
         }
     }
 
@@ -1598,5 +1694,149 @@ mod tests {
             *told.0.lock(),
             ["day budget of all runs reached (8.00 of 5.00 USD)"]
         );
+    }
+
+    #[tokio::test]
+    async fn the_person_is_told_once_per_crossing_not_while_the_budget_stays_over() {
+        let fixture = fixture();
+        let shown = with_notifier(&fixture);
+        fixture.service.create(&day_usd(10.0)).await.unwrap();
+        // 79 percent
+        fixture.spent(7.9);
+        fixture.announce().await;
+        assert_eq!(shown.kinds(), Vec::<NoticeKind>::new());
+        // 80 percent, then 85: one warning
+        fixture.spent(8.0);
+        fixture.announce().await;
+        fixture.spent(8.5);
+        fixture.announce().await;
+        let warning = shown.notices.lock().clone();
+        assert_eq!(
+            warning,
+            [Notice {
+                kind: NoticeKind::BudgetWarning,
+                subject: NoticeSubject::Costs,
+                title: String::from("Day budget of all runs"),
+                text: String::from("8.00 of 10.00 USD (80 %)"),
+            }]
+        );
+        // 100 percent: one reached notice, however many passes follow
+        for _ in 0..3 {
+            fixture.spent(10.0);
+            fixture.announce().await;
+        }
+        let notices = shown.notices.lock().clone();
+        assert_eq!(notices.len(), 2);
+        assert_eq!(notices[1].kind, NoticeKind::BudgetReached);
+        assert_eq!(notices[1].text, "10.00 of 10.00 USD (100 %)");
+    }
+
+    #[tokio::test]
+    async fn a_new_period_tells_the_crossing_again() {
+        let fixture = fixture();
+        let shown = with_notifier(&fixture);
+        fixture.service.create(&day_usd(10.0)).await.unwrap();
+        fixture.spent(10.0);
+        fixture.announce().await;
+        fixture.announce().await;
+        assert_eq!(shown.kinds(), [NoticeKind::BudgetReached]);
+        fixture.at("2026-12-09T08:00:00Z");
+        fixture.announce().await;
+        fixture.announce().await;
+        assert_eq!(
+            shown.kinds(),
+            [NoticeKind::BudgetReached, NoticeKind::BudgetReached]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_released_budget_tells_nothing_until_a_new_period_reaches_it_again() {
+        let fixture = fixture();
+        let shown = with_notifier(&fixture);
+        let view = fixture.service.create(&day_usd(5.0)).await.unwrap();
+        fixture
+            .service
+            .release(view.budget.record().id, view.budget.record().version)
+            .await
+            .unwrap();
+        fixture.announce().await;
+        assert_eq!(shown.kinds(), Vec::<NoticeKind>::new());
+        fixture.at("2026-12-09T08:00:00Z");
+        fixture.announce().await;
+        assert_eq!(shown.kinds(), [NoticeKind::BudgetReached]);
+    }
+
+    #[tokio::test]
+    async fn the_heading_names_the_period_and_the_scope() {
+        let fixture = fixture();
+        let shown = with_notifier(&fixture);
+        let month = |scope, project_id, account_id| NewBudget {
+            scope,
+            project_id,
+            account_id,
+            period: "month",
+            ..day_usd(10.0)
+        };
+        fixture
+            .service
+            .create(&month("project", Some(fixture.arc), None))
+            .await
+            .unwrap();
+        fixture
+            .service
+            .create(&month("account", None, Some(fixture.max)))
+            .await
+            .unwrap();
+        fixture.announce().await;
+        let mut titles: Vec<_> = shown
+            .notices
+            .lock()
+            .iter()
+            .map(|notice| notice.title.clone())
+            .collect();
+        titles.sort();
+        assert_eq!(titles, ["Month budget of ARC", "Month budget of Max"]);
+    }
+
+    #[tokio::test]
+    async fn a_token_budget_is_told_in_tokens() {
+        let fixture = fixture();
+        let shown = with_notifier(&fixture);
+        fixture
+            .service
+            .create(&NewBudget {
+                limit_usd: None,
+                limit_tokens: Some(12),
+                ..day_usd(1.0)
+            })
+            .await
+            .unwrap();
+        fixture.announce().await;
+        assert_eq!(shown.notices.lock()[0].text, "10 of 12 tokens (83 %)");
+    }
+
+    #[tokio::test]
+    async fn a_notice_that_cannot_be_shown_is_logged_and_the_others_go_on() {
+        let fixture = fixture();
+        let told = Arc::new(Told::default());
+        fixture.service.set_notices(told.clone());
+        let shown = with_notifier(&fixture);
+        fixture.service.create(&day_usd(10.0)).await.unwrap();
+        fixture
+            .service
+            .create(&NewBudget {
+                period: "month",
+                ..day_usd(10.0)
+            })
+            .await
+            .unwrap();
+        shown.broken.store(true, Ordering::SeqCst);
+        fixture.announce().await;
+        assert_eq!(told.0.lock().len(), 2);
+        assert_eq!(
+            *told.1.lock(),
+            ["cannot show a notice: cannot show the toast: no helper"; 2]
+        );
+        assert_eq!(shown.kinds(), Vec::<NoticeKind>::new());
     }
 }
