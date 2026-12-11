@@ -34,7 +34,7 @@ const fn heading(kind: NoticeKind) -> &'static str {
         NoticeKind::MergeWaiting => "Merge waiting",
         NoticeKind::Merged => "Merged",
         NoticeKind::Paused => "Dispatcher paused",
-        NoticeKind::BudgetWarning => "Budget at 80 %",
+        NoticeKind::BudgetWarning => "Budget warning",
         NoticeKind::BudgetReached => "Budget reached",
     }
 }
@@ -122,7 +122,7 @@ mod tests {
         (NoticeKind::MergeWaiting, "Merge waiting"),
         (NoticeKind::Merged, "Merged"),
         (NoticeKind::Paused, "Dispatcher paused"),
-        (NoticeKind::BudgetWarning, "Budget at 80 %"),
+        (NoticeKind::BudgetWarning, "Budget warning"),
         (NoticeKind::BudgetReached, "Budget reached"),
     ];
 
@@ -193,7 +193,7 @@ mod tests {
     #[test]
     fn a_budget_notice_reads_the_scope_then_the_spend() {
         for (kind, heading) in [
-            (NoticeKind::BudgetWarning, "Budget at 80 %"),
+            (NoticeKind::BudgetWarning, "Budget warning"),
             (NoticeKind::BudgetReached, "Budget reached"),
         ] {
             let rendered = render(&notice(

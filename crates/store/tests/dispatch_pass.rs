@@ -11068,7 +11068,7 @@ async fn the_person_is_told_once_when_a_budget_warns_and_once_when_it_is_reached
         let notices = f.notices.0.lock().unwrap();
         notices
             .iter()
-            .filter(|notice| notice.subject == NoticeSubject::Costs)
+            .filter(|notice| matches!(notice.subject, NoticeSubject::Budget(_)))
             .map(|notice| (notice.kind, notice.title.clone(), notice.text.clone()))
             .collect::<Vec<_>>()
     };

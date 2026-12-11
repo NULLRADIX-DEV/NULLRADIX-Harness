@@ -101,6 +101,8 @@ pub enum NoticeSubject {
     /// Id of a session.
     Session(String),
     Costs,
+    /// Id of one budget; leads to the costs too, but a newer notice of another budget stays.
+    Budget(String),
 }
 
 /// Where a notice leads, after its subject passed the key checks.
@@ -164,7 +166,7 @@ impl Notice {
             NoticeSubject::Session(id) => {
                 Uuid::parse_str(id).map_or(Target::Board, Target::Session)
             }
-            NoticeSubject::Costs => Target::Costs,
+            NoticeSubject::Costs | NoticeSubject::Budget(_) => Target::Costs,
             NoticeSubject::None if self.kind == NoticeKind::SessionsWaiting => Target::Sessions,
             NoticeSubject::None => Target::Board,
         }
@@ -201,6 +203,9 @@ impl Notice {
     pub fn tag(&self) -> String {
         if self.kind.is_session() {
             return String::from("attention");
+        }
+        if let NoticeSubject::Budget(id) = &self.subject {
+            return format!("budget-{id}");
         }
         if self.kind.is_budget() {
             return String::from("budget");
@@ -358,6 +363,15 @@ mod tests {
                 "nullradix://open/costs",
                 "/costs",
                 "budget",
+            ),
+            (
+                notice(
+                    NoticeKind::BudgetWarning,
+                    NoticeSubject::Budget(String::from("b1")),
+                ),
+                "nullradix://open/costs",
+                "/costs",
+                "budget-b1",
             ),
             (
                 notice(NoticeKind::Paused, NoticeSubject::None),

@@ -286,6 +286,11 @@ impl BudgetService {
         let _ = self.notices.set(notices);
     }
 
+    /// A budget with new limits crosses anew, so what was told of it no longer counts.
+    fn forget_told(&self, id: Id<Budget>) {
+        self.told.lock().retain(|(budget, _), _| *budget != id);
+    }
+
     /// Where crossings are sent to the person; the first call counts.
     pub fn set_notifier(&self, notifier: Arc<dyn Notifier>) {
         let _ = self.notifier.set(notifier);
@@ -372,7 +377,10 @@ impl BudgetService {
             return self.present_one(current).await;
         };
         match self.ports.repository.update(&next, expected).await? {
-            BudgetWrite::Written(change) => self.signal.notify(&change),
+            BudgetWrite::Written(change) => {
+                self.forget_told(id);
+                self.signal.notify(&change);
+            }
             BudgetWrite::Stale => return Err(AppError::version_conflict("budget", id)),
             BudgetWrite::Missing => return Err(budget_not_found(id)),
         }
@@ -387,6 +395,7 @@ impl BudgetService {
             .await?
         {
             BudgetWrite::Written(change) => {
+                self.forget_told(id);
                 self.signal.notify(&change);
                 Ok(())
             }
@@ -468,7 +477,7 @@ impl BudgetService {
                         Level::Warning => NoticeKind::BudgetWarning,
                         Level::Reached => NoticeKind::BudgetReached,
                     },
-                    subject: NoticeSubject::Costs,
+                    subject: NoticeSubject::Budget(record.id.as_uuid().to_string()),
                     title: format!("{} budget of {name}", capitalized(period)),
                     text: format!("{spent} ({} %)", view.standing.percent),
                 },
@@ -1700,7 +1709,7 @@ mod tests {
     async fn the_person_is_told_once_per_crossing_not_while_the_budget_stays_over() {
         let fixture = fixture();
         let shown = with_notifier(&fixture);
-        fixture.service.create(&day_usd(10.0)).await.unwrap();
+        let view = fixture.service.create(&day_usd(10.0)).await.unwrap();
         // 79 percent
         fixture.spent(7.9);
         fixture.announce().await;
@@ -1715,7 +1724,7 @@ mod tests {
             warning,
             [Notice {
                 kind: NoticeKind::BudgetWarning,
-                subject: NoticeSubject::Costs,
+                subject: NoticeSubject::Budget(view.budget.record().id.as_uuid().to_string()),
                 title: String::from("Day budget of all runs"),
                 text: String::from("8.00 of 10.00 USD (80 %)"),
             }]
@@ -1838,5 +1847,91 @@ mod tests {
             ["cannot show a notice: cannot show the toast: no helper"; 2]
         );
         assert_eq!(shown.kinds(), Vec::<NoticeKind>::new());
+    }
+
+    async fn set_limit(fixture: &Fixture, view: &BudgetView, usd: f64) -> BudgetView {
+        fixture
+            .service
+            .update(
+                view.budget.record().id,
+                &BudgetChanges {
+                    limit_usd: LimitChange::Set(usd),
+                    limit_tokens: LimitChange::Keep,
+                },
+                view.budget.record().version,
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_changed_limit_tells_a_reached_budget_again() {
+        let fixture = fixture();
+        let shown = with_notifier(&fixture);
+        // 8.00 spent
+        let view = fixture.service.create(&day_usd(8.0)).await.unwrap();
+        fixture.announce().await;
+        let view = set_limit(&fixture, &view, 20.0).await;
+        fixture.announce().await;
+        set_limit(&fixture, &view, 8.0).await;
+        fixture.announce().await;
+        fixture.announce().await;
+        assert_eq!(
+            shown.kinds(),
+            [NoticeKind::BudgetReached, NoticeKind::BudgetReached]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_changed_limit_tells_a_warning_again() {
+        let fixture = fixture();
+        let shown = with_notifier(&fixture);
+        let view = fixture.service.create(&day_usd(10.0)).await.unwrap();
+        fixture.announce().await;
+        let view = set_limit(&fixture, &view, 20.0).await;
+        fixture.announce().await;
+        set_limit(&fixture, &view, 10.0).await;
+        fixture.announce().await;
+        fixture.announce().await;
+        assert_eq!(
+            shown.kinds(),
+            [NoticeKind::BudgetWarning, NoticeKind::BudgetWarning]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_deleted_budget_is_forgotten() {
+        let fixture = fixture();
+        with_notifier(&fixture);
+        let view = fixture.service.create(&day_usd(10.0)).await.unwrap();
+        fixture.announce().await;
+        let id = view.budget.record().id;
+        assert!(
+            fixture
+                .service
+                .told
+                .lock()
+                .keys()
+                .any(|(budget, _)| *budget == id)
+        );
+        fixture
+            .service
+            .delete(id, view.budget.record().version)
+            .await
+            .unwrap();
+        assert!(fixture.service.told.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn reaching_a_limit_counts_as_telling_the_warning() {
+        let fixture = fixture();
+        let shown = with_notifier(&fixture);
+        fixture.service.create(&day_usd(10.0)).await.unwrap();
+        fixture.spent(10.0);
+        fixture.announce().await;
+        // the spend falls back to 85 percent without a change of the budget
+        fixture.spent(8.5);
+        fixture.announce().await;
+        assert_eq!(shown.kinds(), [NoticeKind::BudgetReached]);
     }
 }

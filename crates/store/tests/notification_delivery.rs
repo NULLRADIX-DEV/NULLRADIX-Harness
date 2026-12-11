@@ -418,7 +418,7 @@ async fn both_budget_kinds_follow_the_budget_event() {
     let f = fixture().await;
     let budget = |kind| Notice {
         kind,
-        subject: NoticeSubject::Costs,
+        subject: NoticeSubject::Budget(String::from("b1")),
         title: String::from("Day budget of all runs"),
         text: String::from("8.00 of 10.00 USD (80 %)"),
     };
@@ -440,11 +440,18 @@ async fn both_budget_kinds_follow_the_budget_event() {
     for kind in both {
         f.service.deliver(&budget(kind)).await;
     }
-    assert_eq!(f.desktop().titles(), ["Budget at 80 %", "Budget reached"]);
+    assert_eq!(f.desktop().titles(), ["Budget warning", "Budget reached"]);
     let first = &f.desktop().taken()[0].message;
     assert_eq!(first.line1, "Day budget of all runs");
     assert_eq!(first.app_link, "nullradix://open/costs");
-    assert_eq!(first.tag, "budget");
+    assert_eq!(first.tag, "budget-b1");
+    // another budget has its own tag, so its notice does not replace this one
+    let other = Notice {
+        subject: NoticeSubject::Budget(String::from("b2")),
+        ..budget(NoticeKind::BudgetWarning)
+    };
+    f.service.deliver(&other).await;
+    assert_eq!(f.desktop().taken()[2].message.tag, "budget-b2");
 }
 
 #[tokio::test]
