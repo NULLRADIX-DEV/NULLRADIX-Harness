@@ -17,6 +17,8 @@
   },
   { "id": "ticket-merge", "command": "nullradix ticket merge ARC-7" },
   { "id": "inbox", "command": "nullradix inbox" },
+  { "id": "doc-comments", "command": "nullradix doc comments login --all" },
+  { "id": "doc-resolve", "command": "nullradix doc resolve K-1a2b3c4d \"What was done\"" },
   { "id": "question-list", "command": "nullradix question list" },
   { "id": "session-list", "command": "nullradix session list --state running" },
   { "id": "costs", "command": "nullradix costs" },

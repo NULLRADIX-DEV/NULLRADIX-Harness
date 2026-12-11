@@ -681,6 +681,41 @@
               },
               "name": "code_deps",
               "title": "References to and from a symbol"
+            },
+            "6": {
+              "annotations": {
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "Lists the comments people left on passages of the documents of a board (specs, plans, maps, glossary, decisions): id, document, heading, line, the quoted passage and the comment. Open ones unless asked otherwise. Check them before you work from a spec or plan and resolve the ones your change settles.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "board": {
+                    "description": "Id of the board whose documents the comments are on",
+                    "type": "string"
+                  },
+                  "path": {
+                    "description": "One document relative to the repository root, such as docs/superpowers/specs/2026-01-02-login-design.md; every document of the board when left out",
+                    "type": "string"
+                  },
+                  "status": {
+                    "description": "Which comments, open when left out",
+                    "enum": [
+                      "open",
+                      "resolved",
+                      "all"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "board"
+                ],
+                "type": "object"
+              },
+              "name": "doc_comments",
+              "title": "Comments on documents"
             }
           }
         }

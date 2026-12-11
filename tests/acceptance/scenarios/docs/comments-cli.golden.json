@@ -1,0 +1,392 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "field": "items.0.local",
+    "name": "the local runner",
+    "reached": true,
+    "wait": "/api/v1/runners"
+  },
+  {
+    "name": "init a repository",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "-b",
+          "main",
+          "arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "init a repository",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-4>",
+        "label": "init a repository",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "init a repository finished",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-4>"
+  },
+  {
+    "file": "<WORK>/arches/docs/superpowers/specs/2026-01-02-login-design.md",
+    "lines": 0,
+    "name": "a spec"
+  },
+  {
+    "file": "<WORK>/arches/docs/superpowers/plans/2026-01-02-login.md",
+    "lines": 0,
+    "name": "its plan"
+  },
+  {
+    "file": "<WORK>/arches/docs/superpowers/specs/2026-01-03-login-flow-design.md",
+    "lines": 0,
+    "name": "another topic that starts the same"
+  },
+  {
+    "name": "repository",
+    "request": {
+      "body": {
+        "path": "<WORK>/arches",
+        "runnerId": "<ID-5>",
+        "version": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/repository"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": "<ID-6>",
+        "repositoryName": "arches",
+        "updatedAt": "<TIME>",
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "cli": [
+      "doc",
+      "comments"
+    ],
+    "exitCode": 0,
+    "name": "no comments yet",
+    "stderr": "",
+    "stdout": "No open comments.\n"
+  },
+  {
+    "name": "comment on the spec",
+    "request": {
+      "body": {
+        "endLine": 7,
+        "heading": "Flow",
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "quote": "Step one.",
+        "startLine": 7,
+        "text": "Why a second step?"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/comments"
+    },
+    "response": {
+      "json": {
+        "author": "tester",
+        "createdAt": "<TIME>",
+        "endLine": 7,
+        "heading": "Flow",
+        "id": "<ID-7>",
+        "path": "docs/superpowers/specs/2026-01-02-login-design.md",
+        "quote": "Step one.",
+        "resolution": null,
+        "resolvedAt": null,
+        "resolvedBy": null,
+        "startLine": 7,
+        "status": "open",
+        "text": "Why a second step?",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/comments/<ID-7>",
+      "status": 201
+    }
+  },
+  {
+    "name": "comment on the plan",
+    "request": {
+      "body": {
+        "endLine": 5,
+        "heading": "Steps",
+        "path": "docs/superpowers/plans/2026-01-02-login.md",
+        "quote": "Write\nthe form.",
+        "startLine": 5,
+        "text": "Add a test first.\nThen the form."
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/comments"
+    },
+    "response": {
+      "json": {
+        "author": "tester",
+        "createdAt": "<TIME>",
+        "endLine": 5,
+        "heading": "Steps",
+        "id": "<ID-8>",
+        "path": "docs/superpowers/plans/2026-01-02-login.md",
+        "quote": "Write\nthe form.",
+        "resolution": null,
+        "resolvedAt": null,
+        "resolvedBy": null,
+        "startLine": 5,
+        "status": "open",
+        "text": "Add a test first.\nThen the form.",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/comments/<ID-8>",
+      "status": 201
+    }
+  },
+  {
+    "name": "comment on the other topic",
+    "request": {
+      "body": {
+        "endLine": null,
+        "heading": null,
+        "path": "docs/superpowers/specs/2026-01-03-login-flow-design.md",
+        "quote": "",
+        "startLine": null,
+        "text": "Say more."
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/comments"
+    },
+    "response": {
+      "json": {
+        "author": "tester",
+        "createdAt": "<TIME>",
+        "endLine": null,
+        "heading": null,
+        "id": "<ID-9>",
+        "path": "docs/superpowers/specs/2026-01-03-login-flow-design.md",
+        "quote": "",
+        "resolution": null,
+        "resolvedAt": null,
+        "resolvedBy": null,
+        "startLine": null,
+        "status": "open",
+        "text": "Say more.",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>/docs/comments/<ID-9>",
+      "status": 201
+    }
+  },
+  {
+    "cli": [
+      "doc",
+      "comments",
+      "login"
+    ],
+    "exitCode": 0,
+    "name": "the topic names the spec and the plan",
+    "stderr": "",
+    "stdout": "<ID-8>  docs/superpowers/plans/2026-01-02-login.md  section \"Steps\"  line 5\n  Quote: \"Write the form.\"\n  Comment: Add a test first.\n    Then the form.\n<ID-7>  docs/superpowers/specs/2026-01-02-login-design.md  section \"Flow\"  line 7\n  Quote: \"Step one.\"\n  Comment: Why a second step?\n"
+  },
+  {
+    "cli": [
+      "doc",
+      "comments",
+      "docs/superpowers/specs/2026-01-03-login-flow-design.md"
+    ],
+    "exitCode": 0,
+    "name": "a path names one document",
+    "stderr": "",
+    "stdout": "<ID-9>  docs/superpowers/specs/2026-01-03-login-flow-design.md\n  Comment: Say more.\n"
+  },
+  {
+    "cli": [
+      "doc",
+      "comments"
+    ],
+    "exitCode": 0,
+    "name": "the board",
+    "stderr": "",
+    "stdout": "<ID-8>  docs/superpowers/plans/2026-01-02-login.md  section \"Steps\"  line 5\n  Quote: \"Write the form.\"\n  Comment: Add a test first.\n    Then the form.\n<ID-7>  docs/superpowers/specs/2026-01-02-login-design.md  section \"Flow\"  line 7\n  Quote: \"Step one.\"\n  Comment: Why a second step?\n<ID-9>  docs/superpowers/specs/2026-01-03-login-flow-design.md\n  Comment: Say more.\n"
+  },
+  {
+    "cli": [
+      "doc",
+      "comments",
+      "logout"
+    ],
+    "exitCode": 1,
+    "name": "an unknown topic",
+    "stderr": "error: the daemon refused the request: the path is not a document of this board (doc-not-found)\n",
+    "stdout": ""
+  },
+  {
+    "cli": [
+      "doc",
+      "resolve",
+      "<ID-7>",
+      "Worked into the flow."
+    ],
+    "env": {
+      "NULLRADIX_RUN": "run-1"
+    },
+    "exitCode": 0,
+    "name": "an agent resolves a comment",
+    "stderr": "",
+    "stdout": "Comment <ID-7> resolved.\n"
+  },
+  {
+    "cli": [
+      "doc",
+      "resolve",
+      "<ID-8>",
+      "Test added."
+    ],
+    "exitCode": 0,
+    "name": "a person resolves a comment",
+    "stderr": "",
+    "stdout": "Comment <ID-8> resolved.\n"
+  },
+  {
+    "cli": [
+      "doc",
+      "comments",
+      "login"
+    ],
+    "exitCode": 0,
+    "name": "the topic has no open comment left",
+    "stderr": "",
+    "stdout": "No open comments.\n"
+  },
+  {
+    "cli": [
+      "doc",
+      "comments",
+      "login",
+      "--all"
+    ],
+    "exitCode": 0,
+    "name": "all of the topic",
+    "stderr": "",
+    "stdout": "<ID-8>  docs/superpowers/plans/2026-01-02-login.md  section \"Steps\"  line 5  resolved\n  Quote: \"Write the form.\"\n  Comment: Add a test first.\n    Then the form.\n  Answer: Test added.\n<ID-7>  docs/superpowers/specs/2026-01-02-login-design.md  section \"Flow\"  line 7  resolved\n  Quote: \"Step one.\"\n  Comment: Why a second step?\n  Answer: Worked into the flow.\n"
+  },
+  {
+    "cli": [
+      "doc",
+      "comments",
+      "login",
+      "--json"
+    ],
+    "exitCode": 0,
+    "name": "none left as JSON",
+    "stderr": "",
+    "stdout": "{\n  \"items\": [],\n  \"unreadable\": [],\n  \"truncated\": false\n}\n"
+  },
+  {
+    "cli": [
+      "doc",
+      "resolve",
+      "<ID-10>",
+      "Done."
+    ],
+    "exitCode": 1,
+    "name": "an unknown comment",
+    "stderr": "error: the daemon refused the request: no comment with this id on a document of the board (doc-comment-not-found)\n",
+    "stdout": ""
+  },
+  {
+    "cli": [
+      "doc",
+      "resolve",
+      "<ID-7>",
+      "   "
+    ],
+    "exitCode": 1,
+    "name": "an answer of spaces",
+    "stderr": "error: the daemon refused the request: resolution is empty (doc-comment-invalid)\n",
+    "stdout": ""
+  }
+]
