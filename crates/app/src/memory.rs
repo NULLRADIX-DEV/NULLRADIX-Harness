@@ -513,6 +513,31 @@ impl MemoryService {
         Ok((summary.board.project(), summary.board.id()))
     }
 
+    /// A board by its id; text naming none is `board-not-found` as on the routes, echoed cut.
+    pub async fn named_board(&self, text: &str) -> Result<(Id<Project>, Id<Board>), AppError> {
+        const ECHO_MAX: usize = 64;
+        let text = text.trim();
+        let missing = || {
+            let echoed: String = text.chars().take(ECHO_MAX).collect();
+            let more = if text.chars().count() > ECHO_MAX {
+                "..."
+            } else {
+                ""
+            };
+            AppError::not_found(
+                "board-not-found",
+                format!("there is no board {echoed:?}{more}"),
+            )
+        };
+        let uuid = text.parse::<Uuid>().map_err(|_| missing())?;
+        let summary = self
+            .boards
+            .get(Id::from_uuid(uuid))
+            .await?
+            .ok_or_else(missing)?;
+        Ok((summary.board.project(), summary.board.id()))
+    }
+
     pub async fn scope(&self, input: &ScopeInput) -> Result<MemoryScope, AppError> {
         let project = input
             .project

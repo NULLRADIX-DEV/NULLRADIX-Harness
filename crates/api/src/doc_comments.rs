@@ -147,21 +147,30 @@ pub const fn no_comments(filter: DocCommentFilterDto) -> &'static str {
     }
 }
 
+/// A control character or a Bidi control, which a terminal or a reader would act on.
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        )
+}
+
 /// Text on one line, without control characters.
 fn one_line(text: &str) -> String {
     text.chars()
-        .filter(|c| c.is_whitespace() || !c.is_control())
+        .filter(|c| c.is_whitespace() || !is_hidden(*c))
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
 }
 
-/// A labelled text; later lines are indented, control characters other than tab are dropped.
+/// A labelled text; later lines are indented, hidden characters other than tab are dropped.
 fn labelled(label: &str, text: &str) -> String {
     let clean: String = text
         .chars()
-        .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
+        .filter(|c| matches!(c, '\n' | '\t') || !is_hidden(*c))
         .collect();
     format!("  {label}: {}", clean.trim().replace('\n', "\n    "))
 }
@@ -1071,5 +1080,33 @@ mod tests {
             send(&api.router, with_body(&api, Request::post(&base), &body)).await;
         assert_eq!(status, 201);
         assert_eq!(made["quote"].as_str().unwrap().chars().count(), 500);
+    }
+
+    #[test]
+    fn a_listed_comment_has_no_control_or_bidi_characters_but_keeps_its_lines() {
+        let bidi = "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}";
+        let comment = super::DocCommentDto {
+            id: String::from("K-0000000a"),
+            path: String::from("docs/x.md"),
+            status: super::DocCommentStatusDto::Resolved,
+            text: String::from("first\u{1b}[31m red\r\nsecond\u{9b}\u{0}\u{200E}x\n\tthird"),
+            quote: String::from("a\u{0}b\u{200F}c\u{61C}d\nline\u{2066}two\u{2069}"),
+            heading: Some(String::from("Fl\u{1b}[2Jow\u{202E}x\r\ny\u{9b}z")),
+            start_line: Some(3),
+            end_line: Some(3),
+            resolution: Some(format!("a{bidi}b\u{85}\nc")),
+            author: None,
+            created_at: 0,
+            resolved_at: None,
+            resolved_by: None,
+            version: 2,
+        };
+        assert_eq!(
+            super::comment_text(&comment),
+            "K-0000000a  docs/x.md  section \"Fl[2Jowx yz\"  line 3  resolved\n  \
+             Quote: \"abcd linetwo\"\n  \
+             Comment: first[31m red\n    secondx\n    \tthird\n  \
+             Answer: ab\n    c"
+        );
     }
 }

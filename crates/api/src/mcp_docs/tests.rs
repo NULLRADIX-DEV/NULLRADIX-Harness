@@ -2,7 +2,7 @@ use axum::body::Body;
 use axum::http::{Request, header};
 use serde_json::{Value, json};
 
-use super::{TEXT_MAX, UNREADABLE_SHOWN, listing};
+use super::{CUT_MARK, TEXT_MAX, UNREADABLE_SHOWN, listing};
 use crate::tests::{TestApi, bearer, send, test_api};
 use crate::{DocCommentDto, DocCommentFilterDto, DocCommentStatusDto, RUN_HEADER};
 
@@ -330,7 +330,17 @@ async fn bad_arguments_are_tool_errors_with_the_code_of_the_rule() {
         (
             "doc_comments",
             json!({ "board": "nope" }),
-            "memory-scope-invalid",
+            "board-not-found",
+        ),
+        (
+            "doc_comments",
+            json!({ "board": "00000000-0000-4000-8000-000000000000" }),
+            "board-not-found",
+        ),
+        (
+            "doc_comment_resolve",
+            json!({ "board": "nope", "id": id, "resolution": "x" }),
+            "board-not-found",
         ),
         (
             "doc_comments",
@@ -411,7 +421,8 @@ fn a_list_stops_at_the_limit_and_counts_what_it_leaves_out() {
 
 #[test]
 fn the_largest_comment_fits_the_limit_with_room_for_what_follows() {
-    let text = "t".repeat(4000);
+    // 4000 characters of 4 bytes are 16000 bytes, in the text and again in the answer
+    let text = "\u{1F600}".repeat(4000);
     let items = [dto(1, &text, true)];
     let unreadable: Vec<String> = (0..UNREADABLE_SHOWN + 2)
         .map(|n| format!("docs/superpowers/specs/{n:0>190}.md"))
@@ -419,6 +430,7 @@ fn the_largest_comment_fits_the_limit_with_room_for_what_follows() {
     let answer = listing(&items, &unreadable, true, DocCommentFilterDto::All).unwrap();
     assert_eq!(answer.data["items"].as_array().unwrap().len(), 1);
     assert!(answer.text.len() <= TEXT_MAX, "{}", answer.text.len());
+    assert!(answer.text.contains(CUT_MARK), "{}", answer.text);
     assert!(
         answer
             .text
@@ -437,4 +449,60 @@ fn the_largest_comment_fits_the_limit_with_room_for_what_follows() {
         "{}",
         answer.text
     );
+}
+
+/// The item shown for the comment with the id `K-00000001` is the comment as listed.
+fn first_item(answer: &crate::mcp_code::Answer) -> &Value {
+    &answer.data["items"][0]
+}
+
+#[test]
+fn a_comment_of_two_byte_characters_with_a_long_answer_is_cut_not_dropped() {
+    let text = "\u{e9}".repeat(4000);
+    let items = [dto(1, &text, true)];
+    let answer = listing(&items, &[], false, DocCommentFilterDto::All).unwrap();
+    assert!(answer.text.len() <= TEXT_MAX, "{}", answer.text.len());
+    assert_eq!(answer.data["items"].as_array().unwrap().len(), 1);
+    for field in ["text", "resolution"] {
+        let shown = first_item(&answer)[field].as_str().unwrap();
+        assert!(shown.ends_with(CUT_MARK), "{field}: {shown:?}");
+        assert!(shown.len() < text.len(), "{field}");
+    }
+    assert!(answer.text.contains(CUT_MARK), "{}", answer.text);
+    assert_eq!(answer.data["more"], false);
+}
+
+#[test]
+fn a_comment_that_fits_is_shown_whole() {
+    let text = "\u{e9}".repeat(1000);
+    let items = [dto(1, &text, true)];
+    let answer = listing(&items, &[], false, DocCommentFilterDto::All).unwrap();
+    assert!(!answer.text.contains(CUT_MARK), "{}", answer.text);
+    assert_eq!(first_item(&answer)["text"], text.as_str());
+    assert_eq!(first_item(&answer)["resolution"], text.as_str());
+}
+
+#[test]
+fn lines_that_grow_when_listed_are_cut_until_the_comment_fits() {
+    // each of the 2000 lines gets 4 bytes of indent when listed, in the text and the answer
+    let text = "x\n".repeat(2000);
+    let items = [dto(1, &text, true)];
+    let answer = listing(&items, &[], false, DocCommentFilterDto::All).unwrap();
+    assert!(answer.text.len() <= TEXT_MAX, "{}", answer.text.len());
+    assert_eq!(answer.data["items"].as_array().unwrap().len(), 1);
+    assert!(answer.text.contains(CUT_MARK), "{}", answer.text);
+}
+
+#[tokio::test]
+async fn an_unknown_board_is_board_not_found_and_only_its_start_is_echoed() {
+    let repo = repo().await;
+    let long = "b".repeat(10_000);
+    let result = tool(&repo, "doc_comments", json!({ "board": long })).await;
+    assert_eq!(code_of(&result), "board-not-found");
+    assert!(text(&result).len() < 200, "{}", text(&result).len());
+    assert!(text(&result).contains(&"b".repeat(64)), "{result}");
+    assert!(!text(&result).contains(&"b".repeat(65)), "{result}");
+    let result = tool(&repo, "doc_comments", json!({ "board": "a\u{1b}[2J\nb" })).await;
+    assert_eq!(code_of(&result), "board-not-found");
+    assert!(!text(&result).contains('\u{1b}'), "{result}");
 }

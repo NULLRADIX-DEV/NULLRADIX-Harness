@@ -14,6 +14,16 @@ use crate::{ApiState, DocCommentDto, DocCommentFilterDto, comment_text, no_comme
 pub(crate) const TEXT_MAX: usize = 16 * 1024;
 /// Bytes of it kept free for the notes after the comments.
 const NOTES_ROOM: usize = 4 * 1024;
+/// Bytes of the comments in an answer at most.
+const COMMENTS_MAX: usize = TEXT_MAX - NOTES_ROOM;
+/// Bytes the text and the answer of a comment keep when it alone is larger than the room.
+const FIELD_MAX: usize = 3 * 1024;
+/// Bytes the quote of such a comment keeps (500 characters of 4 bytes).
+const QUOTE_MAX: usize = 2000;
+/// Bytes the heading of such a comment keeps (200 characters of 4 bytes).
+const HEADING_MAX: usize = 800;
+/// What stands where a text was cut.
+const CUT_MARK: &str = "... [cut]";
 /// Documents named as unreadable in an answer at most.
 const UNREADABLE_SHOWN: usize = 10;
 
@@ -78,7 +88,7 @@ async fn board_argument(
 ) -> Result<(Id<Project>, Id<Board>), AppError> {
     let board =
         text_argument(arguments, "board")?.ok_or_else(|| arguments_problem("board is required"))?;
-    state.memory.board(&board).await
+    state.memory.named_board(&board).await
 }
 
 fn filter_argument(arguments: &Map<String, Value>) -> Result<DocCommentFilterDto, AppError> {
@@ -90,7 +100,41 @@ fn filter_argument(arguments: &Map<String, Value>) -> Result<DocCommentFilterDto
     }
 }
 
-/// The comments as text, as many as fit; the rest is counted and left to a narrower call.
+/// `text` cut to at most `max` bytes at a character boundary, ending in the cut mark.
+fn cut_text(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    let mut end = max.saturating_sub(CUT_MARK.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{CUT_MARK}", &text[..end])
+}
+
+/// The comment with its long texts cut until it is shorter than the room for comments.
+fn made_to_fit(comment: &DocCommentDto) -> DocCommentDto {
+    let mut divisor = 1;
+    loop {
+        let mut cut = comment.clone();
+        cut.text = cut_text(&comment.text, FIELD_MAX / divisor);
+        cut.resolution = comment
+            .resolution
+            .as_deref()
+            .map(|answer| cut_text(answer, FIELD_MAX / divisor));
+        cut.quote = cut_text(&comment.quote, QUOTE_MAX / divisor);
+        cut.heading = comment
+            .heading
+            .as_deref()
+            .map(|heading| cut_text(heading, HEADING_MAX / divisor));
+        if comment_text(&cut).len() < COMMENTS_MAX || divisor >= 64 {
+            return cut;
+        }
+        divisor *= 2;
+    }
+}
+
+/// The comments as text, as many as fit; the first is always shown, cut when it alone is too big.
 fn listing(
     items: &[DocCommentDto],
     unreadable: &[String],
@@ -98,16 +142,23 @@ fn listing(
     filter: DocCommentFilterDto,
 ) -> Result<Answer, AppError> {
     let mut text = String::new();
-    let mut shown = 0;
+    let mut kept: Vec<DocCommentDto> = Vec::new();
     for comment in items {
-        let block = comment_text(comment);
-        if text.len() + block.len() + 1 > TEXT_MAX - NOTES_ROOM {
+        let mut block = comment_text(comment);
+        let mut cut = None;
+        if kept.is_empty() && block.len() + 1 > COMMENTS_MAX {
+            let fitting = made_to_fit(comment);
+            block = comment_text(&fitting);
+            cut = Some(fitting);
+        }
+        if text.len() + block.len() + 1 > COMMENTS_MAX {
             break;
         }
         text.push_str(&block);
         text.push('\n');
-        shown += 1;
+        kept.push(cut.unwrap_or_else(|| comment.clone()));
     }
+    let shown = kept.len();
     let left = items.len() - shown;
     if items.is_empty() {
         text.push_str(no_comments(filter));
@@ -134,7 +185,7 @@ fn listing(
     Ok(Answer {
         text,
         data: json!({
-            "items": to_value(&items[..shown])?,
+            "items": to_value(&kept)?,
             "more": left > 0 || truncated,
             "unreadable": unreadable.iter().take(UNREADABLE_SHOWN).collect::<Vec<_>>(),
         }),

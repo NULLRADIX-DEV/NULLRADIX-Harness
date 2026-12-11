@@ -121,16 +121,34 @@ fn document_comments(
         let docs = client.docs(project, board)?;
         let paths = topic_paths(&docs.items, document);
         if !paths.is_empty() {
-            let mut list = client.doc_comments(project, board, None, status)?;
-            list.items
-                .retain(|comment| paths.contains(&comment.path.as_str()));
-            list.unreadable
-                .retain(|path| paths.contains(&path.as_str()));
-            return Ok(list);
+            return per_path(&paths, |path| {
+                Ok(client.doc_comments(project, board, Some(path), status)?)
+            });
         }
     }
     // a path is checked by the daemon, which also names a document that is none
     Ok(client.doc_comments(project, board, Some(document), status)?)
+}
+
+/// The lists of the given documents, each asked for on its own, as one list by document path.
+fn per_path(
+    paths: &[&str],
+    mut fetch: impl FnMut(&str) -> anyhow::Result<DocCommentListDto>,
+) -> anyhow::Result<DocCommentListDto> {
+    let mut sorted = paths.to_vec();
+    sorted.sort_unstable();
+    let mut all = DocCommentListDto {
+        items: Vec::new(),
+        unreadable: Vec::new(),
+        truncated: false,
+    };
+    for path in sorted {
+        let list = fetch(path)?;
+        all.items.extend(list.items);
+        all.unreadable.extend(list.unreadable);
+        all.truncated |= list.truncated;
+    }
+    Ok(all)
 }
 
 /// The specs and plans of the topic `topic`; another topic with the same start is none of them.
@@ -283,6 +301,35 @@ mod tests {
         assert_eq!(json["items"][0]["startLine"], 5);
         assert_eq!(json["unreadable"], serde_json::json!([]));
         assert_eq!(json["truncated"], false);
+    }
+
+    #[test]
+    fn a_topic_asks_for_each_of_its_documents_and_joins_the_answers_by_path() {
+        let plan = "docs/superpowers/plans/2026-01-02-login.md";
+        let spec = "docs/superpowers/specs/2026-01-02-login-design.md";
+        let mut asked = Vec::new();
+        let joined = per_path(&[spec, plan], |path| {
+            asked.push(path.to_owned());
+            let mut one = comment(None, None);
+            one.path = path.to_owned();
+            Ok(DocCommentListDto {
+                items: vec![one],
+                unreadable: if path == plan {
+                    vec![String::from("docs/broken.md")]
+                } else {
+                    Vec::new()
+                },
+                truncated: path == spec,
+            })
+        })
+        .unwrap();
+        assert_eq!(asked, [plan, spec]);
+        let paths: Vec<&str> = joined.items.iter().map(|c| c.path.as_str()).collect();
+        assert_eq!(paths, [plan, spec]);
+        assert_eq!(joined.unreadable, ["docs/broken.md"]);
+        assert!(joined.truncated);
+        let failed = per_path(&[spec], |_| Err(anyhow::anyhow!("daemon said no")));
+        assert!(failed.is_err());
     }
 
     #[test]
