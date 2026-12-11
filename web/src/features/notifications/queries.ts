@@ -135,6 +135,9 @@ function revertPatch(
 
 const SAVE_KEY = ['notification-settings', 'save'] as const;
 
+// Saves and secret writes of the settings run one at a time, in the order they were made.
+const SAVE_SCOPE = { id: 'notification-settings' } as const;
+
 // Counts failed saves of a client; a patch made before the latest failure is dropped.
 const FAILED_KEY = ['notification-failed-saves'] as const;
 
@@ -191,7 +194,7 @@ export function usePatchNotificationSettings() {
   const { mutateAsync } = useMutation({
     mutationKey: SAVE_KEY,
     // one patch at a time, in the order they were made
-    scope: { id: 'notification-settings' },
+    scope: SAVE_SCOPE,
     mutationFn: async ({ patch, failures }: Saving) => {
       if (failures !== failedSaves(queryClient)) throw new DroppedSaveError();
       return unwrap(await api.PATCH('/api/v1/settings/notifications', { body: patch }));
@@ -241,6 +244,8 @@ export function useSetChannelSecret() {
   return useMutation({
     // the variables hold the secret, so the cache keeps nothing once the call is over
     gcTime: 0,
+    // after the queued settings saves, so a secret cannot overtake a target change
+    scope: SAVE_SCOPE,
     mutationFn: async ({ channel, value }: { channel: SecretChannel; value: string }) => {
       unwrapEmpty(
         await api.PUT('/api/v1/settings/notifications/{channel}/secret', {
@@ -256,6 +261,7 @@ export function useSetChannelSecret() {
 export function useClearChannelSecret() {
   const queryClient = useQueryClient();
   return useMutation({
+    scope: SAVE_SCOPE,
     mutationFn: async (channel: SecretChannel) => {
       unwrapEmpty(
         await api.DELETE('/api/v1/settings/notifications/{channel}/secret', {

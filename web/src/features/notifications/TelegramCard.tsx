@@ -14,6 +14,8 @@ import { SecretField } from './SecretField';
 
 export const FIND_CHAT_HINT = 'Send any message to your bot first, then choose Find chat.';
 
+export const FIND_CHAT_NEEDS_TOKEN = 'Find chat needs the bot token, so save it first.';
+
 export const FIND_CHAT_HELP =
   'Telegram keeps updates for 24 h, so a chat must have written to the bot recently to be listed; otherwise enter the chat id by hand.';
 
@@ -104,7 +106,7 @@ export function TelegramCard({ controls }: { controls: NotificationControls }) {
       />
       <SettingRow
         label={CHANNEL_TEXT.chatId}
-        hint={FIND_CHAT_HINT}
+        hint={telegram.hasToken ? FIND_CHAT_HINT : `${FIND_CHAT_HINT} ${FIND_CHAT_NEEDS_TOKEN}`}
         error={fieldProblem(problemOf('telegram.chatId'), 'telegram.chatId')}
       >
         {(control) => (
@@ -123,7 +125,10 @@ export function TelegramCard({ controls }: { controls: NotificationControls }) {
               }}
             />
             <Button
-              disabled={!ready || chats.isPending}
+              {...(control['aria-describedby'] && {
+                'aria-describedby': control['aria-describedby'],
+              })}
+              disabled={!ready || !telegram.hasToken || chats.isPending}
               onClick={() => {
                 setSearching(true);
                 chats.mutate();

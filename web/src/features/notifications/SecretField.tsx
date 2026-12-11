@@ -70,7 +70,22 @@ export function SecretField({
   const [waiting, setWaiting] = useState(false);
   // the call to repeat once the session is confirmed; it holds the entry until then
   const again = useRef<(() => void) | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const confirmation = useRef<HTMLDivElement>(null);
+  const state = useRef<HTMLDivElement>(null);
   const locked = disabled || set.isPending || clear.isPending || waiting;
+
+  // the code field is the next thing to use, so the focus goes there when the question starts
+  useEffect(() => {
+    if (waiting) confirmation.current?.querySelector('input')?.focus();
+  }, [waiting]);
+
+  // the control was locked while the call ran, so after a plain refusal it takes the focus back
+  useEffect(() => {
+    if (problem === null || locked) return;
+    if (action === 'save') input.current?.focus();
+    else state.current?.querySelector<HTMLElement>('[data-remove]')?.focus();
+  }, [problem, locked, action]);
 
   function attempt(what: Action, send: () => Promise<void>, retried: boolean) {
     setAction(what);
@@ -91,6 +106,7 @@ export function SecretField({
           setWaiting(true);
         } else {
           again.current = null;
+          if (what === 'remove') setRemoving(false);
         }
         setProblem(error);
       },
@@ -168,6 +184,7 @@ export function SecretField({
             <>
               <input
                 {...control}
+                ref={input}
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
@@ -198,6 +215,7 @@ export function SecretField({
             </>
           ) : (
             <div
+              ref={state}
               role="group"
               className="secret-state"
               id={control.id}
@@ -236,6 +254,7 @@ export function SecretField({
                     {CHANNEL_TEXT.replace}
                   </Button>
                   <Button
+                    data-remove
                     autoFocus={focus === 'remove'}
                     disabled={locked}
                     onClick={() => {
@@ -252,8 +271,10 @@ export function SecretField({
         }
       </SettingRow>
       {waiting && (
-        <div className="secret-confirm">
-          <p className="setting-hint">{WAITING_TEXT[action]}</p>
+        <div className="secret-confirm" ref={confirmation}>
+          <p className="setting-hint" role="status">
+            {WAITING_TEXT[action]}
+          </p>
           <StepUpConfirm />
           <Button onClick={cancelWaiting}>{CHANNEL_TEXT.cancel}</Button>
         </div>

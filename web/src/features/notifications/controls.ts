@@ -1,7 +1,8 @@
 import { useCallback, useState } from 'react';
 import { fieldErrors } from '../../shared/api/fieldErrors';
-import { problemMessage } from '../../shared/api/problemMessage';
+import { problemMessage, type ProblemMessages } from '../../shared/api/problemMessage';
 import {
+  DroppedSaveError,
   useNotificationSettings,
   usePatchNotificationSettings,
   type NotificationPatch,
@@ -54,12 +55,24 @@ export function useNotificationControls(): NotificationControls {
   return { settings, ready, loadFailed, save, problemOf, forget };
 }
 
+export const DROPPED_SAVE_TEXT = 'An earlier change failed, so this one was not sent.';
+
+// What a failed save says: a dropped one names the earlier failure, the others the daemon's text.
+export function saveMessage(
+  error: unknown,
+  messages: ProblemMessages,
+  fallback: string,
+): string | null {
+  if (error instanceof DroppedSaveError) return DROPPED_SAVE_TEXT;
+  return problemMessage(error, messages, fallback);
+}
+
 // What a refused save of one field says: the daemon's text for the field, else for the whole save.
 export function fieldProblem(problem: unknown, field: string): string | undefined {
   if (problem === undefined) return undefined;
   return (
     fieldErrors(problem)[field] ??
-    problemMessage(problem, {}, 'Could not save the setting.') ??
+    saveMessage(problem, {}, 'Could not save the setting.') ??
     undefined
   );
 }

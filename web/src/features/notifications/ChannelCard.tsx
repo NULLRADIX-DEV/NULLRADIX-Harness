@@ -1,5 +1,4 @@
 import { useId, type ReactNode } from 'react';
-import { problemMessage } from '../../shared/api/problemMessage';
 import { Alert } from '../../shared/ui/Alert';
 import { Badge } from '../../shared/ui/Badge';
 import { Button } from '../../shared/ui/Button';
@@ -8,7 +7,7 @@ import { Panel } from '../../shared/ui/Panel';
 import { Switch } from '../../shared/ui/Switch';
 import { SettingRow } from '../settings/SettingRow';
 import { channelPatch } from './channelPatch';
-import type { NotificationControls } from './controls';
+import { saveMessage, type NotificationControls } from './controls';
 import { CHANNEL_NAME, CHANNEL_TEXT, NOTIFICATION_EVENT_LABEL } from './labels';
 import './notifications.css';
 import {
@@ -88,12 +87,12 @@ export function ChannelCard({
         </div>
       </header>
       {enabledProblem !== undefined && (
-        <FormError message={problemMessage(enabledProblem, {}, SAVE_FALLBACK)} />
+        <FormError message={saveMessage(enabledProblem, {}, SAVE_FALLBACK)} />
       )}
       {info && <p className="channel-info">{info}</p>}
       {children}
       {eventsProblem !== undefined && (
-        <FormError message={problemMessage(eventsProblem, {}, 'Could not save the events.')} />
+        <FormError message={saveMessage(eventsProblem, {}, 'Could not save the events.')} />
       )}
       <fieldset className="event-list channel-events" disabled={!loaded}>
         <legend className="channel-legend">{`Events for ${name}`}</legend>

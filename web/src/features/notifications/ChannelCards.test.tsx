@@ -64,6 +64,10 @@ async function confirmWithCode(scope: ReturnType<typeof card>) {
   await userEvent.click(scope.getByRole('button', { name: 'Confirm' }));
 }
 
+const WITH_BOT_TOKEN: Partial<NotificationSettings> = {
+  telegram: { enabled: false, chatId: '', events: ['question'], hasToken: true, ready: false },
+};
+
 const WITH_TOKEN: Partial<NotificationSettings> = {
   ntfy: {
     enabled: true,
@@ -572,7 +576,7 @@ describe('the Telegram chat', () => {
   });
 
   it('is found: the chats are listed and a pick fills the chat id and saves it', async () => {
-    const { server } = serve({}, { chats: CHAT_LIST });
+    const { server } = serve(WITH_BOT_TOKEN, { chats: CHAT_LIST });
     await open();
     await userEvent.click(card('Telegram').getByRole('button', { name: 'Find chat' }));
     const list = await card('Telegram').findByRole('group', { name: 'Chats the bot saw' });
@@ -587,7 +591,7 @@ describe('the Telegram chat', () => {
   });
 
   it('explains how the list works: the hint at the field and the help in the list', async () => {
-    serve({}, { chats: CHAT_LIST });
+    serve(WITH_BOT_TOKEN, { chats: CHAT_LIST });
     await open();
     expect(card('Telegram').getByLabelText('Chat id')).toHaveAccessibleDescription(
       'Send any message to your bot first, then choose Find chat.',
@@ -601,14 +605,14 @@ describe('the Telegram chat', () => {
   });
 
   it('says so when no chat wrote to the bot lately', async () => {
-    serve({}, { chats: [] });
+    serve(WITH_BOT_TOKEN, { chats: [] });
     await open();
     await userEvent.click(card('Telegram').getByRole('button', { name: 'Find chat' }));
     expect(await card('Telegram').findByText(/No chat found/)).toBeVisible();
   });
 
   it('shows the answer when no bot token is stored', async () => {
-    const { api } = serve();
+    const { api } = serve(WITH_BOT_TOKEN);
     api.set(CHATS, () =>
       problem(409, 'notification-channel-not-ready', 'No bot token is stored for Telegram.'),
     );
@@ -620,7 +624,7 @@ describe('the Telegram chat', () => {
   });
 
   it('shows what Telegram answered when it refused', async () => {
-    const { api } = serve();
+    const { api } = serve(WITH_BOT_TOKEN);
     api.set(CHATS, () =>
       problem(502, 'notification-failed', 'Telegram refused the bot token (401 Unauthorized).'),
     );
@@ -632,7 +636,7 @@ describe('the Telegram chat', () => {
   });
 
   it('is closed with its button', async () => {
-    serve({}, { chats: CHAT_LIST });
+    serve(WITH_BOT_TOKEN, { chats: CHAT_LIST });
     await open();
     await userEvent.click(card('Telegram').getByRole('button', { name: 'Find chat' }));
     await card('Telegram').findByRole('group', { name: 'Chats the bot saw' });
@@ -652,6 +656,170 @@ describe('the Telegram chat', () => {
     await userEvent.type(field, 'abc{Enter}');
     await waitFor(() => {
       expect(field).toHaveAccessibleDescription(/A chat id is a number\./);
+    });
+  });
+});
+
+describe('the Find chat button', () => {
+  it('waits for the bot token and says why', async () => {
+    serve();
+    await open();
+    const button = card('Telegram').getByRole('button', { name: 'Find chat' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(/Find chat needs the bot token, so save it first\./);
+  });
+
+  it('works once a bot token is stored', async () => {
+    serve(WITH_BOT_TOKEN);
+    await open();
+    const button = card('Telegram').getByRole('button', { name: 'Find chat' });
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAccessibleDescription(/save it first/);
+  });
+});
+
+describe('where the focus goes after a secret is refused', () => {
+  it('moves to the confirmation code, which is announced as a status', async () => {
+    serve(
+      {},
+      { refuseSecret: () => problem(403, 'step-up-required', 'confirm this change first') },
+    );
+    await open();
+    await userEvent.type(card('ntfy').getByLabelText('Access token'), `${SECRET}{Enter}`);
+    expect(await card('ntfy').findByLabelText('Confirmation code')).toHaveFocus();
+    expect(card('ntfy').getByText(/It is saved as soon as you confirm/)).toHaveAttribute(
+      'role',
+      'status',
+    );
+  });
+
+  it.each([
+    [
+      'a refused value',
+      () =>
+        problem(422, 'notification-secret-invalid', 'Not valid.', [
+          { field: 'value', message: 'Not valid.' },
+        ]),
+    ],
+    [
+      'a change only the person may make',
+      () => problem(403, 'command-change-needs-person', 'Only the person may.'),
+    ],
+    ['a secret store that does not answer', () => problem(503, 'secret-store-failed', 'locked')],
+  ])('returns to the secret field after %s', async (_name, refusal) => {
+    serve({}, { refuseSecret: refusal });
+    await open();
+    await userEvent.type(card('ntfy').getByLabelText('Access token'), `${SECRET}{Enter}`);
+    await card('ntfy').findByRole('alert');
+    await waitFor(() => {
+      expect(card('ntfy').getByLabelText('Access token')).toHaveFocus();
+    });
+  });
+
+  it('returns to the Remove button after a refused removal', async () => {
+    const { api } = serve(WITH_TOKEN);
+    api.set(NTFY_CLEAR, () => problem(403, 'command-change-needs-person', 'Only the person may.'));
+    await open();
+    await userEvent.click(await card('ntfy').findByRole('button', { name: 'Remove' }));
+    await userEvent.click(
+      within(card('ntfy').getByRole('group', { name: 'Access token' })).getByRole('button', {
+        name: 'Remove',
+      }),
+    );
+    await card('ntfy').findByRole('alert');
+    await waitFor(() => {
+      expect(card('ntfy').getByRole('button', { name: 'Remove' })).toHaveFocus();
+    });
+  });
+});
+
+describe('the order of saves', () => {
+  it('sends a secret after the settings change that was made before it', async () => {
+    const order: string[] = [];
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { api, server } = serve(
+      {},
+      {
+        refuseSecret: () => {
+          order.push('secret');
+          return null;
+        },
+      },
+    );
+    const real = api.get('PATCH /api/v1/settings/notifications');
+    api.set('PATCH /api/v1/settings/notifications', async (request) => {
+      await gate;
+      order.push('settings');
+      return real ? real(request) : problem(500, 'internal', 'no handler');
+    });
+    await open();
+    await userEvent.type(card('ntfy').getByLabelText('Topic'), 'my-topic{Enter}');
+    await waitFor(() => {
+      expect(api.requests('PATCH /api/v1/settings/notifications')).toHaveLength(1);
+    });
+    await userEvent.type(card('ntfy').getByLabelText('Access token'), `${SECRET}{Enter}`);
+    release();
+    await waitFor(() => {
+      expect(server.secretWrites).toHaveLength(1);
+    });
+    expect(order).toEqual(['settings', 'secret']);
+  });
+});
+
+describe('a save that was dropped', () => {
+  function failFirstSave(api: ReturnType<typeof serve>['api']) {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const real = api.get('PATCH /api/v1/settings/notifications');
+    let first = true;
+    api.set('PATCH /api/v1/settings/notifications', async (request) => {
+      if (first) {
+        first = false;
+        await gate;
+        return problem(500, 'internal', 'the database is locked');
+      }
+      return real ? real(request) : problem(500, 'internal', 'no handler');
+    });
+    return release;
+  }
+
+  it('says an earlier change failed, in a card', async () => {
+    const { api } = serve();
+    const release = failFirstSave(api);
+    await open();
+    await userEvent.click(card('ntfy').getByRole('switch', { name: 'Enabled ntfy' }));
+    await waitFor(() => {
+      expect(api.requests('PATCH /api/v1/settings/notifications')).toHaveLength(1);
+    });
+    const group = card('ntfy').getByRole('group', { name: 'Events for ntfy' });
+    await userEvent.click(within(group).getByRole('checkbox', { name: 'Merged' }));
+    release();
+    expect(
+      await card('ntfy').findByText('An earlier change failed, so this one was not sent.'),
+    ).toBeVisible();
+    expect(api.requests('PATCH /api/v1/settings/notifications')).toHaveLength(1);
+  });
+
+  it('says it in the delivery panel as well', async () => {
+    const { api } = serve();
+    const release = failFirstSave(api);
+    await open();
+    await userEvent.click(screen.getByRole('switch', { name: 'Quiet hours' }));
+    await waitFor(() => {
+      expect(api.requests('PATCH /api/v1/settings/notifications')).toHaveLength(1);
+    });
+    const image = screen.getByRole('switch', { name: 'Large image when a session waits' });
+    await userEvent.click(image);
+    release();
+    await waitFor(() => {
+      expect(image).toHaveAccessibleDescription(
+        /An earlier change failed, so this one was not sent\./,
+      );
     });
   });
 });
