@@ -2,7 +2,7 @@ use std::process::ExitCode;
 
 use clap::Subcommand;
 use nullradix_api::{DocCommentFilterDto, DocCommentListDto, DocDto, DocGroupDto};
-use nullradix_client::Client;
+use nullradix_client::{Client, ClientError};
 use nullradix_domain::DocPath;
 use uuid::Uuid;
 
@@ -122,7 +122,7 @@ fn document_comments(
         let paths = topic_paths(&docs.items, document);
         if !paths.is_empty() {
             return per_path(&paths, |path| {
-                Ok(client.doc_comments(project, board, Some(path), status)?)
+                client.doc_comments(project, board, Some(path), status)
             });
         }
     }
@@ -130,10 +130,10 @@ fn document_comments(
     Ok(client.doc_comments(project, board, Some(document), status)?)
 }
 
-/// The lists of the given documents, each asked for on its own, as one list by document path.
+/// Each document asked for on its own, as one list by path; an unreadable one is named, not fatal.
 fn per_path(
     paths: &[&str],
-    mut fetch: impl FnMut(&str) -> anyhow::Result<DocCommentListDto>,
+    mut fetch: impl FnMut(&str) -> Result<DocCommentListDto, ClientError>,
 ) -> anyhow::Result<DocCommentListDto> {
     let mut sorted = paths.to_vec();
     sorted.sort_unstable();
@@ -143,7 +143,14 @@ fn per_path(
         truncated: false,
     };
     for path in sorted {
-        let list = fetch(path)?;
+        let list = match fetch(path) {
+            Ok(list) => list,
+            Err(ClientError::Refused { code, .. }) if code == "doc-comments-unreadable" => {
+                all.unreadable.push(path.to_owned());
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
         all.items.extend(list.items);
         all.unreadable.extend(list.unreadable);
         all.truncated |= list.truncated;
@@ -328,8 +335,46 @@ mod tests {
         assert_eq!(paths, [plan, spec]);
         assert_eq!(joined.unreadable, ["docs/broken.md"]);
         assert!(joined.truncated);
-        let failed = per_path(&[spec], |_| Err(anyhow::anyhow!("daemon said no")));
+        let failed = per_path(&[spec], |_| Err(refused("doc-not-found")));
         assert!(failed.is_err());
+    }
+
+    fn refused(code: &str) -> ClientError {
+        ClientError::Refused {
+            status: 422,
+            code: code.to_owned(),
+            detail: String::from("the daemon said no"),
+        }
+    }
+
+    #[test]
+    fn an_unreadable_comments_file_of_a_topic_is_named_and_the_others_are_listed() {
+        let plan = "docs/superpowers/plans/2026-01-02-login.md";
+        let spec = "docs/superpowers/specs/2026-01-02-login-design.md";
+        let mut asked = Vec::new();
+        let joined = per_path(&[spec, plan], |path| {
+            asked.push(path.to_owned());
+            if path == plan {
+                return Err(refused("doc-comments-unreadable"));
+            }
+            let mut one = comment(None, None);
+            one.path = path.to_owned();
+            Ok(list(vec![one]))
+        })
+        .unwrap();
+        assert_eq!(asked, [plan, spec]);
+        assert_eq!(joined.unreadable, [plan]);
+        assert_eq!(joined.items.len(), 1);
+        assert_eq!(joined.items[0].path, spec);
+        assert!(!joined.truncated);
+        let other = per_path(&[spec, plan], |path| {
+            if path == plan {
+                Ok(list(Vec::new()))
+            } else {
+                Err(refused("doc-not-found"))
+            }
+        });
+        assert!(other.is_err());
     }
 
     #[test]
