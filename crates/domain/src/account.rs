@@ -225,7 +225,6 @@ pub struct Account {
     position: i64,
     limit_five_hour: Option<Limit>,
     limit_week: Option<Limit>,
-    token_ref: Option<String>,
     sealed_run_token: bool,
     created_at: Timestamp,
     updated_at: Timestamp,
@@ -253,7 +252,6 @@ impl Account {
             position,
             limit_five_hour: None,
             limit_week: None,
-            token_ref: None,
             sealed_run_token: false,
             created_at: now,
             updated_at: now,
@@ -287,7 +285,6 @@ impl Account {
         fallback: bool,
         position: i64,
         limits: (Option<Limit>, Option<Limit>),
-        token_ref: Option<String>,
         times: (Timestamp, Timestamp),
         version: Version,
     ) -> Self {
@@ -302,7 +299,6 @@ impl Account {
             position,
             limit_five_hour: limits.0,
             limit_week: limits.1,
-            token_ref,
             sealed_run_token: false,
             created_at: times.0,
             updated_at: times.1,
@@ -330,18 +326,6 @@ impl Account {
             next.limit_week = limit;
         }
         (next != *self).then(|| next.stamped(now))
-    }
-
-    /// The account pointing at a stored token, or at none; `None` when it already does.
-    #[must_use]
-    pub fn with_token_ref(&self, token_ref: Option<String>, now: Timestamp) -> Option<Self> {
-        (token_ref != self.token_ref).then(|| {
-            Self {
-                token_ref,
-                ..self.clone()
-            }
-            .stamped(now)
-        })
     }
 
     /// The account after a change of its secrets, which live outside the row.
@@ -407,23 +391,10 @@ impl Account {
         self.limit_week
     }
 
-    /// The account without a reference to an old token; version and time stay.
+    /// Whether runs start with a sealed run token.
     #[must_use]
-    pub fn without_token_ref(mut self) -> Self {
-        self.token_ref = None;
-        self
-    }
-
-    /// Whether runs start with a run token: a sealed one, or one still in the platform store.
-    #[must_use]
-    pub fn has_run_token(&self) -> bool {
-        self.sealed_run_token || self.token_ref.is_some()
-    }
-
-    /// Key of the token in the platform secret store, when an old token is still there.
-    #[must_use]
-    pub fn token_ref(&self) -> Option<&str> {
-        self.token_ref.as_deref()
+    pub const fn has_run_token(&self) -> bool {
+        self.sealed_run_token
     }
 
     #[must_use]
@@ -481,9 +452,7 @@ mod tests {
     fn new_accounts_are_claude_accounts_and_keep_their_kind() {
         let original = account();
         assert_eq!(original.kind(), AccountKind::Claude);
-        let changed = original
-            .with_token_ref(Some(String::from("t")), Timestamp::from_millis(6))
-            .unwrap();
+        let changed = original.secret_changed(Timestamp::from_millis(6));
         assert_eq!(changed.kind(), AccountKind::Claude);
     }
 
@@ -508,20 +477,12 @@ mod tests {
     }
 
     #[test]
-    fn a_run_token_is_sealed_or_still_in_the_platform_store() {
+    fn a_run_token_exists_only_when_it_is_sealed() {
         let plain = account();
         assert!(!plain.has_run_token());
-        assert!(plain.clone().with_sealed_run_token(true).has_run_token());
-        let legacy = plain
-            .with_token_ref(Some(String::from("t")), Timestamp::from_millis(6))
-            .unwrap();
-        assert!(legacy.has_run_token());
-        assert!(
-            !legacy
-                .with_token_ref(None, Timestamp::from_millis(7))
-                .unwrap()
-                .has_run_token()
-        );
+        let sealed = plain.with_sealed_run_token(true);
+        assert!(sealed.has_run_token());
+        assert!(!sealed.with_sealed_run_token(false).has_run_token());
     }
 
     #[test]
@@ -700,28 +661,5 @@ mod tests {
         assert_eq!(earlier.version(), original.version().next());
         assert_eq!(earlier.updated_at(), original.updated_at());
         assert_eq!(later.created_at(), original.created_at());
-        assert_eq!(later.token_ref(), original.token_ref());
-    }
-
-    #[test]
-    fn token_references_are_set_and_cleared() {
-        let original = account();
-        let set = original
-            .with_token_ref(
-                Some(String::from("account-token/1")),
-                Timestamp::from_millis(6),
-            )
-            .unwrap();
-        assert_eq!(set.token_ref(), Some("account-token/1"));
-        assert_eq!(set.version(), original.version().next());
-        assert_eq!(
-            set.with_token_ref(
-                Some(String::from("account-token/1")),
-                Timestamp::from_millis(7)
-            ),
-            None
-        );
-        let cleared = set.with_token_ref(None, Timestamp::from_millis(8)).unwrap();
-        assert_eq!(cleared.token_ref(), None);
     }
 }

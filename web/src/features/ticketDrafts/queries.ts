@@ -5,12 +5,14 @@ import type { ChangeRegistry } from '../../shared/live/registry';
 import { boardKeys } from '../boards/queries';
 import { runKeys } from '../runs/queries';
 import { ticketKeys } from '../tickets/queries';
-import { forgetDraft, keepDraft } from './draftStore';
+import { forgetDraft, keepDraft, type DraftDocument } from './draftStore';
 
 export type TicketDraft = components['schemas']['TicketDraftDto'];
 export type TicketDraftState = components['schemas']['TicketDraftStateDto'];
 export type DraftItem = components['schemas']['TicketDraftItemDto'];
 export type DraftInput = components['schemas']['TicketDraftInput'];
+export type DraftSource = components['schemas']['DraftSourceDto'];
+export type DraftDocumentRef = components['schemas']['DraftDocument'];
 export type DroppedDraft = components['schemas']['DroppedDraftDto'];
 export type CreatedTicket = components['schemas']['TicketDto'];
 
@@ -32,25 +34,24 @@ export function ticketDraftQuery(runId: string) {
   });
 }
 
-export interface StartDraftVars {
-  projectId: string;
-  boardId: string;
-  text: string;
-}
+// A text, or a document of the board with its title for the toast; the daemon takes one of them.
+export type StartDraftVars = { projectId: string; boardId: string } & (
+  { text: string; document?: undefined } | { document: DraftDocument; text?: undefined }
+);
 
 export function useStartTicketDraft() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async ({ projectId, boardId, text }: StartDraftVars) =>
+    mutationFn: async ({ projectId, boardId, text, document }: StartDraftVars) =>
       unwrap(
         await api.POST('/api/v1/projects/{projectId}/boards/{boardId}/ticket-drafts', {
           params: { path: { projectId, boardId } },
-          body: { text },
+          body: document === undefined ? { text } : { document: { path: document.path } },
         }),
       ),
     // kept here, not in the caller: the dialog may be gone when the answer comes
-    onSuccess: (started, { boardId }) => {
-      keepDraft(boardId, started.runId);
+    onSuccess: (started, { boardId, document }) => {
+      keepDraft(boardId, started.runId, document ?? null);
       client.setQueryData(ticketDraftKeys.one(started.runId), started);
     },
   });
@@ -79,18 +80,20 @@ export interface AcceptDraftVars {
   boardId: string;
   runId: string;
   drafts: DraftInput[];
+  // the document the drafts came from; the tickets get its path as their spec
+  document?: DraftDocumentRef;
 }
 
 export function useAcceptTicketDrafts() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async ({ projectId, boardId, runId, drafts }: AcceptDraftVars) =>
+    mutationFn: async ({ projectId, boardId, runId, drafts, document }: AcceptDraftVars) =>
       unwrap(
         await api.POST(
           '/api/v1/projects/{projectId}/boards/{boardId}/ticket-drafts/{runId}/accept',
           {
             params: { path: { projectId, boardId, runId } },
-            body: { drafts },
+            body: document === undefined ? { drafts } : { drafts, document },
           },
         ),
       ).items,

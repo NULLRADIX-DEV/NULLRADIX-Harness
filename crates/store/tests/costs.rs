@@ -11,7 +11,6 @@ use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::costs::{CostsRequest, CostsService};
 use nullradix_app::dispatch::local_time::{LocalTime, UtcTime};
 use nullradix_app::projects::ProjectService;
-use nullradix_app::secrets::MemorySecretStore;
 use nullradix_app::secrets::testing::memory_vault;
 use nullradix_app::tickets::{NewTicket, TicketService, WriteOptions};
 use nullradix_app::{AppError, ChangeSignal, Clock, ErrorKind, UuidV7Generator};
@@ -261,7 +260,6 @@ async fn fixture() -> Fixture {
     }
     let accounts = AccountService::new(
         store.clone(),
-        Arc::new(MemorySecretStore::new()),
         memory_vault(store.clone()),
         Arc::new(NoFolders),
         clock.clone(),

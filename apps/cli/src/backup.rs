@@ -154,7 +154,7 @@ fn key_note(last: &LastRestoreDto) -> Option<&'static str> {
 }
 
 /// The data key never travels in a backup; said after a restore that cannot tell.
-const KEY_NOT_IN_BACKUPS: &str = "the data key is not part of a backup: if Settings > Accounts says the secrets are locked, run `nullradix confirm`, then reset the secrets there and enter the tokens again";
+const KEY_NOT_IN_BACKUPS: &str = "the data key is not part of a backup: if Settings > Accounts says the secrets are locked, run `nullradix confirm`, then reset the secrets there and enter the tokens again; an account restored without a sealed token needs its token entered again too";
 
 fn outcome_line(outcome: RestoreOutcomeDto, source: &str, detail: &str) -> String {
     match outcome {
@@ -182,7 +182,7 @@ fn typed_confirmation(name: &str) -> anyhow::Result<String> {
         "This replaces the whole database with {name}: boards, tickets, settings and browser sessions go back to that moment, and what changed since then is gone."
     );
     println!(
-        "Stored tokens come back encrypted; the data key is not part of a backup, and a backup from before tokens moved into the database holds none, so enter those again."
+        "Stored tokens come back encrypted; the data key is not part of a backup, and an account restored without a sealed token needs its token entered again."
     );
     println!("Runs must have ended. A backup of the current database is taken first.");
     print!("Type {name} to restore: ");
