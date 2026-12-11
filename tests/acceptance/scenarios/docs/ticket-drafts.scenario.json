@@ -1,0 +1,458 @@
+{
+  "title": "Ticket drafts from a document: sources, accept with spec and source lines, refusals",
+  "env": {
+    "FAKE_CLAUDE_REPLY": "[{\"title\": \"Build the form\", \"description\": \"People sign in with a mail and a password.\", \"acceptance\": \"- the form shows both fields\", \"steps\": [\"Build the form\"], \"labels\": [\"ui\"], \"source\": {\"heading\": \"Task 1: Form\", \"startLine\": 5, \"endLine\": 7}}, {\"title\": \"Check the password\", \"description\": \"Refuse a wrong password.\", \"dependsOn\": [0], \"source\": {\"heading\": \"Task 2: Check\", \"startLine\": 9, \"endLine\": 11}}, {\"title\": \"Lock the account\", \"description\": \"Lock after five wrong tries.\", \"dependsOn\": [1], \"source\": {\"heading\": \"Task 3: Lock\", \"startLine\": 40, \"endLine\": 45}}, {\"title\": \"Report the lock\", \"source\": {\"heading\": \"Task 3: Lock\", \"startLine\": 9, \"endLine\": 3}}]"
+  },
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": {
+          "key": "ARC",
+          "name": "Arches"
+        }
+      },
+      "save": {
+        "project": "json.id"
+      }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Main"
+        }
+      },
+      "save": {
+        "board": "json.id"
+      }
+    },
+    {
+      "name": "a second board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Other"
+        }
+      },
+      "save": {
+        "other": "json.id"
+      }
+    },
+    {
+      "name": "the local runner",
+      "wait": {
+        "path": "/api/v1/runners",
+        "field": "items.0.local",
+        "equals": true
+      },
+      "save": {
+        "runner": "json.items.0.id"
+      }
+    },
+    {
+      "name": "init a repository",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "init a repository",
+          "program": "git",
+          "args": ["init", "-q", "-b", "main", "arches"],
+          "cwd": "{{WORK}}",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "init": "json.id"
+      }
+    },
+    {
+      "name": "init a repository finished",
+      "wait": {
+        "path": "/api/v1/runs/{{init}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "a plan",
+      "file": {
+        "path": "{{WORK}}/arches/docs/superpowers/plans/2026-01-02-login.md",
+        "text": "# Login plan\n\nFake: [fake-claude:reply]\n\n## Task 1: Form\n\nBuild the form.\n\n## Task 2: Check\n\nCheck the password.\n"
+      }
+    },
+    {
+      "name": "a slow plan",
+      "file": {
+        "path": "{{WORK}}/arches/docs/superpowers/plans/2026-02-03-slow.md",
+        "text": "# Slow plan\n\nFake: [fake-claude:sleep]\n"
+      }
+    },
+    {
+      "name": "the glossary",
+      "file": {
+        "path": "{{WORK}}/arches/GLOSSARY.md",
+        "text": "# Glossary\n"
+      }
+    },
+    {
+      "name": "repository",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/repository",
+        "body": {
+          "runnerId": "{{runner}}",
+          "path": "{{WORK}}/arches",
+          "version": 1
+        }
+      }
+    },
+    {
+      "name": "repository of the second board",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/projects/{{project}}/boards/{{other}}/repository",
+        "body": {
+          "runnerId": "{{runner}}",
+          "path": "{{WORK}}/arches",
+          "version": 1
+        }
+      }
+    },
+    {
+      "name": "a text and a document together",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts",
+        "body": {
+          "text": "Build a login.",
+          "document": {
+            "path": "docs/superpowers/plans/2026-01-02-login.md"
+          }
+        }
+      }
+    },
+    {
+      "name": "neither a text nor a document",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts",
+        "body": {}
+      }
+    },
+    {
+      "name": "a document with an unknown field",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts",
+        "body": {
+          "document": {
+            "path": "docs/superpowers/plans/2026-01-02-login.md",
+            "extra": true
+          }
+        }
+      }
+    },
+    {
+      "name": "a path that is no document",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts",
+        "body": {
+          "document": {
+            "path": "README.md"
+          }
+        }
+      }
+    },
+    {
+      "name": "a document that is not there",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts",
+        "body": {
+          "document": {
+            "path": "docs/superpowers/plans/missing.md"
+          }
+        }
+      }
+    },
+    {
+      "name": "an agent cannot start one",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts",
+        "body": {
+          "document": {
+            "path": "docs/superpowers/plans/2026-01-02-login.md"
+          }
+        },
+        "headers": {
+          "X-Nullradix-Run": "run-1"
+        }
+      }
+    },
+    {
+      "name": "start a draft from the plan",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts",
+        "body": {
+          "document": {
+            "path": "docs/superpowers/plans/2026-01-02-login.md"
+          }
+        }
+      },
+      "save": {
+        "draft": "json.runId"
+      }
+    },
+    {
+      "name": "the draft is ready",
+      "wait": {
+        "path": "/api/v1/ticket-drafts/{{draft}}",
+        "field": "state",
+        "equals": "ready"
+      }
+    },
+    {
+      "name": "the drafts with their sources and what was left out",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/ticket-drafts/{{draft}}"
+      }
+    },
+    {
+      "name": "the run is a plain run with a label",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/runs/{{draft}}",
+        "keep": ["label", "status", "dispatch"]
+      }
+    },
+    {
+      "name": "an unlisted path cannot be accepted",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts/{{draft}}/accept",
+        "body": {
+          "drafts": [
+            {
+              "title": "Build the form"
+            }
+          ],
+          "document": {
+            "path": "README.md"
+          }
+        }
+      }
+    },
+    {
+      "name": "a source that starts at line 0",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts/{{draft}}/accept",
+        "body": {
+          "drafts": [
+            {
+              "title": "Build the form",
+              "source": {
+                "heading": "Task 1: Form",
+                "startLine": 0,
+                "endLine": 7
+              }
+            }
+          ],
+          "document": {
+            "path": "docs/superpowers/plans/2026-01-02-login.md"
+          }
+        }
+      }
+    },
+    {
+      "name": "nothing was created yet",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/tickets?boardId={{board}}"
+      }
+    },
+    {
+      "name": "an agent cannot accept",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts/{{draft}}/accept",
+        "body": {
+          "drafts": [
+            {
+              "title": "Build the form"
+            }
+          ],
+          "document": {
+            "path": "docs/superpowers/plans/2026-01-02-login.md"
+          }
+        },
+        "headers": {
+          "X-Nullradix-Run": "run-1"
+        }
+      }
+    },
+    {
+      "name": "accept the drafts with the document",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts/{{draft}}/accept",
+        "body": {
+          "drafts": [
+            {
+              "title": "Build the form",
+              "description": "People sign in with a mail and a password.",
+              "acceptance": "- the form shows both fields",
+              "steps": ["Build the form"],
+              "labels": ["ui"],
+              "source": {
+                "heading": "Task 1: Form",
+                "startLine": 5,
+                "endLine": 7
+              }
+            },
+            {
+              "title": "Check the password",
+              "description": "Refuse a wrong password.",
+              "dependsOn": [0],
+              "source": {
+                "heading": "Task 2: Check",
+                "startLine": 9,
+                "endLine": 11
+              }
+            },
+            {
+              "title": "Lock the account",
+              "description": "Lock after five wrong tries.",
+              "dependsOn": [1],
+              "source": {
+                "heading": "Task 3: Lock",
+                "startLine": 40,
+                "endLine": 45
+              }
+            },
+            {
+              "title": "Report the lock"
+            }
+          ],
+          "document": {
+            "path": "docs/superpowers/plans/2026-01-02-login.md"
+          }
+        }
+      }
+    },
+    {
+      "name": "the board has the tickets with their spec and source lines",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/tickets?boardId={{board}}"
+      }
+    },
+    {
+      "name": "the tickets of the document with their headings",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/docs/tickets?path=docs/superpowers/plans/2026-01-02-login.md"
+      }
+    },
+    {
+      "name": "accept the same drafts again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts/{{draft}}/accept",
+        "body": {
+          "drafts": [
+            {
+              "title": "Build the form"
+            }
+          ],
+          "document": {
+            "path": "docs/superpowers/plans/2026-01-02-login.md"
+          }
+        }
+      }
+    },
+    {
+      "name": "start a draft that sleeps",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts",
+        "body": {
+          "document": {
+            "path": "docs/superpowers/plans/2026-02-03-slow.md"
+          }
+        }
+      },
+      "save": {
+        "sleeper": "json.runId"
+      }
+    },
+    {
+      "name": "a second start on the board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/ticket-drafts",
+        "body": {
+          "document": {
+            "path": "docs/superpowers/plans/2026-01-02-login.md"
+          }
+        }
+      }
+    },
+    {
+      "name": "another board can start",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards/{{other}}/ticket-drafts",
+        "body": {
+          "document": {
+            "path": "docs/superpowers/plans/2026-02-03-slow.md"
+          }
+        }
+      },
+      "save": {
+        "elsewhere": "json.runId"
+      }
+    },
+    {
+      "name": "cancel the sleeper",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/ticket-drafts/{{sleeper}}"
+      }
+    },
+    {
+      "name": "the sleeper is cancelled",
+      "wait": {
+        "path": "/api/v1/ticket-drafts/{{sleeper}}",
+        "field": "state",
+        "equals": "cancelled"
+      }
+    },
+    {
+      "name": "cancel the other board",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/ticket-drafts/{{elsewhere}}"
+      }
+    },
+    {
+      "name": "the other board is cancelled",
+      "wait": {
+        "path": "/api/v1/ticket-drafts/{{elsewhere}}",
+        "field": "state",
+        "equals": "cancelled"
+      }
+    }
+  ]
+}
