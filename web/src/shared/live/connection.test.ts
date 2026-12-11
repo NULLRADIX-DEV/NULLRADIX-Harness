@@ -179,3 +179,49 @@ describe('ChangeStreamConnection', () => {
     expect(next.readyState).toBe(FakeEventSource.CLOSED);
   });
 });
+
+describe('notices on the stream', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const notice = {
+    kind: 'review',
+    tag: 't-ARC-0042',
+    title: 'Ready for review',
+    body: 'Please look',
+    path: '/open/ticket/ARC-0042',
+    urgent: true,
+  };
+
+  it('hands a notice on and ignores one it cannot read', () => {
+    const queryClient = new QueryClient();
+    vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue(undefined);
+    const onNotice = vi.fn();
+    new ChangeStreamConnection({ queryClient, registry, onNotice }).open();
+    const source = FakeEventSource.latest();
+    source.emit('notice', notice);
+    source.emit('notice', { ...notice, kind: 'unknown' });
+    source.emit('notice', 'nonsense');
+    expect(onNotice).toHaveBeenCalledOnce();
+    expect(onNotice).toHaveBeenCalledWith(notice);
+  });
+
+  it('never resumes from a notice: a reconnect asks for the last change only', () => {
+    const queryClient = new QueryClient();
+    vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue(undefined);
+    const connection = new ChangeStreamConnection({ queryClient, registry, onNotice: vi.fn() });
+    connection.open();
+    const source = FakeEventSource.latest();
+    source.emit('change', change(7), '7');
+    source.emit('notice', notice, '99');
+    source.fail();
+    vi.advanceTimersByTime(RECONNECT_MAX_MS);
+    expect(FakeEventSource.latest().url).toContain('since=7');
+    expect(FakeEventSource.instances).toHaveLength(2);
+  });
+});

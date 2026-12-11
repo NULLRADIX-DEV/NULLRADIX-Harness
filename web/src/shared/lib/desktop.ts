@@ -9,6 +9,11 @@ function shellInvoke(): Invoke | null {
   return (command, args) => Promise.resolve(Reflect.apply(invoke, internals, [command, args]));
 }
 
+// Whether the desktop app shows this page.
+export function inDesktopShell(): boolean {
+  return shellInvoke() !== null;
+}
+
 // Whether the desktop app shows the page and can ask for a folder.
 export function canPickFolder(): boolean {
   return shellInvoke() !== null;
