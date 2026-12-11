@@ -3196,6 +3196,7 @@ export interface components {
         };
         /** @description The drafts to turn into tickets, 1 to 15. */
         AcceptTicketDrafts: {
+            document?: components["schemas"]["DraftDocument"] | null;
             drafts: components["schemas"]["TicketDraftInput"][];
         };
         /** @description An account as the API shows it; its secrets never leave the daemon. */
@@ -4876,11 +4877,25 @@ export interface components {
         };
         /** @enum {string} */
         DoneGroupingDto: "time" | "spec";
+        /** @description A document of the board, by its path in the checkout. */
+        DraftDocument: {
+            /** @description For example `docs/superpowers/plans/2026-01-02-login.md`. */
+            path: string;
+        };
         /** @description Why a draft run gave no drafts. */
         DraftFailureDto: {
             /** @description `ticket-draft-run-failed` or `ticket-draft-answer-invalid`. */
             code: string;
             message: string;
+        };
+        /** @description The place in a document a draft comes from. */
+        DraftSourceDto: {
+            /** @description Included. */
+            endLine: number;
+            /** @description The text of the heading, or null before the first one. */
+            heading?: string | null;
+            /** @description From 1. */
+            startLine: number;
         };
         DropNote: {
             /** @description Why nothing comes of it; required. */
@@ -7175,10 +7190,11 @@ export interface components {
             /** @description Agent session of the caller; a name then writes as a session of that name. */
             session?: string | null;
         };
-        /** @description The rough description to turn into tickets. */
+        /** @description What to turn into tickets: a rough description or a document, exactly one of them. */
         StartTicketDraft: {
+            document?: components["schemas"]["DraftDocument"] | null;
             /** @description 1 to 32768 characters after trimming. */
-            text: string;
+            text?: string | null;
         };
         StartedTicket: {
             branch: string;
@@ -7512,6 +7528,7 @@ export interface components {
             dependsOn?: number[];
             description?: string | null;
             labels?: string[];
+            source?: components["schemas"]["DraftSourceDto"] | null;
             steps?: string[];
             title: string;
         };
@@ -7522,6 +7539,7 @@ export interface components {
             dependsOn: number[];
             description?: string | null;
             labels: string[];
+            source?: components["schemas"]["DraftSourceDto"] | null;
             steps: string[];
             title: string;
         };
@@ -15564,7 +15582,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `project-not-found` or `board-not-found` */
+            /** @description `project-not-found`, `board-not-found` or `doc-not-found`: the path is no document of the board */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -15582,7 +15600,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `ticket-draft-text-invalid` with field `text`: empty or over 32768 characters; `input-invalid`: an unknown field or a body that is not the expected JSON; `dispatch-profile-unknown`: the planning profile is gone; `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call */
+            /** @description `ticket-draft-source-invalid`: not exactly one of `text` and `document`; `doc-too-large`: the document has over 200000 characters; `board-repository-missing` or `checkout-missing`: the board has no documents here; `ticket-draft-text-invalid` with field `text`: empty or over 32768 characters; `input-invalid`: an unknown field or a body that is not the expected JSON; `dispatch-profile-unknown`: the planning profile is gone; `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -15668,7 +15686,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `ticket-draft-invalid` with fields `drafts.<i>.<field>`: a draft breaks a ticket rule, or there are not 1 to 15; `ticket-draft-cycle`: the dependencies run in a circle; `input-invalid`: an unknown field or a body that is not the expected JSON */
+            /** @description `ticket-draft-invalid` with fields `drafts.<i>.<field>`: a draft breaks a ticket rule, or there are not 1 to 15, or with field `document.path`: the path is no document of the board; `ticket-draft-cycle`: the dependencies run in a circle; `input-invalid`: an unknown field or a body that is not the expected JSON */
             422: {
                 headers: {
                     [name: string]: unknown;

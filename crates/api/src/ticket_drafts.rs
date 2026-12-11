@@ -4,9 +4,9 @@ use axum::Json;
 use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use nullradix_app::auth::{Principal, decision_needs_person};
-use nullradix_app::dispatch::drafts::{DraftFailure, DraftState, TicketDraftView};
+use nullradix_app::dispatch::drafts::{DraftFailure, DraftState, TicketDraftView, source_invalid};
 use nullradix_domain::Id;
-use nullradix_domain::ticket_draft::{DroppedDraft, TicketDraft};
+use nullradix_domain::ticket_draft::{DraftSource, DroppedDraft, TicketDraft};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -36,6 +36,38 @@ impl From<DraftState> for TicketDraftStateDto {
     }
 }
 
+/// The place in a document a draft comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DraftSourceDto {
+    /// The text of the heading, or null before the first one.
+    pub heading: Option<String>,
+    /// From 1.
+    pub start_line: usize,
+    /// Included.
+    pub end_line: usize,
+}
+
+impl From<DraftSource> for DraftSourceDto {
+    fn from(source: DraftSource) -> Self {
+        Self {
+            heading: source.heading,
+            start_line: source.start_line,
+            end_line: source.end_line,
+        }
+    }
+}
+
+impl From<DraftSourceDto> for DraftSource {
+    fn from(source: DraftSourceDto) -> Self {
+        Self {
+            heading: source.heading,
+            start_line: source.start_line,
+            end_line: source.end_line,
+        }
+    }
+}
+
 /// One ticket the model suggested.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +79,8 @@ pub struct TicketDraftItemDto {
     pub labels: Vec<String>,
     /// 0-based positions in the draft list of the drafts this one needs first.
     pub depends_on: Vec<usize>,
+    /// Set for drafts written from a document.
+    pub source: Option<DraftSourceDto>,
 }
 
 impl From<TicketDraft> for TicketDraftItemDto {
@@ -58,6 +92,7 @@ impl From<TicketDraft> for TicketDraftItemDto {
             steps: draft.steps,
             labels: draft.labels,
             depends_on: draft.depends_on,
+            source: draft.source.map(DraftSourceDto::from),
         }
     }
 }
@@ -136,12 +171,22 @@ impl From<TicketDraftView> for TicketDraftDto {
     }
 }
 
-/// The rough description to turn into tickets.
+/// A document of the board, by its path in the checkout.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DraftDocument {
+    /// For example `docs/superpowers/plans/2026-01-02-login.md`.
+    pub path: String,
+}
+
+/// What to turn into tickets: a rough description or a document, exactly one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StartTicketDraft {
     /// 1 to 32768 characters after trimming.
-    pub text: String,
+    pub text: Option<String>,
+    /// A document of the board, read from its checkout.
+    pub document: Option<DraftDocument>,
 }
 
 /// One ticket to create, as the person left it after editing.
@@ -158,6 +203,9 @@ pub struct TicketDraftInput {
     /// 0-based positions in this list of the drafts that must be done first.
     #[serde(default)]
     pub depends_on: Vec<usize>,
+    /// Where in the document the draft comes from; used with `document`.
+    #[serde(default)]
+    pub source: Option<DraftSourceDto>,
 }
 
 impl From<TicketDraftInput> for TicketDraft {
@@ -169,6 +217,7 @@ impl From<TicketDraftInput> for TicketDraft {
             steps: input.steps,
             labels: input.labels,
             depends_on: input.depends_on,
+            source: input.source.map(DraftSource::from),
         }
     }
 }
@@ -178,6 +227,9 @@ impl From<TicketDraftInput> for TicketDraft {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AcceptTicketDrafts {
     pub drafts: Vec<TicketDraftInput>,
+    /// The document the drafts were written from: the tickets get it as spec and a source line.
+    #[serde(default)]
+    pub document: Option<DraftDocument>,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -224,9 +276,9 @@ pub(crate) struct DraftPath {
             headers(("Location" = String, description = "URL of the draft"))),
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person` for a run or session of an agent", body = Problem),
-        (status = 404, description = "`project-not-found` or `board-not-found`", body = Problem),
+        (status = 404, description = "`project-not-found`, `board-not-found` or `doc-not-found`: the path is no document of the board", body = Problem),
         (status = 409, description = "`ticket-draft-running`: the board has a running draft; `dispatch-no-account`: no Claude account is free", body = Problem),
-        (status = 422, description = "`ticket-draft-text-invalid` with field `text`: empty or over 32768 characters; `input-invalid`: an unknown field or a body that is not the expected JSON; `dispatch-profile-unknown`: the planning profile is gone; `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call", body = Problem),
+        (status = 422, description = "`ticket-draft-source-invalid`: not exactly one of `text` and `document`; `doc-too-large`: the document has over 200000 characters; `board-repository-missing` or `checkout-missing`: the board has no documents here; `ticket-draft-text-invalid` with field `text`: empty or over 32768 characters; `input-invalid`: an unknown field or a body that is not the expected JSON; `dispatch-profile-unknown`: the planning profile is gone; `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call", body = Problem),
         (status = 503, description = "The runner could not start it", body = Problem),
     )
 )]
@@ -239,14 +291,17 @@ pub(crate) async fn start_ticket_draft(
     refuse_agent(context, || {
         decision_needs_person("writing tickets from text")
     })?;
-    let view = state
-        .drafts
-        .start(
-            Id::from_uuid(path.project_id),
-            Id::from_uuid(path.board_id),
-            &input.text,
-        )
-        .await?;
+    let (project, board) = (Id::from_uuid(path.project_id), Id::from_uuid(path.board_id));
+    let view = match (input.text, input.document) {
+        (Some(text), None) => state.drafts.start(project, board, &text).await?,
+        (None, Some(document)) => {
+            state
+                .drafts
+                .start_document(&state.docs, project, board, &document.path)
+                .await?
+        }
+        _ => return Err(source_invalid().into()),
+    };
     let draft = TicketDraftDto::from(view);
     let mut headers = HeaderMap::new();
     if let Ok(value) =
@@ -314,7 +369,7 @@ pub(crate) async fn cancel_ticket_draft(
         (status = 403, description = "`decision-needs-person` for a run or session of an agent", body = Problem),
         (status = 404, description = "`ticket-draft-not-found`: no such draft, one of another board, or one whose board is gone", body = Problem),
         (status = 409, description = "`ticket-draft-not-ready`: the draft is not `ready`; `ticket-duplicate`: an open ticket or another draft has a title, nothing is created", body = Problem),
-        (status = 422, description = "`ticket-draft-invalid` with fields `drafts.<i>.<field>`: a draft breaks a ticket rule, or there are not 1 to 15; `ticket-draft-cycle`: the dependencies run in a circle; `input-invalid`: an unknown field or a body that is not the expected JSON", body = Problem),
+        (status = 422, description = "`ticket-draft-invalid` with fields `drafts.<i>.<field>`: a draft breaks a ticket rule, or there are not 1 to 15, or with field `document.path`: the path is no document of the board; `ticket-draft-cycle`: the dependencies run in a circle; `input-invalid`: an unknown field or a body that is not the expected JSON", body = Problem),
     )
 )]
 pub(crate) async fn accept_ticket_drafts(
@@ -329,16 +384,23 @@ pub(crate) async fn accept_ticket_drafts(
     })?;
     let actor = author_without_ticket(&state, &principal, context, None, None).await?;
     let drafts: Vec<TicketDraft> = input.drafts.into_iter().map(TicketDraft::from).collect();
-    let created = state
-        .drafts
-        .accept(
-            Id::from_uuid(path.project),
-            Id::from_uuid(path.board),
-            Id::from_uuid(path.run),
-            &drafts,
-            &actor,
-        )
-        .await?;
+    let ids = (
+        Id::from_uuid(path.project),
+        Id::from_uuid(path.board),
+        Id::from_uuid(path.run),
+    );
+    let created = if let Some(document) = &input.document {
+        state
+            .drafts
+            .accept_document(&state.docs, &document.path, ids, &drafts, &actor)
+            .await?
+    } else {
+        let (project, board, run) = ids;
+        state
+            .drafts
+            .accept(project, board, run, &drafts, &actor)
+            .await?
+    };
     let mut headers = HeaderMap::new();
     if let Ok(value) =
         HeaderValue::from_str(&format!("{API_PREFIX}/tickets?boardId={}", path.board))
@@ -505,6 +567,92 @@ mod tests {
             (status, problem["code"].as_str()),
             (404, Some("ticket-draft-not-found"))
         );
+    }
+
+    #[tokio::test]
+    async fn a_start_takes_exactly_one_of_a_text_and_a_document() {
+        let api = test_api().await;
+        let (path, _) = board_paths(&api).await;
+        let document = json!({ "path": "docs/superpowers/plans/2026-01-02-login.md" });
+        for body in [
+            json!({ "text": "Build a login.", "document": document }),
+            json!({}),
+            json!({ "text": null, "document": null }),
+        ] {
+            let (status, problem) = call(Request::post(path.as_str()), &api, Some(body)).await;
+            assert_eq!(
+                (status, problem["code"].as_str()),
+                (422, Some("ticket-draft-source-invalid")),
+                "{problem}"
+            );
+        }
+        let (status, problem) = call(
+            Request::post(path.as_str()),
+            &api,
+            Some(json!({ "document": { "path": "a.md", "extra": 1 } })),
+        )
+        .await;
+        assert_eq!(
+            (status, problem["code"].as_str()),
+            (422, Some("input-invalid"))
+        );
+        // the board of the test has no repository, so it has no documents
+        let (status, problem) = call(
+            Request::post(path.as_str()),
+            &api,
+            Some(json!({ "document": document })),
+        )
+        .await;
+        assert_eq!(
+            (status, problem["code"].as_str()),
+            (422, Some("board-repository-missing"))
+        );
+        let (_, list) = call(Request::get("/api/v1/runs"), &api, None).await;
+        assert_eq!(list["items"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn agents_cannot_start_or_accept_from_a_document() {
+        let api = test_api().await;
+        let (path, _) = board_paths(&api).await;
+        let document = json!({ "path": "docs/superpowers/plans/2026-01-02-login.md" });
+        let accept = format!("{path}/{}/accept", uuid::Uuid::now_v7());
+        for context in [in_run, in_session] {
+            for (url, body) in [
+                (path.as_str(), json!({ "document": document })),
+                (
+                    accept.as_str(),
+                    json!({ "drafts": [{ "title": "One" }], "document": document }),
+                ),
+            ] {
+                let (status, problem) = call(context(Request::post(url)), &api, Some(body)).await;
+                assert_eq!(
+                    (status, problem["code"].as_str()),
+                    (403, Some("decision-needs-person"))
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_document_and_the_source_of_an_accept_are_checked_for_their_shape() {
+        let api = test_api().await;
+        let (path, _) = board_paths(&api).await;
+        let accept = format!("{path}/{}/accept", uuid::Uuid::now_v7());
+        for bad in [
+            json!({ "drafts": [{ "title": "One" }], "document": { "path": "a.md", "extra": 1 } }),
+            json!({ "drafts": [{ "title": "One" }], "document": {} }),
+            json!({ "drafts": [{ "title": "One", "source": { "startLine": 1 } }] }),
+            json!({ "drafts": [{ "title": "One", "source": { "startLine": -1, "endLine": 2 } }] }),
+            json!({ "drafts": [{ "title": "One", "source": { "startLine": 1, "endLine": 2, "extra": 1 } }] }),
+        ] {
+            let (status, problem) = call(Request::post(accept.as_str()), &api, Some(bad)).await;
+            assert_eq!(
+                (status, problem["code"].as_str()),
+                (422, Some("input-invalid")),
+                "{problem}"
+            );
+        }
     }
 
     #[tokio::test]

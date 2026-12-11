@@ -316,8 +316,8 @@ pub use themes::{
     ThemeOptionDto, ThemeSettingDto, ThemeSettingValueDto, ThemeSettingsDto,
 };
 pub use ticket_drafts::{
-    AcceptTicketDrafts, DraftFailureDto, DroppedDraftDto, StartTicketDraft, TicketDraftDto,
-    TicketDraftInput, TicketDraftItemDto, TicketDraftStateDto,
+    AcceptTicketDrafts, DraftDocument, DraftFailureDto, DraftSourceDto, DroppedDraftDto,
+    StartTicketDraft, TicketDraftDto, TicketDraftInput, TicketDraftItemDto, TicketDraftStateDto,
 };
 pub use ticket_templates::{PutTicketTemplates, TicketTemplateDto, TicketTemplatesDto};
 pub use tickets::{

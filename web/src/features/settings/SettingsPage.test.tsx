@@ -18,6 +18,7 @@ const PANELS: Record<string, string[]> = {
   general: ['General'],
   appearance: ['Theme', 'Claude theme'],
   interface: ['Look', 'Board', 'Sidebar'],
+  notifications: ['Delivery', 'Events', 'Quiet hours'],
   themes: ['Installed themes', 'Theme catalog'],
   snippets: ['CSS snippets'],
   projects: ['Projects'],
