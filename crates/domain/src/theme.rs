@@ -34,7 +34,7 @@ const ALLOWED_EXTENSIONS: &[&str] = &[
 /// Allowed in addition below `claude/`.
 const CLAUDE_EXTENSIONS: &[&str] = &["ts", "tsx"];
 /// Version of the theme SDK in `sdk/theme`; `cargo xtask check` keeps both in step.
-pub const SDK_VERSION: &str = "2.1.0";
+pub const SDK_VERSION: &str = "2.2.0";
 /// SDK versions from before the Claude Code theme; a theme with one must not match them.
 const SDK_BEFORE_CLAUDE_THEME: [(u64, u64, u64); 3] = [(1, 0, 0), (1, 1, 0), (1, 2, 0)];
 

@@ -4,6 +4,8 @@ import { EditIcon } from '../../shared/ui/icons';
 import { ThemeIcon } from '../../shared/ui/ThemeIcon';
 import { Tooltip } from '../../shared/ui/Tooltip';
 import { MarkdownView } from '../markdown/MarkdownView';
+import { markPassages } from './comments/highlights';
+import type { DocComment } from './comments/queries';
 import { headingLabel, headingsMatch, markHeadings, markedHeadings } from './docHeadings';
 import { markTerm } from './docHighlight';
 import type { DocSection } from './queries';
@@ -29,6 +31,7 @@ export function DocMarkdown({
   term,
   jump = '',
   onEdit,
+  comments,
 }: {
   source: string;
   title: string;
@@ -36,6 +39,8 @@ export function DocMarkdown({
   term?: string | null | undefined;
   jump?: string | undefined;
   onEdit?: ((index: number) => void) | undefined;
+  // open comments, their passages marked where the browser can
+  comments?: readonly DocComment[] | undefined;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const jumped = useRef<string | null>(null);
@@ -79,6 +84,13 @@ export function DocMarkdown({
     }
     return clear;
   }, [source, term, jump]);
+
+  useLayoutEffect(() => {
+    const node = root.current;
+    const text = node?.querySelector('.md');
+    if (node == null || text == null || !comments?.length) return undefined;
+    return markPassages(text, markedHeadings(node), comments);
+  }, [source, comments]);
 
   // diagrams and images change the height after the first paint
   useEffect(() => {

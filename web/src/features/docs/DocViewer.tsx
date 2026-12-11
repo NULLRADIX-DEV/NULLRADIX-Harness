@@ -5,6 +5,9 @@ import { Alert } from '../../shared/ui/Alert';
 import { Badge } from '../../shared/ui/Badge';
 import { EmptyState } from '../../shared/ui/EmptyState';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
+import { commentTarget, type CommentTarget } from './comments/draft';
+import type { DocComment } from './comments/queries';
+import { DocOpenMenu, type DocOpener } from './DocOpenMenu';
 import { pickSelection, type Picked } from './docSelection';
 import { startOf, targetOf, type EditTarget, type Editing } from './editTarget';
 import type { DocFile, DocItem } from './queries';
@@ -27,19 +30,26 @@ export function DocViewer({
   item,
   file,
   articleRef,
+  opener,
   term,
   jump,
   onEdit,
+  comments,
+  onComment,
 }: {
   path: string;
   item: DocItem | undefined;
   file: UseQueryResult<DocFile>;
   articleRef: RefObject<HTMLElement | null>;
+  opener: DocOpener;
   // a search term to mark, and the visit of the page it belongs to
   term: string | null;
   jump: string;
   // an editor is wanted; the page keeps it, whatever this view shows next
   onEdit: (editing: Editing) => void;
+  // the open comments, marked in the text, and a comment is wanted on a selection
+  comments: readonly DocComment[];
+  onComment: (target: CommentTarget) => void;
 }) {
   if (item?.tooLarge === true) return <EmptyState title={TOO_LARGE} />;
   if (file.isError) {
@@ -71,9 +81,12 @@ export function DocViewer({
       path={path}
       data={file.data}
       articleRef={articleRef}
+      opener={opener}
       term={term}
       jump={jump}
       onEdit={onEdit}
+      comments={comments}
+      onComment={onComment}
     />
   );
 }
@@ -83,16 +96,22 @@ function LoadedDoc({
   path,
   data,
   articleRef,
+  opener,
   term,
   jump,
   onEdit,
+  comments,
+  onComment,
 }: {
   path: string;
   data: DocFile;
   articleRef: RefObject<HTMLElement | null>;
+  opener: DocOpener;
   term: string | null;
   jump: string;
   onEdit: (editing: Editing) => void;
+  comments: readonly DocComment[];
+  onComment: (target: CommentTarget) => void;
 }) {
   // the text it was made on, so a newer text of the document drops it
   const [made, setMade] = useState<{ picked: Picked; hash: string } | null>(null);
@@ -119,6 +138,7 @@ function LoadedDoc({
       <article
         ref={articleRef}
         className="docs-doc"
+        tabIndex={-1}
         aria-label={data.title}
         onMouseUp={capture}
         onKeyUp={(event) => {
@@ -128,6 +148,7 @@ function LoadedDoc({
       >
         <header className="docs-doc-head">
           <span className="docs-doc-path mono">{path}</span>
+          <DocOpenMenu opener={opener} path={path} />
           {!data.editable && <Badge size="sm">Read only</Badge>}
         </header>
         <Suspense fallback={<p className="muted">Loading...</p>}>
@@ -137,6 +158,7 @@ function LoadedDoc({
             sections={data.sections}
             term={term}
             jump={jump}
+            comments={comments}
             onEdit={
               data.editable
                 ? (index) => {
@@ -158,6 +180,10 @@ function LoadedDoc({
                 }
               : undefined
           }
+          onComment={() => {
+            setMade(null);
+            onComment(commentTarget(data, picked));
+          }}
           onClose={closePopover}
         />
       )}

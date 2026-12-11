@@ -14,6 +14,9 @@ import { BoardManagerDialog } from '../board/BoardManagerDialog';
 import { BoardPicker } from '../board/BoardPicker';
 import { chooseBoardId } from '../board/useBoardChoice';
 import type { Board } from '../boards/queries';
+import { CommentPanel } from './comments/CommentPanel';
+import { useCommentDraft } from './comments/draft';
+import { docCommentsQuery } from './comments/queries';
 import { DocContents } from './DocContents';
 import {
   DocSearchResults,
@@ -68,7 +71,18 @@ function sourceTitle(source: DocSource): string {
 }
 
 // Tree, document and tools of one board; narrow windows show the tree and the tools as drawers.
-export function DocsBench({ board, boards }: { board: Board; boards: readonly Board[] }) {
+export function DocsBench({
+  board,
+  boards,
+  shellRefused,
+  onShellRefused,
+}: {
+  board: Board;
+  boards: readonly Board[];
+  // the desktop shell turned a call to open a document down; the menu stays away for the visit
+  shellRefused: boolean;
+  onShellRefused: () => void;
+}) {
   const [params, setParams] = useSearchParams();
   const path = params.get('path');
   const location = useLocation();
@@ -82,6 +96,15 @@ export function DocsBench({ board, boards }: { board: Board; boards: readonly Bo
     ...docFileQuery(board.projectId, board.id, path ?? '', item?.modifiedAt ?? 0),
     enabled: ready && path !== null && item?.tooLarge !== true,
   });
+  const [draft, setDraft] = useCommentDraft(board.id, path);
+  const comments = useQuery({
+    ...docCommentsQuery(board.projectId, board.id, path ?? ''),
+    enabled: ready && path !== null && item?.tooLarge !== true,
+  });
+  const openComments = useMemo(
+    () => (comments.data?.items ?? []).filter((comment) => comment.status === 'open'),
+    [comments.data],
+  );
   const [filter, setFilter] = useState<DocFilter>(NO_FILTER);
   // a term in the address came from a search, so the page opens in that mode
   const [mode, setMode] = useState<FindMode>(() => (params.get('q') === null ? 'names' : 'text'));
@@ -150,6 +173,12 @@ export function DocsBench({ board, boards }: { board: Board; boards: readonly Bo
     };
   }, [panel]);
 
+  // the document takes the focus back from the box that went away
+  function closeDraft() {
+    setDraft(null);
+    article.current?.focus();
+  }
+
   function togglePanel(which: 'files' | 'tools') {
     setPanel(panel === which ? 'none' : which);
   }
@@ -214,10 +243,26 @@ export function DocsBench({ board, boards }: { board: Board; boards: readonly Bo
         item={item}
         file={file}
         articleRef={article}
+        opener={{
+          projectId: board.projectId,
+          boardId: board.id,
+          available: !shellRefused,
+          onUnavailable: () => {
+            // the menu holding the focus goes away; the document takes it, not the page
+            article.current?.focus();
+            onShellRefused();
+          },
+        }}
         term={marked}
         jump={location.key}
         onEdit={(next) => {
           setEditing({ ...next, projectId: board.projectId, boardId: board.id });
+        }}
+        comments={openComments}
+        onComment={(target) => {
+          setDraft({ ...target, boardId: board.id, path });
+          // the box is in the tools, which narrow windows keep in a drawer
+          setPanel('tools');
         }}
       />
     );
@@ -386,13 +431,31 @@ export function DocsBench({ board, boards }: { board: Board; boards: readonly Bo
                   )}
                 </>
               ) : (
-                <DocContents
-                  sections={file.data.sections}
-                  articleRef={article}
-                  onJump={() => {
-                    setPanel('none');
-                  }}
-                />
+                <>
+                  <DocContents
+                    sections={file.data.sections}
+                    articleRef={article}
+                    onJump={() => {
+                      setPanel('none');
+                    }}
+                  />
+                  {path !== null && (
+                    <CommentPanel
+                      key={path}
+                      projectId={board.projectId}
+                      boardId={board.id}
+                      path={path}
+                      query={comments}
+                      draft={draft}
+                      articleRef={article}
+                      onDraftClose={closeDraft}
+                      onDraftSent={closeDraft}
+                      onJump={() => {
+                        setPanel('none');
+                      }}
+                    />
+                  )}
+                </>
               )}
             </aside>
           </>

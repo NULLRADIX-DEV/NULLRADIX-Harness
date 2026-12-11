@@ -10,6 +10,7 @@ import {
   QuestionsIcon,
   SessionsIcon,
   SettingsIcon,
+  SetupIcon,
 } from '../../shared/ui/icons';
 
 export interface NavItem {
@@ -27,13 +28,14 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { id: 'memory', path: '/memory', label: 'Memory', Icon: MemoryIcon },
   { id: 'docs', path: '/docs', label: 'Docs', Icon: DocsIcon },
   { id: 'sessions', path: '/sessions', label: 'Sessions', Icon: SessionsIcon },
+  { id: 'guide', path: '/guide', label: 'Guide', Icon: GuideIcon },
   { id: 'settings', path: '/settings', label: 'Settings', Icon: SettingsIcon },
 ];
 
 // Shown only while the get started guide has steps to do; the link decides that itself.
 export const SETUP_NAV_ITEM: NavItem = {
-  id: 'guide',
+  id: 'setup',
   path: '/setup',
   label: 'Get started',
-  Icon: GuideIcon,
+  Icon: SetupIcon,
 };

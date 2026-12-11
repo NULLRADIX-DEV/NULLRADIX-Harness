@@ -91,6 +91,7 @@ describe('nav', () => {
       { id: 'memory', label: 'Memory', href: '/memory', active: false },
       { id: 'docs', label: 'Docs', href: '/docs', active: false },
       { id: 'sessions', label: 'Sessions', href: '/sessions', active: true },
+      { id: 'guide', label: 'Guide', href: '/guide', active: false },
       { id: 'settings', label: 'Settings', href: '/settings', active: false },
     ]);
   });

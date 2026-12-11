@@ -137,6 +137,7 @@ describe('searchEntries', () => {
       'Memory',
       'Docs',
       'Sessions',
+      'Guide',
       'Settings',
       'Costs',
     ]);
@@ -215,6 +216,13 @@ describe('settingsEntries', () => {
 describe('pageEntries', () => {
   it('records a visit to the costs page as a recent page', () => {
     expect(pageRecent('/costs')).toEqual({ kind: 'page', path: '/costs', label: 'Costs' });
+  });
+
+  it('offers the guide page and records a visit to it', () => {
+    const [group] = search(pageEntries(), 'guide');
+    const guide = group?.entries.find((entry) => entry.label === 'Guide');
+    expect(guide?.target).toEqual({ kind: 'go', to: '/guide' });
+    expect(pageRecent('/guide')).toEqual({ kind: 'page', path: '/guide', label: 'Guide' });
   });
 
   it('leads to the costs page, which has no sidebar entry, from words about spending', () => {
