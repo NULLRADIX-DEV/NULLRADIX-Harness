@@ -4,6 +4,8 @@ mod comment_file;
 mod comments;
 mod files;
 pub mod progress;
+mod question_answer;
+mod question_drafts;
 mod revisions;
 mod search;
 
@@ -24,6 +26,9 @@ pub use comments::{
 pub use files::{
     DocEntry, DocFiles, DocListing, DocRead, DocWrite, ListingState, SidecarRead, SidecarScan,
     SidecarWrite,
+};
+pub use question_drafts::{
+    QuestionDraftFailure, QuestionDraftState, QuestionDraftView, QuestionDrafts,
 };
 pub use revisions::{
     DocRevisions, NewRevision, RevisionFailure, RevisionStart, RevisionState, RevisionView,

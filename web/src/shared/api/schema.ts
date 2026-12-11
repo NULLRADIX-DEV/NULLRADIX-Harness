@@ -1577,6 +1577,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/question-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_question_drafts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/boards/{boardId}/docs/revisions": {
         parameters: {
             query?: never;
@@ -1828,6 +1844,22 @@ export interface paths {
         put: operations["put_ticket_templates"];
         post?: never;
         delete: operations["delete_ticket_templates"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/question-drafts/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_question_draft"];
+        put?: never;
+        post?: never;
+        delete: operations["cancel_question_draft"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4860,6 +4892,12 @@ export interface components {
             index: number;
             reason: string;
         };
+        /** @description Something of the answer that was left out or changed. */
+        DroppedQuestionDto: {
+            /** @description 0-based position in the answer of the model. */
+            index: number;
+            reason: string;
+        };
         EditDocComment: {
             /** @description 1 to 4000 characters. */
             text: string;
@@ -6139,6 +6177,38 @@ export interface components {
             /** @description Rounds of options, oldest first. */
             research: components["schemas"]["ResearchDto"][];
         };
+        /** @description A question draft run; `drafts` and `dropped` hold something only once it is `ready`. */
+        QuestionDraftDto: {
+            /** Format: uuid */
+            boardId: string;
+            drafts: components["schemas"]["QuestionDraftItemDto"][];
+            dropped: components["schemas"]["DroppedQuestionDto"][];
+            failure?: components["schemas"]["QuestionDraftFailureDto"] | null;
+            /** @description The document the run reads. */
+            path: string;
+            /** Format: uuid */
+            runId: string;
+            state: components["schemas"]["QuestionDraftStateDto"];
+        };
+        /** @description Why a question draft run gave no drafts. */
+        QuestionDraftFailureDto: {
+            /** @description `question-draft-run-failed` or `question-draft-answer-invalid`. */
+            code: string;
+            message: string;
+        };
+        /** @description One open question Claude found. */
+        QuestionDraftItemDto: {
+            /** @description Empty when Claude gave none; at most 20000 characters. */
+            description: string;
+            source?: components["schemas"]["QuestionSourceDto"] | null;
+            /** @description 1 to 400 characters. */
+            title: string;
+        };
+        /**
+         * @description How far a question draft run has come.
+         * @enum {string}
+         */
+        QuestionDraftStateDto: "running" | "ready" | "failed" | "cancelled";
         QuestionDto: {
             /** Format: int64 */
             createdAt: number;
@@ -6183,6 +6253,21 @@ export interface components {
             counts: components["schemas"]["QuestionCounts"];
             /** @description Ready questions first, oldest first within. */
             items: components["schemas"]["QuestionDto"][];
+        };
+        /** @description Where in the document a question stands. */
+        QuestionSourceDto: {
+            /**
+             * Format: int32
+             * @description Included.
+             */
+            endLine: number;
+            /** @description The heading above the question, if it has one. */
+            heading?: string | null;
+            /**
+             * Format: int32
+             * @description From 1.
+             */
+            startLine: number;
         };
         /** @enum {string} */
         QuestionStateDto: "open" | "answered" | "discarded";
@@ -7057,6 +7142,11 @@ export interface components {
         StartLogin: {
             /** @description Filled into the login page of the browser. */
             email?: string | null;
+        };
+        /** @description The document to find the open questions of. */
+        StartQuestionDrafts: {
+            /** @description Relative to the checkout; any document of the board. */
+            path: string;
         };
         /** @description A command to run on the daemon's machine; only token holders may start runs. */
         StartRun: {
@@ -14783,6 +14873,90 @@ export interface operations {
             };
         };
     };
+    start_question_drafts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartQuestionDrafts"];
+            };
+        };
+        responses: {
+            /** @description The run lists the open questions of the document */
+            202: {
+                headers: {
+                    /** @description URL of the question draft */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionDraftDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of the board or is gone */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `question-draft-running`: the board has a running question draft; `dispatch-no-account`: no Claude account is free */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `board-repository-missing`, `checkout-missing`, `doc-too-large`: over 2 MiB or over 200000 characters, `doc-path-too-long` with the field `path`, `input-invalid`: an unknown field, a body over its limit or one that is not the expected JSON, `path-invalid` for an id that is no UUID, `dispatch-profile-unknown`: the planning profile is gone, `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The runner could not start it */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     start_doc_revision: {
         parameters: {
             query?: never;
@@ -16062,6 +16236,120 @@ export interface operations {
             };
         };
     };
+    get_question_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the question draft run. */
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The state and, once `ready`, the drafts and what was left out */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionDraftDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `question-draft-not-found`: no such run, or not a question draft run */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `path-invalid` for an id that is no UUID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancel_question_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the question draft run. */
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run was asked to stop */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `question-draft-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `run-finished`: the run has ended */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `path-invalid` for an id that is no UUID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_question: {
         parameters: {
             query?: never;
@@ -16879,7 +17167,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `run-label-invalid`, `run-label-reserved` (labels starting with `ticket-draft ` or `doc-revision ` belong to the daemon), `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid` */
+            /** @description `run-label-invalid`, `run-label-reserved` (labels starting with `ticket-draft `, `doc-revision ` or `question-draft ` belong to the daemon), `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid` */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -277,6 +277,9 @@ pub const DRAFT_LABEL_PREFIX: &str = "ticket-draft ";
 /// Prefix of the labels of document revision runs; only the revision service may start them.
 pub const DOC_REVISION_LABEL_PREFIX: &str = "doc-revision ";
 
+/// Prefix of the labels of question draft runs; only the question draft service may start them.
+pub const QUESTION_DRAFT_LABEL_PREFIX: &str = "question-draft ";
+
 pub struct RunService {
     repository: Arc<dyn RunRepository>,
     runner: Arc<dyn RunnerPort>,
@@ -332,6 +335,14 @@ impl RunService {
                 "run-label-reserved",
                 format!(
                     "labels starting with \"{DOC_REVISION_LABEL_PREFIX}\" are kept for document revisions"
+                ),
+            ));
+        }
+        if label.trim_start().starts_with(QUESTION_DRAFT_LABEL_PREFIX) {
+            return Err(AppError::invalid(
+                "run-label-reserved",
+                format!(
+                    "labels starting with \"{QUESTION_DRAFT_LABEL_PREFIX}\" are kept for question drafts"
                 ),
             ));
         }

@@ -43,6 +43,7 @@ mod note;
 mod notification;
 mod project;
 mod question;
+pub mod question_draft;
 mod repository;
 mod review;
 mod run;

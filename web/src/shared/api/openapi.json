@@ -8914,6 +8914,125 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/question-drafts": {
+      "post": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "start_question_drafts",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartQuestionDrafts"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The run lists the open questions of the document",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "URL of the question draft"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionDraftDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of the board or is gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`question-draft-running`: the board has a running question draft; `dispatch-no-account`: no Claude account is free",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`board-repository-missing`, `checkout-missing`, `doc-too-large`: over 2 MiB or over 200000 characters, `doc-path-too-long` with the field `path`, `input-invalid`: an unknown field, a body over its limit or one that is not the expected JSON, `path-invalid` for an id that is no UUID, `dispatch-profile-unknown`: the planning profile is gone, `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The runner could not start it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/boards/{boardId}/docs/revisions": {
       "post": {
         "tags": [
@@ -10757,6 +10876,139 @@
         }
       }
     },
+    "/api/v1/question-drafts/{runId}": {
+      "get": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "get_question_draft",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "description": "Id of the question draft run.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The state and, once `ready`, the drafts and what was left out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionDraftDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`question-draft-not-found`: no such run, or not a question draft run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`path-invalid` for an id that is no UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "cancel_question_draft",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "description": "Id of the question draft run.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The run was asked to stop"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`question-draft-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`run-finished`: the run has ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`path-invalid` for an id that is no UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/questions/{questionKey}": {
       "get": {
         "tags": [
@@ -11827,7 +12079,7 @@
             }
           },
           "422": {
-            "description": "`run-label-invalid`, `run-label-reserved` (labels starting with `ticket-draft ` or `doc-revision ` belong to the daemon), `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`",
+            "description": "`run-label-invalid`, `run-label-reserved` (labels starting with `ticket-draft `, `doc-revision ` or `question-draft ` belong to the daemon), `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`",
             "content": {
               "application/json": {
                 "schema": {
@@ -23410,6 +23662,24 @@
           }
         }
       },
+      "DroppedQuestionDto": {
+        "type": "object",
+        "description": "Something of the answer that was left out or changed.",
+        "required": [
+          "index",
+          "reason"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "description": "0-based position in the answer of the model.",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
       "EditDocComment": {
         "type": "object",
         "required": [
@@ -27437,6 +27707,113 @@
           }
         }
       },
+      "QuestionDraftDto": {
+        "type": "object",
+        "description": "A question draft run; `drafts` and `dropped` hold something only once it is `ready`.",
+        "required": [
+          "runId",
+          "boardId",
+          "path",
+          "state",
+          "drafts",
+          "dropped"
+        ],
+        "properties": {
+          "boardId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "drafts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuestionDraftItemDto"
+            }
+          },
+          "dropped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DroppedQuestionDto"
+            }
+          },
+          "failure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/QuestionDraftFailureDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "type": "string",
+            "description": "The document the run reads."
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "$ref": "#/components/schemas/QuestionDraftStateDto"
+          }
+        }
+      },
+      "QuestionDraftFailureDto": {
+        "type": "object",
+        "description": "Why a question draft run gave no drafts.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "`question-draft-run-failed` or `question-draft-answer-invalid`."
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "QuestionDraftItemDto": {
+        "type": "object",
+        "description": "One open question Claude found.",
+        "required": [
+          "title",
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Empty when Claude gave none; at most 20000 characters."
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/QuestionSourceDto",
+                "description": "Null when Claude named no usable place."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": "string",
+            "description": "1 to 400 characters."
+          }
+        }
+      },
+      "QuestionDraftStateDto": {
+        "type": "string",
+        "description": "How far a question draft run has come.",
+        "enum": [
+          "running",
+          "ready",
+          "failed",
+          "cancelled"
+        ]
+      },
       "QuestionDto": {
         "type": "object",
         "required": [
@@ -27589,6 +27966,35 @@
               "$ref": "#/components/schemas/QuestionDto"
             },
             "description": "Ready questions first, oldest first within."
+          }
+        }
+      },
+      "QuestionSourceDto": {
+        "type": "object",
+        "description": "Where in the document a question stands.",
+        "required": [
+          "startLine",
+          "endLine"
+        ],
+        "properties": {
+          "endLine": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Included.",
+            "minimum": 0
+          },
+          "heading": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The heading above the question, if it has one."
+          },
+          "startLine": {
+            "type": "integer",
+            "format": "int32",
+            "description": "From 1.",
+            "minimum": 0
           }
         }
       },
@@ -30178,6 +30584,20 @@
               "null"
             ],
             "description": "Filled into the login page of the browser."
+          }
+        },
+        "additionalProperties": false
+      },
+      "StartQuestionDrafts": {
+        "type": "object",
+        "description": "The document to find the open questions of.",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Relative to the checkout; any document of the board."
           }
         },
         "additionalProperties": false

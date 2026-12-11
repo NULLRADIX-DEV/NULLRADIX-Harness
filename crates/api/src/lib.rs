@@ -47,6 +47,7 @@ mod notifications;
 mod plugin;
 mod problem;
 mod projects;
+mod question_drafts;
 mod questions;
 mod repositories;
 mod review;
@@ -269,6 +270,10 @@ pub use plugin::{
 };
 pub use problem::{AddedDto, ApiError, ConfirmationDto, FieldProblemDto, Problem, SimilarNoteDto};
 pub use projects::{CreateProject, ProjectDto, ProjectList, RenameProject};
+pub use question_drafts::{
+    DroppedQuestionDto, QuestionDraftDto, QuestionDraftFailureDto, QuestionDraftItemDto,
+    QuestionDraftStateDto, QuestionSourceDto, StartQuestionDrafts,
+};
 pub use questions::{
     AddQuestionComment, AnswerQuestion, CreateQuestion, DecideQuestion, DecisionDto, NewOption,
     OpenQuestionDto, OptionDto, QuestionCommentDto, QuestionCommentList, QuestionCounts,
@@ -398,6 +403,8 @@ pub struct ApiState {
     pub doc_comments: Arc<DocCommentService>,
     /// Claude proposes new text for lines of a document.
     pub doc_revisions: Arc<nullradix_app::docs::DocRevisions>,
+    /// Claude finds the open questions of a document.
+    pub question_drafts: Arc<nullradix_app::docs::QuestionDrafts>,
     pub tickets: Arc<TicketService>,
     pub dependency_graph: Arc<DependencyGraphService>,
     pub spec_progress: Arc<SpecProgressService>,
@@ -598,6 +605,19 @@ fn doc_routes() -> OpenApiRouter<ApiState> {
         .layer(DefaultBodyLimit::max(docs::SECTION_BODY_MAX))
         .merge(doc_comment_routes())
         .merge(doc_revision_routes())
+        .merge(question_draft_routes())
+}
+
+fn question_draft_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(question_drafts::start_question_drafts))
+        .routes(routes!(
+            question_drafts::get_question_draft,
+            question_drafts::cancel_question_draft
+        ))
+        .layer(DefaultBodyLimit::max(
+            question_drafts::QUESTION_DRAFT_BODY_MAX,
+        ))
 }
 
 fn doc_revision_routes() -> OpenApiRouter<ApiState> {
@@ -1697,6 +1717,11 @@ pub(crate) mod tests {
             assembled.drafts.answers(),
             runs.clone(),
         ));
+        let question_drafts = Arc::new(nullradix_app::docs::QuestionDrafts::new(
+            docs.clone(),
+            assembled.drafts.answers(),
+            runs.clone(),
+        ));
         let router = router(ApiState {
             auth: auth.clone(),
             projects: projects.clone(),
@@ -1736,6 +1761,7 @@ pub(crate) mod tests {
             docs: docs.clone(),
             doc_comments: Arc::new(DocCommentService::new(docs, Arc::new(UuidV7Generator))),
             doc_revisions,
+            question_drafts,
             tickets,
             dependency_graph: Arc::new(DependencyGraphService::new(store.clone())),
             spec_progress: Arc::new(SpecProgressService::new(store.clone())),
