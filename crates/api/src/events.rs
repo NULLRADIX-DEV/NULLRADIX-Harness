@@ -3,7 +3,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::http::HeaderMap;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::{Stream, StreamExt, stream};
@@ -17,6 +17,7 @@ use tokio::time::{Interval, MissedTickBehavior};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use crate::auth::AgentContext;
 use crate::{ApiError, ApiQuery, ApiState, Problem};
 
 /// How far a client may lag behind before it must reload instead of replaying.
@@ -392,6 +393,7 @@ async fn next_notice(notices: &mut Option<broadcast::Receiver<BrowserNotice>>) -
 )]
 pub(crate) async fn events(
     State(state): State<ApiState>,
+    Extension(context): Extension<AgentContext>,
     headers: HeaderMap,
     ApiQuery(query): ApiQuery<EventsQuery>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
@@ -399,7 +401,8 @@ pub(crate) async fn events(
         AppError::unavailable("event-streams-busy", "too many event streams are open")
     })?;
     let head = state.signal.subscribe();
-    let notices = state.notice_hub.subscribe();
+    // notice texts are for the person's tabs, not for agents
+    let notices = (!context.is_agent()).then(|| state.notice_hub.subscribe());
     let since = last_event_id(&headers)?.or(query.since);
     let resume = plan(state.changes.as_ref(), since, MAX_BACKLOG).await?;
     let mut poll = tokio::time::interval(POLL);
@@ -410,7 +413,7 @@ pub(crate) async fn events(
         poll,
         after: resume.after,
         pending: VecDeque::new(),
-        notices: Some(notices),
+        notices,
     };
     let opening = if resume.reset {
         position_event("reset", resume.after)
@@ -439,15 +442,23 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
+    use nullradix_app::notifications::browser::NO_LISTENER;
     use nullradix_app::notifications::channel::{NoticeChannel, NoticeMessage};
     use nullradix_domain::NotificationSettings;
 
     use super::*;
     use crate::Limits;
-    use crate::tests::{TestApi, bearer, local, send, test_api, test_api_with};
+    use crate::tests::{TestApi, bearer, in_run, local, send, test_api, test_api_with};
 
     async fn open(api: &TestApi, path: &str, last_event_id: Option<&str>) -> Body {
+        open_as(api, path, last_event_id, false).await
+    }
+
+    async fn open_as(api: &TestApi, path: &str, last_event_id: Option<&str>, agent: bool) -> Body {
         let mut request = bearer(Request::get(path), &api.token);
+        if agent {
+            request = in_run(request);
+        }
         if let Some(id) = last_event_id {
             request = request.header("last-event-id", id);
         }
@@ -588,6 +599,44 @@ mod tests {
             }
         );
         assert!(data.contains("\"kind\":\"review\""), "{data}");
+    }
+
+    #[tokio::test]
+    async fn an_agent_stream_gets_changes_but_no_notice_and_is_no_open_tab() {
+        let api = test_api().await;
+        let mut agent = open_as(&api, "/api/v1/events", None, true).await;
+        let failure = api
+            .notice_hub
+            .send(&message("alone"), None, &NotificationSettings::default())
+            .await
+            .unwrap_err();
+        assert_eq!(failure.code, NO_LISTENER);
+        let mut person = open(&api, "/api/v1/events", None).await;
+        publish(&api, "both").await;
+        api.projects.create("ARC", "Arches").await.unwrap();
+        let mut seen = String::new();
+        read_until(&mut person, &mut seen, "event: notice").await;
+        let mut text = String::new();
+        read_until(&mut agent, &mut text, "event: change").await;
+        assert!(!text.contains("event: notice"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_slow_stream_skips_the_notices_it_missed_and_stays_open() {
+        let api = test_api().await;
+        let mut body = open(&api, "/api/v1/events", None).await;
+        // more than the hub keeps, before the stream reads anything
+        for index in 0..40 {
+            publish(&api, &format!("n{index}")).await;
+        }
+        let mut text = String::new();
+        read_until(&mut body, &mut text, "\"tag\":\"n39\"").await;
+        assert!(!text.contains("\"tag\":\"n7\""), "{text}");
+        assert!(text.contains("\"tag\":\"n8\""), "{text}");
+        publish(&api, "later").await;
+        api.projects.create("ARC", "Arches").await.unwrap();
+        read_until(&mut body, &mut text, "\"tag\":\"later\"").await;
+        read_until(&mut body, &mut text, "event: change").await;
     }
 
     #[tokio::test]

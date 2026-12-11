@@ -86,6 +86,16 @@ describe('BrowserNotices', () => {
     Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
   });
 
+  it('shows a notice at the caps made of emoji and one for a path with umlauts', () => {
+    renderNotices();
+    const title = '\u{1F600}'.repeat(100);
+    const body = '\u{1F600}'.repeat(200);
+    arrives({ ...NOTICE, title, body, path: '/docs/\u00dcbersicht.md' });
+    expect(FakeNotification.instances[0]?.title).toBe(title);
+    clicked();
+    expect(screen.getByTestId('where')).toHaveTextContent('/docs/\u00dcbersicht.md');
+  });
+
   it('shows a notice of the stream with title, body and tag while the tab is hidden', () => {
     renderNotices();
     arrives();

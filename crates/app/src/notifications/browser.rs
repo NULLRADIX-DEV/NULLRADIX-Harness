@@ -216,6 +216,7 @@ mod tests {
         for (path, expected) in [
             ("/sessions/abc", "/sessions/abc"),
             ("/", "/"),
+            ("/docs/\u{dc}bersicht.md", "/docs/\u{dc}bersicht.md"),
             (fine.as_str(), fine.as_str()),
             ("//evil.example/x", "/board"),
             ("/\\evil.example", "/board"),

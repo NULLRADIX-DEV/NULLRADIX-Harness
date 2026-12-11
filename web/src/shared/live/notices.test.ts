@@ -10,6 +10,9 @@ import {
   publishNotice,
 } from './notices';
 
+// outside the basic plane: two UTF-16 units, one character
+const EMOJI = '\u{1F600}';
+
 const notice = {
   kind: 'review',
   tag: 't-ARC-0042',
@@ -21,13 +24,22 @@ const notice = {
 
 describe('isAppPath', () => {
   it('takes a path of this app and nothing that leaves it', () => {
-    for (const path of ['/', '/board', '/open/ticket/ARC-0042', '/a?b=c#d']) {
+    for (const path of [
+      '/',
+      '/board',
+      '/open/ticket/ARC-0042',
+      '/a?b=c#d',
+      '/docs/\u00dcbersicht.md',
+    ]) {
       expect(isAppPath(path)).toBe(true);
     }
     for (const path of ['', 'board', '//evil.example', '/\\evil.example', 'https://x', '/a\nb']) {
       expect(isAppPath(path)).toBe(false);
     }
     expect(isAppPath(`/${'a'.repeat(PATH_MAX - 1)}`)).toBe(true);
+    // the cap counts characters, as the server does
+    expect(isAppPath(`/${EMOJI.repeat(PATH_MAX - 1)}`)).toBe(true);
+    expect(isAppPath(`/${EMOJI.repeat(PATH_MAX)}`)).toBe(false);
     expect(isAppPath(`/${'a'.repeat(PATH_MAX)}`)).toBe(false);
   });
 });
@@ -42,6 +54,13 @@ describe('parseNotice', () => {
       expect(parseNotice(JSON.stringify(exact))).not.toBeNull();
       expect(parseNotice(JSON.stringify(above))).toBeNull();
     }
+  });
+
+  it('counts characters, not UTF-16 units, so a full text of emoji is kept', () => {
+    const full = { ...notice, title: EMOJI.repeat(TITLE_MAX), body: EMOJI.repeat(BODY_MAX) };
+    expect(parseNotice(JSON.stringify(full))).toEqual(full);
+    const above = { ...full, body: EMOJI.repeat(BODY_MAX + 1) };
+    expect(parseNotice(JSON.stringify(above))).toBeNull();
   });
 
   it('refuses what is not a notice', () => {

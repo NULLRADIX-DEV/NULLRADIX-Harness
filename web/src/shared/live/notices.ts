@@ -25,9 +25,14 @@ const KINDS: readonly string[] = [
   'budget-reached',
 ];
 
+// Characters as the server counts them: code points, not UTF-16 units.
+function length(value: string): number {
+  return Array.from(value).length;
+}
+
 function text(record: Record<string, unknown>, name: string, max: number): string | null {
   const value = record[name];
-  return typeof value === 'string' && value.length <= max ? value : null;
+  return typeof value === 'string' && length(value) <= max ? value : null;
 }
 
 export function parseNotice(data: unknown): NoticeEvent | null {
@@ -51,9 +56,9 @@ export function parseNotice(data: unknown): NoticeEvent | null {
   return { kind: kind as NoticeEvent['kind'], title, body, tag, path, urgent: record['urgent'] };
 }
 
-// A path of this app: one slash at the start, never `//` or `/\`, plain printable characters.
+// A path of this app: one slash, never `//` or `/\` after it, no control characters.
 export function isAppPath(path: string): boolean {
-  return path.length <= PATH_MAX && /^\/(?![/\\])[\x20-\x7e]*$/.test(path);
+  return length(path) <= PATH_MAX && /^\/(?![/\\])\P{Cc}*$/u.test(path);
 }
 
 type Listener = (notice: NoticeEvent) => void;

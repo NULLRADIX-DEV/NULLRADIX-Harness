@@ -70,6 +70,7 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, header};
     use serde_json::{Value, json};
+    use tower::ServiceExt;
 
     use crate::tests::{TestApi, as_person, bearer, in_run, local, open_session, send, test_api};
 
@@ -136,6 +137,26 @@ mod tests {
         let notice = tab.try_recv().unwrap();
         assert_eq!(notice.title, "Session needs your answer");
         assert_eq!(notice.path, "/open/ticket/ARC-0042");
+    }
+
+    #[tokio::test]
+    async fn an_agent_stream_is_no_open_tab() {
+        let api = test_api().await;
+        let patch = bearer(Request::patch("/api/v1/settings/notifications"), &api.token)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({ "delivery": "browser" }).to_string()))
+            .unwrap();
+        let (status, _, answer) = send(&api.router, patch).await;
+        assert_eq!(status, 200, "{answer}");
+        let stream = in_run(bearer(Request::get("/api/v1/events"), &api.token))
+            .body(Body::empty())
+            .unwrap();
+        let response = api.router.clone().oneshot(stream).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let (status, body) = person(&api, &json!({ "channel": "browser" })).await;
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(body["code"], "notification-channel-not-ready");
+        drop(response);
     }
 
     #[tokio::test]
