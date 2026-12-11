@@ -37,6 +37,8 @@ export interface MemoryFilter {
   // a board of that project narrows the area; empty for the whole project
   board: string;
   tag: string;
+  // only entries an agent wrote, newest change first
+  agents: boolean;
   // a search runs over General and every project; without a search the area stays
   all: boolean;
 }
@@ -48,6 +50,7 @@ export const NO_FILTER: MemoryFilter = {
   project: '',
   board: '',
   tag: '',
+  agents: false,
   all: false,
 };
 
@@ -77,6 +80,7 @@ export function readFilter(params: URLSearchParams): MemoryFilter {
     // a board only means something inside a project
     board: project === '' ? '' : (params.get('board') ?? ''),
     tag: params.get('tag') ?? '',
+    agents: params.get('agents') === '1',
     all: params.get('all') === '1',
   };
 }
@@ -84,11 +88,13 @@ export function readFilter(params: URLSearchParams): MemoryFilter {
 // The filter written over the filter parameters; every other parameter stays.
 export function writeFilter(params: URLSearchParams, filter: MemoryFilter): URLSearchParams {
   const next = new URLSearchParams(params);
-  for (const name of ['q', 'state', 'kind', 'tag', 'project', 'board', 'all']) next.delete(name);
+  for (const name of ['q', 'state', 'kind', 'tag', 'agents', 'project', 'board', 'all'])
+    next.delete(name);
   if (filter.q !== '') next.set('q', filter.q);
   if (filter.state !== 'active') next.set('state', filter.state);
   if (filter.kind !== '') next.set('kind', filter.kind);
   if (filter.tag !== '') next.set('tag', filter.tag);
+  if (filter.agents) next.set('agents', '1');
   if (filter.project !== '') next.set('project', filter.project);
   if (filter.project !== '' && filter.board !== '') next.set('board', filter.board);
   if (filter.all) next.set('all', '1');
@@ -108,6 +114,10 @@ export function searchesAllAreas(filter: MemoryFilter): boolean {
 // Whether anything beside the area and the state narrows the list.
 export function isFiltering(filter: MemoryFilter): boolean {
   return (
-    filter.q.trim() !== '' || filter.kind !== '' || filter.board !== '' || filter.tag.trim() !== ''
+    filter.q.trim() !== '' ||
+    filter.kind !== '' ||
+    filter.board !== '' ||
+    filter.tag.trim() !== '' ||
+    filter.agents
   );
 }

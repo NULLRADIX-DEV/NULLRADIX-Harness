@@ -158,13 +158,47 @@ pub const RUN_HEADER: &str = "x-nullradix-run";
 /// Header the CLI sends inside a Claude session, from `NULLRADIX_SESSION`.
 pub const SESSION_HEADER: &str = "x-nullradix-session";
 
+/// Header the memory bridge sends in a Claude Code session without a run or session of its own.
+pub const CLIENT_HEADER: &str = "x-nullradix-client";
+/// Header with the folder of that Claude Code session, percent-encoded.
+pub const CWD_HEADER: &str = "x-nullradix-cwd";
+/// The value of [`CLIENT_HEADER`] for an interactive Claude Code session.
+pub const CLAUDE_CODE_CLIENT: &str = "claude-code";
+/// Longest folder in bytes the daemon reads from [`CWD_HEADER`].
+const CWD_MAX: usize = 4096;
+/// Bytes that stay as they are in [`CWD_HEADER`]; everything else is percent-encoded.
+const CWD_KEPT: percent_encoding::AsciiSet = percent_encoding::NON_ALPHANUMERIC
+    .remove(b'/')
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b':');
+
+/// The value of [`CWD_HEADER`] for `folder`: ASCII for every folder name.
+#[must_use]
+pub fn cwd_header_value(folder: &str) -> String {
+    percent_encoding::utf8_percent_encode(folder, &CWD_KEPT).to_string()
+}
+
+/// The folder a [`CWD_HEADER`] value names; none when it is no UTF-8 or over [`CWD_MAX`] bytes.
+pub(crate) fn folder_of_header(value: &str) -> Option<String> {
+    let folder = percent_encoding::percent_decode_str(value.trim())
+        .decode_utf8()
+        .ok()?;
+    (!folder.is_empty() && folder.len() <= CWD_MAX).then(|| folder.into_owned())
+}
+
 /// Whether the request says it comes from a run or a session of an agent; self-reported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AgentContext(bool);
 
 impl AgentContext {
     fn of(headers: &HeaderMap) -> Self {
-        Self(headers.contains_key(RUN_HEADER) || headers.contains_key(SESSION_HEADER))
+        Self(
+            headers.contains_key(RUN_HEADER)
+                || headers.contains_key(SESSION_HEADER)
+                || headers.contains_key(CLIENT_HEADER),
+        )
     }
 
     pub(crate) const fn is_agent(self) -> bool {
@@ -1511,5 +1545,67 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         assert_eq!(send(&api.router, request).await.0, StatusCode::CREATED);
+    }
+
+    #[test]
+    fn a_folder_travels_as_ascii_and_comes_back_whole() {
+        for folder in [
+            "/work/arches",
+            "C:\\Work\\\u{c4}rch\u{e9}s \u{1f600}",
+            "/a b/%41/100%",
+            "/tmp/x?y=1&z#2",
+        ] {
+            let value = cwd_header_value(folder);
+            assert!(value.is_ascii() && !value.contains(' '), "{value}");
+            assert_eq!(folder_of_header(&value).as_deref(), Some(folder));
+        }
+    }
+
+    #[test]
+    fn a_folder_header_that_is_empty_not_text_or_too_long_names_no_folder() {
+        assert_eq!(folder_of_header(""), None);
+        assert_eq!(folder_of_header("   "), None);
+        assert_eq!(folder_of_header("%FF%FE"), None);
+        let longest = "a".repeat(CWD_MAX);
+        assert_eq!(
+            folder_of_header(&longest).as_deref(),
+            Some(longest.as_str())
+        );
+        assert_eq!(folder_of_header(&"a".repeat(CWD_MAX + 1)), None);
+        // the limit counts the decoded bytes, not the encoded ones
+        let encoded = cwd_header_value(&"\u{e4}".repeat(CWD_MAX / 2 + 1));
+        assert_eq!(folder_of_header(&encoded), None);
+    }
+
+    #[tokio::test]
+    async fn the_client_header_alone_marks_a_request_as_an_agent() {
+        let api = test_api().await;
+        let (_, entry) = {
+            let request = bearer(Request::post("/api/v1/memory"), &api.token)
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "kind": "rule", "title": "T", "body": "x" }).to_string(),
+                ))
+                .unwrap();
+            let (status, _, body) = send(&api.router, request).await;
+            (status, body)
+        };
+        let id = entry["id"].as_str().unwrap();
+        let archive = |client: Option<&str>| {
+            let mut request = bearer(
+                Request::post(format!("/api/v1/memory/{id}/archive")),
+                &api.token,
+            )
+            .header("content-type", "application/json");
+            if let Some(client) = client {
+                request = request.header(CLIENT_HEADER, client);
+            }
+            request
+                .body(Body::from(json!({ "version": 1 }).to_string()))
+                .unwrap()
+        };
+        let (status, _, problem) = send(&api.router, archive(Some(CLAUDE_CODE_CLIENT))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(problem["code"], "decision-needs-person");
     }
 }

@@ -1,4 +1,4 @@
-//! Memory: entries agents read and propose and the person confirms.
+//! Memory: entries agents read and write and the person curates.
 
 use std::sync::Arc;
 
@@ -26,14 +26,16 @@ pub use transfer::{
 /// Entries one page holds at most.
 pub const MEMORY_PAGE_MAX: u32 = 500;
 pub const MEMORY_PAGE_DEFAULT: u32 = 100;
-/// Open entries one run or session may have: proposals and experiences it put in itself.
-pub const MEMORY_PROPOSALS_MAX: u64 = 200;
-/// Bytes of the bodies of those open entries.
-pub const MEMORY_PROPOSAL_BYTES_MAX: u64 = 4 * 1024 * 1024;
+/// Stored entries per writer a day; archive and reject do not free the cap, a person's delete does.
+pub const MEMORY_WRITES_MAX: u64 = 200;
+/// Bytes of the current bodies of the stored entries of that writer.
+pub const MEMORY_WRITE_BYTES_MAX: u64 = 4 * 1024 * 1024;
+/// The day the write limits count over, as a sliding window in milliseconds.
+pub const MEMORY_WRITE_WINDOW_MILLIS: i64 = 24 * 60 * 60 * 1000;
 
-/// What one proposer has open: proposals and its own active entries no person decided on.
+/// Stored rows of one writer within the window, archived and rejected ones included.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ProposalTotals {
+pub struct WriteTotals {
     pub count: u64,
     pub bytes: u64,
 }
@@ -42,8 +44,9 @@ pub struct ProposalTotals {
 #[async_trait]
 pub trait MemoryWrite: Send {
     async fn entry(&mut self, id: Id<MemoryEntry>) -> Result<Option<MemoryEntry>, AppError>;
-    /// The open entries of `proposer`; decided, archived and deleted ones no longer count.
-    async fn proposed_by(&mut self, proposer: &str) -> Result<ProposalTotals, AppError>;
+    /// Stored rows of `writer` since `since`; archive, reject keep one, a person's delete frees it.
+    async fn written_by(&mut self, writer: &str, since: Timestamp)
+    -> Result<WriteTotals, AppError>;
     async fn insert(&mut self, entry: &MemoryEntry) -> Result<Change, AppError>;
     /// Fails with a version conflict when the stored entry is not at `previous`.
     async fn update(&mut self, entry: &MemoryEntry, previous: Version) -> Result<Change, AppError>;
@@ -265,13 +268,13 @@ pub trait MemoryRepository: Send + Sync {
     ) -> Result<Vec<(Id<MemoryEntry>, String)>, AppError>;
 }
 
-/// Who writes: the person, or an agent whose writes are proposals.
+/// Who writes: the person, or an agent whose writes count at once but who decides nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MemoryActor {
     Person,
-    /// The run or session it names; none when its request names neither.
+    /// The run, session or Claude Code project it names; none when its request names none.
     Agent {
-        proposer: Option<String>,
+        writer: Option<String>,
     },
 }
 
@@ -363,7 +366,7 @@ pub fn memory_invalid(error: &MemoryError) -> AppError {
         | MemoryError::QueryTooManyTerms
         | MemoryError::QueryTooManyShortTerms
         | MemoryError::QueryControl => field("memory-query-invalid", "q", message),
-        MemoryError::ProposerUnknown => AppError::forbidden("memory-proposer-unknown", message),
+        MemoryError::WriterUnknown => AppError::forbidden("memory-writer-unknown", message),
         MemoryError::NotProposed(_)
         | MemoryError::NotActive(_)
         | MemoryError::NotArchived(_)
@@ -376,23 +379,23 @@ pub fn missing(id: impl std::fmt::Display) -> AppError {
     AppError::not_found("memory-not-found", format!("there is no memory entry {id}"))
 }
 
-fn proposal_limit(message: String) -> AppError {
-    AppError::conflict("memory-proposal-limit", message)
+fn write_limit(message: String) -> AppError {
+    AppError::conflict("memory-write-limit", message)
 }
 
-/// Refuses a proposal past what one run or session may propose.
-fn check_totals(totals: ProposalTotals, body: &str) -> Result<(), AppError> {
-    if totals.count >= MEMORY_PROPOSALS_MAX {
-        return Err(proposal_limit(format!(
-            "this run or session has {MEMORY_PROPOSALS_MAX} entries open; the person must \
-             confirm, reject or archive some first"
+/// Refuses a write past what one writer may write within the window.
+fn check_totals(totals: WriteTotals, body: &str) -> Result<(), AppError> {
+    if totals.count >= MEMORY_WRITES_MAX {
+        return Err(write_limit(format!(
+            "this run or session wrote {MEMORY_WRITES_MAX} entries in the last day; wait, or \
+             ask the person to write the rest"
         )));
     }
     let bytes = totals.bytes + body.len() as u64;
-    if bytes > MEMORY_PROPOSAL_BYTES_MAX {
-        return Err(proposal_limit(format!(
-            "the open entries of this run or session would pass {MEMORY_PROPOSAL_BYTES_MAX} \
-             bytes of text; keep entries short"
+    if bytes > MEMORY_WRITE_BYTES_MAX {
+        return Err(write_limit(format!(
+            "the entries of this run or session would pass {MEMORY_WRITE_BYTES_MAX} bytes of \
+             text in a day; keep entries short"
         )));
     }
     Ok(())
@@ -611,19 +614,13 @@ impl MemoryService {
         self.repository.count_by_area(&filter).await
     }
 
-    /// Agents read entries in force and their own proposals; the person reads every entry.
+    /// Agents read entries in force; the person reads every entry.
     pub async fn get(&self, actor: &MemoryActor, id: &str) -> Result<MemoryView, AppError> {
         let id = parse_id(id)?;
         let view = self.repository.get(id).await?.ok_or_else(|| missing(id))?;
-        let record = view.entry.record();
         let visible = match actor {
             MemoryActor::Person => true,
-            MemoryActor::Agent { proposer } => {
-                view.entry.in_force(self.clock.now())
-                    || (record.state == MemoryState::Proposed
-                        && proposer.is_some()
-                        && record.proposed_by == *proposer)
-            }
+            MemoryActor::Agent { .. } => view.entry.in_force(self.clock.now()),
         };
         if visible { Ok(view) } else { Err(missing(id)) }
     }
@@ -646,7 +643,7 @@ impl MemoryService {
         ))
     }
 
-    /// The person's entries are active; an agent's land as `proposal_state` decides.
+    /// Entries of the person and of agents are active at once; agents write within a daily limit.
     pub async fn create(
         &self,
         actor: &MemoryActor,
@@ -658,13 +655,16 @@ impl MemoryService {
         let mut write = self.repository.begin().await?;
         let entry = match actor {
             MemoryActor::Person => MemoryEntry::by_person(id, draft, now),
-            MemoryActor::Agent { proposer } => {
-                let proposer = proposer
+            MemoryActor::Agent { writer } => {
+                let writer = writer
                     .clone()
-                    .ok_or_else(|| memory_invalid(&MemoryError::ProposerUnknown))?;
-                // counted in the write: parallel proposals cannot pass the limit together
-                check_totals(write.proposed_by(&proposer).await?, &draft.body)?;
-                MemoryEntry::proposed(id, draft, proposer, now)
+                    .ok_or_else(|| memory_invalid(&MemoryError::WriterUnknown))?;
+                let since = Timestamp::from_millis(
+                    now.as_millis().saturating_sub(MEMORY_WRITE_WINDOW_MILLIS),
+                );
+                // counted in the write: parallel writes cannot pass the limit together
+                check_totals(write.written_by(&writer, since).await?, &draft.body)?;
+                MemoryEntry::by_agent(id, draft, writer, now)
             }
         };
         let change = write.insert(&entry).await?;
@@ -840,6 +840,7 @@ impl MemoryService {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicI64, Ordering};
 
     use nullradix_domain::{
         Board, BoardName, CheckoutPath, Project, ProjectKey, ProjectName, Runner, Timestamp,
@@ -890,11 +891,12 @@ mod tests {
         }
     }
 
-    struct FixedClock;
+    /// A clock the test moves.
+    struct TestClock(Arc<AtomicI64>);
 
-    impl Clock for FixedClock {
+    impl Clock for TestClock {
         fn now(&self) -> Timestamp {
-            Timestamp::from_millis(1_000)
+            Timestamp::from_millis(self.0.load(Ordering::SeqCst))
         }
     }
 
@@ -936,16 +938,18 @@ mod tests {
             Ok(self.0.entries.lock().get(&id).cloned())
         }
 
-        async fn proposed_by(&mut self, proposer: &str) -> Result<ProposalTotals, AppError> {
+        async fn written_by(
+            &mut self,
+            writer: &str,
+            since: Timestamp,
+        ) -> Result<WriteTotals, AppError> {
             let entries = self.0.entries.lock();
             let mine = entries.values().filter(|entry| {
                 let record = entry.record();
-                record.proposed_by.as_deref() == Some(proposer)
-                    && record.decided_at.is_none()
-                    && matches!(record.state, MemoryState::Proposed | MemoryState::Active)
+                record.proposed_by.as_deref() == Some(writer) && record.created_at > since
             });
             Ok(
-                mine.fold(ProposalTotals::default(), |totals, entry| ProposalTotals {
+                mine.fold(WriteTotals::default(), |totals, entry| WriteTotals {
                     count: totals.count + 1,
                     bytes: totals.bytes + entry.record().body.len() as u64,
                 }),
@@ -1204,7 +1208,14 @@ mod tests {
     const PROJECT: u128 = 0x100;
     const BOARD: u128 = 0x200;
 
+    const START: i64 = 1_000;
+
     fn service() -> MemoryService {
+        service_over(Arc::new(Rows::default()), Arc::new(AtomicI64::new(START)))
+    }
+
+    /// A service over `rows` whose clock reads `clock`.
+    fn service_over(rows: Arc<Rows>, clock: Arc<AtomicI64>) -> MemoryService {
         let now = Timestamp::from_millis(1);
         let project = Project::new(
             Id::from_uuid(Uuid::from_u128(PROJECT)),
@@ -1220,10 +1231,10 @@ mod tests {
             now,
         );
         MemoryService::new(
-            Arc::new(Repo(Arc::new(Rows::default()))),
+            Arc::new(Repo(rows)),
             Arc::new(Projects(project)),
             Arc::new(Boards(board)),
-            Arc::new(FixedClock),
+            Arc::new(TestClock(clock)),
             Arc::new(Counter(Mutex::new(0))),
             ChangeSignal::new(),
         )
@@ -1245,9 +1256,35 @@ mod tests {
     }
 
     fn agent() -> MemoryActor {
+        agent_named("run:r1")
+    }
+
+    fn agent_named(writer: &str) -> MemoryActor {
         MemoryActor::Agent {
-            proposer: Some(String::from("run:r1")),
+            writer: Some(writer.to_owned()),
         }
+    }
+
+    /// Puts an entry into `rows` as agents proposed them before they wrote at once.
+    fn leave_a_proposal(rows: &Rows, writer: &str) -> Id<MemoryEntry> {
+        let draft = MemoryDraft::new(
+            MemoryScope::Global,
+            MemoryKind::Rule,
+            "Left over",
+            "Waits for a decision.",
+            &[] as &[&str],
+            false,
+            Validity::default(),
+        )
+        .unwrap();
+        let id = Id::from_uuid(Uuid::from_u128(0xdead));
+        let mut record =
+            MemoryEntry::by_agent(id, draft, writer.to_owned(), Timestamp::from_millis(1))
+                .record()
+                .clone();
+        record.state = MemoryState::Proposed;
+        rows.entries.lock().insert(id, MemoryEntry::restore(record));
+        id
     }
 
     #[tokio::test]
@@ -1264,19 +1301,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn agents_propose_and_only_plain_experiences_go_in_at_once() {
+    async fn agents_write_entries_of_every_kind_active_at_once_also_always_ones() {
         let memory = service();
-        for (kind, always, state) in [
-            ("rule", false, MemoryState::Proposed),
-            ("constraint", false, MemoryState::Proposed),
-            ("decision", false, MemoryState::Proposed),
-            ("experience", false, MemoryState::Active),
-            ("experience", true, MemoryState::Proposed),
+        for kind in [
+            "rule",
+            "constraint",
+            "decision",
+            "knowledge",
+            "doc",
+            "experience",
         ] {
-            let view = memory.create(&agent(), &input(kind, always)).await.unwrap();
-            assert_eq!(view.entry.record().state, state, "{kind} {always}");
-            assert_eq!(view.entry.record().proposed_by.as_deref(), Some("run:r1"));
+            for always in [false, true] {
+                let view = memory.create(&agent(), &input(kind, always)).await.unwrap();
+                let record = view.entry.record();
+                assert_eq!(record.state, MemoryState::Active, "{kind} {always}");
+                assert_eq!(record.always, always, "{kind} {always}");
+                assert_eq!(record.origin, MemoryOrigin::Agent);
+                assert_eq!(record.proposed_by.as_deref(), Some("run:r1"));
+            }
         }
+        let section = memory.prompt_section(None, None).await.unwrap().unwrap();
+        assert!(section.contains("Use WAL"), "{section}");
     }
 
     #[tokio::test]
@@ -1302,6 +1347,73 @@ mod tests {
         for refusal in refusals {
             assert_eq!(refusal.unwrap().code(), "decision-needs-person");
         }
+        let stored = memory.get(&MemoryActor::Person, &id).await.unwrap();
+        assert_eq!(stored.entry.record().state, MemoryState::Active);
+        assert_eq!(stored.entry.record().version, version);
+    }
+
+    #[tokio::test]
+    async fn the_person_edits_archives_and_restores_what_an_agent_wrote() {
+        let memory = service();
+        let view = memory.create(&agent(), &input("rule", true)).await.unwrap();
+        let id = view.entry.id().to_string();
+        let edited = memory
+            .update(
+                &MemoryActor::Person,
+                &id,
+                &MemoryPatch {
+                    title: Some(String::from("Better")),
+                    always: Some(false),
+                    ..MemoryPatch::default()
+                },
+                view.entry.record().version,
+            )
+            .await
+            .unwrap();
+        assert_eq!(edited.entry.record().title, "Better");
+        assert!(!edited.entry.record().always);
+        let archived = memory
+            .archive(&MemoryActor::Person, &id, edited.entry.record().version)
+            .await
+            .unwrap();
+        assert_eq!(archived.entry.record().state, MemoryState::Archived);
+        assert_eq!(
+            memory.get(&agent(), &id).await.unwrap_err().code(),
+            "memory-not-found"
+        );
+        let restored = memory
+            .restore(&MemoryActor::Person, &id, archived.entry.record().version)
+            .await
+            .unwrap();
+        assert_eq!(restored.entry.record().state, MemoryState::Active);
+        assert_eq!(
+            restored.entry.record().proposed_by.as_deref(),
+            Some("run:r1")
+        );
+        assert!(memory.get(&agent(), &id).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_proposal_left_from_before_is_still_decided_by_the_person_only() {
+        let rows = Arc::new(Rows::default());
+        let memory = service_over(rows.clone(), Arc::new(AtomicI64::new(START)));
+        let id = leave_a_proposal(&rows, "run:r1").to_string();
+        let version = Version::INITIAL;
+        // neither its writer nor another agent reads it
+        for reader in [agent(), agent_named("run:r2")] {
+            assert_eq!(
+                memory.get(&reader, &id).await.unwrap_err().code(),
+                "memory-not-found"
+            );
+        }
+        assert_eq!(
+            memory
+                .confirm(&agent(), &id, None, version)
+                .await
+                .unwrap_err()
+                .code(),
+            "decision-needs-person"
+        );
         let confirmed = memory
             .confirm(&MemoryActor::Person, &id, Some("ok"), version)
             .await
@@ -1311,16 +1423,14 @@ mod tests {
             confirmed.entry.record().decision_note.as_deref(),
             Some("ok")
         );
+        assert!(memory.get(&agent_named("run:r2"), &id).await.is_ok());
     }
 
     #[tokio::test]
     async fn decisions_check_version_and_state() {
-        let memory = service();
-        let view = memory
-            .create(&agent(), &input("rule", false))
-            .await
-            .unwrap();
-        let id = view.entry.id().to_string();
+        let rows = Arc::new(Rows::default());
+        let memory = service_over(rows.clone(), Arc::new(AtomicI64::new(START)));
+        let id = leave_a_proposal(&rows, "run:r1").to_string();
         let stale = memory
             .confirm(&MemoryActor::Person, &id, None, Version::INITIAL.next())
             .await
@@ -1419,7 +1529,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn agents_read_entries_in_force_and_their_own_proposals() {
+    async fn agents_read_the_entries_in_force_of_every_writer() {
         let memory = service();
         let own = memory
             .create(&agent(), &input("rule", false))
@@ -1427,13 +1537,8 @@ mod tests {
             .unwrap();
         let own_id = own.entry.id().to_string();
         assert!(memory.get(&agent(), &own_id).await.is_ok());
-        let other = MemoryActor::Agent {
-            proposer: Some(String::from("run:r2")),
-        };
-        assert_eq!(
-            memory.get(&other, &own_id).await.unwrap_err().code(),
-            "memory-not-found"
-        );
+        let other = agent_named("run:r2");
+        assert!(memory.get(&other, &own_id).await.is_ok());
         let active = memory
             .create(&MemoryActor::Person, &input("doc", false))
             .await
@@ -1457,7 +1562,9 @@ mod tests {
 
     #[tokio::test]
     async fn agents_list_only_entries_in_force() {
-        let memory = service();
+        let rows = Arc::new(Rows::default());
+        let memory = service_over(rows.clone(), Arc::new(AtomicI64::new(START)));
+        leave_a_proposal(&rows, "run:r1");
         memory
             .create(&agent(), &input("rule", false))
             .await
@@ -1474,19 +1581,21 @@ mod tests {
             .list(&MemoryActor::Person, &everything)
             .await
             .unwrap();
-        assert_eq!(person.items.len(), 2);
+        assert_eq!(person.items.len(), 3);
         let asking = MemoryFilter {
             state: Some(MemoryState::Proposed),
             ..everything
         };
         let seen = memory.list(&agent(), &asking).await.unwrap();
         let states: Vec<MemoryState> = seen.items.iter().map(|item| item.state).collect();
-        assert_eq!(states, [MemoryState::Active]);
+        assert_eq!(states, [MemoryState::Active, MemoryState::Active]);
     }
 
     #[tokio::test]
     async fn counts_follow_what_the_actor_may_list() {
-        let memory = service();
+        let rows = Arc::new(Rows::default());
+        let memory = service_over(rows.clone(), Arc::new(AtomicI64::new(START)));
+        leave_a_proposal(&rows, "run:r1");
         memory
             .create(&agent(), &input("rule", false))
             .await
@@ -1502,23 +1611,23 @@ mod tests {
                 counts.iter().map(|area| area.count).sum::<u64>()
             }
         };
-        assert_eq!(counted(MemoryActor::Person, MemoryState::Active).await, 1);
+        assert_eq!(counted(MemoryActor::Person, MemoryState::Active).await, 2);
         assert_eq!(counted(MemoryActor::Person, MemoryState::Proposed).await, 1);
         assert_eq!(counted(MemoryActor::Person, MemoryState::Archived).await, 0);
         // an agent sees only entries in force, whatever it asks for
-        assert_eq!(counted(agent(), MemoryState::Proposed).await, 1);
-        assert_eq!(counted(agent(), MemoryState::Archived).await, 1);
+        assert_eq!(counted(agent(), MemoryState::Proposed).await, 2);
+        assert_eq!(counted(agent(), MemoryState::Archived).await, 2);
     }
 
     #[tokio::test]
-    async fn an_agent_without_a_run_or_session_reads_but_cannot_propose() {
+    async fn an_agent_without_a_run_or_session_reads_but_cannot_write() {
         let memory = service();
-        let nobody = MemoryActor::Agent { proposer: None };
+        let nobody = MemoryActor::Agent { writer: None };
         let refused = memory
             .create(&nobody, &input("experience", false))
             .await
             .unwrap_err();
-        assert_eq!(refused.code(), "memory-proposer-unknown");
+        assert_eq!(refused.code(), "memory-writer-unknown");
         assert_eq!(refused.kind(), ErrorKind::Forbidden);
         let active = memory
             .create(&MemoryActor::Person, &input("doc", false))
@@ -1530,109 +1639,111 @@ mod tests {
             .create(&agent(), &input("rule", false))
             .await
             .unwrap();
-        assert_eq!(
+        assert!(
             memory
                 .get(&nobody, &own.entry.id().to_string())
                 .await
-                .unwrap_err()
-                .code(),
-            "memory-not-found"
+                .is_ok()
         );
     }
 
-    #[tokio::test]
-    async fn decided_entries_free_their_place_under_the_cap() {
-        let memory = service();
-        let mut first = None;
-        for n in 0..MEMORY_PROPOSALS_MAX {
-            let view = memory
-                .create(&agent(), &input("rule", false))
-                .await
-                .unwrap();
-            if n == 0 {
-                first = Some(view);
-            }
+    async fn write_to_the_limit(memory: &MemoryService, writer: &MemoryActor) {
+        for _ in 0..MEMORY_WRITES_MAX {
+            memory.create(writer, &input("rule", false)).await.unwrap();
         }
-        assert_eq!(
-            memory
-                .create(&agent(), &input("rule", false))
-                .await
-                .unwrap_err()
-                .code(),
-            "memory-proposal-limit"
-        );
-        let first = first.unwrap();
-        memory
-            .reject(
-                &MemoryActor::Person,
-                &first.entry.id().to_string(),
-                None,
-                first.entry.record().version,
-            )
-            .await
-            .unwrap();
-        let again = memory
-            .create(&agent(), &input("experience", false))
-            .await
-            .unwrap();
-        assert_eq!(again.entry.record().state, MemoryState::Active);
-        assert_eq!(
-            memory
-                .create(&agent(), &input("rule", false))
-                .await
-                .unwrap_err()
-                .code(),
-            "memory-proposal-limit",
-            "an experience put in on its own stays open until the person archives it"
-        );
-        memory
-            .archive(
-                &MemoryActor::Person,
-                &again.entry.id().to_string(),
-                again.entry.record().version,
-            )
-            .await
-            .unwrap();
-        assert!(memory.create(&agent(), &input("rule", false)).await.is_ok());
     }
 
     #[tokio::test]
-    async fn proposals_stop_at_the_count_and_size_of_a_run() {
+    async fn writes_stop_at_the_count_of_a_writer_per_day() {
         let memory = service();
-        for _ in 0..MEMORY_PROPOSALS_MAX {
-            memory
-                .create(&agent(), &input("rule", false))
-                .await
-                .unwrap();
-        }
+        write_to_the_limit(&memory, &agent()).await;
         let refused = memory
             .create(&agent(), &input("rule", false))
             .await
             .unwrap_err();
-        assert_eq!(refused.code(), "memory-proposal-limit");
+        assert_eq!(refused.code(), "memory-write-limit");
         assert_eq!(refused.kind(), ErrorKind::Conflict);
-        let other = MemoryActor::Agent {
-            proposer: Some(String::from("run:r2")),
-        };
-        assert!(memory.create(&other, &input("rule", false)).await.is_ok());
-        assert!(
-            memory
-                .create(&MemoryActor::Person, &input("rule", false))
-                .await
-                .is_ok()
-        );
+        // other writers and the person are not held by it, a session of Claude Code counts as one
+        for other in [
+            agent_named("run:r2"),
+            agent_named("session:s1"),
+            agent_named("claude-code:ARC"),
+            MemoryActor::Person,
+        ] {
+            assert!(memory.create(&other, &input("rule", false)).await.is_ok());
+        }
+    }
 
-        let big = MemoryActor::Agent {
-            proposer: Some(String::from("run:big")),
-        };
+    #[tokio::test]
+    async fn archiving_or_rejecting_entries_does_not_free_the_day() {
+        let rows = Arc::new(Rows::default());
+        let memory = service_over(rows, Arc::new(AtomicI64::new(START)));
+        let first = memory
+            .create(&agent(), &input("rule", false))
+            .await
+            .unwrap();
+        for _ in 1..MEMORY_WRITES_MAX {
+            memory
+                .create(&agent(), &input("rule", false))
+                .await
+                .unwrap();
+        }
+        memory
+            .archive(
+                &MemoryActor::Person,
+                &first.entry.id().to_string(),
+                first.entry.record().version,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            memory
+                .create(&agent(), &input("rule", false))
+                .await
+                .unwrap_err()
+                .code(),
+            "memory-write-limit"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_day_slides_and_frees_a_writer_after_twenty_four_hours() {
+        let clock = Arc::new(AtomicI64::new(START));
+        let memory = service_over(Arc::new(Rows::default()), clock.clone());
+        write_to_the_limit(&memory, &agent()).await;
+        // a write counts for a whole day: one millisecond short of it the writer is still held
+        clock.store(START + MEMORY_WRITE_WINDOW_MILLIS - 1, Ordering::SeqCst);
+        assert_eq!(
+            memory
+                .create(&agent(), &input("rule", false))
+                .await
+                .unwrap_err()
+                .code(),
+            "memory-write-limit"
+        );
+        clock.store(START + MEMORY_WRITE_WINDOW_MILLIS, Ordering::SeqCst);
+        assert!(memory.create(&agent(), &input("rule", false)).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn writes_stop_at_the_size_of_a_writer_per_day() {
+        let memory = service();
+        let big = agent_named("run:big");
         let mut large = input("doc", false);
         large.body = "x".repeat(nullradix_domain::MEMORY_BODY_MAX);
-        let fit = usize::try_from(MEMORY_PROPOSAL_BYTES_MAX).unwrap() / large.body.len();
+        let fit = usize::try_from(MEMORY_WRITE_BYTES_MAX).unwrap() / large.body.len();
         for _ in 0..fit {
             memory.create(&big, &large).await.unwrap();
         }
         let over = memory.create(&big, &large).await.unwrap_err();
-        assert_eq!(over.code(), "memory-proposal-limit");
+        assert_eq!(over.code(), "memory-write-limit");
+        assert_eq!(over.kind(), ErrorKind::Conflict);
+        // the byte limit is met exactly, so no text is left to write
+        let short = memory
+            .create(&big, &input("rule", false))
+            .await
+            .unwrap_err();
+        assert_eq!(short.code(), "memory-write-limit");
     }
 
     #[tokio::test]

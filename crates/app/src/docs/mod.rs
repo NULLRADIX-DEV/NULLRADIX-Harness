@@ -3,6 +3,7 @@
 mod comment_file;
 mod comments;
 mod files;
+pub mod progress;
 mod search;
 
 use std::sync::Arc;

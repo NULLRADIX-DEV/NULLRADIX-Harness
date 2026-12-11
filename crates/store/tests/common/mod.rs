@@ -58,6 +58,10 @@ impl RunnerPort for FolderRunner {
         }
         let mut parts = path.trim_start_matches('/').split('/');
         match (parts.next(), parts.next()) {
+            (Some("work"), Some("unreachable")) => Err(AppError::unavailable(
+                "runner-failed",
+                "the folder cannot be read",
+            )),
             (Some("work"), Some(name)) if !name.is_empty() => Ok(Located {
                 root: format!("/work/{name}"),
                 key: format!("/work/{}", name.to_lowercase()),

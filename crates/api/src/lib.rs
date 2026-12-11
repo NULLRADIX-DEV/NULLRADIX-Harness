@@ -58,6 +58,7 @@ mod server;
 mod session_detail;
 mod sessions;
 mod snippets;
+mod spec_progress;
 mod theme_catalog;
 mod theme_fetch;
 mod themes;
@@ -95,6 +96,7 @@ use nullradix_app::dispatch::runs::DispatchRuns;
 use nullradix_app::dispatch::stats::DispatchStatsService;
 use nullradix_app::dispatcher_config::DispatcherConfigService;
 use nullradix_app::dispatcher_prompts::DispatcherPromptService;
+use nullradix_app::docs::progress::SpecProgressService;
 use nullradix_app::docs::{DocCommentService, DocsService};
 use nullradix_app::favorites::FavoriteService;
 use nullradix_app::hooks::HookService;
@@ -139,8 +141,9 @@ pub use accounts::{
     AccountDto, AccountKindDto, AccountList, CreateAccount, SetRunToken, UpdateAccount,
 };
 pub use auth::{
-    Elevation, Handoff, KEY_HEADER, Me, PrincipalKind, RUN_HEADER, RedeemStepUp, SESSION_COOKIE,
-    SESSION_HEADER, SetStepUp, StepUpCode, StepUpSetting, TurnOffCode,
+    CLAUDE_CODE_CLIENT, CLIENT_HEADER, CWD_HEADER, Elevation, Handoff, KEY_HEADER, Me,
+    PrincipalKind, RUN_HEADER, RedeemStepUp, SESSION_COOKIE, SESSION_HEADER, SetStepUp, StepUpCode,
+    StepUpSetting, TurnOffCode, cwd_header_value,
 };
 pub use autostart::{AutostartDto, SetAutostart};
 pub use backups::{
@@ -204,7 +207,7 @@ pub use doc_comments::{
 };
 pub use docs::{
     DocDto, DocFileDto, DocGroupDto, DocHitDto, DocListDto, DocSearchDto, DocSectionDto,
-    DocSourceDto, DocSourceStateDto, WriteSection,
+    DocSourceDto, DocSourceStateDto, DocTicketDto, DocTicketsDto, WriteSection,
 };
 pub use events::{ChangeDto, ChangeOpDto, EntityDto, StreamPosition};
 pub use extract::{ApiJson, ApiPath, ApiQuery, SecretJson};
@@ -289,6 +292,7 @@ pub use sessions::{
     SubagentDto, SubagentStateDto,
 };
 pub use snippets::{CreateSnippet, SnippetDto, SnippetList, UpdateSnippet};
+pub use spec_progress::{SpecProgressDto, SpecProgressListDto};
 pub use theme_catalog::{
     AddCatalogSource, CatalogDto, CatalogProblemDto, CatalogSourceDto, CatalogSourceListDto,
     CatalogSourceStatusDto, CatalogStateDto, CatalogThemeDto, SkippedEntryDto,
@@ -383,6 +387,7 @@ pub struct ApiState {
     pub doc_comments: Arc<DocCommentService>,
     pub tickets: Arc<TicketService>,
     pub dependency_graph: Arc<DependencyGraphService>,
+    pub spec_progress: Arc<SpecProgressService>,
     pub comments: Arc<CommentService>,
     pub questions: Arc<QuestionService>,
     pub worktrees: Arc<WorktreeService>,
@@ -571,6 +576,7 @@ fn doc_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(docs::list_docs))
         .routes(routes!(docs::read_doc))
         .routes(routes!(docs::search_docs))
+        .routes(routes!(docs::doc_tickets))
         .routes(routes!(docs::write_doc_section))
         // routes registered above this layer get the body limit
         .layer(DefaultBodyLimit::max(docs::SECTION_BODY_MAX))
@@ -775,6 +781,7 @@ fn routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(tickets::write_plan))
         .routes(routes!(tickets::claim_planning, tickets::release_planning))
         .routes(routes!(dependency_graph::dependency_graph))
+        .routes(routes!(spec_progress::spec_progress))
         .routes(routes!(tickets::next_planning))
         .routes(routes!(tickets::claim_next_planning))
         .routes(routes!(notes::list_notes, notes::add_note))
@@ -1643,6 +1650,7 @@ pub(crate) mod tests {
             doc_comments: Arc::new(DocCommentService::new(docs, Arc::new(UuidV7Generator))),
             tickets,
             dependency_graph: Arc::new(DependencyGraphService::new(store.clone())),
+            spec_progress: Arc::new(SpecProgressService::new(store.clone())),
             comments,
             questions,
             worktrees,

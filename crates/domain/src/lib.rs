@@ -49,6 +49,7 @@ mod search;
 mod search_logs;
 mod session;
 mod snippet;
+mod spec_progress;
 pub mod step;
 mod text;
 mod theme;
@@ -197,8 +198,8 @@ pub use interface_settings::{
 pub use memory::{
     MEMORY_BODY_MAX, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind,
     MemoryOrigin, MemoryQuery, MemoryRecord, MemoryScope, MemoryState, SectionEntry, Validity,
-    memory_body, memory_denied_tools, memory_note, memory_proposer, memory_section, memory_tags,
-    memory_title, memory_tools,
+    claude_code_writer, memory_body, memory_denied_tools, memory_note, memory_section, memory_tags,
+    memory_title, memory_tools, memory_writer,
 };
 pub use memory_graph::{
     BodyReferences, GRAPH_EDGES_MAX, GRAPH_EDGES_PER_ENTRY_MAX, GRAPH_LOOKUP_MAX, GRAPH_NODES_MAX,
@@ -277,6 +278,7 @@ pub use snippet::{
     SNIPPET_CSS_MAX, SNIPPET_ID_MAX, SNIPPET_ID_MIN, SNIPPET_NAME_MAX, Snippet, SnippetCss,
     SnippetError, SnippetId, SnippetName, SnippetRecord, active_stylesheet,
 };
+pub use spec_progress::{Bucket, SpecProgress, SpecedTicket, bucket, spec_progress};
 pub use step::{STEP_MAX, Step, StepEdit, StepError};
 pub use text::{TextError, optional_text, required_text, utf16_len, utf16_prefix};
 pub use theme::{

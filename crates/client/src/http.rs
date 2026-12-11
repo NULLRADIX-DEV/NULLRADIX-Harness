@@ -5,26 +5,27 @@ use nullradix_api::{
     API_PREFIX, API_VERSION, AcceptTicket, AccountDto, AccountList, AccountLoginDto,
     AccountStatusList, AddCatalogSource, AddComment, AddQuestionComment, AddStep, AnswerQuestion,
     BACKUP_TIMEOUT, BackupDto, BackupsDto, BoardDeleted, BoardDto, BoardList, BudgetDto,
-    BudgetList, CatalogDto, CatalogSourceDto, CatalogSourceListDto, ChangeStep, ChooseTheme,
-    ClaimPlanning, ClaimSession, ClaimTicket, CommentDto, CommentList, ConfirmationDto,
-    CostReportDto, CreateAccount, CreateAccountLogin, CreateBoard, CreateCustomization, CreateNote,
-    CreateProject, CreateQuestion, CreateTicket, CustomizationDto, CustomizationList,
-    DecideQuestion, DispatcherConfigView, DispatcherStatusDto, DocCommentDto, DocCommentListDto,
-    DocListDto, DropNote, EffectiveDto, ExtensionPointDto, FavoriteDto, FavoriteList, FileDiffDto,
-    FinishTicket, FinishedTicket, Handoff, Health, HookEventDto, HookEventList, HookKindDto,
-    HookReplyDto, InboxList, LoginCode, LoginDto, MarkFavorite, MergeRetryDto, MoveStep,
-    MoveTicket, NextPlanning, NextPlanningClaim, NoteDto, NoteList, PassReportDto, PauseDispatcher,
-    PreviewPrompt, Problem, ProjectDto, ProjectList, PromoteNote, PromotedNote, PromptDetail,
-    PromptKindDto, PromptListDto, PromptPreviewDto, QuestionCommentDto, QuestionDetailDto,
-    QuestionList, RUN_HEADER, RebaseCustomization, ReleaseBudget, ReleaseTicket, RenameBoard,
-    RenameProject, RepositoryList, ResolveDocComment, RestoreBackup, RestoreStarted, RetryMerge,
-    ReturnReview, RunDto, RunList, RunOutput, RunnerList, SESSION_HEADER, SaveThemeSettings,
-    SecretsHealth, SeenNote, SessionChangesDto, SessionDetailDto, SessionDto, SessionList,
-    SetBoardRepository, SetPrompt, SetQuestionDependencies, SetQuestionTickets, SetRunToken,
-    StartLogin, StartRun, StartTicket, StartedTicket, StepUpCode, SubmitResearch, ThemeDto,
-    ThemeListDto, ThemeSettingsDto, TicketDetailDto, TicketDto, TicketList, TranscriptPageDto,
-    TurnOffCode, UpdateAccount, UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig,
-    UpdateTicket, WritePlan,
+    BudgetList, CLAUDE_CODE_CLIENT, CLIENT_HEADER, CWD_HEADER, CatalogDto, CatalogSourceDto,
+    CatalogSourceListDto, ChangeStep, ChooseTheme, ClaimPlanning, ClaimSession, ClaimTicket,
+    CommentDto, CommentList, ConfirmationDto, CostReportDto, CreateAccount, CreateAccountLogin,
+    CreateBoard, CreateCustomization, CreateNote, CreateProject, CreateQuestion, CreateTicket,
+    CustomizationDto, CustomizationList, DecideQuestion, DispatcherConfigView, DispatcherStatusDto,
+    DocCommentDto, DocCommentListDto, DocListDto, DropNote, EffectiveDto, ExtensionPointDto,
+    FavoriteDto, FavoriteList, FileDiffDto, FinishTicket, FinishedTicket, Handoff, Health,
+    HookEventDto, HookEventList, HookKindDto, HookReplyDto, InboxList, LoginCode, LoginDto,
+    MarkFavorite, MergeRetryDto, MoveStep, MoveTicket, NextPlanning, NextPlanningClaim, NoteDto,
+    NoteList, PassReportDto, PauseDispatcher, PreviewPrompt, Problem, ProjectDto, ProjectList,
+    PromoteNote, PromotedNote, PromptDetail, PromptKindDto, PromptListDto, PromptPreviewDto,
+    QuestionCommentDto, QuestionDetailDto, QuestionList, RUN_HEADER, RebaseCustomization,
+    ReleaseBudget, ReleaseTicket, RenameBoard, RenameProject, RepositoryList, ResolveDocComment,
+    RestoreBackup, RestoreStarted, RetryMerge, ReturnReview, RunDto, RunList, RunOutput,
+    RunnerList, SESSION_HEADER, SaveThemeSettings, SecretsHealth, SeenNote, SessionChangesDto,
+    SessionDetailDto, SessionDto, SessionList, SetBoardRepository, SetPrompt,
+    SetQuestionDependencies, SetQuestionTickets, SetRunToken, StartLogin, StartRun, StartTicket,
+    StartedTicket, StepUpCode, SubmitResearch, ThemeDto, ThemeListDto, ThemeSettingsDto,
+    TicketDetailDto, TicketDto, TicketList, TranscriptPageDto, TurnOffCode, UpdateAccount,
+    UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig, UpdateTicket, WritePlan,
+    cwd_header_value,
 };
 use nullradix_app::auth::Secret;
 use serde::de::DeserializeOwned;
@@ -85,11 +86,15 @@ fn is_transient(error: &ureq::Error) -> bool {
     }
 }
 
-/// The run and session of an agent the caller works in; the daemon refuses its decisions.
+/// The run and session of an agent, or the folder of a Claude Code session; its decisions fail.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentContext {
     pub run: Option<String>,
     pub session: Option<String>,
+    /// Set when the caller is an interactive Claude Code session, which names no run or session.
+    pub claude_code: bool,
+    /// The folder such a session works in.
+    pub cwd: Option<String>,
 }
 
 impl AgentContext {
@@ -100,7 +105,19 @@ impl AgentContext {
         Self {
             run: read("NULLRADIX_RUN"),
             session: read("NULLRADIX_SESSION"),
+            claude_code: false,
+            cwd: None,
         }
+    }
+
+    /// The same context for a Claude Code session bridge in `cwd`; a run or session keeps its name.
+    #[must_use]
+    pub fn or_claude_code(mut self, cwd: Option<String>) -> Self {
+        if self.run.is_none() && self.session.is_none() {
+            self.claude_code = true;
+            self.cwd = cwd;
+        }
+        self
     }
 }
 
@@ -119,6 +136,17 @@ impl Middleware for AgentHeaders {
                 let value = HeaderValue::from_str(value)
                     .unwrap_or_else(|_| HeaderValue::from_static("agent"));
                 request.headers_mut().insert(name, value);
+            }
+        }
+        if self.0.claude_code {
+            request
+                .headers_mut()
+                .insert(CLIENT_HEADER, HeaderValue::from_static(CLAUDE_CODE_CLIENT));
+            // the encoded folder is plain ASCII; the daemon drops one it finds too long
+            if let Some(cwd) = &self.0.cwd
+                && let Ok(value) = HeaderValue::from_str(&cwd_header_value(cwd))
+            {
+                request.headers_mut().insert(CWD_HEADER, value);
             }
         }
         next.handle(request)
@@ -2313,6 +2341,9 @@ mod tests {
             dependency_graph: Arc::new(
                 nullradix_app::dependency_graph::DependencyGraphService::new(store.clone()),
             ),
+            spec_progress: Arc::new(nullradix_app::docs::progress::SpecProgressService::new(
+                store.clone(),
+            )),
             comments,
             questions,
             worktrees,
@@ -3016,6 +3047,7 @@ mod tests {
         let agent = plain.with_context(AgentContext {
             run: Some(String::from("run-1")),
             session: Some(String::from("session 1")),
+            ..AgentContext::default()
         });
         agent.list_themes().unwrap();
         let head = heads.recv().unwrap();
@@ -3029,6 +3061,7 @@ mod tests {
         let odd = agent.with_timeout(PATIENT).with_context(AgentContext {
             run: Some(String::from("bad\nvalue")),
             session: None,
+            ..AgentContext::default()
         });
         odd.list_themes().unwrap();
         let head = heads.recv().unwrap();
@@ -3039,6 +3072,53 @@ mod tests {
         let limited = agent.with_timeout(PATIENT);
         limited.list_themes().unwrap();
         assert!(heads.recv().unwrap().contains("x-nullradix-run: run-1"));
+    }
+
+    #[test]
+    fn a_claude_code_session_names_its_client_and_folder_and_a_run_keeps_its_own_name() {
+        let (address, heads) = spawn_echo_daemon();
+        let token = Secret::parse(&"c".repeat(64)).unwrap();
+        let client = Client::new(address, PATIENT, PATIENT).with_token(token);
+        let folder = String::from("C:\\Work\\\u{c4}rch\u{e9}s \u{1f600}");
+
+        let session = AgentContext::default().or_claude_code(Some(folder.clone()));
+        client.clone().with_context(session).list_themes().unwrap();
+        let head = heads.recv().unwrap();
+        assert!(
+            head.contains("x-nullradix-client: claude-code\r\n"),
+            "{head}"
+        );
+        let cwd = format!("x-nullradix-cwd: {}\r\n", cwd_header_value(&folder)).to_lowercase();
+        assert!(head.contains(&cwd), "{head}");
+        assert!(head.is_ascii(), "{head}");
+        assert!(!head.contains("x-nullradix-run"), "{head}");
+
+        let nowhere = AgentContext::default().or_claude_code(None);
+        client.clone().with_context(nowhere).list_themes().unwrap();
+        let head = heads.recv().unwrap();
+        assert!(
+            head.contains("x-nullradix-client: claude-code\r\n"),
+            "{head}"
+        );
+        assert!(!head.contains("x-nullradix-cwd"), "{head}");
+
+        for named in [
+            AgentContext {
+                run: Some(String::from("run-1")),
+                ..AgentContext::default()
+            },
+            AgentContext {
+                session: Some(String::from("s-1")),
+                ..AgentContext::default()
+            },
+        ] {
+            let context = named.clone().or_claude_code(Some(folder.clone()));
+            assert_eq!(context, named, "a named agent is no Claude Code session");
+            client.clone().with_context(context).list_themes().unwrap();
+            let head = heads.recv().unwrap();
+            assert!(!head.contains("x-nullradix-client"), "{head}");
+            assert!(!head.contains("x-nullradix-cwd"), "{head}");
+        }
     }
 
     #[test]

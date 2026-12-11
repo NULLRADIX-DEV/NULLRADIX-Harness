@@ -1577,6 +1577,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/tickets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["doc_tickets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/boards/{boardId}/known-values": {
         parameters: {
             query?: never;
@@ -1731,6 +1747,22 @@ export interface paths {
         get: operations["list_questions"];
         put?: never;
         post: operations["create_question"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/spec-progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["spec_progress"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4165,7 +4197,7 @@ export interface components {
             /** @description 1 to 4000 characters. */
             text: string;
         };
-        /** @description A new entry; an agent's lands as a proposal unless it is a plain experience. */
+        /** @description A new entry; one of an agent or a Claude Code session is active at once, `always` included. */
         CreateMemory: {
             always?: boolean;
             /** @description Board id, for board scopes. */
@@ -4310,7 +4342,7 @@ export interface components {
             /** @description Skills first, then output styles, each by name. */
             items: components["schemas"]["CustomizationDto"][];
         };
-        /** @description A decision on a proposal. */
+        /** @description A decision on a proposal left from before agents wrote at once. */
         DecideMemory: {
             /** @description Why, at most 1000 characters. */
             note?: string | null;
@@ -4700,6 +4732,31 @@ export interface components {
          * @enum {string}
          */
         DocSourceStateDto: "ready" | "no-repository" | "no-checkout" | "checkout-gone";
+        /** @description A ticket whose spec points at a document, with the place of the document it came from. */
+        DocTicketDto: {
+            column: components["schemas"]["ColumnDto"];
+            /**
+             * Format: int32
+             * @description Included; none without a source line.
+             */
+            endLine?: number | null;
+            /** @description The heading of its `Source:` line; none without a heading or a source line. */
+            heading?: string | null;
+            key: string;
+            /**
+             * Format: int32
+             * @description From 1; none without a source line.
+             */
+            startLine?: number | null;
+            status: components["schemas"]["TicketStatusDto"];
+            title: string;
+        };
+        DocTicketsDto: {
+            /** @description By start line, tickets without a source last, then by key; at most 500. */
+            items: components["schemas"]["DocTicketDto"][];
+            /** @description More than 500 tickets matched; the lowest numbers are listed. */
+            truncated: boolean;
+        };
         /** @enum {string} */
         DoneGroupingDto: "time" | "spec";
         /** @description Why a draft run gave no drafts. */
@@ -5231,7 +5288,7 @@ export interface components {
             /** Format: uuid */
             projectId?: string | null;
             projectKey?: string | null;
-            /** @description `run:<id>` or `session:<id>` for entries an agent proposed. */
+            /** @description `run:<id>`, `session:<id>` or `claude-code:<key or none>` for entries an agent wrote. */
             proposedBy?: string | null;
             scope: components["schemas"]["MemoryScopeDto"];
             /** @description The file of a sync source the entry comes from, relative to the source. */
@@ -6831,6 +6888,40 @@ export interface components {
         };
         /** @enum {string} */
         SourceDto: "custom" | "standard";
+        /** @description The tickets of one spec by group; every ticket is in one group. */
+        SpecProgressDto: {
+            /** Format: int32 */
+            blocked: number;
+            /** Format: int32 */
+            done: number;
+            /**
+             * Format: int32
+             * @description In planning or in progress.
+             */
+            inProgress: number;
+            /** Format: int32 */
+            notNeeded: number;
+            /**
+             * Format: int32
+             * @description In the backlog or planned, with every dependency met.
+             */
+            open: number;
+            spec: string;
+            /**
+             * Format: int32
+             * @description Every group but `notNeeded`.
+             */
+            total: number;
+            /**
+             * Format: int32
+             * @description Still ahead of the work and waiting on a dependency that is open.
+             */
+            waiting: number;
+        };
+        SpecProgressListDto: {
+            /** @description By spec. */
+            items: components["schemas"]["SpecProgressDto"][];
+        };
         /** @description A Claude run to start from the dispatcher configuration; the scheduler uses the same use case. */
         StartDispatchRunBody: {
             /** @description Absolute working directory on the daemon's machine. */
@@ -11259,7 +11350,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `memory-proposer-unknown`: an agent names no run or session */
+            /** @description `memory-writer-unknown`: an agent names no run, session or Claude Code client */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -11268,7 +11359,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `memory-proposal-limit`: the run or session proposed too much */
+            /** @description `memory-write-limit`: the run, session or Claude Code project wrote too much in the last day */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14509,6 +14600,60 @@ export interface operations {
             };
         };
     };
+    doc_tickets: {
+        parameters: {
+            query: {
+                /** @description Path of the document relative to the checkout, such as `docs/adr/0001-x.md`. */
+                path: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tickets of the project whose spec is the path, the file name without `.md` or the topic of the document; `heading` and lines only when their `Source:` line names this document */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocTicketsDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of a board */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `query-invalid`, `path-invalid` for an id that is no UUID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     board_known_values: {
         parameters: {
             query?: never;
@@ -15284,6 +15429,57 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    spec_progress: {
+        parameters: {
+            query?: {
+                /** @description Lists only the specs with a ticket on this board; the counts stay project-wide. */
+                boardId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpecProgressListDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found`, `board-not-found` for a board of another project */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `path-invalid` or `query-invalid` for an id that is no UUID */
             422: {
                 headers: {
                     [name: string]: unknown;

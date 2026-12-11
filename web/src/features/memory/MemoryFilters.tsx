@@ -93,6 +93,16 @@ export function MemoryFilters({
             />
             <span>All areas</span>
           </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={filter.agents}
+              onChange={(event) => {
+                onChange({ ...filter, agents: event.target.checked });
+              }}
+            />
+            <span>New from agents</span>
+          </label>
         </>
       )}
       <Select

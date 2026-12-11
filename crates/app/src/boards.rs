@@ -375,6 +375,29 @@ impl BoardService {
         }
     }
 
+    /// Key of the one project whose boards claim the repository holding `path` on `runner`.
+    pub async fn project_key_at(
+        &self,
+        runner: Id<Runner>,
+        path: &str,
+    ) -> Result<Option<String>, AppError> {
+        // a folder that cannot be located names none: a lookup for a label never fails a write
+        let checkout = match self.runners.key(runner, path).await {
+            Ok(Some(checkout)) => checkout,
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                tracing::warn!(code = error.code(), "cannot locate the folder of a writer");
+                return Ok(None);
+            }
+        };
+        let boards = self.repository.list_by_checkout(runner, &checkout).await?;
+        let mut keys = boards.into_iter().map(|summary| summary.project_key);
+        let Some(first) = keys.next() else {
+            return Ok(None);
+        };
+        Ok(keys.all(|key| key == first).then_some(first))
+    }
+
     /// Deletes the board with its tickets; open ones only with `delete_open`, as in legacy.
     pub async fn delete(
         &self,
