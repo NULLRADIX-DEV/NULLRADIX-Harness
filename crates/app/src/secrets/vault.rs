@@ -236,6 +236,12 @@ impl fmt::Debug for Sealed {
 pub struct Plaintext(Zeroizing<Vec<u8>>);
 
 impl Plaintext {
+    /// Wraps a secret held elsewhere, so it is wiped on drop.
+    #[must_use]
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self(Zeroizing::new(bytes))
+    }
+
     #[must_use]
     pub fn expose(&self) -> &[u8] {
         &self.0

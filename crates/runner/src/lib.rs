@@ -17,6 +17,7 @@ mod local;
 mod log_scan;
 mod login_process;
 mod merge;
+mod notify;
 mod oauth_refresh;
 mod plugin;
 mod protocol;
@@ -36,6 +37,7 @@ pub use detached::LocalDetached;
 pub use local::{LocalRunner, SupervisorCommand};
 pub use login_process::LocalLoginRunner;
 pub use merge::LocalMergeGit;
+pub use notify::{CurlPost, DiscordChannel, NtfyChannel, Post, PostAnswer, PostRequest};
 pub use oauth_refresh::{
     CLIENT_ID, CurlTokenEndpoint, LocalLoginRenewal, TOKEN_URL, TokenEndpoint, TokenReply,
 };

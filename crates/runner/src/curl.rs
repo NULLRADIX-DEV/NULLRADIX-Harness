@@ -1,8 +1,12 @@
 //! Runs `curl`, shipped by every supported system, with the request as a config on stdin.
 
+use std::fmt::Write as _;
+use std::net::IpAddr;
 use std::process::Stdio;
 use std::time::Duration;
 
+use async_trait::async_trait;
+use nullradix_domain::{CatalogUrl, EndpointHost, Reach, is_public_address};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 /// Largest answer read; a bigger one fails the request.
@@ -27,6 +31,78 @@ pub(crate) fn pinned(url: &str) -> &'static str {
     } else {
         "max-redirs = 0\n"
     }
+}
+
+/// Looks up the addresses of a host name.
+#[async_trait]
+pub(crate) trait Resolve: Send + Sync {
+    async fn resolve(&self, host: &str, port: u16) -> std::io::Result<Vec<IpAddr>>;
+}
+
+pub(crate) struct SystemResolver;
+
+#[async_trait]
+impl Resolve for SystemResolver {
+    async fn resolve(&self, host: &str, port: u16) -> std::io::Result<Vec<IpAddr>> {
+        let addresses = tokio::net::lookup_host((host, port)).await?;
+        Ok(addresses.map(|address| address.ip()).collect())
+    }
+}
+
+/// Host, port and every checked address of the host.
+pub(crate) type Pin = (String, u16, Vec<IpAddr>);
+
+/// Why a host cannot be pinned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PinError {
+    /// The name resolves to an address outside the reach.
+    Refused,
+    /// The name did not resolve.
+    Unreachable,
+}
+
+/// The addresses curl connects to; for a public reach all of them must be public.
+pub(crate) async fn pin_host(
+    resolver: &dyn Resolve,
+    reach: Reach,
+    url: &CatalogUrl,
+) -> Result<Option<Pin>, PinError> {
+    let endpoint = url.endpoint().ok_or(PinError::Refused)?;
+    let host = match endpoint.host {
+        EndpointHost::Address(_) => return Ok(None),
+        EndpointHost::Name(name) => name,
+    };
+    let addresses = resolver
+        .resolve(&host, endpoint.port)
+        .await
+        .map_err(|_| PinError::Unreachable)?;
+    if reach == Reach::Public && addresses.iter().any(|ip| !is_public_address(*ip)) {
+        return Err(PinError::Refused);
+    }
+    if addresses.is_empty() {
+        return Err(PinError::Unreachable);
+    }
+    Ok(Some((host, endpoint.port, addresses)))
+}
+
+/// The config line keeping curl on the checked addresses of a host.
+pub(crate) fn resolve_line(pin: &Pin) -> String {
+    let (host, port, addresses) = pin;
+    let escaped = host.replace('\\', "\\\\").replace('"', "\\\"");
+    let addresses: Vec<String> = addresses
+        .iter()
+        .map(|address| match address {
+            IpAddr::V4(address) => address.to_string(),
+            IpAddr::V6(address) => format!("[{address}]"),
+        })
+        .collect();
+    let mut line = String::new();
+    let _ = writeln!(
+        line,
+        "resolve = \"{escaped}:{port}:{}\"",
+        addresses.join(",")
+    );
+    line
 }
 
 /// Runs curl with a config on stdin, keeping secrets off the command line; the answer has headers.
