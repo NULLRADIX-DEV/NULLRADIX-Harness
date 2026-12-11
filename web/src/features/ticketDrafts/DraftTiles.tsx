@@ -1,6 +1,6 @@
 import { useRef, type KeyboardEvent } from 'react';
 import { Badge } from '../../shared/ui/Badge';
-import { afterText, firstCriterion, hasTitle, type DraftRow } from './draftModel';
+import { afterText, firstCriterion, hasTitle, linesText, type DraftRow } from './draftModel';
 
 function Tile({
   row,
@@ -37,6 +37,14 @@ function Tile({
             <strong className="draft-title muted">Untitled</strong>
           )}
           {criterion !== '' && <span className="muted draft-criterion">{criterion}</span>}
+          {row.source !== undefined && (
+            <span className="muted draft-source">
+              <span>{linesText(row.source)}</span>
+              {row.source.heading != null && row.source.heading !== '' && (
+                <span className="draft-source-heading">{row.source.heading}</span>
+              )}
+            </span>
+          )}
           {(row.dependsOn.length > 0 || row.labels.length > 0) && (
             <span className="draft-meta">
               {row.dependsOn.length > 0 && (

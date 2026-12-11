@@ -1,4 +1,4 @@
-import type { DraftInput, DraftItem } from './queries';
+import type { DraftInput, DraftItem, DraftSource } from './queries';
 
 // The daemon refuses a longer text; the count and the button follow the same limit.
 export const TEXT_MAX = 32768;
@@ -42,6 +42,8 @@ export interface DraftRow {
   steps: DraftStep[];
   labels: string[];
   dependsOn: number[];
+  // where in the document the draft comes from; none for a text
+  source?: DraftSource;
 }
 
 export function rowsOf(items: readonly DraftItem[]): DraftRow[] {
@@ -53,6 +55,7 @@ export function rowsOf(items: readonly DraftItem[]): DraftRow[] {
     steps: item.steps.map((text, at) => ({ id: at, text })),
     labels: [...item.labels],
     dependsOn: [...item.dependsOn],
+    ...(item.source == null ? {} : { source: item.source }),
   }));
 }
 
@@ -69,7 +72,15 @@ export function inputOf(row: DraftRow): DraftInput {
     steps: row.steps.map((step) => trimText(step.text)).filter((text) => text !== ''),
     labels: row.labels,
     dependsOn: row.dependsOn,
+    ...(row.source === undefined ? {} : { source: row.source }),
   };
+}
+
+// "Lines 4-9", or "Line 4" when the place is one line.
+export function linesText(source: DraftSource): string {
+  return source.startLine === source.endLine
+    ? `Line ${String(source.startLine)}`
+    : `Lines ${String(source.startLine)}-${String(source.endLine)}`;
 }
 
 // Whether the drafts differ from what the model wrote.

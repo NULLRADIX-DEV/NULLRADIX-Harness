@@ -5,6 +5,7 @@ import { FieldError, FormError } from '../../shared/ui/FormError';
 import { Input } from '../../shared/ui/Input';
 import { Elapsed } from '../runs/RunningRow';
 import { TEXT_MAX, trimText } from './draftModel';
+import type { DraftDocument } from './draftStore';
 
 // The heading of a step takes the focus when the step shows, so the keyboard follows the dialog.
 export function StepHeading({ children }: { children: ReactNode }) {
@@ -89,6 +90,52 @@ export function LoadingStep({ onClose }: { onClose: () => void }) {
   );
 }
 
+// A run from a document is about to start: nothing to type, so only the wait shows.
+export function StartingStep({ title, onClose }: { title: string; onClose: () => void }) {
+  return (
+    <>
+      <StepHeading>Starting...</StepHeading>
+      <p className="muted draft-elapsed">Claude is about to read {title}.</p>
+      <div className="actions">
+        <Button type="button" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+    </>
+  );
+}
+
+// A draft of another document or a text is running: the person may open that one instead.
+export function BusyStep({
+  other,
+  onOpen,
+  onClose,
+}: {
+  other: DraftDocument | null;
+  onOpen: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <>
+      <StepHeading>A draft is already being written</StepHeading>
+      <p className="draft-elapsed">
+        {other === null
+          ? 'Tickets from a text are being written for this board.'
+          : `Tickets for ${other.title} are being written for this board.`}{' '}
+        Only one draft runs at a time.
+      </p>
+      <div className="actions">
+        <Button type="button" variant="primary" onClick={onOpen}>
+          Open that draft
+        </Button>
+        <Button type="button" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+    </>
+  );
+}
+
 export function LoadFailedStep({ onRetry, onClose }: { onRetry: () => void; onClose: () => void }) {
   return (
     <>
@@ -105,12 +152,15 @@ export function LoadFailedStep({ onRetry, onClose }: { onRetry: () => void; onCl
 
 export function WaitingStep({
   since,
+  fromDocument = false,
   pending,
   problem,
   onCancel,
   onDiscard,
 }: {
   since: number;
+  // a document has no text to go back to, so Cancel is the only way out
+  fromDocument?: boolean;
   pending: boolean;
   problem: string | null;
   onCancel: () => void;
@@ -120,16 +170,19 @@ export function WaitingStep({
     <>
       <StepHeading>Writing tickets...</StepHeading>
       <p className="muted draft-elapsed">
-        Claude is reading the description. Elapsed <Elapsed since={since} />
+        Claude is reading the {fromDocument ? 'document' : 'description'}. Elapsed{' '}
+        <Elapsed since={since} />
       </p>
       <FormError message={problem} />
       <div className="actions">
         <Button type="button" disabled={pending} onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="button" variant="ghost" disabled={pending} onClick={onDiscard}>
-          Discard
-        </Button>
+        {!fromDocument && (
+          <Button type="button" variant="ghost" disabled={pending} onClick={onDiscard}>
+            Discard
+          </Button>
+        )}
       </div>
     </>
   );

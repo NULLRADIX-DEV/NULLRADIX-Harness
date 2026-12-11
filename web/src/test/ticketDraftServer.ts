@@ -57,6 +57,9 @@ export function ticketDraftServer(api: ReturnType<typeof fakeApi>) {
   const state = {
     draft: undefined as TicketDraft | undefined,
     starts: [] as string[],
+    // the whole body of each start and accept, as the page sent it
+    startBodies: [] as unknown[],
+    acceptBodies: [] as unknown[],
     accepts: [] as DraftInput[][],
     cancels: 0,
     reads: 0,
@@ -73,8 +76,9 @@ export function ticketDraftServer(api: ReturnType<typeof fakeApi>) {
   }
 
   api.set(`POST ${BOARD_PATH}`, async (request) => {
-    const body = (await request.json()) as { text: string };
-    state.starts.push(body.text);
+    const body = (await request.json()) as { text?: string };
+    state.startBodies.push(body);
+    if (body.text !== undefined) state.starts.push(body.text);
     await state.holds.get('start');
     const response = refused('start');
     if (response) return response;
@@ -96,6 +100,7 @@ export function ticketDraftServer(api: ReturnType<typeof fakeApi>) {
   });
   api.set(`POST ${BOARD_PATH}/${DRAFT_RUN_ID}/accept`, async (request) => {
     const body = (await request.json()) as { drafts: DraftInput[] };
+    state.acceptBodies.push(body);
     state.accepts.push(body.drafts);
     await state.holds.get('accept');
     const response = refused('accept');
