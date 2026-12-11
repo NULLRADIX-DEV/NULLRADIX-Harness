@@ -5169,6 +5169,7 @@
         "tags": [
           "memory"
         ],
+        "summary": "Searches for sources on its own and syncs the ones it made or changed before it answers, so\na large repository makes the request slow.",
         "operationId": "discover_memory_sources",
         "responses": {
           "200": {
@@ -25376,7 +25377,8 @@
         "required": [
           "origin",
           "enabled",
-          "found"
+          "found",
+          "outside"
         ],
         "properties": {
           "enabled": {
@@ -25396,6 +25398,10 @@
           },
           "origin": {
             "$ref": "#/components/schemas/MemoryDiscoveryOriginDto"
+          },
+          "outside": {
+            "type": "boolean",
+            "description": "An import that leaves the folders of its project; it starts switched off."
           }
         }
       },
@@ -25416,7 +25422,8 @@
         "required": [
           "found",
           "added",
-          "missing"
+          "missing",
+          "skipped"
         ],
         "properties": {
           "added": {
@@ -25436,6 +25443,30 @@
             "format": "int64",
             "description": "Known sources not found again.",
             "minimum": 0
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryDiscoverySkippedDto"
+            },
+            "description": "Places left out on purpose."
+          }
+        }
+      },
+      "MemoryDiscoverySkippedDto": {
+        "type": "object",
+        "description": "A place a search left out, and why.",
+        "required": [
+          "path",
+          "reason"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "`link`: the path is a link, which is never followed."
           }
         }
       },

@@ -83,6 +83,8 @@ pub struct MemoryDiscoveryDto {
     pub enabled: bool,
     /// False once the file or folder is gone.
     pub found: bool,
+    /// An import that leaves the folders of its project; it starts switched off.
+    pub outside: bool,
 }
 
 impl From<DiscoveredSource> for MemoryDiscoveryDto {
@@ -92,6 +94,7 @@ impl From<DiscoveredSource> for MemoryDiscoveryDto {
             from: source.from,
             enabled: !source.off,
             found: source.found,
+            outside: source.outside,
         }
     }
 }
@@ -172,7 +175,7 @@ pub struct SwitchMemorySource {
 }
 
 /// What a search for sources found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryDiscoveryReportDto {
     /// Sources found, new or known.
@@ -181,6 +184,17 @@ pub struct MemoryDiscoveryReportDto {
     pub added: u64,
     /// Known sources not found again.
     pub missing: u64,
+    /// Places left out on purpose.
+    pub skipped: Vec<MemoryDiscoverySkippedDto>,
+}
+
+/// A place a search left out, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryDiscoverySkippedDto {
+    pub path: String,
+    /// `link`: the path is a link, which is never followed.
+    pub reason: String,
 }
 
 impl From<DiscoveryReport> for MemoryDiscoveryReportDto {
@@ -189,6 +203,14 @@ impl From<DiscoveryReport> for MemoryDiscoveryReportDto {
             found: report.found,
             added: report.added,
             missing: report.missing,
+            skipped: report
+                .skipped
+                .into_iter()
+                .map(|skipped| MemoryDiscoverySkippedDto {
+                    path: skipped.path,
+                    reason: skipped.reason.to_owned(),
+                })
+                .collect(),
         }
     }
 }
@@ -523,6 +545,7 @@ pub(crate) async fn switch_memory_source(
     Ok(Json(source.into()))
 }
 
+/// Searches for sources and syncs the new, returned and lost ones inline before it answers.
 #[utoipa::path(
     post,
     path = "/memory/sources/discover",

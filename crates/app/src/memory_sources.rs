@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    DiscoveredSource, FolderRules, Id, MemoryDraft, MemoryEntry, MemoryScope, MemorySource,
-    MemorySourceChanges, MemorySourceKind, MemoryState, SOURCE_FILES_MAX, SourceError, Timestamp,
-    Validity, Version, content_hash, parse_source_file, source_error_text, source_path,
-    source_path_key,
+    DiscoveredSource, FolderRules, Id, MemoryChanges, MemoryDraft, MemoryEntry, MemoryScope,
+    MemorySource, MemorySourceChanges, MemorySourceKind, MemoryState, SOURCE_FILES_MAX,
+    SourceError, Timestamp, Validity, Version, content_hash, parse_source_file, source_error_text,
+    source_path, source_path_key,
 };
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -24,7 +24,7 @@ mod discovery;
 pub use discovery::{
     BoardTargets, DISCOVERY_FEED_ID, DISCOVERY_KEY, Discovery, DiscoveryEdit, DiscoveryEnvironment,
     DiscoveryFiles, DiscoveryReport, DiscoveryRepository, DiscoveryTargets, FoundFiles,
-    ProjectRoots, source_discovered, source_not_discovered,
+    ProjectRoots, SkippedSource, source_discovered, source_not_discovered,
 };
 
 /// Rounds a sync repeats when the person flipped the switch of its source meanwhile.
@@ -513,6 +513,45 @@ impl MemorySourceService {
             Some(discovery) => discovery.state().await,
             None => Ok(nullradix_domain::DiscoveryState::default()),
         }
+    }
+
+    /// Moves a source to another scope; the entries it made follow unless the person moved them.
+    async fn rescope(&self, id: Id<MemorySource>, scope: MemoryScope) -> Result<(), AppError> {
+        let current = self.stored(id).await?.source;
+        let (old, version) = (current.record().scope, current.record().version);
+        let now = self.clock.now();
+        let next = current.edited(
+            MemorySourceChanges {
+                scope: Some(scope),
+                ..MemorySourceChanges::default()
+            },
+            now,
+        );
+        if next == current {
+            return Ok(());
+        }
+        let change = self.sources.update(&next, version).await?;
+        self.signal.notify(&change);
+        for state in self.entries.source_files(id).await? {
+            let mut write = self.entries.begin().await?;
+            let Some(entry) = write.source_entry(id, &state.path).await? else {
+                continue;
+            };
+            if entry.record().scope != old {
+                continue;
+            }
+            let changes = MemoryChanges {
+                scope: Some(scope),
+                ..MemoryChanges::default()
+            };
+            let Ok(moved) = entry.edited(changes, now) else {
+                continue;
+            };
+            let change = write.update(&moved, entry.record().version).await?;
+            write.commit().await?;
+            self.signal.notify(&change);
+        }
+        Ok(())
     }
 
     /// Syncs the source now; a sync already running for it is a conflict.

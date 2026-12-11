@@ -153,7 +153,8 @@
       "json": {
         "added": 2,
         "found": 2,
-        "missing": 0
+        "missing": 0,
+        "skipped": []
       },
       "status": 200
     }
@@ -174,7 +175,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "user-claude-md"
+              "origin": "user-claude-md",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -198,7 +200,8 @@
               "enabled": true,
               "found": true,
               "from": "<WORK>/claude-config/CLAUDE.md",
-              "origin": "import"
+              "origin": "import",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -280,7 +283,8 @@
       "json": {
         "added": 5,
         "found": 7,
-        "missing": 0
+        "missing": 0,
+        "skipped": []
       },
       "status": 200
     }
@@ -301,7 +305,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "user-claude-md"
+              "origin": "user-claude-md",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -325,7 +330,8 @@
               "enabled": true,
               "found": true,
               "from": "<WORK>/claude-config/CLAUDE.md",
-              "origin": "import"
+              "origin": "import",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -349,7 +355,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "repository-claude-md"
+              "origin": "repository-claude-md",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -373,7 +380,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "repository-claude-md"
+              "origin": "repository-claude-md",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -394,13 +402,14 @@
             "boardId": null,
             "createdAt": "<TIME>",
             "discovery": {
-              "enabled": true,
+              "enabled": false,
               "found": true,
               "from": "<WORK>/arches/CLAUDE.md",
-              "origin": "import"
+              "origin": "import",
+              "outside": true
             },
             "entries": {
-              "active": 1,
+              "active": 0,
               "archived": 0
             },
             "id": "<ID-11>",
@@ -421,7 +430,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "remember"
+              "origin": "remember",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -445,7 +455,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "claude-memory"
+              "origin": "claude-memory",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -483,7 +494,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "user-claude-md"
+              "origin": "user-claude-md",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -507,7 +519,8 @@
               "enabled": true,
               "found": true,
               "from": "<WORK>/claude-config/CLAUDE.md",
-              "origin": "import"
+              "origin": "import",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -531,7 +544,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "repository-claude-md"
+              "origin": "repository-claude-md",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -555,7 +569,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "repository-claude-md"
+              "origin": "repository-claude-md",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -576,13 +591,14 @@
             "boardId": null,
             "createdAt": "<TIME>",
             "discovery": {
-              "enabled": true,
+              "enabled": false,
               "found": true,
               "from": "<WORK>/arches/CLAUDE.md",
-              "origin": "import"
+              "origin": "import",
+              "outside": true
             },
             "entries": {
-              "active": 1,
+              "active": 0,
               "archived": 0
             },
             "id": "<ID-11>",
@@ -603,7 +619,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "remember"
+              "origin": "remember",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -627,7 +644,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "claude-memory"
+              "origin": "claude-memory",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -659,7 +677,46 @@
       "json": {
         "added": 0,
         "found": 7,
-        "missing": 0
+        "missing": 0,
+        "skipped": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the person switches the import from outside the repository on",
+    "request": {
+      "body": {
+        "enabled": true
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/sources/<ID-11>/enabled"
+    },
+    "response": {
+      "json": {
+        "boardId": null,
+        "createdAt": "<TIME>",
+        "discovery": {
+          "enabled": true,
+          "found": true,
+          "from": "<WORK>/arches/CLAUDE.md",
+          "origin": "import",
+          "outside": true
+        },
+        "entries": {
+          "active": 1,
+          "archived": 0
+        },
+        "id": "<ID-11>",
+        "kind": "claude-md",
+        "lastError": null,
+        "lastSyncedAt": "<TIME>",
+        "path": "<WORK>/doc/Rules.md",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "scope": "project",
+        "updatedAt": "<TIME>",
+        "version": 1
       },
       "status": 200
     }
@@ -825,7 +882,8 @@
           "enabled": false,
           "found": true,
           "from": null,
-          "origin": "repository-claude-md"
+          "origin": "repository-claude-md",
+          "outside": false
         },
         "entries": {
           "active": 0,
@@ -892,7 +950,8 @@
       "json": {
         "added": 0,
         "found": 7,
-        "missing": 0
+        "missing": 0,
+        "skipped": []
       },
       "status": 200
     }
@@ -916,7 +975,8 @@
             "enabled": false,
             "found": true,
             "from": null,
-            "origin": "repository-claude-md"
+            "origin": "repository-claude-md",
+            "outside": false
           },
           "entries": {
             "active": 0,
@@ -956,7 +1016,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "user-claude-md"
+              "origin": "user-claude-md",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -980,7 +1041,8 @@
               "enabled": true,
               "found": true,
               "from": "<WORK>/claude-config/CLAUDE.md",
-              "origin": "import"
+              "origin": "import",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -1004,7 +1066,8 @@
               "enabled": false,
               "found": true,
               "from": null,
-              "origin": "repository-claude-md"
+              "origin": "repository-claude-md",
+              "outside": false
             },
             "entries": {
               "active": 0,
@@ -1028,7 +1091,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "repository-claude-md"
+              "origin": "repository-claude-md",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -1052,7 +1116,8 @@
               "enabled": true,
               "found": true,
               "from": "<WORK>/arches/CLAUDE.md",
-              "origin": "import"
+              "origin": "import",
+              "outside": true
             },
             "entries": {
               "active": 1,
@@ -1076,7 +1141,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "remember"
+              "origin": "remember",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -1100,7 +1166,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "claude-memory"
+              "origin": "claude-memory",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -1197,7 +1264,8 @@
           "enabled": true,
           "found": true,
           "from": null,
-          "origin": "repository-claude-md"
+          "origin": "repository-claude-md",
+          "outside": false
         },
         "entries": {
           "active": 1,
@@ -1433,7 +1501,8 @@
       "json": {
         "added": 0,
         "found": 6,
-        "missing": 1
+        "missing": 1,
+        "skipped": []
       },
       "status": 200
     }
@@ -1454,7 +1523,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "user-claude-md"
+              "origin": "user-claude-md",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -1478,7 +1548,8 @@
               "enabled": true,
               "found": true,
               "from": "<WORK>/claude-config/CLAUDE.md",
-              "origin": "import"
+              "origin": "import",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -1502,7 +1573,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "repository-claude-md"
+              "origin": "repository-claude-md",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -1526,7 +1598,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "repository-claude-md"
+              "origin": "repository-claude-md",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -1550,7 +1623,8 @@
               "enabled": true,
               "found": false,
               "from": "<WORK>/arches/CLAUDE.md",
-              "origin": "import"
+              "origin": "import",
+              "outside": true
             },
             "entries": {
               "active": 0,
@@ -1574,7 +1648,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "remember"
+              "origin": "remember",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -1598,7 +1673,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "claude-memory"
+              "origin": "claude-memory",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -1665,7 +1741,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "user-claude-md"
+              "origin": "user-claude-md",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -1689,7 +1766,8 @@
               "enabled": true,
               "found": true,
               "from": "<WORK>/claude-config/CLAUDE.md",
-              "origin": "import"
+              "origin": "import",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -1713,7 +1791,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "repository-claude-md"
+              "origin": "repository-claude-md",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -1737,7 +1816,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "repository-claude-md"
+              "origin": "repository-claude-md",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -1761,7 +1841,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "remember"
+              "origin": "remember",
+              "outside": false
             },
             "entries": {
               "active": 1,
@@ -1785,7 +1866,8 @@
               "enabled": true,
               "found": true,
               "from": null,
-              "origin": "claude-memory"
+              "origin": "claude-memory",
+              "outside": false
             },
             "entries": {
               "active": 1,

@@ -1026,6 +1026,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /**
+         * Searches for sources on its own and syncs the ones it made or changed before it answers, so
+         *     a large repository makes the request slow.
+         */
         post: operations["discover_memory_sources"];
         delete?: never;
         options?: never;
@@ -5447,6 +5451,8 @@ export interface components {
             /** @description The file whose `@path` import named this one. */
             from?: string | null;
             origin: components["schemas"]["MemoryDiscoveryOriginDto"];
+            /** @description An import that leaves the folders of its project; it starts switched off. */
+            outside: boolean;
         };
         /**
          * @description Where a discovered source comes from.
@@ -5470,6 +5476,14 @@ export interface components {
              * @description Known sources not found again.
              */
             missing: number;
+            /** @description Places left out on purpose. */
+            skipped: components["schemas"]["MemoryDiscoverySkippedDto"][];
+        };
+        /** @description A place a search left out, and why. */
+        MemoryDiscoverySkippedDto: {
+            path: string;
+            /** @description `link`: the path is a link, which is never followed. */
+            reason: string;
         };
         /** @description A memory entry; timestamps are Unix milliseconds. */
         MemoryDto: {

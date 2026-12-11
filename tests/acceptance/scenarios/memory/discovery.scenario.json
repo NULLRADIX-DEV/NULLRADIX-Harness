@@ -197,6 +197,16 @@
       }
     },
     {
+      "name": "the person switches the import from outside the repository on",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/memory/sources/{{rules}}/enabled",
+        "body": {
+          "enabled": true
+        }
+      }
+    },
+    {
       "name": "rules from CLAUDE.md files are always",
       "http": {
         "method": "GET",

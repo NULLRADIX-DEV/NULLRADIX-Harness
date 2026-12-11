@@ -29,7 +29,14 @@ function source(overrides: Partial<MemorySource> = {}): MemorySource {
 }
 
 function found(overrides: Partial<MemoryDiscovery> = {}): MemoryDiscovery {
-  return { origin: 'repository-claude-md', from: null, enabled: true, found: true, ...overrides };
+  return {
+    origin: 'repository-claude-md',
+    from: null,
+    enabled: true,
+    found: true,
+    outside: false,
+    ...overrides,
+  };
 }
 
 function sync(overrides: Partial<MemorySync> = {}): MemorySync {
@@ -237,7 +244,9 @@ describe('MemorySourcesSection', () => {
       name: 'Use this source /work/arches/CLAUDE.md',
     });
     await userEvent.click(toggle);
-    expect(await panel.findByText(/Switched off: its entries are archived/)).toBeInTheDocument();
+    expect(
+      await panel.findByText(/Switched off: its entries are archived, except ones you restored/),
+    ).toBeInTheDocument();
     expect(panel.getByRole('switch', { name: /Use this source/ })).not.toBeChecked();
     expect(panel.getByRole('button', { name: /Sync now/ })).toBeDisabled();
     expect(panel.getByRole('listitem')).toHaveTextContent('0 active, 1 archived');
@@ -249,6 +258,48 @@ describe('MemorySourcesSection', () => {
       api.requests(`PUT /api/v1/memory/sources/${ID}/enabled`).map((r) => r.clone().json()),
     );
     expect(bodies).toEqual([{ enabled: false }, { enabled: true }]);
+  });
+
+  it('says that an import from outside the repository starts off', async () => {
+    fakeApi({
+      [LIST]: () =>
+        json(200, {
+          items: [
+            source({
+              kind: 'claude-md',
+              path: '/work/doc/Rules.md',
+              discovery: found({ origin: 'import', enabled: false, outside: true }),
+            }),
+          ],
+        }),
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    expect(
+      await panel.findByText('Imported from outside the repository; switch on to use.'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows that the switch is updating while the request runs', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fakeApi({
+      [LIST]: () => json(200, { items: [source({ kind: 'claude-md', discovery: found() })] }),
+      [`PUT /api/v1/memory/sources/${ID}/enabled`]: async () => {
+        await gate;
+        return json(200, source({ kind: 'claude-md', discovery: found({ enabled: false }) }));
+      },
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('switch', { name: /Use this source/ }));
+    expect(await panel.findByText('Updating...')).toBeInTheDocument();
+    release();
+    await waitFor(() => {
+      expect(panel.queryByText('Updating...')).toBeNull();
+    });
   });
 
   it('shows why a switch failed', async () => {
@@ -304,12 +355,20 @@ describe('MemorySourcesSection', () => {
   it('searches for sources on demand and tells what it found', async () => {
     const api = fakeApi({
       [LIST]: () => json(200, { items: [] }),
-      'POST /api/v1/memory/sources/discover': () => json(200, { found: 7, added: 5, missing: 1 }),
+      'POST /api/v1/memory/sources/discover': () =>
+        json(200, {
+          found: 7,
+          added: 5,
+          missing: 1,
+          skipped: [{ path: '/home/anna/.claude/CLAUDE.md', reason: 'link' }],
+        }),
     });
     renderApp('/settings#memory-sources');
     const panel = await section();
     await userEvent.click(await panel.findByRole('button', { name: 'Find sources' }));
-    expect(await screen.findByText('Search done: 7 found, 5 new, 1 gone.')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Search done: 7 found, 5 new, 1 gone, 1 skipped: link.'),
+    ).toBeInTheDocument();
     expect(api.requests('POST /api/v1/memory/sources/discover')).toHaveLength(1);
   });
 

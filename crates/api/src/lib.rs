@@ -248,8 +248,8 @@ pub use memory::{
 };
 pub use memory_sources::{
     CreateMemorySource, MemoryDiscoveryDto, MemoryDiscoveryOriginDto, MemoryDiscoveryReportDto,
-    MemoryImportDto, MemorySourceDto, MemorySourceEntriesDto, MemorySourceKindDto,
-    MemorySourceList, MemorySyncDto, SwitchMemorySource, UpdateMemorySource,
+    MemoryDiscoverySkippedDto, MemoryImportDto, MemorySourceDto, MemorySourceEntriesDto,
+    MemorySourceKindDto, MemorySourceList, MemorySyncDto, SwitchMemorySource, UpdateMemorySource,
 };
 pub use merge::{
     MergeJobDto, MergeJobList, MergeOutcomeDto, MergePhaseDto, MergeRetryDto, RetryMerge,

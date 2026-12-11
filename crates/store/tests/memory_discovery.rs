@@ -66,10 +66,32 @@ impl World {
     }
 
     fn set_projects(&self, folders: &[&Path]) {
-        *self.targets.0.lock().unwrap() = vec![ProjectRoots {
-            key: String::from("ARC"),
-            roots: folders.iter().map(|path| text(path)).collect(),
-        }];
+        self.set_areas(&[("ARC", folders)]);
+    }
+
+    /// The projects discovery looks at, each with the folders of its repositories.
+    fn set_areas(&self, areas: &[(&str, &[&Path])]) {
+        *self.targets.0.lock().unwrap() = areas
+            .iter()
+            .map(|(key, folders)| ProjectRoots {
+                key: (*key).to_owned(),
+                roots: folders.iter().map(|path| text(path)).collect(),
+            })
+            .collect();
+    }
+
+    fn other_repo(&self) -> PathBuf {
+        self.dir.path().join("work").join("bravo")
+    }
+
+    async fn entry_scopes(&self) -> Vec<(String, String)> {
+        sqlx::query_as(
+            "SELECT s.path, e.scope FROM memory_entries e
+             JOIN memory_sources s ON s.id = e.source_id ORDER BY s.path",
+        )
+        .fetch_all(&self.raw)
+        .await
+        .unwrap()
     }
 
     /// A service over the same store with the doubles a test needs.
@@ -194,15 +216,14 @@ async fn world() -> World {
         .await
         .unwrap();
     let signal = ChangeSignal::new();
-    ProjectService::new(
+    let projects = ProjectService::new(
         store.clone(),
         Arc::new(SystemClock),
         Arc::new(UuidV7Generator),
         signal.clone(),
-    )
-    .create("ARC", "Arc")
-    .await
-    .unwrap();
+    );
+    projects.create("ARC", "Arc").await.unwrap();
+    projects.create("BRA", "Bravo").await.unwrap();
     let memory = Arc::new(MemoryService::new(
         store.clone(),
         store.clone(),
@@ -305,6 +326,10 @@ async fn sources_are_found_for_general_and_the_project_with_their_imports() {
         .await;
     assert_eq!(origin(&outside), DiscoveryOrigin::Import);
     assert_eq!(outside.view.project_key.as_deref(), Some("ARC"));
+    // it leaves the repository, so it starts switched off and makes no entry
+    let found = outside.discovered.as_ref().unwrap();
+    assert!(found.off && found.outside);
+    assert_eq!(outside.counts.active, 0);
     let remember = world.state_of(&repo.join(".remember")).await;
     assert_eq!(origin(&remember), DiscoveryOrigin::Remember);
     assert_eq!(
@@ -336,7 +361,7 @@ async fn sources_are_found_for_general_and_the_project_with_their_imports() {
     .fetch_one(&world.raw)
     .await
     .unwrap();
-    assert_eq!(always, 6);
+    assert_eq!(always, 5);
     let global_rules: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM memory_entries WHERE scope = 'global' AND always = 1",
     )
@@ -354,7 +379,7 @@ async fn a_second_search_changes_nothing() {
     let report = world.sources.discover().await.unwrap();
     assert_eq!((report.found, report.added, report.missing), (8, 0, 0));
     assert_eq!(world.states().await.len(), 8);
-    assert_eq!(world.entries("active").await, 8);
+    assert_eq!(world.entries("active").await, 7);
 }
 
 #[tokio::test]
@@ -797,6 +822,10 @@ impl DiscoveryFiles for Blind {
         DiscoveryFiles::has_markdown(self.0.as_ref(), path, rules).await
     }
 
+    async fn is_link(&self, path: &str) -> bool {
+        DiscoveryFiles::is_link(self.0.as_ref(), path).await
+    }
+
     async fn folder_named(
         &self,
         parent: &str,
@@ -829,7 +858,7 @@ async fn the_regular_sync_finds_sources_first() {
     lay_out(&world);
     world.sources.sync_all().await;
     assert_eq!(world.states().await.len(), 8);
-    assert_eq!(world.entries("active").await, 8);
+    assert_eq!(world.entries("active").await, 7);
 }
 
 #[tokio::test]
@@ -886,6 +915,10 @@ impl DiscoveryFiles for Held {
 
     async fn has_markdown(&self, path: &str, rules: FolderRules) -> Result<bool, SourceProblem> {
         DiscoveryFiles::has_markdown(self.inner.as_ref(), path, rules).await
+    }
+
+    async fn is_link(&self, path: &str) -> bool {
+        DiscoveryFiles::is_link(self.inner.as_ref(), path).await
     }
 
     async fn folder_named(
@@ -958,4 +991,379 @@ async fn a_switch_flipped_while_the_source_syncs_is_applied_when_that_sync_ends(
     let after = world.state_of(&root).await;
     assert_eq!((after.counts.active, after.counts.archived), (0, 1));
     assert!(after.discovered.unwrap().off);
+}
+
+/// Reads like the store, but a path the test names cannot be read: it is there, as text is not.
+struct Unreadable {
+    inner: Arc<Store>,
+    path: String,
+}
+
+#[async_trait]
+impl DiscoveryFiles for Unreadable {
+    async fn claude_md_files(&self, root: &str) -> Result<FoundFiles, SourceProblem> {
+        DiscoveryFiles::claude_md_files(self.inner.as_ref(), root).await
+    }
+
+    async fn read_text(&self, path: &str) -> FileText {
+        if path_key(path) == path_key(&self.path) {
+            return FileText::Skipped;
+        }
+        DiscoveryFiles::read_text(self.inner.as_ref(), path).await
+    }
+
+    async fn has_markdown(&self, path: &str, rules: FolderRules) -> Result<bool, SourceProblem> {
+        DiscoveryFiles::has_markdown(self.inner.as_ref(), path, rules).await
+    }
+
+    async fn is_link(&self, path: &str) -> bool {
+        DiscoveryFiles::is_link(self.inner.as_ref(), path).await
+    }
+
+    async fn folder_named(
+        &self,
+        parent: &str,
+        name: &str,
+    ) -> Result<Option<String>, SourceProblem> {
+        DiscoveryFiles::folder_named(self.inner.as_ref(), parent, name).await
+    }
+}
+
+#[tokio::test]
+async fn an_importer_that_cannot_be_read_loses_nothing() {
+    let world = world().await;
+    let repo = world.repo();
+    write(&repo, "CLAUDE.md", "# Root\n@a.md\n");
+    write(&repo, "a.md", "# A\n@b.md\n");
+    write(&repo, "b.md", "# B\nLeaf.\n");
+    world.set_projects(&[&repo]);
+    assert_eq!(world.sources.discover().await.unwrap().found, 3);
+    // a.md is locked, too big or not UTF-8 now: what it imports is not known
+    let blind = world.service(
+        Arc::new(Unreadable {
+            inner: world.store.clone(),
+            path: canon(&repo.join("a.md")),
+        }),
+        world.store.clone(),
+        world.store.clone(),
+    );
+    let report = blind.discover().await.unwrap();
+    assert_eq!(report.missing, 0);
+    let leaf = world.state_of(&repo.join("b.md")).await;
+    assert!(leaf.discovered.as_ref().unwrap().found);
+    assert_eq!(leaf.counts.active, 1);
+    // read again, the files are seen in full and a real loss counts
+    fs::remove_file(repo.join("b.md")).unwrap();
+    assert_eq!(world.sources.discover().await.unwrap().missing, 1);
+}
+
+#[tokio::test]
+async fn a_project_that_shares_an_import_with_another_hands_it_to_general() {
+    let world = world().await;
+    let (arches, bravo) = (world.repo(), world.other_repo());
+    let shared = world.dir.path().join("work/shared/Rules.md");
+    write(&arches, "CLAUDE.md", "# Arches\n@../shared/Rules.md\n");
+    write(&bravo, "CLAUDE.md", "# Bravo\nNo import yet.\n");
+    write(
+        world.dir.path(),
+        "work/shared/Rules.md",
+        "# Shared\nBe kind. @Deep.md\n",
+    );
+    let deep = world.dir.path().join("work/shared/Deep.md");
+    write(world.dir.path(), "work/shared/Deep.md", "# Deep\nDown.\n");
+    world.set_areas(&[("ARC", &[&arches]), ("BRA", &[&bravo])]);
+    world.sources.discover().await.unwrap();
+    // one project wants it: the source is that project's
+    let first = world.state_of(&shared).await;
+    assert_eq!(first.view.project_key.as_deref(), Some("ARC"));
+    assert_eq!(
+        world.state_of(&deep).await.view.project_key.as_deref(),
+        Some("ARC")
+    );
+    // an import from outside the repository starts off; the person wants it
+    let id = first.view.source.id().to_string();
+    world.sources.set_enabled(&PERSON, &id, true).await.unwrap();
+    assert_eq!(
+        world
+            .entry_scopes()
+            .await
+            .iter()
+            .filter(|(path, scope)| path.ends_with("Rules.md") && scope == "project")
+            .count(),
+        1
+    );
+
+    // the second project imports it too: it is General's now, and so are its entries
+    write(&bravo, "CLAUDE.md", "# Bravo\n@../shared/Rules.md\n");
+    world.sources.discover().await.unwrap();
+    let both = world.state_of(&shared).await;
+    assert_eq!(both.view.project_key, None);
+    // what the shared file imports is shared with it
+    assert_eq!(world.state_of(&deep).await.view.project_key, None);
+    assert!(
+        !both.discovered.as_ref().unwrap().off,
+        "the person's switch stays"
+    );
+    assert_eq!(both.counts.active, 1);
+    let scopes = world.entry_scopes().await;
+    assert!(
+        scopes
+            .iter()
+            .any(|(path, scope)| path.ends_with("Rules.md") && scope == "global"),
+        "{scopes:?}"
+    );
+
+    // the first project stops importing it: it moves to the one that still does
+    write(&arches, "CLAUDE.md", "# Arches\nNo import any more.\n");
+    world.sources.discover().await.unwrap();
+    let moved = world.state_of(&shared).await;
+    assert_eq!(moved.view.project_key.as_deref(), Some("BRA"));
+    assert_eq!(
+        world.state_of(&deep).await.view.project_key.as_deref(),
+        Some("BRA")
+    );
+    assert_eq!(moved.counts.active, 1);
+    let scopes = world.entry_scopes().await;
+    assert!(
+        scopes
+            .iter()
+            .any(|(path, scope)| path.ends_with("Rules.md") && scope == "project"),
+        "{scopes:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_import_wanted_by_general_and_a_project_is_general() {
+    let world = world().await;
+    let repo = world.repo();
+    let shared = world.home().join("shared/team.md");
+    write(
+        &world.home(),
+        ".claude/CLAUDE.md",
+        "# Mine\n@~/shared/team.md\n",
+    );
+    write(&repo, "CLAUDE.md", "# Arches\n@~/shared/team.md\n");
+    write(&world.home(), "shared/team.md", "# Team\nTalk.\n");
+    world.set_projects(&[&repo]);
+    world.sources.discover().await.unwrap();
+    let team = world.state_of(&shared).await;
+    assert_eq!(team.view.project_key, None);
+    // General's own import stays on
+    assert!(!team.discovered.unwrap().off);
+    assert_eq!(team.counts.active, 1);
+}
+
+#[tokio::test]
+async fn an_import_that_leaves_its_project_starts_off_and_one_inside_or_from_general_does_not() {
+    let world = world().await;
+    let repo = world.repo();
+    write(
+        &repo,
+        "CLAUDE.md",
+        "# Arches\n@docs/in.md @../doc/Rules.md @~/shared/team.md @../../up.md\n",
+    );
+    write(&repo, "docs/in.md", "# In\nInside.\n");
+    write(world.dir.path(), "work/doc/Rules.md", "# Rules\nOutside.\n");
+    write(&world.home(), "shared/team.md", "# Team\nHome.\n");
+    write(world.dir.path(), "up.md", "# Up\nHigher.\n");
+    write(&world.home(), ".claude/CLAUDE.md", "# Mine\n@style.md\n");
+    write(&world.home(), ".claude/style.md", "# Style\nShort.\n");
+    world.set_projects(&[&repo]);
+    world.sources.discover().await.unwrap();
+    for outside in [
+        world.dir.path().join("work/doc/Rules.md"),
+        world.home().join("shared/team.md"),
+        world.dir.path().join("up.md"),
+    ] {
+        let state = world.state_of(&outside).await;
+        let found = state.discovered.as_ref().unwrap();
+        assert!(
+            found.off && found.outside,
+            "{} starts on",
+            outside.display()
+        );
+        assert_eq!(state.counts.active, 0);
+    }
+    for on in [
+        repo.join("docs/in.md"),
+        world.home().join(".claude/style.md"),
+    ] {
+        let state = world.state_of(&on).await;
+        assert!(
+            !state.discovered.as_ref().unwrap().off,
+            "{} starts off",
+            on.display()
+        );
+        assert_eq!(state.counts.active, 1);
+    }
+    // the person switches one on; a later search leaves the choice alone
+    let rules = world
+        .state_of(&world.dir.path().join("work/doc/Rules.md"))
+        .await;
+    let id = rules.view.source.id().to_string();
+    world.sources.set_enabled(&PERSON, &id, true).await.unwrap();
+    world.sources.discover().await.unwrap();
+    let rules = world
+        .state_of(&world.dir.path().join("work/doc/Rules.md"))
+        .await;
+    assert!(!rules.discovered.as_ref().unwrap().off);
+    assert_eq!(rules.counts.active, 1);
+}
+
+#[tokio::test]
+async fn worktree_folders_of_a_repository_are_not_searched() {
+    let world = world().await;
+    let repo = world.repo();
+    write(&repo, "CLAUDE.md", "# Root\n");
+    write(&repo, ".claude/worktrees/w1/CLAUDE.md", "# Copy\n");
+    write(&repo, ".claude/CLAUDE.md", "# Project settings\n");
+    write(&repo, ".worktrees/w2/CLAUDE.md", "# Copy\n");
+    world.set_projects(&[&repo]);
+    world.sources.discover().await.unwrap();
+    assert!(world.has_source(&repo.join("CLAUDE.md")).await);
+    assert!(world.has_source(&repo.join(".claude/CLAUDE.md")).await);
+    assert!(
+        !world
+            .has_source(&repo.join(".claude/worktrees/w1/CLAUDE.md"))
+            .await
+    );
+    assert!(
+        !world
+            .has_source(&repo.join(".worktrees/w2/CLAUDE.md"))
+            .await
+    );
+}
+
+#[tokio::test]
+async fn a_repository_that_is_a_link_is_reported_as_skipped() {
+    let world = world().await;
+    let outside = world.dir.path().join("outside");
+    write(&outside, "CLAUDE.md", "# Outside\n");
+    let link = world.repo();
+    make_dir_link(&outside, &link);
+    world.set_projects(&[&link]);
+    let report = world.sources.discover().await.unwrap();
+    assert_eq!(report.found, 0);
+    assert_eq!(report.skipped.len(), 1);
+    assert_eq!(report.skipped[0].reason, "link");
+    assert_eq!(path_key(&report.skipped[0].path), path_key(&canon(&link)));
+}
+
+#[tokio::test]
+#[cfg_attr(
+    windows,
+    ignore = "creating a file symlink needs the symlink privilege of Windows"
+)]
+async fn a_linked_claude_md_of_the_person_is_reported_as_skipped() {
+    let world = world().await;
+    let real = world.dir.path().join("elsewhere/CLAUDE.md");
+    write(world.dir.path(), "elsewhere/CLAUDE.md", "# Mine\n");
+    make_file_link(&real, &world.config().join("CLAUDE.md"));
+    let report = world.sources.discover().await.unwrap();
+    assert_eq!(report.found, 0);
+    assert_eq!(report.skipped.len(), 1);
+    assert_eq!(report.skipped[0].reason, "link");
+}
+
+#[tokio::test]
+async fn a_damaged_row_of_choices_is_refused_and_left_as_it_is() {
+    let world = world().await;
+    lay_out(&world);
+    world.sources.discover().await.unwrap();
+    let root = world.repo().join("CLAUDE.md");
+    let id = world.state_of(&root).await.view.source.id().to_string();
+    world
+        .sources
+        .set_enabled(&PERSON, &id, false)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE settings SET value = '[1]' WHERE key = 'memory-discovery'")
+        .execute(&world.raw)
+        .await
+        .unwrap();
+    let error = world.sources.discover().await.unwrap_err();
+    assert_eq!(error.code(), "memory-discovery-damaged");
+    let error = world
+        .sources
+        .set_enabled(&PERSON, &id, true)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "memory-discovery-damaged");
+    let error = world.sources.list_states(&PERSON).await.unwrap_err();
+    assert_eq!(error.code(), "memory-discovery-damaged");
+    let kept: String =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'memory-discovery'")
+            .fetch_one(&world.raw)
+            .await
+            .unwrap();
+    assert_eq!(kept, "[1]", "the damaged row was written over");
+}
+
+#[tokio::test]
+async fn a_switch_that_lands_before_the_row_is_forgotten_keeps_its_source() {
+    let world = world().await;
+    let repo = world.repo();
+    write(&repo, "CLAUDE.md", "# Root\n@gone.md\n");
+    write(&repo, "gone.md", "# Gone\n");
+    world.set_projects(&[&repo]);
+    world.sources.discover().await.unwrap();
+    // the file goes and the person removes the source that lost it
+    fs::remove_file(repo.join("gone.md")).unwrap();
+    world.sources.discover().await.unwrap();
+    let lost = world.state_of(&repo.join("gone.md")).await;
+    let version = lost.view.source.record().version;
+    world
+        .sources
+        .delete(&PERSON, &lost.view.source.id().to_string(), version)
+        .await
+        .unwrap();
+    // a switch lands between the read of the state and its write
+    let hooked = Arc::new(SwitchesBeforeWriting {
+        inner: world.store.clone(),
+        path: path_key(&canon(&repo.join("gone.md"))),
+        armed: AtomicBool::new(true),
+    });
+    let service = world.service(world.store.clone(), hooked, world.store.clone());
+    service.discover().await.unwrap();
+    let stored: String =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'memory-discovery'")
+            .fetch_one(&world.raw)
+            .await
+            .unwrap();
+    let state: serde_json::Value = serde_json::from_str(&stored).unwrap();
+    let key = path_key(&canon(&repo.join("gone.md")));
+    assert_eq!(state["sources"][key]["off"], true, "{stored}");
+}
+
+#[tokio::test]
+async fn a_switch_waits_once_for_a_sync_that_runs_and_then_applies() {
+    let world = world().await;
+    lay_out(&world);
+    world.sources.discover().await.unwrap();
+    let root = world.repo().join("CLAUDE.md");
+    let id = world.state_of(&root).await.view.source.id().to_string();
+    let gate = Arc::new(Gate::default());
+    let service = world.service(
+        world.store.clone(),
+        world.store.clone(),
+        Arc::new(Gated {
+            inner: world.store.clone(),
+            gate: gate.clone(),
+        }),
+    );
+    gate.armed.store(true, Ordering::SeqCst);
+    let running = {
+        let (service, id) = (service.clone(), id.clone());
+        tokio::spawn(async move { service.sync(&PERSON, &id).await })
+    };
+    gate.entered.notified().await;
+    let release = gate.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        release.release.notify_one();
+    });
+    // the sync that runs ends within the wait: the switch applies before it answers
+    let off = service.set_enabled(&PERSON, &id, false).await.unwrap();
+    assert_eq!((off.counts.active, off.counts.archived), (0, 1));
+    running.await.unwrap().unwrap();
 }

@@ -34,7 +34,10 @@ pub const FIND_SKIP_DIRS: &[&str] = &[
     ".next",
     ".gradle",
     "obj",
+    ".worktrees",
 ];
+/// Folders a search for `CLAUDE.md` files never enters, by their path below the repository.
+pub const FIND_SKIP_PATHS: &[&str] = &[".claude/worktrees"];
 
 /// Where a discovered source comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumString)]
@@ -74,6 +77,8 @@ pub struct DiscoveredSource {
     pub off: bool,
     /// The last discovery found it; false once its file or folder is gone.
     pub found: bool,
+    /// An import that leaves the folders of its project: it started switched off.
+    pub outside: bool,
 }
 
 impl DiscoveredSource {
@@ -118,20 +123,28 @@ impl DiscoveryState {
         self.get(path).is_none_or(DiscoveredSource::active)
     }
 
-    /// A discovery found `path`: the switch the person set stays as it is.
-    pub fn found(&mut self, path: &str, origin: DiscoveryOrigin, from: Option<&str>) {
+    /// A discovery found `path`; a new `outside` source starts off, the person's switch stays.
+    pub fn found(
+        &mut self,
+        path: &str,
+        origin: DiscoveryOrigin,
+        from: Option<&str>,
+        outside: bool,
+    ) {
         let entry = self
             .sources
             .entry(path_key(path))
             .or_insert(DiscoveredSource {
                 origin,
                 from: None,
-                off: false,
+                off: outside,
                 found: true,
+                outside,
             });
         entry.origin = origin;
         entry.from = from.map(str::to_owned);
         entry.found = true;
+        entry.outside = outside;
     }
 
     /// A discovery that saw everything of the area did not find `path`; false when unknown.
@@ -162,7 +175,7 @@ impl DiscoveryState {
     }
 }
 
-/// The name Claude Code gives the folder of a project below its `projects` folder.
+/// Claude Code's folder name for a project; a long path it may hash is not checked here.
 #[must_use]
 pub fn claude_folder_name(path: &str) -> String {
     let mut name = String::with_capacity(path.len());
@@ -393,7 +406,7 @@ mod tests {
 
     fn state_with(path: &str) -> DiscoveryState {
         let mut state = DiscoveryState::default();
-        state.found(path, DiscoveryOrigin::RepositoryClaudeMd, None);
+        state.found(path, DiscoveryOrigin::RepositoryClaudeMd, None, false);
         state
     }
 
@@ -402,7 +415,12 @@ mod tests {
         let mut state = state_with("/r/CLAUDE.md");
         assert!(state.switch("/r/CLAUDE.md", false));
         assert!(!state.active("/r/CLAUDE.md"));
-        state.found("/r/CLAUDE.md", DiscoveryOrigin::Import, Some("/r/X.md"));
+        state.found(
+            "/r/CLAUDE.md",
+            DiscoveryOrigin::Import,
+            Some("/r/X.md"),
+            false,
+        );
         let kept = state.get("/r/CLAUDE.md").unwrap();
         assert!(kept.off && kept.found);
         assert_eq!(kept.origin, DiscoveryOrigin::Import);
@@ -421,8 +439,42 @@ mod tests {
             "C:\\r\\CLAUDE.md",
             DiscoveryOrigin::RepositoryClaudeMd,
             None,
+            false,
         );
         assert!(state.active("C:\\r\\CLAUDE.md"));
+    }
+
+    #[test]
+    fn an_import_from_outside_starts_off_and_stays_the_persons_choice_afterwards() {
+        let mut state = DiscoveryState::default();
+        state.found(
+            "/doc/R.md",
+            DiscoveryOrigin::Import,
+            Some("/r/CLAUDE.md"),
+            true,
+        );
+        let first = state.get("/doc/R.md").unwrap();
+        assert!(first.off && first.outside);
+        assert!(state.switch("/doc/R.md", true));
+        state.found(
+            "/doc/R.md",
+            DiscoveryOrigin::Import,
+            Some("/r/CLAUDE.md"),
+            true,
+        );
+        let kept = state.get("/doc/R.md").unwrap();
+        assert!(
+            !kept.off && kept.outside,
+            "a later search kept the person's switch"
+        );
+        // an import found inside starts on
+        state.found(
+            "/r/x.md",
+            DiscoveryOrigin::Import,
+            Some("/r/CLAUDE.md"),
+            false,
+        );
+        assert!(!state.get("/r/x.md").unwrap().off);
     }
 
     #[test]

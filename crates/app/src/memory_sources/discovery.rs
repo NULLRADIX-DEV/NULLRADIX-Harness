@@ -1,8 +1,9 @@
 //! Sources that find themselves, each of which the person can switch off.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_domain::{
@@ -16,10 +17,13 @@ use uuid::Uuid;
 use super::{
     FileText, MemorySourceService, SourceInput, SourceProblem, SourceState, SourceView, parse_id,
 };
+
+/// How long a switch waits for a sync of its source that runs, before it tries once more.
+const SWITCH_SYNC_WAIT: Duration = Duration::from_millis(500);
 use crate::boards::BoardService;
 use crate::memory::{MemoryActor, ScopeInput};
 use crate::repositories::RunnerService;
-use crate::{AppError, Change};
+use crate::{AppError, Change, ErrorKind};
 
 /// Key of the settings row that keeps what the person decided about discovered sources.
 pub const DISCOVERY_KEY: &str = "memory-discovery";
@@ -62,6 +66,8 @@ pub trait DiscoveryFiles: Send + Sync {
     /// The folder in `parent` called `name` in any letter case.
     async fn folder_named(&self, parent: &str, name: &str)
     -> Result<Option<String>, SourceProblem>;
+    /// Whether `path` is a link, which discovery never follows.
+    async fn is_link(&self, path: &str) -> bool;
 }
 
 /// A project with the folders of its repositories on this computer.
@@ -151,12 +157,12 @@ impl Discovery {
     }
 
     pub(super) async fn state(&self) -> Result<DiscoveryState, AppError> {
-        Ok(parse_state(self.records.read().await?.as_deref()))
+        parse_state(self.records.read().await?.as_deref())
     }
 }
 
 /// What one discovery found.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DiscoveryReport {
     /// Sources it found, new or known.
     pub found: u64,
@@ -164,6 +170,16 @@ pub struct DiscoveryReport {
     pub added: u64,
     /// Known sources it did not find again.
     pub missing: u64,
+    /// Places it left out on purpose, such as a link.
+    pub skipped: Vec<SkippedSource>,
+}
+
+/// A place discovery did not look at, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedSource {
+    pub path: String,
+    /// `link` for a path that is a link, which is never followed.
+    pub reason: &'static str,
 }
 
 #[must_use]
@@ -204,28 +220,36 @@ impl Drop for Pass {
     }
 }
 
-/// The state as the settings row holds it; a row nobody can read counts as empty.
-fn parse_state(text: Option<&str>) -> DiscoveryState {
+fn discovery_damaged() -> AppError {
+    tracing::error!("the saved choices about discovered memory sources cannot be read");
+    AppError::new(
+        ErrorKind::Internal,
+        "memory-discovery-damaged",
+        "the saved choices about discovered memory sources cannot be read; nothing was changed",
+    )
+}
+
+/// The state as the settings row holds it; a row nobody can read is refused, never replaced.
+fn parse_state(text: Option<&str>) -> Result<DiscoveryState, AppError> {
     let Some(text) = text else {
-        return DiscoveryState::default();
+        return Ok(DiscoveryState::default());
     };
     let Ok(Value::Object(root)) = serde_json::from_str::<Value>(text) else {
-        tracing::warn!("the memory discovery row is damaged");
-        return DiscoveryState::default();
+        return Err(discovery_damaged());
     };
     let mut sources = BTreeMap::new();
-    for (key, value) in root
-        .get("sources")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-    {
+    let listed = match root.get("sources") {
+        None => None,
+        Some(Value::Object(listed)) => Some(listed),
+        Some(_) => return Err(discovery_damaged()),
+    };
+    for (key, value) in listed.into_iter().flatten() {
         let Some(origin) = value
             .get("origin")
             .and_then(Value::as_str)
             .and_then(DiscoveryOrigin::parse)
         else {
-            continue;
+            return Err(discovery_damaged());
         };
         sources.insert(
             key.clone(),
@@ -234,10 +258,14 @@ fn parse_state(text: Option<&str>) -> DiscoveryState {
                 from: value.get("from").and_then(Value::as_str).map(str::to_owned),
                 off: value.get("off").and_then(Value::as_bool).unwrap_or(false),
                 found: value.get("found").and_then(Value::as_bool).unwrap_or(true),
+                outside: value
+                    .get("outside")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
             },
         );
     }
-    DiscoveryState::from_sources(sources)
+    Ok(DiscoveryState::from_sources(sources))
 }
 
 fn render_state(state: &DiscoveryState) -> String {
@@ -250,29 +278,73 @@ fn render_state(state: &DiscoveryState) -> String {
                 "from": source.from,
                 "off": source.off,
                 "found": source.found,
+                "outside": source.outside,
             }),
         );
     }
     json!({ "sources": sources }).to_string()
 }
 
-/// A source discovery wants, with the area it belongs to.
+/// A source discovery wants, with the areas that want it.
 struct Wanted {
     path: String,
     kind: MemorySourceKind,
     origin: DiscoveryOrigin,
     from: Option<String>,
-    scope: ScopeInput,
+    /// [`GENERAL`] and the keys of the projects whose files lead to it.
+    areas: BTreeSet<String>,
+    /// Keys of the files this one imports.
+    children: Vec<String>,
+}
+
+impl Wanted {
+    fn new(
+        path: String,
+        kind: MemorySourceKind,
+        origin: DiscoveryOrigin,
+        from: Option<String>,
+    ) -> Self {
+        Self {
+            path,
+            kind,
+            origin,
+            from,
+            areas: BTreeSet::new(),
+            children: Vec::new(),
+        }
+    }
+
+    /// One project that alone wants the source scopes it to the project, else it is General's.
+    fn scope(&self) -> ScopeInput {
+        match (self.areas.len(), self.areas.first()) {
+            (1, Some(area)) if area != GENERAL => ScopeInput {
+                scope: String::from("project"),
+                project: Some(area.clone()),
+                board: None,
+            },
+            _ => ScopeInput {
+                scope: String::from("global"),
+                project: None,
+                board: None,
+            },
+        }
+    }
 }
 
 /// What one search found, before anything is written.
 #[derive(Default)]
 struct Plan {
     wanted: Vec<Wanted>,
-    seen: HashSet<String>,
+    /// Where a path (by its key) stands in `wanted`.
+    index: HashMap<String, usize>,
     per_area: HashMap<String, usize>,
     /// Areas whose search did not see everything: nothing in them counts as lost.
     incomplete: HashSet<String>,
+    /// Files that exist but could not be read, so their imports are not known.
+    unreadable: HashSet<String>,
+    /// The folders of each project's repositories.
+    roots: HashMap<String, Vec<String>>,
+    skipped: Vec<SkippedSource>,
 }
 
 /// The area of General in a plan; a project is named by its key.
@@ -280,16 +352,17 @@ const GENERAL: &str = "";
 
 impl Plan {
     fn knows(&self, path: &str) -> bool {
-        self.seen.contains(&path_key(path))
+        self.index.contains_key(&path_key(path))
     }
 
-    /// Adds a source unless another area or an earlier find has it; false at the area's limit.
+    /// Adds a source for `area`; false when it was known (the area joins it) or at its limit.
     fn add(&mut self, area: &str, mut wanted: Wanted) -> bool {
         let Ok(path) = source_path(&wanted.path) else {
             return false;
         };
         wanted.path = path;
         if self.knows(&wanted.path) {
+            self.claim(area, &wanted.path);
             return false;
         }
         let count = self.per_area.entry(area.to_owned()).or_default();
@@ -298,9 +371,70 @@ impl Plan {
             return false;
         }
         *count += 1;
-        self.seen.insert(path_key(&wanted.path));
+        wanted.areas.insert(area.to_owned());
+        self.index.insert(path_key(&wanted.path), self.wanted.len());
         self.wanted.push(wanted);
         true
+    }
+
+    /// `area` also wants a known source and everything that source imports.
+    fn claim(&mut self, area: &str, path: &str) {
+        let mut stack = vec![path_key(path)];
+        while let Some(key) = stack.pop() {
+            let Some(&at) = self.index.get(&key) else {
+                continue;
+            };
+            if !self.wanted[at].areas.insert(area.to_owned()) {
+                continue;
+            }
+            if self.unreadable.contains(&key) {
+                self.incomplete.insert(area.to_owned());
+            }
+            stack.extend(self.wanted[at].children.iter().cloned());
+        }
+    }
+
+    /// `parent` imports `child`.
+    fn link(&mut self, parent: &str, child: &str) {
+        let Some(&at) = self.index.get(&path_key(parent)) else {
+            return;
+        };
+        let key = path_key(child);
+        if !self.wanted[at].children.contains(&key) {
+            self.wanted[at].children.push(key);
+        }
+    }
+
+    /// A file that is there but cannot be read: the areas that want it do not know its imports.
+    fn unreadable(&mut self, path: &str) {
+        let key = path_key(path);
+        if let Some(&at) = self.index.get(&key) {
+            self.incomplete
+                .extend(self.wanted[at].areas.iter().cloned());
+        }
+        self.unreadable.insert(key);
+    }
+
+    /// Whether a source of `area` that this search did not find may be called lost.
+    fn sees_all_of(&self, area: &str, origin: DiscoveryOrigin) -> bool {
+        if self.incomplete.contains(area) {
+            return false;
+        }
+        // a General source may be wanted by projects too; only the person's own file is General's
+        area != GENERAL || origin == DiscoveryOrigin::UserClaudeMd || self.incomplete.is_empty()
+    }
+
+    /// An import that leaves the folders of every project that wants it starts switched off.
+    fn outside(&self, wanted: &Wanted) -> bool {
+        wanted.origin == DiscoveryOrigin::Import
+            && !wanted.areas.contains(GENERAL)
+            && !wanted.areas.iter().any(|area| {
+                self.roots
+                    .get(area)
+                    .into_iter()
+                    .flatten()
+                    .any(|root| inside(&wanted.path, root))
+            })
     }
 }
 
@@ -327,17 +461,32 @@ impl Discovery {
         self.env.temp_dirs.iter().any(|dir| inside(root, dir))
     }
 
-    /// Files of the queue and the `@path` imports they name, below `area`.
+    /// Notes a path that was left out because it is a link.
+    async fn note_link(&self, plan: &mut Plan, path: &str) {
+        if self.files.is_link(path).await {
+            plan.skipped.push(SkippedSource {
+                path: path.to_owned(),
+                reason: "link",
+            });
+        }
+    }
+
+    /// Files of the queue and the `@path` imports they name, for `area`.
     async fn follow_imports(
         &self,
         plan: &mut Plan,
         area: &str,
-        scope: &ScopeInput,
         mut queue: VecDeque<(String, usize, FileText)>,
     ) {
         while let Some((path, depth, text)) = queue.pop_front() {
-            let FileText::Text(text) = text else {
-                continue;
+            let text = match text {
+                FileText::Text(text) => text,
+                // it is there, but what it imports is not known: nothing below it counts as lost
+                FileText::Skipped => {
+                    plan.unreadable(&path);
+                    continue;
+                }
+                FileText::Gone => continue,
             };
             if depth >= IMPORT_DEPTH_MAX {
                 continue;
@@ -349,20 +498,23 @@ impl Discovery {
                     continue;
                 };
                 if plan.knows(&resolved) {
+                    plan.claim(area, &resolved);
+                    plan.link(&path, &resolved);
                     continue;
                 }
                 let imported = self.files.read_text(&resolved).await;
                 if imported == FileText::Gone {
+                    self.note_link(plan, &resolved).await;
                     continue;
                 }
-                let wanted = Wanted {
-                    path: resolved.clone(),
-                    kind: MemorySourceKind::ClaudeMd,
-                    origin: DiscoveryOrigin::Import,
-                    from: Some(path.clone()),
-                    scope: scope.clone(),
-                };
+                let wanted = Wanted::new(
+                    resolved.clone(),
+                    MemorySourceKind::ClaudeMd,
+                    DiscoveryOrigin::Import,
+                    Some(path.clone()),
+                );
                 if plan.add(area, wanted) {
+                    plan.link(&path, &resolved);
                     queue.push_back((resolved, depth + 1, imported));
                 }
             }
@@ -380,34 +532,25 @@ impl Discovery {
         };
         let text = self.files.read_text(&path).await;
         if text == FileText::Gone {
+            self.note_link(plan, &path).await;
             return;
         }
-        let scope = ScopeInput {
-            scope: String::from("global"),
-            project: None,
-            board: None,
-        };
-        let wanted = Wanted {
-            path: path.clone(),
-            kind: MemorySourceKind::ClaudeMd,
-            origin: DiscoveryOrigin::UserClaudeMd,
-            from: None,
-            scope: scope.clone(),
-        };
+        let wanted = Wanted::new(
+            path.clone(),
+            MemorySourceKind::ClaudeMd,
+            DiscoveryOrigin::UserClaudeMd,
+            None,
+        );
         if plan.add(GENERAL, wanted) {
             let queue = VecDeque::from([(path, 0, text)]);
-            self.follow_imports(plan, GENERAL, &scope, queue).await;
+            self.follow_imports(plan, GENERAL, queue).await;
         }
     }
 
     async fn plan_project(&self, project: &ProjectRoots, plan: &mut Plan) {
         let area = project.key.as_str();
-        let scope = ScopeInput {
-            scope: String::from("project"),
-            project: Some(project.key.clone()),
-            board: None,
-        };
         let mut done: HashSet<String> = HashSet::new();
+        let mut roots = Vec::new();
         for given in &project.roots {
             let Ok(root) = source_path(given) else {
                 plan.incomplete.insert(area.to_owned());
@@ -416,44 +559,53 @@ impl Discovery {
             if !done.insert(path_key(&root)) || self.in_temp(&root) {
                 continue;
             }
-            self.plan_claude_md(plan, area, &scope, &root).await;
+            roots.push(root.clone());
+            self.plan_claude_md(plan, area, &root).await;
             let remember = join(&root, ".remember");
             self.plan_folder(
                 plan,
                 area,
-                &scope,
                 &remember,
                 MemorySourceKind::DocRepo,
                 DiscoveryOrigin::Remember,
             )
             .await;
-            self.plan_claude_memory(plan, area, &scope, given).await;
+            self.plan_claude_memory(plan, area, given).await;
         }
+        plan.roots.insert(area.to_owned(), roots);
     }
 
-    async fn plan_claude_md(&self, plan: &mut Plan, area: &str, scope: &ScopeInput, root: &str) {
-        let Ok(found) = self.files.claude_md_files(root).await else {
-            plan.incomplete.insert(area.to_owned());
-            return;
+    async fn plan_claude_md(&self, plan: &mut Plan, area: &str, root: &str) {
+        let found = match self.files.claude_md_files(root).await {
+            Ok(found) => found,
+            Err(problem) => {
+                if matches!(problem, SourceProblem::Link) {
+                    plan.skipped.push(SkippedSource {
+                        path: root.to_owned(),
+                        reason: "link",
+                    });
+                }
+                plan.incomplete.insert(area.to_owned());
+                return;
+            }
         };
         if !found.complete {
             plan.incomplete.insert(area.to_owned());
         }
         let mut queue = VecDeque::new();
         for path in found.files {
-            let wanted = Wanted {
-                path: path.clone(),
-                kind: MemorySourceKind::ClaudeMd,
-                origin: DiscoveryOrigin::RepositoryClaudeMd,
-                from: None,
-                scope: scope.clone(),
-            };
+            let wanted = Wanted::new(
+                path.clone(),
+                MemorySourceKind::ClaudeMd,
+                DiscoveryOrigin::RepositoryClaudeMd,
+                None,
+            );
             if plan.add(area, wanted) {
                 let text = self.files.read_text(&path).await;
                 queue.push_back((path, 0, text));
             }
         }
-        self.follow_imports(plan, area, scope, queue).await;
+        self.follow_imports(plan, area, queue).await;
     }
 
     /// Adds the folder when it holds Markdown its kind reads; an empty one counts for nothing.
@@ -461,7 +613,6 @@ impl Discovery {
         &self,
         plan: &mut Plan,
         area: &str,
-        scope: &ScopeInput,
         folder: &str,
         kind: MemorySourceKind,
         origin: DiscoveryOrigin,
@@ -474,51 +625,35 @@ impl Discovery {
                 let Ok(path) = source_path(folder) else {
                     return;
                 };
-                let wanted = Wanted {
-                    path,
-                    kind,
-                    origin,
-                    from: None,
-                    scope: scope.clone(),
-                };
-                plan.add(area, wanted);
+                plan.add(area, Wanted::new(path, kind, origin, None));
             }
-            Ok(false) => {}
+            Ok(false) => self.note_link(plan, folder).await,
             Err(_) => {
                 plan.incomplete.insert(area.to_owned());
             }
         }
     }
 
-    async fn plan_claude_memory(
-        &self,
-        plan: &mut Plan,
-        area: &str,
-        scope: &ScopeInput,
-        root: &str,
-    ) {
+    async fn plan_claude_memory(&self, plan: &mut Plan, area: &str, root: &str) {
         let Some(config) = &self.env.config_dir else {
             return;
         };
         let projects = join(config, "projects");
-        match self
-            .files
-            .folder_named(&projects, &claude_folder_name(root))
-            .await
-        {
+        let name = claude_folder_name(root);
+        match self.files.folder_named(&projects, &name).await {
             Ok(Some(name)) => {
                 let memory = join(&join(&projects, &name), "memory");
                 self.plan_folder(
                     plan,
                     area,
-                    scope,
                     &memory,
                     MemorySourceKind::ClaudeMemory,
                     DiscoveryOrigin::ClaudeMemory,
                 )
                 .await;
             }
-            Ok(None) => {}
+            // a folder that is a link is no folder to the search; say so
+            Ok(None) => self.note_link(plan, &join(&projects, &name)).await,
             Err(_) => {
                 plan.incomplete.insert(area.to_owned());
             }
@@ -567,13 +702,13 @@ impl MemorySourceService {
         let mut lost: Vec<String> = Vec::new();
         let mut forgotten: Vec<String> = Vec::new();
         for (key, known) in before.sources() {
-            if plan.seen.contains(key) {
+            if plan.index.contains_key(key) {
                 continue;
             }
             match by_key.get(key) {
                 Some(view) => {
                     let area = view.project_key.as_deref().unwrap_or(GENERAL);
-                    if known.found && !plan.incomplete.contains(area) {
+                    if known.found && plan.sees_all_of(area, known.origin) {
                         lost.push(view.source.record().path.clone());
                     }
                 }
@@ -582,21 +717,31 @@ impl MemorySourceService {
                 None => {}
             }
         }
-        let found: Vec<(String, DiscoveryOrigin, Option<String>)> = ours
+        let found: Vec<(String, DiscoveryOrigin, Option<String>, bool)> = ours
             .iter()
-            .map(|wanted| (wanted.path.clone(), wanted.origin, wanted.from.clone()))
+            .map(|wanted| {
+                (
+                    wanted.path.clone(),
+                    wanted.origin,
+                    wanted.from.clone(),
+                    plan.outside(wanted),
+                )
+            })
             .collect();
         let (lost_paths, forgotten_keys) = (lost.clone(), forgotten.clone());
         let edit = move |text: Option<&str>| -> Result<String, AppError> {
-            let mut state = parse_state(text);
-            for (path, origin, from) in &found {
-                state.found(path, *origin, from.as_deref());
+            let mut state = parse_state(text)?;
+            for (path, origin, from, outside) in &found {
+                state.found(path, *origin, from.as_deref(), *outside);
             }
             for path in &lost_paths {
                 state.missing(path);
             }
+            // a switch the person flipped since the state was read keeps its source
             for key in &forgotten_keys {
-                state.forget(key);
+                if state.get(key).is_some_and(|known| !known.off) {
+                    state.forget(key);
+                }
             }
             Ok(render_state(&state))
         };
@@ -608,7 +753,26 @@ impl MemorySourceService {
             found: ours.len() as u64,
             added: 0,
             missing: lost.len() as u64,
+            skipped: plan.skipped.clone(),
         };
+        let mut sync = self.apply_found(&ours, &by_key, &before, &mut report).await;
+        for path in &lost {
+            if let Some(view) = by_key.get(&path_key(path)) {
+                sync.push(view.source.id());
+            }
+        }
+        self.sync_each(sync).await;
+        Ok(report)
+    }
+
+    /// Makes the sources discovery found and rescopes the known ones; returns what to sync.
+    async fn apply_found(
+        &self,
+        ours: &[&Wanted],
+        by_key: &HashMap<String, &SourceView>,
+        before: &DiscoveryState,
+        report: &mut DiscoveryReport,
+    ) -> Vec<Id<MemorySource>> {
         let mut sync: Vec<Id<MemorySource>> = Vec::new();
         for wanted in ours {
             let key = path_key(&wanted.path);
@@ -617,11 +781,12 @@ impl MemorySourceService {
                 if before.get(&wanted.path).is_some_and(|known| !known.found) {
                     sync.push(view.source.id());
                 }
+                self.rescope_if_moved(view, wanted).await;
             } else {
                 let input = SourceInput {
                     kind: wanted.kind.as_str().to_owned(),
                     path: wanted.path.clone(),
-                    scope: wanted.scope.clone(),
+                    scope: wanted.scope(),
                 };
                 match self.insert_source(&input).await {
                     Ok(view) => {
@@ -634,13 +799,24 @@ impl MemorySourceService {
                 }
             }
         }
-        for path in &lost {
-            if let Some(view) = by_key.get(&path_key(path)) {
-                sync.push(view.source.id());
+        sync
+    }
+
+    /// A source the set of areas that want it moved away from keeps its entries and follows.
+    async fn rescope_if_moved(&self, view: &SourceView, wanted: &Wanted) {
+        let wanted_scope = match self.memory.scope(&wanted.scope()).await {
+            Ok(scope) => scope,
+            Err(error) => {
+                tracing::warn!(%error, path = %wanted.path, "cannot scope a discovered source");
+                return;
             }
+        };
+        if view.source.record().scope == wanted_scope {
+            return;
         }
-        self.sync_each(sync).await;
-        Ok(report)
+        if let Err(error) = self.rescope(view.source.id(), wanted_scope).await {
+            tracing::warn!(%error, path = %wanted.path, "cannot rescope a discovered source");
+        }
     }
 
     /// Syncs the sources one after the other; one that fails or is busy is left for the next time.
@@ -671,7 +847,7 @@ impl MemorySourceService {
         };
         let own = path.clone();
         let edit = move |text: Option<&str>| -> Result<String, AppError> {
-            let mut state = parse_state(text);
+            let mut state = parse_state(text)?;
             if !state.switch(&own, enabled) {
                 return Err(source_not_discovered(&own));
             }
@@ -681,11 +857,24 @@ impl MemorySourceService {
         if let Some(change) = change {
             self.signal.notify(&change);
         }
-        // a sync running now notices the switch and goes one more round
-        match self.sync_source(id).await {
-            Ok(_) => {}
-            Err(error) if error.code() == "memory-sync-running" => {}
-            Err(error) => tracing::warn!(%error, source = %id, "cannot sync a switched source"),
+        // a sync that runs notices the switch; else the next sync of everything applies it
+        let mut tries = 0;
+        loop {
+            match self.sync_source(id).await {
+                Ok(_) => break,
+                Err(error) if error.code() == "memory-sync-running" && tries == 0 => {
+                    tries += 1;
+                    tokio::time::sleep(SWITCH_SYNC_WAIT).await;
+                }
+                Err(error) if error.code() == "memory-sync-running" => {
+                    tracing::info!(source = %id, "the switch waits for the sync that runs");
+                    break;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, source = %id, "cannot sync a switched source");
+                    break;
+                }
+            }
         }
         let view = self.stored(id).await?;
         self.describe(view).await

@@ -232,6 +232,8 @@ pub struct FindRules<'a> {
     /// File names that count, in any letter case.
     pub names: &'a [&'a str],
     pub skip_dirs: &'a [&'a str],
+    /// Folders left out by their path below the root, `/` between names, in any letter case.
+    pub skip_paths: &'a [&'a str],
     /// Folder levels below the root that are entered; deeper ones are left out.
     pub max_depth: usize,
     /// Files returned at most; the search stops at the next one.
@@ -311,7 +313,10 @@ fn find_on(folders: &dyn Folders, root: &Path, rules: &FindRules<'_>) -> Result<
             };
             match kind {
                 Kind::Dir => {
-                    if level < rules.max_depth && !matches_name(&name, rules.skip_dirs) {
+                    if level < rules.max_depth
+                        && !matches_name(&name, rules.skip_dirs)
+                        && !matches_name(&relative, rules.skip_paths)
+                    {
                         subfolders.push((child.path, relative, level + 1));
                     }
                 }
@@ -330,6 +335,12 @@ fn find_on(folders: &dyn Folders, root: &Path, rules: &FindRules<'_>) -> Result<
     }
     found.files.sort();
     Ok(found)
+}
+
+/// Whether `path` is a link itself; a path that is not there is none.
+#[must_use]
+pub fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
 /// The folder in `parent` called `name` in any letter case; links are no folders, bounded.
@@ -1350,6 +1361,7 @@ mod tests {
     const FIND: FindRules<'static> = FindRules {
         names: &["CLAUDE.md"],
         skip_dirs: &[".git", "node_modules"],
+        skip_paths: &[".claude/worktrees"],
         max_depth: 3,
         max_files: 100,
         max_entries: 10_000,
@@ -1406,6 +1418,37 @@ mod tests {
             ..FIND
         };
         assert!(find_named(dir.path(), &entries).unwrap().truncated);
+    }
+
+    #[test]
+    fn a_search_skips_folders_by_their_path_below_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "CLAUDE.md", "a");
+        touch(dir.path(), ".claude/worktrees/w1/CLAUDE.md", "w");
+        touch(dir.path(), ".Claude/Worktrees/w2/CLAUDE.md", "w");
+        touch(dir.path(), ".claude/other/CLAUDE.md", "o");
+        touch(dir.path(), "sub/.claude/worktrees/CLAUDE.md", "deeper");
+        let found = find_named(dir.path(), &FIND).unwrap();
+        assert_eq!(
+            found.files,
+            [
+                ".claude/other/CLAUDE.md",
+                "CLAUDE.md",
+                "sub/.claude/worktrees/CLAUDE.md"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_link_is_told_from_a_file_a_folder_and_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        touch(dir.path(), "a.md", "a");
+        make_dir_link(outside.path(), &dir.path().join("linked"));
+        assert!(is_link(&dir.path().join("linked")));
+        assert!(!is_link(&dir.path().join("a.md")));
+        assert!(!is_link(dir.path()));
+        assert!(!is_link(&dir.path().join("none")));
     }
 
     #[test]

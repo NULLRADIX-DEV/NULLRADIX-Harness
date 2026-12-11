@@ -16,6 +16,11 @@
   color: var(--muted);
 }
 
+.memory-source-pending {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
 .memory-source-head-actions {
   display: flex;
   flex-wrap: wrap;

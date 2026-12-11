@@ -10,7 +10,7 @@ use nullradix_app::memory_sources::{
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
-    FIND_DEPTH_MAX, FIND_ENTRIES_MAX, FIND_FILES_MAX, FIND_SKIP_DIRS, MemoryState,
+    FIND_DEPTH_MAX, FIND_ENTRIES_MAX, FIND_FILES_MAX, FIND_SKIP_DIRS, FIND_SKIP_PATHS, MemoryState,
 };
 use nullradix_domain::{
     FolderRules, Id, MemorySource, MemorySourceKind, MemorySourceRecord, SOURCE_FILE_BYTES_MAX,
@@ -483,6 +483,7 @@ impl DiscoveryFiles for Store {
             let rules = FindRules {
                 names: &["CLAUDE.md"],
                 skip_dirs: FIND_SKIP_DIRS,
+                skip_paths: FIND_SKIP_PATHS,
                 max_depth: FIND_DEPTH_MAX,
                 max_files: FIND_FILES_MAX,
                 max_entries: FIND_ENTRIES_MAX,
@@ -529,14 +530,17 @@ impl DiscoveryFiles for Store {
                 max_files: 1,
                 ..rules_of(&rules)
             };
-            match nullradix_os::walk_markdown(Path::new(&path), &walk) {
-                Ok(walked) => Ok(!walked.files.is_empty() || !walked.skipped.is_empty()),
-                Err(WalkError::Missing | WalkError::NotFolder | WalkError::Link) => Ok(false),
-                Err(WalkError::Io(error)) => Err(SourceProblem::Unreadable(io_text(&error))),
-            }
+            markdown_found(nullradix_os::walk_markdown(Path::new(&path), &walk))
         })
         .await
         .map_err(|error| SourceProblem::Unreadable(error.to_string()))?
+    }
+
+    async fn is_link(&self, path: &str) -> bool {
+        let path = path.to_owned();
+        tokio::task::spawn_blocking(move || nullradix_os::is_link(Path::new(&path)))
+            .await
+            .unwrap_or(false)
     }
 
     async fn folder_named(
@@ -551,5 +555,52 @@ impl DiscoveryFiles for Store {
         })
         .await
         .map_err(|error| SourceProblem::Unreadable(error.to_string()))?
+    }
+}
+
+/// Whether a walk of a memory folder found Markdown; an unread part with none found is an error.
+fn markdown_found(walk: Result<Walked, WalkError>) -> Result<bool, SourceProblem> {
+    match walk {
+        // a folder that could not be read in full might hold what the unread part holds
+        Ok(walked)
+            if walked.files.is_empty() && walked.skipped.is_empty() && walked.problems > 0 =>
+        {
+            Err(SourceProblem::Unreadable(String::from(
+                "parts of the folder could not be read",
+            )))
+        }
+        Ok(walked) => Ok(!walked.files.is_empty() || !walked.skipped.is_empty()),
+        Err(WalkError::Missing | WalkError::NotFolder | WalkError::Link) => Ok(false),
+        Err(WalkError::Io(error)) => Err(SourceProblem::Unreadable(io_text(&error))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_walk_with_unread_parts_and_no_file_is_no_answer() {
+        let unread = Walked {
+            problems: 1,
+            ..Walked::default()
+        };
+        assert!(matches!(
+            markdown_found(Ok(unread)),
+            Err(SourceProblem::Unreadable(_))
+        ));
+        let some = Walked {
+            files: vec![String::from("a.md")],
+            problems: 1,
+            ..Walked::default()
+        };
+        assert!(matches!(markdown_found(Ok(some)), Ok(true)));
+        let big = Walked {
+            skipped: vec![String::from("big.md")],
+            ..Walked::default()
+        };
+        assert!(matches!(markdown_found(Ok(big)), Ok(true)));
+        assert!(matches!(markdown_found(Ok(Walked::default())), Ok(false)));
+        assert!(matches!(markdown_found(Err(WalkError::Link)), Ok(false)));
     }
 }

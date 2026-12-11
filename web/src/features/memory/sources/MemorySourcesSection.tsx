@@ -122,6 +122,7 @@ function countsText(source: MemorySource): string {
 function discoveryText(found: MemoryDiscoveryReport): string {
   const parts = [`${String(found.found)} found`, `${String(found.added)} new`];
   if (found.missing > 0) parts.push(`${String(found.missing)} gone`);
+  if (found.skipped.length > 0) parts.push(`${String(found.skipped.length)} skipped: link`);
   return `Search done: ${parts.join(', ')}.`;
 }
 
@@ -364,6 +365,11 @@ function Row({ source }: { source: MemorySource }) {
                   toggle.mutate({ id: source.id, enabled });
                 }}
               />
+              {toggle.isPending && (
+                <span role="status" className="memory-source-pending">
+                  Updating...
+                </span>
+              )}
             </span>
           )}
           <Button
@@ -396,12 +402,15 @@ function Row({ source }: { source: MemorySource }) {
       </div>
       {discovered && !found.found && (
         <p className="muted memory-source-note">
-          Not found any more. Its entries are archived and come back if the file returns.
+          Not found any more. Its entries are archived, except ones you restored, and come back if
+          the file returns.
         </p>
       )}
       {discovered && found.found && !found.enabled && (
         <p className="muted memory-source-note">
-          Switched off: its entries are archived and stay so until you switch it on.
+          {found.outside
+            ? 'Imported from outside the repository; switch on to use.'
+            : 'Switched off: its entries are archived, except ones you restored, until you switch it on.'}
         </p>
       )}
       {source.lastError !== null && source.lastError !== undefined && (
