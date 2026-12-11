@@ -3821,7 +3821,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Server-sent events. The stream starts with `ready` (data `StreamPosition`). `change` events (data `ChangeDto`) follow in commit order. `reset` (data `StreamPosition`) means the client must drop its cached data. Every event id is a sequence number for `Last-Event-ID`.",
+            "description": "Server-sent events. The stream starts with `ready` (data `StreamPosition`). `change` events (data `ChangeDto`) follow in commit order. `reset` (data `StreamPosition`) means the client must drop its cached data. Every one of these events has an id, a sequence number for `Last-Event-ID`. `notice` events (data `NoticeEventDto`) carry a system notification for an open tab while the delivery is `browser`: they have no id, are sent to the streams open at that moment only and are never replayed.",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -26068,6 +26068,61 @@
           "open",
           "promoted",
           "dropped"
+        ]
+      },
+      "NoticeEventDto": {
+        "type": "object",
+        "description": "Data of a `notice` event: a system notification for an open tab; it has no id.",
+        "required": [
+          "kind",
+          "tag",
+          "title",
+          "body",
+          "path",
+          "urgent"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "One or two lines separated by a line feed."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NoticeKindDto"
+          },
+          "path": {
+            "type": "string",
+            "description": "A path of the web app; it starts with one `/`."
+          },
+          "tag": {
+            "type": "string",
+            "description": "A newer notice with the same tag replaces the older one."
+          },
+          "title": {
+            "type": "string"
+          },
+          "urgent": {
+            "type": "boolean"
+          }
+        }
+      },
+      "NoticeKindDto": {
+        "type": "string",
+        "description": "What a notice is about.",
+        "enum": [
+          "merged",
+          "blocked",
+          "question",
+          "paused",
+          "review",
+          "stuck",
+          "merge-waiting",
+          "session-waiting",
+          "sessions-waiting",
+          "session-ready",
+          "question-new",
+          "research",
+          "budget-warning",
+          "budget-reached"
         ]
       },
       "NotificationChannelDto": {

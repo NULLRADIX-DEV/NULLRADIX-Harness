@@ -44,6 +44,7 @@ use nullradix_app::memory_sources::{
 };
 use nullradix_app::notes::NoteService;
 use nullradix_app::notification_settings::NotificationSettingsService;
+use nullradix_app::notifications::browser::NoticeHub;
 use nullradix_app::notifications::channel::ChannelKind;
 use nullradix_app::notifications::service::{Channels, NotificationService};
 use nullradix_app::notifier::Notifier;
@@ -329,10 +330,12 @@ async fn serve(
         )
         .with_telegram_chats(telegram.clone()),
     );
+    let notice_hub = Arc::new(NoticeHub::new());
     let notifications = start_notifier(
         config,
         &notification_settings,
         &account_services.vault,
+        &notice_hub,
         telegram,
     )
     .await;
@@ -531,6 +534,7 @@ async fn serve(
         ),
         notification_settings,
         notifications,
+        notice_hub,
         autostart,
         plugin,
         customizations,
@@ -1197,9 +1201,11 @@ async fn start_notifier(
     config: &Config,
     settings: &Arc<NotificationSettingsService>,
     vault: &Arc<SecretVault>,
+    hub: &Arc<NoticeHub>,
     telegram: Arc<TelegramChannel>,
 ) -> Arc<NotificationService> {
     let mut channels = Channels::new();
+    channels.insert(ChannelKind::Browser, hub.clone());
     if !config.isolated {
         let toasts = ToastNotifier::new(config.profile, config.paths.data.clone()).await;
         channels.insert(ChannelKind::Desktop, Arc::new(toasts));

@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useEffectEvent, type ReactNode } from 'react';
 import { ChangeStreamConnection } from './connection';
 import { setConnectionState, setRetryHandler } from './connectionState';
+import { publishNotice } from './notices';
 import type { ChangeRegistry } from './registry';
 
 export function ChangeStream({
@@ -29,6 +30,7 @@ export function ChangeStream({
         reportError();
       },
       onState: setConnectionState,
+      onNotice: publishNotice,
     });
     setRetryHandler(() => {
       connection.retry();

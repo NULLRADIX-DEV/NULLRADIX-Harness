@@ -1,0 +1,29 @@
+{
+  "title": "The browser test notice needs the browser delivery and an open tab",
+  "steps": [
+    {
+      "name": "the default delivery is the desktop, not the browser",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/notifications/test",
+        "body": { "channel": "browser" }
+      }
+    },
+    {
+      "name": "switch the delivery to the browser",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/settings/notifications",
+        "body": { "delivery": "browser" }
+      }
+    },
+    {
+      "name": "no tab listens on the event stream",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/notifications/test",
+        "body": { "channel": "browser" }
+      }
+    }
+  ]
+}
