@@ -35,6 +35,7 @@ export function DocViewer({
   term,
   jump,
   onEdit,
+  onRevise,
   comments,
   tickets,
   onComment,
@@ -49,6 +50,8 @@ export function DocViewer({
   jump: string;
   // an editor is wanted; the page keeps it, whatever this view shows next
   onEdit: (editing: Editing) => void;
+  // Claude is asked to change lines; the page keeps the dialog
+  onRevise: (editing: Editing) => void;
   // the open comments, marked in the text, and a comment is wanted on a selection
   comments: readonly DocComment[];
   // the tickets that came from this document, their chips set at the headings
@@ -89,6 +92,7 @@ export function DocViewer({
       term={term}
       jump={jump}
       onEdit={onEdit}
+      onRevise={onRevise}
       comments={comments}
       tickets={tickets}
       onComment={onComment}
@@ -105,6 +109,7 @@ function LoadedDoc({
   term,
   jump,
   onEdit,
+  onRevise,
   comments,
   tickets,
   onComment,
@@ -116,6 +121,7 @@ function LoadedDoc({
   term: string | null;
   jump: string;
   onEdit: (editing: Editing) => void;
+  onRevise: (editing: Editing) => void;
   comments: readonly DocComment[];
   tickets: readonly DocTicket[];
   onComment: (target: CommentTarget) => void;
@@ -127,11 +133,11 @@ function LoadedDoc({
     setMade(null);
   }, []);
 
-  function open(target: EditTarget) {
+  function open(target: EditTarget, want: (editing: Editing) => void = onEdit) {
     const start = startOf(data, target);
     if (start === null) return;
     setMade(null);
-    onEdit({ path, start, target });
+    want({ path, start, target });
   }
 
   function capture() {
@@ -174,6 +180,13 @@ function LoadedDoc({
                   }
                 : undefined
             }
+            onRevise={
+              data.editable
+                ? (index) => {
+                    open(targetOf(data.sections, index, null), onRevise);
+                  }
+                : undefined
+            }
           />
         </Suspense>
       </article>
@@ -185,6 +198,13 @@ function LoadedDoc({
             data.editable && picked.mapped
               ? () => {
                   open(targetOf(data.sections, picked.index, picked.text));
+                }
+              : undefined
+          }
+          onRevise={
+            data.editable && picked.mapped
+              ? () => {
+                  open(targetOf(data.sections, picked.index, picked.text), onRevise);
                 }
               : undefined
           }

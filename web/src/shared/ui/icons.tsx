@@ -57,6 +57,15 @@ export function CommentIcon() {
   );
 }
 
+// Sparks for the buttons that hand a text to Claude; a theme keeps it as it is no navigation icon.
+export function ClaudeIcon() {
+  return (
+    <StrokeIcon>
+      <path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2zM19 3v4M17 5h4" />
+    </StrokeIcon>
+  );
+}
+
 export function BoardIcon() {
   return (
     <LineIcon>

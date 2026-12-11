@@ -43,6 +43,8 @@ import { DocTicketsPanel } from './progress/DocTicketsPanel';
 import { bySpec } from './progress/progress';
 import { docTicketsQuery, specProgressQuery, type DocTicket } from './progress/queries';
 import { DOCS_WATCH, docFileQuery, docsQuery, type DocSource } from './queries';
+import { ReviseDialog, type ReviseOpening } from './revise/ReviseDialog';
+import { storedRevision, useStoredRevision } from './revise/reviseStore';
 import { SectionEditor } from './SectionEditor';
 
 type Panel = 'none' | 'files' | 'tools';
@@ -132,6 +134,12 @@ export function DocsBench({
   const [editing, setEditing] = useState<(Editing & { projectId: string; boardId: string }) | null>(
     null,
   );
+  // a revision this browser kept resumes its dialog on the first visit of the board
+  const [revising, setRevising] = useState<ReviseOpening | null>(() => {
+    const kept = storedRevision(board.id);
+    return kept === null ? null : { kind: 'resume', revision: kept };
+  });
+  const keptRevision = useStoredRevision(board.id);
   const widths = docsWidthsSetting.use();
   const bench = useRef<HTMLDivElement>(null);
   const files = useRef<HTMLElement>(null);
@@ -271,6 +279,9 @@ export function DocsBench({
         onEdit={(next) => {
           setEditing({ ...next, projectId: board.projectId, boardId: board.id });
         }}
+        onRevise={(next) => {
+          setRevising({ kind: 'new', path: next.path, start: next.start });
+        }}
         comments={openComments}
         tickets={tickets.data?.items ?? NO_TICKETS}
         onComment={(target) => {
@@ -300,6 +311,16 @@ export function DocsBench({
           >
             Files
           </Button>
+          {keptRevision !== null && revising === null && (
+            <Button
+              className="small"
+              onClick={() => {
+                setRevising({ kind: 'resume', revision: keptRevision });
+              }}
+            >
+              Open revision
+            </Button>
+          )}
           {hasDocuments && (
             <Button
               className="small"
@@ -494,6 +515,23 @@ export function DocsBench({
           target={editing.target}
           onClose={() => {
             setEditing(null);
+          }}
+        />
+      )}
+      {revising !== null && (
+        <ReviseDialog
+          projectId={board.projectId}
+          boardId={board.id}
+          opening={revising}
+          onApplied={(applied) => {
+            if (applied !== path) setParams({ ...Object.fromEntries(params), path: applied });
+          }}
+          onClose={() => {
+            setRevising(null);
+            // the dialog returns the focus to its opener; one that went away leaves it on the page
+            setTimeout(() => {
+              if (document.activeElement === document.body) article.current?.focus();
+            });
           }}
         />
       )}
