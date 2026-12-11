@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use nullradix_app::notifications::channel::{NoticeChannel, NoticeMessage};
 use nullradix_app::notifier::{Notice, NoticeKind, NoticeSubject};
-use nullradix_app::secrets::vault::Plaintext;
+use nullradix_app::secrets::testing::plaintext;
 use nullradix_domain::NotificationSettings;
 use nullradix_runner::{CurlPost, NtfyChannel};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -81,7 +81,7 @@ async fn curl_posts_the_json_and_the_bearer_header_to_the_server() {
     let (port, request) =
         serve("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").await;
     let settings = settings(port);
-    let token = Plaintext::new(TOKEN.as_bytes().to_vec());
+    let token = plaintext(TOKEN.as_bytes());
     channel()
         .send(
             &message("Fav \"x\" \\ y", &settings),
@@ -129,7 +129,7 @@ async fn a_403_answer_gives_the_failure_text_without_the_token() {
     )
     .await;
     let settings = settings(port);
-    let token = Plaintext::new(TOKEN.as_bytes().to_vec());
+    let token = plaintext(TOKEN.as_bytes());
     let failure = channel()
         .send(&message("Fav", &settings), Some(&token), &settings)
         .await
@@ -147,7 +147,7 @@ async fn a_server_that_is_not_there_is_not_reachable_and_the_text_names_no_token
     let port = free.local_addr().unwrap().port();
     drop(free);
     let settings = settings(port);
-    let token = Plaintext::new(TOKEN.as_bytes().to_vec());
+    let token = plaintext(TOKEN.as_bytes());
     let failure = channel()
         .send(&message("Fav", &settings), Some(&token), &settings)
         .await

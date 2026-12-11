@@ -4,6 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nullradix_app::notifications::channel::{ChannelFailure, NoticeChannel, NoticeMessage};
 use nullradix_app::notifier::{Notice, NoticeKind, NoticeSubject};
+use nullradix_app::secrets::testing::plaintext;
 use nullradix_app::secrets::vault::Plaintext;
 use nullradix_domain::{NotificationSettings, Reach};
 use parking_lot::Mutex;
@@ -90,7 +91,7 @@ fn message(kind: NoticeKind) -> NoticeMessage {
 }
 
 fn secret(text: &str) -> Plaintext {
-    Plaintext::new(text.as_bytes().to_vec())
+    plaintext(text.as_bytes())
 }
 
 fn header<'a>(request: &'a PostRequest, name: &str) -> Option<&'a str> {
@@ -250,6 +251,39 @@ async fn a_failure_never_holds_the_ntfy_token_in_any_form() {
     }
 }
 
+#[test]
+fn a_request_shows_no_address_and_no_header_value_when_printed() {
+    let mut asked = request(WEBHOOK, "{\"content\":\"hi\"}");
+    asked
+        .headers
+        .push((String::from("Authorization"), format!("Bearer {TOKEN}")));
+    let shown = format!("{asked:?}");
+    for hidden in [WEBHOOK_TOKEN, "discord.com", TOKEN, "Bearer", "content"] {
+        assert!(!shown.contains(hidden), "{shown}");
+    }
+    assert!(shown.contains("Authorization"), "{shown}");
+}
+
+#[tokio::test]
+async fn no_piece_of_a_secret_shows_wherever_an_old_cut_would_have_fallen() {
+    let hook = secret(WEBHOOK);
+    // some padding puts the 1000 or 1200 character mark inside the token of a copy
+    for pad in 0..WEBHOOK.len() {
+        let text = format!("{}{}", "x".repeat(pad), WEBHOOK.repeat(30));
+        for fake in [Fake::status(500, &text), Fake::failing(&text)] {
+            let failure = DiscordChannel::new(fake)
+                .send(&discord_message("t", "a", "b"), Some(&hook), &settings())
+                .await
+                .unwrap_err();
+            let token = WEBHOOK_TOKEN.as_bytes();
+            for window in token.windows(8) {
+                let piece = std::str::from_utf8(window).unwrap();
+                assert!(!failure.text.contains(piece), "{pad}: {}", failure.text);
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_token_cut_by_the_shown_length_leaves_no_piece_of_it() {
     // the token starts 190 characters in: a cut before the redaction would leave ten characters
@@ -306,7 +340,11 @@ async fn formatting_characters_and_mentions_are_escaped_in_our_parts() {
     let hook = secret(WEBHOOK);
     channel
         .send(
-            &discord_message("a*b_c", "~x~ `y` |z| > #h \\ @everyone", ""),
+            &discord_message(
+                "a*b_c",
+                "~x~ `y` |z| > #h \\ @everyone [x](http://e) <@1>",
+                "",
+            ),
             Some(&hook),
             &settings(),
         )
@@ -314,7 +352,7 @@ async fn formatting_characters_and_mentions_are_escaped_in_our_parts() {
         .unwrap();
     assert_eq!(
         content_of(&fake),
-        "**a\\*b\\_c**\n\\~x\\~ \\`y\\` \\|z\\| \\> \\#h \\\\ \\@everyone"
+        "**a\\*b\\_c**\n\\~x\\~ \\`y\\` \\|z\\| \\> \\#h \\\\ \\@everyone \\[x\\](http://e) \\<\\@1\\>"
     );
 }
 

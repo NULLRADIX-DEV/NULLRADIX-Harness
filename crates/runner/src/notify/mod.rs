@@ -19,8 +19,6 @@ pub(crate) use nullradix_app::notifications::redact::redact;
 /// Time a request may take in all, and to connect.
 const REQUEST_LIMIT: Duration = Duration::from_secs(10);
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
-/// Longest answer body read into a failure text before it is cut again.
-const ANSWER_ROOM: usize = 1_000;
 /// Longest part of an answer a failure text shows.
 const ANSWER_SHOWN: usize = 200;
 /// Longest part of curl's own complaint a failure text shows.
@@ -28,13 +26,23 @@ const COMPLAINT_SHOWN: usize = 300;
 const USER_AGENT: &str = "nullradix";
 
 /// One request of a channel.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PostRequest {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: String,
     /// Where the address may point to: public hosts over https, or anywhere.
     pub reach: Reach,
+}
+
+impl std::fmt::Debug for PostRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names: Vec<&str> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
+        f.debug_struct("PostRequest")
+            .field("headers", &names)
+            .field("reach", &self.reach)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What the server answered.
@@ -168,13 +176,13 @@ impl Voice {
         outcome: Result<PostAnswer, String>,
         secret: Option<&str>,
     ) -> Result<(), ChannelFailure> {
+        // the whole text is redacted before the one cut, so no piece of a secret survives it
         let hide =
             |text: &str| secret.map_or_else(|| text.to_owned(), |secret| redact(text, secret));
         match outcome {
             Ok(answer) if (200..300).contains(&answer.status) => Ok(()),
             Ok(answer) => {
-                let body = hide(&cut(answer.body.trim(), ANSWER_ROOM));
-                let body = cut(body.trim(), ANSWER_SHOWN);
+                let body = cut(hide(answer.body.trim()).trim(), ANSWER_SHOWN);
                 let text = if body.is_empty() {
                     format!("{} answered {}", self.name, answer.status)
                 } else {
@@ -183,10 +191,7 @@ impl Voice {
                 Err(ChannelFailure::new(self.rejected, text))
             }
             Err(said) => {
-                let said = cut(
-                    &hide(&cut(said.trim(), COMPLAINT_SHOWN * 4)),
-                    COMPLAINT_SHOWN,
-                );
+                let said = cut(hide(said.trim()).trim(), COMPLAINT_SHOWN);
                 Err(ChannelFailure::new(
                     self.unreachable,
                     format!("{} not reachable: {said}", self.name),
