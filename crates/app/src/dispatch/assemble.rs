@@ -81,7 +81,7 @@ pub struct DispatcherDeps {
     pub titles: Arc<dyn SubjectTitles>,
     pub merge_git: Arc<dyn MergeGit>,
     pub reviews: Arc<ReviewService>,
-    /// Holds new runs back when a budget is reached; told of crossings through the log.
+    /// Holds new runs back when a budget is reached; tells the log and the notifier of crossings.
     pub budgets: Arc<BudgetService>,
     pub clock: Arc<dyn Clock>,
     pub ids: Arc<dyn IdGenerator>,
@@ -130,6 +130,10 @@ impl BudgetNotices for BudgetLog {
     async fn warn(&self, message: &str) {
         self.0.write(LogLevel::Warn, message, None, None).await;
     }
+
+    async fn error(&self, message: &str) {
+        self.0.write(LogLevel::Error, message, None, None).await;
+    }
 }
 
 /// The pass with its steps of this slice and the service controlling it.
@@ -145,6 +149,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         deps.ids.clone(),
     ));
     deps.budgets.set_notices(Arc::new(BudgetLog(log.clone())));
+    deps.budgets.set_notifier(deps.notifier.clone());
     let state = Arc::new(DispatcherStateService::new(
         deps.states,
         deps.clock.clone(),
