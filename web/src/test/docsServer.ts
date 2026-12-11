@@ -1,3 +1,4 @@
+import type { DocTicket, SpecProgress } from '../features/docs/progress/queries';
 import type { DocFile, DocItem, DocSection, DocSource } from '../features/docs/queries';
 import { BOARD_ID, PROJECT_ID, board } from './boardServer';
 import { fakeApi, json, problem, type Handler } from './fakeApi';
@@ -8,6 +9,8 @@ export const SIDE_BOARD_ID = '0190a0b0-0000-7000-8000-0000000000b2';
 
 export const LIST = `/api/v1/projects/${PROJECT_ID}/boards/${BOARD_ID}/docs`;
 export const FILE = `${LIST}/file`;
+export const TICKETS = `${LIST}/tickets`;
+export const PROGRESS = `/api/v1/projects/${PROJECT_ID}/spec-progress`;
 
 export const READY: DocSource = { state: 'ready', root: '/work/arches', repositoryName: 'arches' };
 
@@ -32,6 +35,30 @@ export function doc(path: string, overrides: Partial<DocItem> = {}): DocItem {
     specNames: [],
     tooLarge: false,
     topic: name.replace(/\.md$/, ''),
+    ...overrides,
+  };
+}
+
+export function progressRow(spec: string, overrides: Partial<SpecProgress> = {}): SpecProgress {
+  return {
+    spec,
+    total: 0,
+    done: 0,
+    blocked: 0,
+    waiting: 0,
+    inProgress: 0,
+    open: 0,
+    notNeeded: 0,
+    ...overrides,
+  };
+}
+
+export function docTicket(number: number, overrides: Partial<DocTicket> = {}): DocTicket {
+  return {
+    key: `ARC-${String(number).padStart(4, '0')}`,
+    title: `Ticket ${String(number)}`,
+    status: 'planned',
+    column: 'planned',
     ...overrides,
   };
 }
@@ -84,6 +111,9 @@ export interface DocsState {
   items: DocItem[];
   truncated: boolean;
   files: Map<string, DocFile>;
+  // spec progress of the project, and the tickets of a document by its path
+  progress: SpecProgress[];
+  tickets: Map<string, { items: DocTicket[]; truncated?: boolean }>;
 }
 
 // Daemon with a project, two boards and the docs routes of the first board.
@@ -93,6 +123,8 @@ export function docsServer(initial: Partial<DocsState> = {}, routes: Record<stri
     items: [],
     truncated: false,
     files: new Map(),
+    progress: [],
+    tickets: new Map(),
     ...initial,
   };
   const api = fakeApi({
@@ -112,6 +144,15 @@ export function docsServer(initial: Partial<DocsState> = {}, routes: Record<stri
       return found === undefined
         ? problem(404, 'doc-not-found', 'not a document of this board')
         : json(200, found);
+    },
+    [`GET ${PROGRESS}`]: () => json(200, { items: state.progress }),
+    [`GET ${TICKETS}`]: (request) => {
+      const path = new URL(request.url).searchParams.get('path') ?? '';
+      if (!state.items.some((item) => item.path === path)) {
+        return problem(404, 'doc-not-found', 'not a document of this board');
+      }
+      const found = state.tickets.get(path);
+      return json(200, { items: found?.items ?? [], truncated: found?.truncated ?? false });
     },
     [`GET ${LIST}/comments`]: () => json(200, { items: [], truncated: false, unreadable: [] }),
     ...routes,

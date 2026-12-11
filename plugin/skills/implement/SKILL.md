@@ -12,6 +12,7 @@ Change status, steps and comments only through `nullradix`. NULLRADIX creates wo
 - With a key: only that ticket (`nullradix ticket show ARC-42`). Without: `nullradix ticket list --status planned`; name the ticket you take and stay within its spec.
 - No planned ticket: say so and ask. New tickets need planning first (`nullradix plan next`). If it waits on a dependency or question, name it and suggest finishing that first. Never decide questions yourself.
 - Read description, acceptance, steps, plan, handbook and comments, plus the spec and plan documents they cite. State title and goal in one sentence before you start.
+- Check `nullradix doc comments <spec>` for open comments on the spec you work from; resolve the ones your change settles with `nullradix doc resolve K-1a2b3c4d "what you did"`.
 
 ## 2. Environment
 

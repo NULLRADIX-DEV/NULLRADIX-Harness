@@ -36,6 +36,7 @@ mod limits;
 mod login;
 mod mcp;
 mod mcp_code;
+mod mcp_docs;
 mod memory;
 mod memory_sources;
 mod merge;
@@ -202,7 +203,7 @@ pub use dispatcher_prompts::{
 };
 pub use doc_comments::{
     CreateDocComment, DocCommentDto, DocCommentFilterDto, DocCommentListDto, DocCommentStatusDto,
-    EditDocComment, ReopenDocComment, ResolveDocComment,
+    EditDocComment, ReopenDocComment, ResolveDocComment, comment_text, no_comments,
 };
 pub use docs::{
     DocDto, DocFileDto, DocGroupDto, DocHitDto, DocListDto, DocSearchDto, DocSectionDto,

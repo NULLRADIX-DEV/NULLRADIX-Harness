@@ -16,6 +16,7 @@ describe('BoardMenu', () => {
       'Repository',
       'Fetch tickets from another board',
       'Tickets from text',
+      'Specs',
       'Delete board',
       'All boards',
     ]);
@@ -36,6 +37,7 @@ describe('BoardMenu', () => {
       'Repository',
       'Fetch tickets from another board',
       'Tickets from text',
+      'Specs',
       'Delete board',
     ]) {
       expect(screen.getByRole('menuitem', { name })).toBeDisabled();
@@ -63,6 +65,14 @@ describe('BoardMenu', () => {
       screen.getByRole('menuitem', { name: 'Fetch tickets from another board' }),
     );
     expect(onChoose).toHaveBeenCalledWith('fetch');
+  });
+
+  it('hands the specs action over', async () => {
+    const onChoose = vi.fn();
+    render(<BoardMenu hasBoard canFetch onChoose={onChoose} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Boards' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Specs' }));
+    expect(onChoose).toHaveBeenCalledWith('specs');
   });
 
   it('closes on Escape and on a click outside', async () => {

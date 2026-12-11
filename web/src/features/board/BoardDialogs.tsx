@@ -1,3 +1,4 @@
+import { SpecsDialog } from '../docs/progress/SpecsDialog';
 import type { Board } from '../boards/queries';
 import { BoardRepositoryDialog } from './BoardRepositoryDialog';
 import { ticketCount } from './boardMessages';
@@ -10,7 +11,7 @@ import { chooseBoardId } from './useBoardChoice';
 
 export type BoardDialogState =
   | { kind: 'new'; projectId: string | null }
-  | { kind: 'rename' | 'repository' | 'fetch' | 'drafts' | 'delete'; boardId: string };
+  | { kind: 'rename' | 'repository' | 'fetch' | 'drafts' | 'specs' | 'delete'; boardId: string };
 
 // The dialog of one board change. A new board becomes the shown one.
 export function BoardDialogs({
@@ -81,6 +82,8 @@ export function BoardDialogs({
       );
     case 'drafts':
       return <TicketDraftDialog board={board} onClose={onClose} />;
+    case 'specs':
+      return <SpecsDialog board={board} onClose={onClose} />;
     case 'delete':
       return (
         <DeleteBoardDialog

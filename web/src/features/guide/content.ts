@@ -374,6 +374,16 @@ const TERMINAL: GuideSection = {
           when: 'Lists failed merges, questions, acceptances, blocked tickets and notes.',
         },
         {
+          step: 'Read comments on documents',
+          command: 'doc-comments',
+          when: 'Lists the open comments on specs and plans of a topic, or on one document by its path.',
+        },
+        {
+          step: 'Resolve a comment on a document',
+          command: 'doc-resolve',
+          when: 'Marks a comment as resolved and keeps your answer with it.',
+        },
+        {
           step: 'List sessions',
           command: 'session-list',
           when: 'Lists the Claude Code sessions that run right now.',

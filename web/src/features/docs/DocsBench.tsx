@@ -39,10 +39,15 @@ import {
 } from './docTreeModel';
 import { TOOLS_MAX, TOOLS_MIN, TREE_MAX, TREE_MIN, docsWidthsSetting } from './docsStorage';
 import { useVisitSeen } from './docsSeen';
+import { DocTicketsPanel } from './progress/DocTicketsPanel';
+import { bySpec } from './progress/progress';
+import { docTicketsQuery, specProgressQuery, type DocTicket } from './progress/queries';
 import { DOCS_WATCH, docFileQuery, docsQuery, type DocSource } from './queries';
 import { SectionEditor } from './SectionEditor';
 
 type Panel = 'none' | 'files' | 'tools';
+
+const NO_TICKETS: readonly DocTicket[] = [];
 
 // The field above the tree filters the names, or searches the text of every document.
 type FindMode = 'names' | 'text';
@@ -105,6 +110,14 @@ export function DocsBench({
     () => (comments.data?.items ?? []).filter((comment) => comment.status === 'open'),
     [comments.data],
   );
+  // the pies are a hint: a progress that cannot be read leaves the icons as they are
+  const specs = useQuery({ ...specProgressQuery(board.projectId), enabled: ready });
+  const progress = useMemo(() => bySpec(specs.data?.items ?? []), [specs.data]);
+  // only a document the list names has tickets to ask for
+  const tickets = useQuery({
+    ...docTicketsQuery(board.projectId, board.id, path ?? ''),
+    enabled: ready && path !== null && item !== undefined,
+  });
   const [filter, setFilter] = useState<DocFilter>(NO_FILTER);
   // a term in the address came from a search, so the page opens in that mode
   const [mode, setMode] = useState<FindMode>(() => (params.get('q') === null ? 'names' : 'text'));
@@ -259,6 +272,7 @@ export function DocsBench({
           setEditing({ ...next, projectId: board.projectId, boardId: board.id });
         }}
         comments={openComments}
+        tickets={tickets.data?.items ?? NO_TICKETS}
         onComment={(target) => {
           setDraft({ ...target, boardId: board.id, path });
           // the box is in the tools, which narrow windows keep in a drawer
@@ -365,6 +379,7 @@ export function DocsBench({
                     filter={filter}
                     currentPath={path}
                     since={since}
+                    progress={progress}
                     href={href}
                     onNavigate={() => {
                       setPanel('none');
@@ -431,31 +446,40 @@ export function DocsBench({
                   )}
                 </>
               ) : (
-                <>
-                  <DocContents
-                    sections={file.data.sections}
-                    articleRef={article}
-                    onJump={() => {
-                      setPanel('none');
-                    }}
-                  />
-                  {path !== null && (
-                    <CommentPanel
-                      key={path}
-                      projectId={board.projectId}
-                      boardId={board.id}
-                      path={path}
-                      query={comments}
-                      draft={draft}
-                      articleRef={article}
-                      onDraftClose={closeDraft}
-                      onDraftSent={closeDraft}
-                      onJump={() => {
-                        setPanel('none');
-                      }}
-                    />
-                  )}
-                </>
+                <DocContents
+                  sections={file.data.sections}
+                  articleRef={article}
+                  onJump={() => {
+                    setPanel('none');
+                  }}
+                />
+              )}
+              {item !== undefined && (
+                <DocTicketsPanel
+                  key={`tickets:${item.path}`}
+                  query={tickets}
+                  sections={file.data?.sections ?? null}
+                  articleRef={article}
+                  onJump={() => {
+                    setPanel('none');
+                  }}
+                />
+              )}
+              {file.data !== undefined && path !== null && (
+                <CommentPanel
+                  key={path}
+                  projectId={board.projectId}
+                  boardId={board.id}
+                  path={path}
+                  query={comments}
+                  draft={draft}
+                  articleRef={article}
+                  onDraftClose={closeDraft}
+                  onDraftSent={closeDraft}
+                  onJump={() => {
+                    setPanel('none');
+                  }}
+                />
               )}
             </aside>
           </>
