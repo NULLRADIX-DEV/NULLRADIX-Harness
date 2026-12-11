@@ -99,6 +99,7 @@
             "labels": [
               "ui"
             ],
+            "source": null,
             "steps": [
               "Build the form"
             ],
@@ -109,6 +110,7 @@
             "dependsOn": [],
             "description": "Refuse a wrong password.",
             "labels": [],
+            "source": null,
             "steps": [],
             "title": "Check the password"
           },
@@ -119,6 +121,7 @@
             ],
             "description": "Lock after five wrong tries.",
             "labels": [],
+            "source": null,
             "steps": [],
             "title": "Lock the account"
           }
@@ -191,7 +194,7 @@
     "response": {
       "json": {
         "code": "input-invalid",
-        "detail": "Failed to deserialize the JSON body into the target type: extra: unknown field `extra`, expected `text` at line 2 column 9",
+        "detail": "Failed to deserialize the JSON body into the target type: extra: unknown field `extra`, expected `text` or `document` at line 2 column 9",
         "status": 422,
         "title": "Unprocessable Entity",
         "type": "urn:nullradix:problem:input-invalid"
@@ -574,7 +577,7 @@
     "response": {
       "json": {
         "code": "input-invalid",
-        "detail": "Failed to deserialize the JSON body into the target type: drafts[0].spec: unknown field `spec`, expected one of `title`, `description`, `acceptance`, `steps`, `labels`, `dependsOn` at line 4 column 12",
+        "detail": "Failed to deserialize the JSON body into the target type: drafts[0].spec: unknown field `spec`, expected one of `title`, `description`, `acceptance`, `steps`, `labels`, `dependsOn`, `source` at line 4 column 12",
         "status": 422,
         "title": "Unprocessable Entity",
         "type": "urn:nullradix:problem:input-invalid"
