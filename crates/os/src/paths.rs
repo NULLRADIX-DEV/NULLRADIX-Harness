@@ -87,6 +87,31 @@ pub fn home_dir() -> Option<PathBuf> {
     BaseDirs::new().map(|base| base.home_dir().to_path_buf())
 }
 
+/// The home folder: `USERPROFILE` on Windows, `HOME` elsewhere, else the system's.
+#[must_use]
+pub fn user_home() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(home_dir)
+}
+
+/// The Claude Code folder: `CLAUDE_CONFIG_DIR` when absolute, else `~/.claude`.
+#[must_use]
+pub fn claude_config_dir() -> Option<PathBuf> {
+    config_dir_of(
+        std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from),
+        user_home(),
+    )
+}
+
+fn config_dir_of(named: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    named
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| home.map(|home| home.join(".claude")))
+}
+
 /// macOS keeps logs in `~/Library/Logs`; elsewhere they sit in the state or data directory.
 fn logs_dir(
     macos: bool,
@@ -104,6 +129,25 @@ fn logs_dir(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_config_folder_is_the_named_one_or_below_home() {
+        let named = std::env::temp_dir().join("named");
+        let home = std::env::temp_dir().join("home");
+        assert_eq!(
+            config_dir_of(Some(named.clone()), Some(home.clone())),
+            Some(named)
+        );
+        assert_eq!(
+            config_dir_of(Some(PathBuf::from("relative")), Some(home.clone())),
+            Some(home.join(".claude"))
+        );
+        assert_eq!(
+            config_dir_of(None, Some(home.clone())),
+            Some(home.join(".claude"))
+        );
+        assert_eq!(config_dir_of(None, None), None);
+    }
 
     #[test]
     fn home_override_puts_everything_below_it() {

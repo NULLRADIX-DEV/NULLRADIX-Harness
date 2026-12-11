@@ -9,6 +9,9 @@ export type MemorySource = components['schemas']['MemorySourceDto'];
 export type MemorySourceKind = components['schemas']['MemorySourceKindDto'];
 export type MemorySync = components['schemas']['MemorySyncDto'];
 export type MemoryImport = components['schemas']['MemoryImportDto'];
+export type MemoryDiscovery = components['schemas']['MemoryDiscoveryDto'];
+export type MemoryDiscoveryOrigin = components['schemas']['MemoryDiscoveryOriginDto'];
+export type MemoryDiscoveryReport = components['schemas']['MemoryDiscoveryReportDto'];
 export type CreateMemorySourceInput = components['schemas']['CreateMemorySource'];
 
 // The import takes at most this many bytes.
@@ -49,6 +52,35 @@ export function useSyncMemorySource() {
   return useMutation({
     mutationFn: async (id: string) =>
       unwrap(await api.POST('/api/v1/memory/sources/{id}/sync', { params: { path: { id } } })),
+    onSettled: async () => {
+      await Promise.all([invalidate(), invalidateEntries()]);
+    },
+  });
+}
+
+// Switching a discovered source off archives its entries; switching it on restores them.
+export function useSwitchMemorySource() {
+  const invalidate = useInvalidate(memorySourceKeys.all);
+  const invalidateEntries = useInvalidate(memoryKeys.all);
+  return useMutation({
+    mutationFn: async ({ id, enabled }: { id: string; enabled: boolean }) =>
+      unwrap(
+        await api.PUT('/api/v1/memory/sources/{id}/enabled', {
+          params: { path: { id } },
+          body: { enabled },
+        }),
+      ),
+    onSettled: async () => {
+      await Promise.all([invalidate(), invalidateEntries()]);
+    },
+  });
+}
+
+export function useDiscoverMemorySources() {
+  const invalidate = useInvalidate(memorySourceKeys.all);
+  const invalidateEntries = useInvalidate(memoryKeys.all);
+  return useMutation({
+    mutationFn: async () => unwrap(await api.POST('/api/v1/memory/sources/discover')),
     onSettled: async () => {
       await Promise.all([invalidate(), invalidateEntries()]);
     },

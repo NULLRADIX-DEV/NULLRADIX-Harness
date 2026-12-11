@@ -1,0 +1,45 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT source_id AS \"source_id!: Uuid\", state, COUNT(*) AS \"count!: i64\"\n               FROM memory_entries\n               WHERE source_id IS NOT NULL AND state IN (?, ?)\n               GROUP BY source_id, state",
+  "describe": {
+    "columns": [
+      {
+        "name": "source_id!: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "source_id"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "count!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "0e4970e7de6fe2e277e1a4f65c4f0648f5b0209b3aee97cbb99ca0c5920d321b"
+}

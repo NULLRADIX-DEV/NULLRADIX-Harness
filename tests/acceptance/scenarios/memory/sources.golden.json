@@ -149,6 +149,11 @@
       "json": {
         "boardId": null,
         "createdAt": "<TIME>",
+        "discovery": null,
+        "entries": {
+          "active": 0,
+          "archived": 0
+        },
         "id": "<ID-2>",
         "kind": "doc-repo",
         "lastError": null,
@@ -205,6 +210,11 @@
       "json": {
         "boardId": null,
         "createdAt": "<TIME>",
+        "discovery": null,
+        "entries": {
+          "active": 0,
+          "archived": 0
+        },
         "id": "<ID-3>",
         "kind": "claude-md",
         "lastError": null,
@@ -238,6 +248,11 @@
           {
             "boardId": null,
             "createdAt": "<TIME>",
+            "discovery": null,
+            "entries": {
+              "active": 2,
+              "archived": 0
+            },
             "id": "<ID-2>",
             "kind": "doc-repo",
             "lastError": null,
@@ -252,6 +267,11 @@
           {
             "boardId": null,
             "createdAt": "<TIME>",
+            "discovery": null,
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
             "id": "<ID-3>",
             "kind": "claude-md",
             "lastError": null,
@@ -283,6 +303,11 @@
         "source": {
           "boardId": null,
           "createdAt": "<TIME>",
+          "discovery": null,
+          "entries": {
+            "active": 2,
+            "archived": 0
+          },
           "id": "<ID-2>",
           "kind": "doc-repo",
           "lastError": null,
@@ -316,6 +341,11 @@
         "source": {
           "boardId": null,
           "createdAt": "<TIME>",
+          "discovery": null,
+          "entries": {
+            "active": 1,
+            "archived": 0
+          },
           "id": "<ID-3>",
           "kind": "claude-md",
           "lastError": null,
@@ -508,6 +538,11 @@
         "source": {
           "boardId": null,
           "createdAt": "<TIME>",
+          "discovery": null,
+          "entries": {
+            "active": 2,
+            "archived": 0
+          },
           "id": "<ID-2>",
           "kind": "doc-repo",
           "lastError": null,
@@ -546,6 +581,11 @@
         "source": {
           "boardId": null,
           "createdAt": "<TIME>",
+          "discovery": null,
+          "entries": {
+            "active": 2,
+            "archived": 0
+          },
           "id": "<ID-2>",
           "kind": "doc-repo",
           "lastError": null,
@@ -613,6 +653,11 @@
       "json": {
         "boardId": null,
         "createdAt": "<TIME>",
+        "discovery": null,
+        "entries": {
+          "active": 2,
+          "archived": 0
+        },
         "id": "<ID-2>",
         "kind": "doc-repo",
         "lastError": null,
@@ -642,6 +687,11 @@
         "source": {
           "boardId": null,
           "createdAt": "<TIME>",
+          "discovery": null,
+          "entries": {
+            "active": 1,
+            "archived": 1
+          },
           "id": "<ID-2>",
           "kind": "doc-repo",
           "lastError": null,
@@ -674,6 +724,11 @@
       "json": {
         "boardId": null,
         "createdAt": "<TIME>",
+        "discovery": null,
+        "entries": {
+          "active": 1,
+          "archived": 1
+        },
         "id": "<ID-2>",
         "kind": "doc-repo",
         "lastError": null,
@@ -703,6 +758,11 @@
         "source": {
           "boardId": null,
           "createdAt": "<TIME>",
+          "discovery": null,
+          "entries": {
+            "active": 1,
+            "archived": 1
+          },
           "id": "<ID-2>",
           "kind": "doc-repo",
           "lastError": "the path does not exist",

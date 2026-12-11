@@ -6,9 +6,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    FolderRules, Id, MemoryDraft, MemoryEntry, MemoryScope, MemorySource, MemorySourceChanges,
-    MemorySourceKind, MemoryState, SOURCE_FILES_MAX, SourceError, Timestamp, Validity, Version,
-    content_hash, parse_source_file, source_error_text, source_path, source_path_key,
+    DiscoveredSource, FolderRules, Id, MemoryDraft, MemoryEntry, MemoryScope, MemorySource,
+    MemorySourceChanges, MemorySourceKind, MemoryState, SOURCE_FILES_MAX, SourceError, Timestamp,
+    Validity, Version, content_hash, parse_source_file, source_error_text, source_path,
+    source_path_key,
 };
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -18,8 +19,35 @@ use crate::memory::{
 };
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
+mod discovery;
+
+pub use discovery::{
+    BoardTargets, DISCOVERY_FEED_ID, DISCOVERY_KEY, Discovery, DiscoveryEdit, DiscoveryEnvironment,
+    DiscoveryFiles, DiscoveryReport, DiscoveryRepository, DiscoveryTargets, FoundFiles,
+    ProjectRoots, source_discovered, source_not_discovered,
+};
+
+/// Rounds a sync repeats when the person flipped the switch of its source meanwhile.
+const SWITCH_ROUNDS_MAX: usize = 3;
+
 /// Time between two syncs of every source.
 pub const SYNC_INTERVAL: Duration = Duration::from_mins(10);
+
+/// Entries made from one source by state.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SourceCounts {
+    pub active: u64,
+    pub archived: u64,
+}
+
+/// A source with what discovery and its entries say about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceState {
+    pub view: SourceView,
+    /// Set for a source discovery found; the person switches those instead of editing them.
+    pub discovered: Option<DiscoveredSource>,
+    pub counts: SourceCounts,
+}
 
 /// A source with the key of its project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +72,8 @@ pub trait MemorySourceRepository: Send + Sync {
         expected: Version,
         at: Timestamp,
     ) -> Result<Option<Change>, AppError>;
+    /// Entries made from each source that has some, by state.
+    async fn counts(&self) -> Result<HashMap<Id<MemorySource>, SourceCounts>, AppError>;
     /// Keeps what a sync found without a new version; none when the source is gone.
     async fn record_sync(
         &self,
@@ -270,6 +300,7 @@ pub struct MemorySourceService {
     signal: ChangeSignal,
     running: Arc<Mutex<HashSet<Id<MemorySource>>>>,
     records: Arc<Records>,
+    discovery: Option<Discovery>,
 }
 
 impl std::fmt::Debug for MemorySourceService {
@@ -300,7 +331,15 @@ impl MemorySourceService {
             signal,
             running: Arc::new(Mutex::new(HashSet::new())),
             records: Arc::new(Records::default()),
+            discovery: None,
         }
+    }
+
+    /// The service with sources that find themselves.
+    #[must_use]
+    pub fn with_discovery(mut self, discovery: Discovery) -> Self {
+        self.discovery = Some(discovery);
+        self
     }
 
     pub async fn list(&self, actor: &MemoryActor) -> Result<Vec<SourceView>, AppError> {
@@ -324,17 +363,10 @@ impl MemorySourceService {
         self.add_source(input).await
     }
 
-    /// The one place a source is made; a later auto-discovery calls it for the sources it finds.
+    /// The one place a source is made; discovery calls it for the sources it finds.
     pub async fn add_source(self: &Arc<Self>, input: &SourceInput) -> Result<SourceView, AppError> {
-        let kind = MemorySourceKind::parse(&input.kind).map_err(|error| source_invalid(&error))?;
-        let path = source_path(&input.path).map_err(|error| source_invalid(&error))?;
-        let scope = self.memory.scope(&input.scope).await?;
-        self.refuse_known_path(&path, None).await?;
-        let source = MemorySource::new(self.ids.next(), kind, path, scope, self.clock.now());
-        let id = source.id();
-        let change = self.sources.insert(&source).await?;
-        self.signal.notify(&change);
-        let view = self.stored(id).await?;
+        let view = self.insert_source(input).await?;
+        let id = view.source.id();
         // the first sync runs on its own: the answer does not wait for the files
         let service = self.clone();
         tokio::spawn(async move {
@@ -343,6 +375,19 @@ impl MemorySourceService {
             }
         });
         Ok(view)
+    }
+
+    /// Stores a new source without syncing it.
+    async fn insert_source(&self, input: &SourceInput) -> Result<SourceView, AppError> {
+        let kind = MemorySourceKind::parse(&input.kind).map_err(|error| source_invalid(&error))?;
+        let path = source_path(&input.path).map_err(|error| source_invalid(&error))?;
+        let scope = self.memory.scope(&input.scope).await?;
+        self.refuse_known_path(&path, None).await?;
+        let source = MemorySource::new(self.ids.next(), kind, path, scope, self.clock.now());
+        let id = source.id();
+        let change = self.sources.insert(&source).await?;
+        self.signal.notify(&change);
+        self.stored(id).await
     }
 
     /// Refuses a path another source has, with Windows paths compared without letter case.
@@ -388,6 +433,8 @@ impl MemorySourceService {
             },
         };
         let current = self.stored(id).await?.source;
+        self.refuse_discovered(&current.record().path, false)
+            .await?;
         if current.record().version != expected {
             return Err(AppError::version_conflict("memory source", id));
         }
@@ -411,6 +458,9 @@ impl MemorySourceService {
     ) -> Result<(), AppError> {
         actor.require_person("deleting a memory source")?;
         let id = parse_id(id)?;
+        // a source that left its files is no longer found: it may go, a found one is switched off
+        let path = self.stored(id).await?.source.record().path.clone();
+        self.refuse_discovered(&path, true).await?;
         let change = self
             .sources
             .delete(id, expected, self.clock.now())
@@ -418,6 +468,51 @@ impl MemorySourceService {
             .ok_or_else(|| source_missing(id))?;
         self.signal.notify(&change);
         Ok(())
+    }
+
+    /// A discovered source is switched, not edited; one that is not found any more may be removed.
+    async fn refuse_discovered(&self, path: &str, removing: bool) -> Result<(), AppError> {
+        let Some(discovery) = &self.discovery else {
+            return Ok(());
+        };
+        match discovery.state().await?.get(path) {
+            Some(found) if !removing || found.found => Err(source_discovered(path)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Every source with what discovery says about it and the entries made from it.
+    pub async fn list_states(&self, actor: &MemoryActor) -> Result<Vec<SourceState>, AppError> {
+        actor.require_person("listing memory sources")?;
+        let views = self.sources.list().await?;
+        let counts = self.sources.counts().await?;
+        let state = self.discovered().await?;
+        Ok(views
+            .into_iter()
+            .map(|view| SourceState {
+                counts: counts.get(&view.source.id()).copied().unwrap_or_default(),
+                discovered: state.get(&view.source.record().path).cloned(),
+                view,
+            })
+            .collect())
+    }
+
+    /// One source with what discovery says about it and the entries made from it.
+    pub async fn describe(&self, view: SourceView) -> Result<SourceState, AppError> {
+        let counts = self.sources.counts().await?;
+        let state = self.discovered().await?;
+        Ok(SourceState {
+            counts: counts.get(&view.source.id()).copied().unwrap_or_default(),
+            discovered: state.get(&view.source.record().path).cloned(),
+            view,
+        })
+    }
+
+    async fn discovered(&self) -> Result<nullradix_domain::DiscoveryState, AppError> {
+        match &self.discovery {
+            Some(discovery) => discovery.state().await,
+            None => Ok(nullradix_domain::DiscoveryState::default()),
+        }
     }
 
     /// Syncs the source now; a sync already running for it is a conflict.
@@ -429,7 +524,19 @@ impl MemorySourceService {
     async fn sync_source(&self, id: Id<MemorySource>) -> Result<SyncOutcome, AppError> {
         let mark = Running::acquire(&self.running, id).ok_or_else(|| running(id))?;
         let view = self.stored(id).await?;
-        let ran = self.run(&view.source).await;
+        // a switch the person flips while the files are read is applied by one more round
+        let path = view.source.record().path.clone();
+        let mut counting = self.counts_files(&path).await?;
+        let mut rounds = 0;
+        let ran = loop {
+            let ran = self.run(&view.source, counting).await;
+            let now = self.counts_files(&path).await?;
+            if now == counting || rounds >= SWITCH_ROUNDS_MAX {
+                break ran;
+            }
+            counting = now;
+            rounds += 1;
+        };
         // the turn is taken first: a sync that starts once the mark is gone records after this one
         let turn = self.records.turn(id).await;
         // the mark goes before the record shows, so a source that shows as synced is free to sync
@@ -481,6 +588,11 @@ impl MemorySourceService {
         })
     }
 
+    /// Whether the files of the source count: not switched off and not lost by discovery.
+    async fn counts_files(&self, path: &str) -> Result<bool, AppError> {
+        Ok(self.discovered().await?.active(path))
+    }
+
     async fn finish(&self, id: Id<MemorySource>, record: &SyncRecord) -> Result<(), AppError> {
         if let Some(change) = self.sources.record_sync(id, record).await? {
             self.signal.notify(&change);
@@ -492,12 +604,18 @@ impl MemorySourceService {
     async fn run(
         &self,
         source: &MemorySource,
+        counting: bool,
     ) -> Result<Result<(SyncReport, Option<String>), SourceProblem>, AppError> {
         let record = source.record();
         let rules = record.kind.folder_rules();
-        let listing = match self.files.list(&record.path, rules).await {
-            Ok(listing) => listing,
-            Err(problem) => return Ok(Err(problem)),
+        // a switched-off or lost discovered source has no files: its entries leave like gone ones
+        let listing = if counting {
+            match self.files.list(&record.path, rules).await {
+                Ok(listing) => listing,
+                Err(problem) => return Ok(Err(problem)),
+            }
+        } else {
+            FileListing::default()
         };
         let known: HashMap<String, SourceFileState> = self
             .entries
@@ -677,8 +795,13 @@ impl MemorySourceService {
         Ok(())
     }
 
-    /// Syncs every source; one that fails or is busy does not keep the others waiting.
+    /// Finds sources, then syncs every source; a failing or busy one does not block the others.
     pub async fn sync_all(&self) {
+        match self.discover().await {
+            Ok(_) => {}
+            Err(error) if error.code() == "memory-discovery-running" => {}
+            Err(error) => tracing::warn!(%error, "cannot find memory sources"),
+        }
         let sources = match self.sources.list().await {
             Ok(sources) => sources,
             Err(error) => {

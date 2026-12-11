@@ -35,7 +35,7 @@ static LOG_CURSOR: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"\b\d{10,}(\.[0-9a-f]{8}-[0-9a-f]{4}-)").ok());
 /// The rest of a path behind a placeholder; Windows and Unix record the same separators.
 static PATH_TAIL: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r#"(<[A-Z]+>)((?:[\\/][^\s"'<>]*)+)"#).ok());
+    LazyLock::new(|| Regex::new(r#"(<[A-Z_]+>)((?:[\\/][^\s"'<>]*)+)"#).ok());
 
 /// The resume command of a Windows folder; Linux and macOS spell it with `cd`.
 static POWERSHELL_RESUME: LazyLock<Option<Regex>> =

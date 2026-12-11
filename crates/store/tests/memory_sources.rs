@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -16,8 +17,8 @@ use nullradix_app::memory::{
     SourceFileState,
 };
 use nullradix_app::memory_sources::{
-    FileListing, FileText, MemorySourceRepository, MemorySourceService, SourceFiles, SourceInput,
-    SourcePatch, SourceProblem, SourceView, SyncOutcome, SyncRecord,
+    FileListing, FileText, MemorySourceRepository, MemorySourceService, SourceCounts, SourceFiles,
+    SourceInput, SourcePatch, SourceProblem, SourceView, SyncOutcome, SyncRecord,
 };
 use nullradix_app::projects::ProjectService;
 use nullradix_app::{
@@ -151,6 +152,10 @@ impl MemorySourceRepository for Held {
         at: Timestamp,
     ) -> Result<Option<Change>, AppError> {
         MemorySourceRepository::delete(self.inner.as_ref(), id, expected, at).await
+    }
+
+    async fn counts(&self) -> Result<HashMap<Id<MemorySource>, SourceCounts>, AppError> {
+        MemorySourceRepository::counts(self.inner.as_ref()).await
     }
 
     async fn record_sync(

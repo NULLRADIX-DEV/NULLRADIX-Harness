@@ -1017,6 +1017,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/memory/sources/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["discover_memory_sources"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/memory/sources/{id}": {
         parameters: {
             query?: never;
@@ -1031,6 +1047,22 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["update_memory_source"];
+        trace?: never;
+    };
+    "/api/v1/memory/sources/{id}/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["switch_memory_source"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/memory/sources/{id}/sync": {
@@ -5406,6 +5438,39 @@ export interface components {
             /** @description General first, then the projects by key; areas without entries are left out. */
             items: components["schemas"]["MemoryAreaCount"][];
         };
+        /** @description What discovery knows about a source it found on its own. */
+        MemoryDiscoveryDto: {
+            /** @description False once the person switched the source off; its entries are archived then. */
+            enabled: boolean;
+            /** @description False once the file or folder is gone. */
+            found: boolean;
+            /** @description The file whose `@path` import named this one. */
+            from?: string | null;
+            origin: components["schemas"]["MemoryDiscoveryOriginDto"];
+        };
+        /**
+         * @description Where a discovered source comes from.
+         * @enum {string}
+         */
+        MemoryDiscoveryOriginDto: "user-claude-md" | "repository-claude-md" | "import" | "claude-memory" | "remember";
+        /** @description What a search for sources found. */
+        MemoryDiscoveryReportDto: {
+            /**
+             * Format: int64
+             * @description New sources made.
+             */
+            added: number;
+            /**
+             * Format: int64
+             * @description Sources found, new or known.
+             */
+            found: number;
+            /**
+             * Format: int64
+             * @description Known sources not found again.
+             */
+            missing: number;
+        };
         /** @description A memory entry; timestamps are Unix milliseconds. */
         MemoryDto: {
             /** @description Goes into every run prompt of its scope. */
@@ -5517,6 +5582,8 @@ export interface components {
             boardId?: string | null;
             /** Format: int64 */
             createdAt: number;
+            discovery?: components["schemas"]["MemoryDiscoveryDto"] | null;
+            entries: components["schemas"]["MemorySourceEntriesDto"];
             /** Format: uuid */
             id: string;
             kind: components["schemas"]["MemorySourceKindDto"];
@@ -5534,6 +5601,13 @@ export interface components {
             updatedAt: number;
             /** Format: int64 */
             version: number;
+        };
+        /** @description Entries made from a source. */
+        MemorySourceEntriesDto: {
+            /** Format: int64 */
+            active: number;
+            /** Format: int64 */
+            archived: number;
         };
         /** @enum {string} */
         MemorySourceKindDto: "claude-md" | "doc-repo" | "claude-memory";
@@ -7373,6 +7447,11 @@ export interface components {
              * @description Unix milliseconds the runs looked at start from.
              */
             windowStartsAt: number;
+        };
+        /** @description Turns a switch on or off. */
+        SwitchMemorySource: {
+            /** @description False archives the entries of the source; true brings them back. */
+            enabled: boolean;
         };
         /** @enum {string} */
         SystemLevelDto: "info" | "warning" | "error";
@@ -12105,6 +12184,52 @@ export interface operations {
             };
         };
     };
+    discover_memory_sources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The search ran and the sources it found are synced */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDiscoveryReportDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-discovery-running`: a search is running right now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     delete_memory_source: {
         parameters: {
             query: {
@@ -12152,7 +12277,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Stale version */
+            /** @description Stale version, or `memory-source-discovered`: a source found on its own is switched off, and removed only once it is gone */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12220,7 +12345,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Stale version, or `memory-source-exists` */
+            /** @description Stale version, `memory-source-exists`, or `memory-source-discovered`: a source found on its own is switched, not edited */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12229,6 +12354,67 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switch_memory_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the source. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchMemorySource"];
+            };
+        };
+        responses: {
+            /** @description The source after its entries followed the switch */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySourceDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-source-not-discovered`: only a source found on its own is switched */
             422: {
                 headers: {
                     [name: string]: unknown;

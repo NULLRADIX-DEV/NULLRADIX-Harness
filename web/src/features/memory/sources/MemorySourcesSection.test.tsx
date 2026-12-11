@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeApi, json, problem, type Handler } from '../../../test/fakeApi';
 import { renderApp } from '../../../test/renderApp';
 import { choose } from '../../../test/select';
-import type { MemoryImport, MemorySource, MemorySync } from './queries';
+import type { MemoryDiscovery, MemoryImport, MemorySource, MemorySync } from './queries';
 
 const LIST = 'GET /api/v1/memory/sources';
 const ID = '0192f7c4-0000-7000-8000-000000000001';
@@ -18,6 +18,7 @@ function source(overrides: Partial<MemorySource> = {}): MemorySource {
     projectId: null,
     projectKey: null,
     boardId: null,
+    entries: { active: 0, archived: 0 },
     lastSyncedAt: null,
     lastError: null,
     createdAt: 1,
@@ -25,6 +26,10 @@ function source(overrides: Partial<MemorySource> = {}): MemorySource {
     version: 1,
     ...overrides,
   };
+}
+
+function found(overrides: Partial<MemoryDiscovery> = {}): MemoryDiscovery {
+  return { origin: 'repository-claude-md', from: null, enabled: true, found: true, ...overrides };
 }
 
 function sync(overrides: Partial<MemorySync> = {}): MemorySync {
@@ -141,6 +146,185 @@ describe('MemorySourcesSection', () => {
     expect(claude).toHaveTextContent('Everywhere');
     expect(claude).toHaveTextContent('Not synced yet');
     expect(claude).toHaveTextContent('Last sync: the path does not exist');
+  });
+
+  it('shows where a discovered source comes from, its counts and its switch', async () => {
+    fakeApi({
+      [LIST]: () =>
+        json(200, {
+          items: [
+            source({
+              kind: 'claude-md',
+              path: '/home/anna/.claude/CLAUDE.md',
+              discovery: found({ origin: 'user-claude-md' }),
+              entries: { active: 2, archived: 0 },
+            }),
+            source({
+              id: 'b',
+              kind: 'claude-md',
+              path: '/work/arches/CLAUDE.md',
+              scope: 'project',
+              projectKey: 'ARC',
+              discovery: found(),
+              entries: { active: 1, archived: 3 },
+            }),
+            source({
+              id: 'c',
+              kind: 'claude-md',
+              path: '/work/doc/Rules.md',
+              discovery: found({ origin: 'import', from: '/work/arches/CLAUDE.md' }),
+            }),
+            source({
+              id: 'd',
+              kind: 'claude-memory',
+              path: '/home/anna/.claude/projects/arches/memory',
+              discovery: found({ origin: 'claude-memory' }),
+            }),
+            source({
+              id: 'e',
+              kind: 'doc-repo',
+              path: '/work/arches/.remember',
+              discovery: found({ origin: 'remember' }),
+            }),
+          ],
+        }),
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const [user, repository, imported, memory, remember] = await panel.findAllByRole('listitem');
+    expect(user).toHaveTextContent('Your CLAUDE.md');
+    expect(user).toHaveTextContent('2 active');
+    expect(repository).toHaveTextContent('CLAUDE.md in a repository');
+    expect(repository).toHaveTextContent('Project ARC');
+    expect(repository).toHaveTextContent('1 active, 3 archived');
+    expect(imported).toHaveTextContent('Imported by CLAUDE.md');
+    expect(memory).toHaveTextContent('Claude Code memory folder');
+    expect(remember).toHaveTextContent('.remember folder');
+    expect(
+      panel.getByRole('switch', { name: 'Use this source /home/anna/.claude/CLAUDE.md' }),
+    ).toBeChecked();
+  });
+
+  it('switches a discovered source off and on and sends the choice', async () => {
+    let enabled = true;
+    const api = fakeApi({
+      [LIST]: () =>
+        json(200, {
+          items: [
+            source({
+              kind: 'claude-md',
+              path: '/work/arches/CLAUDE.md',
+              discovery: found({ enabled }),
+              entries: enabled ? { active: 1, archived: 0 } : { active: 0, archived: 1 },
+            }),
+          ],
+        }),
+      [`PUT /api/v1/memory/sources/${ID}/enabled`]: async (request) => {
+        enabled = ((await request.json()) as { enabled: boolean }).enabled;
+        return json(
+          200,
+          source({
+            kind: 'claude-md',
+            path: '/work/arches/CLAUDE.md',
+            discovery: found({ enabled }),
+          }),
+        );
+      },
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const toggle = await panel.findByRole('switch', {
+      name: 'Use this source /work/arches/CLAUDE.md',
+    });
+    await userEvent.click(toggle);
+    expect(await panel.findByText(/Switched off: its entries are archived/)).toBeInTheDocument();
+    expect(panel.getByRole('switch', { name: /Use this source/ })).not.toBeChecked();
+    expect(panel.getByRole('button', { name: /Sync now/ })).toBeDisabled();
+    expect(panel.getByRole('listitem')).toHaveTextContent('0 active, 1 archived');
+    await userEvent.click(panel.getByRole('switch', { name: /Use this source/ }));
+    await waitFor(() => {
+      expect(panel.getByRole('switch', { name: /Use this source/ })).toBeChecked();
+    });
+    const bodies = await Promise.all(
+      api.requests(`PUT /api/v1/memory/sources/${ID}/enabled`).map((r) => r.clone().json()),
+    );
+    expect(bodies).toEqual([{ enabled: false }, { enabled: true }]);
+  });
+
+  it('shows why a switch failed', async () => {
+    fakeApi({
+      [LIST]: () => json(200, { items: [source({ kind: 'claude-md', discovery: found() })] }),
+      [`PUT /api/v1/memory/sources/${ID}/enabled`]: () =>
+        problem(403, 'decision-needs-person', 'person only'),
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('switch', { name: /Use this source/ }));
+    expect(await panel.findByText('Only the person in the app can do this.')).toBeInTheDocument();
+  });
+
+  it('offers to delete a discovered source only once its file is gone', async () => {
+    fakeApi({
+      [LIST]: () =>
+        json(200, {
+          items: [
+            source({
+              id: 'a',
+              kind: 'claude-md',
+              path: '/work/here/CLAUDE.md',
+              discovery: found(),
+            }),
+            source({
+              id: 'b',
+              kind: 'claude-md',
+              path: '/work/gone/CLAUDE.md',
+              discovery: found({ found: false }),
+              entries: { active: 0, archived: 1 },
+            }),
+          ],
+        }),
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await panel.findAllByRole('listitem');
+    expect(panel.queryByRole('button', { name: 'Delete /work/here/CLAUDE.md' })).toBeNull();
+    expect(panel.getByRole('button', { name: 'Delete /work/gone/CLAUDE.md' })).toBeInTheDocument();
+    expect(panel.getByText(/Not found any more/)).toBeInTheDocument();
+  });
+
+  it('has no switch for a source added by hand', async () => {
+    fakeApi({ [LIST]: () => json(200, { items: [source()] }) });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await panel.findByRole('listitem');
+    expect(panel.queryByRole('switch')).toBeNull();
+    expect(panel.getByRole('button', { name: 'Delete /home/anna/docs' })).toBeInTheDocument();
+  });
+
+  it('searches for sources on demand and tells what it found', async () => {
+    const api = fakeApi({
+      [LIST]: () => json(200, { items: [] }),
+      'POST /api/v1/memory/sources/discover': () => json(200, { found: 7, added: 5, missing: 1 }),
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: 'Find sources' }));
+    expect(await screen.findByText('Search done: 7 found, 5 new, 1 gone.')).toBeInTheDocument();
+    expect(api.requests('POST /api/v1/memory/sources/discover')).toHaveLength(1);
+  });
+
+  it('says when a search is running already', async () => {
+    fakeApi({
+      [LIST]: () => json(200, { items: [] }),
+      'POST /api/v1/memory/sources/discover': () =>
+        problem(409, 'memory-discovery-running', 'busy'),
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: 'Find sources' }));
+    expect(
+      await panel.findByText('A search for sources is running right now.'),
+    ).toBeInTheDocument();
   });
 
   it('offers a retry when the list cannot be loaded', async () => {

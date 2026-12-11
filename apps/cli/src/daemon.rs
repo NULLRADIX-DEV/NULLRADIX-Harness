@@ -40,7 +40,8 @@ use nullradix_app::known_values::KnownValueService;
 use nullradix_app::login::LoginService;
 use nullradix_app::memory::MemoryService;
 use nullradix_app::memory_sources::{
-    MemorySourceService, SYNC_INTERVAL, spawn_schedule as spawn_source_schedule,
+    BoardTargets, Discovery as SourceDiscovery, DiscoveryEnvironment, MemorySourceService,
+    SYNC_INTERVAL, spawn_schedule as spawn_source_schedule,
 };
 use nullradix_app::notes::NoteService;
 use nullradix_app::notification_settings::NotificationSettingsService;
@@ -391,7 +392,7 @@ async fn serve(
     }));
     let hooks = start_hooks(config, &store, &sessions, &code_query, &shutdown);
     let memory = memory_service(&store, &signal);
-    let memory_sources = memory_source_service(&store, &memory, &signal);
+    let memory_sources = memory_source_service(&store, &memory, &signal, &board, &runners);
     let dispatcher_prompts =
         dispatcher_prompt_service(&dispatcher_config, &board, &memory, &dispatch_runs);
     let budgets = Arc::new(BudgetService::new(
@@ -867,16 +868,45 @@ fn memory_source_service(
     store: &Store,
     memory: &Arc<MemoryService>,
     signal: &ChangeSignal,
+    board: &BoardServices,
+    runners: &Arc<RunnerService>,
 ) -> Arc<MemorySourceService> {
-    Arc::new(MemorySourceService::new(
+    let discovery = SourceDiscovery::new(
         Arc::new(store.clone()),
         Arc::new(store.clone()),
-        Arc::new(store.clone()),
-        memory.clone(),
-        Arc::new(SystemClock),
-        Arc::new(UuidV7Generator),
-        signal.clone(),
-    ))
+        Arc::new(BoardTargets {
+            boards: board.boards.clone(),
+            runners: runners.clone(),
+        }),
+        discovery_environment(),
+    );
+    Arc::new(
+        MemorySourceService::new(
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            memory.clone(),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        )
+        .with_discovery(discovery),
+    )
+}
+
+/// Where Claude Code keeps its files, read the way Claude Code reads them.
+fn discovery_environment() -> DiscoveryEnvironment {
+    let text = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
+    // the variable replaces the system folders, so a test keeps its repositories out of it
+    let temp_dirs = match std::env::var_os("NULLRADIX_MEMORY_TEMP_DIRS") {
+        Some(list) => std::env::split_paths(&list).map(text).collect(),
+        None => vec![text(std::env::temp_dir())],
+    };
+    DiscoveryEnvironment {
+        config_dir: nullradix_os::claude_config_dir().map(text),
+        home: nullradix_os::user_home().map(text),
+        temp_dirs,
+    }
 }
 
 fn dispatcher_prompt_service(

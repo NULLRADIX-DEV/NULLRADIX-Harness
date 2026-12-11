@@ -53,6 +53,11 @@
       "json": {
         "boardId": null,
         "createdAt": "<TIME>",
+        "discovery": null,
+        "entries": {
+          "active": 0,
+          "archived": 0
+        },
         "id": "<ID-2>",
         "kind": "doc-repo",
         "lastError": null,

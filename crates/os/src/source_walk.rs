@@ -226,6 +226,140 @@ fn walk_on(folders: &dyn Folders, root: &Path, rules: &WalkRules<'_>) -> Result<
     Ok(walked)
 }
 
+/// Which files below a folder a search by name returns, and where it stops.
+#[derive(Debug, Clone, Copy)]
+pub struct FindRules<'a> {
+    /// File names that count, in any letter case.
+    pub names: &'a [&'a str],
+    pub skip_dirs: &'a [&'a str],
+    /// Folder levels below the root that are entered; deeper ones are left out.
+    pub max_depth: usize,
+    /// Files returned at most; the search stops at the next one.
+    pub max_files: usize,
+    /// Directory entries looked at most.
+    pub max_entries: usize,
+}
+
+/// The files a search by name found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Found {
+    /// Paths below the folder with `/` between names, sorted.
+    pub files: Vec<String>,
+    /// Folders and entries that could not be read, or vanished during the search.
+    pub problems: u64,
+    /// A limit stopped the search before it saw everything.
+    pub truncated: bool,
+}
+
+/// The plain files named in `rules` below `root`, no link followed.
+pub fn find_named(root: &Path, rules: &FindRules<'_>) -> Result<Found, WalkError> {
+    let meta = match fs::symlink_metadata(root) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(WalkError::Missing),
+        Err(error) => return Err(error.into()),
+    };
+    if meta.file_type().is_symlink() {
+        return Err(WalkError::Link);
+    }
+    if !meta.is_dir() {
+        return Err(WalkError::NotFolder);
+    }
+    find_on(&Disk, root, rules)
+}
+
+fn find_on(folders: &dyn Folders, root: &Path, rules: &FindRules<'_>) -> Result<Found, WalkError> {
+    let mut found = Found::default();
+    let mut looked = 0usize;
+    // folders still to read: the path, the path below the root and the level
+    let mut pending: Vec<(PathBuf, String, usize)> = vec![(root.to_path_buf(), String::new(), 0)];
+    while let Some((dir, prefix, level)) = pending.pop() {
+        let listed = match folders.children(&dir) {
+            Ok(listed) => listed,
+            Err(error) if dir == root => return Err(error.into()),
+            Err(_) => {
+                found.problems += 1;
+                continue;
+            }
+        };
+        let mut children = Vec::with_capacity(listed.len());
+        for child in listed {
+            match child {
+                Ok(child) => children.push(child),
+                Err(_) => found.problems += 1,
+            }
+        }
+        children.sort_by(|left, right| left.name.cmp(&right.name));
+        let mut subfolders = Vec::new();
+        for child in children {
+            looked += 1;
+            if looked > rules.max_entries {
+                found.truncated = true;
+                found.files.sort();
+                return Ok(found);
+            }
+            let Ok(name) = child.name.into_string() else {
+                continue;
+            };
+            let Ok(kind) = child.kind else {
+                found.problems += 1;
+                continue;
+            };
+            let relative = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            match kind {
+                Kind::Dir => {
+                    if level < rules.max_depth && !matches_name(&name, rules.skip_dirs) {
+                        subfolders.push((child.path, relative, level + 1));
+                    }
+                }
+                Kind::File if matches_name(&name, rules.names) => {
+                    if found.files.len() >= rules.max_files {
+                        found.truncated = true;
+                        found.files.sort();
+                        return Ok(found);
+                    }
+                    found.files.push(relative);
+                }
+                Kind::Link | Kind::Other | Kind::File => {}
+            }
+        }
+        pending.extend(subfolders.into_iter().rev());
+    }
+    found.files.sort();
+    Ok(found)
+}
+
+/// The folder in `parent` called `name` in any letter case; links are no folders, bounded.
+pub fn folder_named(parent: &Path, name: &str, max_entries: usize) -> io::Result<Option<String>> {
+    match fs::symlink_metadata(parent.join(name)) {
+        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+            return Ok(Some(name.to_owned()));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let entries = match fs::read_dir(parent) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut matching: Vec<String> = Vec::new();
+    for entry in entries.take(max_entries).flatten() {
+        let (Ok(kind), Ok(found)) = (entry.file_type(), entry.file_name().into_string()) else {
+            continue;
+        };
+        if kind.is_dir() && !kind.is_symlink() && found.eq_ignore_ascii_case(name) {
+            matching.push(found);
+        }
+    }
+    matching.sort();
+    Ok(matching.into_iter().next())
+}
+
 /// The path below `root`; none when the root or a folder on the way is a link or missing.
 fn below(root: &Path, relative: &str, folder: bool) -> io::Result<Option<PathBuf>> {
     match fs::symlink_metadata(root) {
@@ -1211,5 +1345,124 @@ mod tests {
         assert_eq!(plain_file(dir.path(), "none.md").unwrap(), None);
         assert_eq!(plain_file(dir.path(), "linked/x.md").unwrap(), None);
         assert_eq!(plain_file(dir.path(), "linked").unwrap(), None);
+    }
+
+    const FIND: FindRules<'static> = FindRules {
+        names: &["CLAUDE.md"],
+        skip_dirs: &[".git", "node_modules"],
+        max_depth: 3,
+        max_files: 100,
+        max_entries: 10_000,
+    };
+
+    #[test]
+    fn named_files_are_found_in_any_case_below_folders_that_are_not_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "CLAUDE.md", "a");
+        touch(dir.path(), "web/claude.MD", "b");
+        touch(dir.path(), ".claude/CLAUDE.md", "c");
+        touch(dir.path(), "node_modules/x/CLAUDE.md", "skipped");
+        touch(dir.path(), ".git/CLAUDE.md", "skipped");
+        touch(dir.path(), "docs/README.md", "other name");
+        let found = find_named(dir.path(), &FIND).unwrap();
+        assert_eq!(
+            found.files,
+            [".claude/CLAUDE.md", "CLAUDE.md", "web/claude.MD"]
+        );
+        assert!(!found.truncated && found.problems == 0);
+    }
+
+    #[test]
+    fn a_search_enters_folders_down_to_the_depth_limit_only() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "a/b/c/CLAUDE.md", "level three");
+        touch(dir.path(), "a/b/c/d/CLAUDE.md", "level four");
+        let found = find_named(dir.path(), &FIND).unwrap();
+        assert_eq!(found.files, ["a/b/c/CLAUDE.md"]);
+    }
+
+    #[test]
+    fn a_search_stops_at_the_file_limit_and_the_entry_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in 0..4 {
+            touch(dir.path(), &format!("d{n}/CLAUDE.md"), "x");
+        }
+        let few = FindRules {
+            max_files: 3,
+            ..FIND
+        };
+        let found = find_named(dir.path(), &few).unwrap();
+        assert_eq!(found.files.len(), 3);
+        assert!(found.truncated);
+        let exact = FindRules {
+            max_files: 4,
+            ..FIND
+        };
+        let found = find_named(dir.path(), &exact).unwrap();
+        assert_eq!(found.files.len(), 4);
+        assert!(!found.truncated);
+        let entries = FindRules {
+            max_entries: 3,
+            ..FIND
+        };
+        assert!(find_named(dir.path(), &entries).unwrap().truncated);
+    }
+
+    #[test]
+    fn a_search_follows_no_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        touch(outside.path(), "CLAUDE.md", "secret");
+        touch(dir.path(), "real/CLAUDE.md", "r");
+        make_dir_link(outside.path(), &dir.path().join("linked"));
+        let found = find_named(dir.path(), &FIND).unwrap();
+        assert_eq!(found.files, ["real/CLAUDE.md"]);
+        let root_link = tempfile::tempdir().unwrap();
+        let link = root_link.path().join("root");
+        make_dir_link(dir.path(), &link);
+        assert!(matches!(find_named(&link, &FIND), Err(WalkError::Link)));
+    }
+
+    #[test]
+    fn a_search_tells_a_missing_root_and_a_file_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "CLAUDE.md", "a");
+        assert!(matches!(
+            find_named(&dir.path().join("none"), &FIND),
+            Err(WalkError::Missing)
+        ));
+        assert!(matches!(
+            find_named(&dir.path().join("CLAUDE.md"), &FIND),
+            Err(WalkError::NotFolder)
+        ));
+    }
+
+    #[test]
+    fn a_folder_is_found_in_the_exact_spelling_first_then_in_another_case() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("C--Work")).unwrap();
+        fs::create_dir_all(dir.path().join("c--work-x")).unwrap();
+        assert_eq!(
+            folder_named(dir.path(), "C--Work", 100).unwrap().as_deref(),
+            Some("C--Work")
+        );
+        // a file system that ignores letter cases answers with the spelling asked for
+        let other = folder_named(dir.path(), "C--WORK-X", 100).unwrap().unwrap();
+        assert!(other.eq_ignore_ascii_case("c--work-x"), "{other}");
+        assert_eq!(folder_named(dir.path(), "none", 100).unwrap(), None);
+        assert_eq!(
+            folder_named(&dir.path().join("gone"), "x", 100).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_link_and_a_file_are_no_folder_of_that_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        make_dir_link(outside.path(), &dir.path().join("Linked"));
+        touch(dir.path(), "file", "x");
+        assert_eq!(folder_named(dir.path(), "linked", 100).unwrap(), None);
+        assert_eq!(folder_named(dir.path(), "FILE", 100).unwrap(), None);
     }
 }

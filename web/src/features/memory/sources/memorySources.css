@@ -3,6 +3,27 @@
   font-size: var(--text-sm);
 }
 
+.memory-source-note {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-sm);
+}
+
+.memory-source-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.memory-source-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
 .memory-transfer {
   margin-top: var(--space-5);
   padding-top: var(--space-4);
