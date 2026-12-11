@@ -2498,7 +2498,7 @@ async fn question_dependencies_load_the_graph_only_for_question_targets() {
             ..NewQuestion::default()
         };
         questions
-            .create(project.id(), &input, author, &fx.person)
+            .create(project.id(), &input, author, false, &fx.person)
             .await
             .unwrap();
     }

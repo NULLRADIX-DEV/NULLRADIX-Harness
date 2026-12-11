@@ -141,7 +141,13 @@ impl Fixture {
 
     async fn ask(&self, input: &NewQuestion) -> Result<String, String> {
         self.questions
-            .create(self.board.project(), input, agent("claude"), &self.person)
+            .create(
+                self.board.project(),
+                input,
+                agent("claude"),
+                false,
+                &self.person,
+            )
             .await
             .map(|detail| detail.view.row.question.key().to_string())
             .map_err(|error| error.code().to_owned())
@@ -290,6 +296,7 @@ async fn asking_refuses_bad_input_without_using_up_a_number() {
             nullradix_domain::Id::from_uuid(uuid::Uuid::from_u128(1)),
             &titled("x"),
             PERSON,
+            false,
             &f.person,
         )
         .await
@@ -611,6 +618,7 @@ async fn deleting_a_ticket_updates_every_question_naming_it_once() {
                 ..titled("Across")
             },
             agent("claude"),
+            false,
             &f.person,
         )
         .await
@@ -646,7 +654,13 @@ async fn a_session_caller_without_a_name_asks_as_a_session_and_never_decides() {
     };
     let asked = f
         .questions
-        .create(f.board.project(), &titled("Why?"), session_only, &f.person)
+        .create(
+            f.board.project(),
+            &titled("Why?"),
+            session_only,
+            false,
+            &f.person,
+        )
         .await
         .unwrap();
     let row = &asked.view.row;
@@ -894,6 +908,7 @@ async fn dependencies_may_cross_projects_and_circles_are_refused_across_them() {
             f.other.project(),
             &titled("Theirs"),
             agent("claude"),
+            false,
             &f.person,
         )
         .await
@@ -939,7 +954,7 @@ async fn descriptions_are_capped_on_asking_and_on_editing() {
     };
     let refused = f
         .questions
-        .create(f.board.project(), &over, agent("claude"), &f.person)
+        .create(f.board.project(), &over, agent("claude"), false, &f.person)
         .await
         .unwrap_err();
     assert_eq!(refused.code(), "value-too-long");

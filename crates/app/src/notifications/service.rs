@@ -180,6 +180,7 @@ impl NotificationService {
         let Some(kind) = tracker.observe(
             &facts.id,
             change.stamp,
+            self.sending.clock.now(),
             change.before,
             change.after,
             &facts.label(),

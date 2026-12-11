@@ -566,12 +566,13 @@ impl QuestionService {
         self
     }
 
-    /// Asks a question on the project, checking in the legacy order before the number is taken.
+    /// Asks a question, checking in legacy order first; only an agent request gives a notice.
     pub async fn create(
         &self,
         project: Id<Project>,
         input: &NewQuestion,
         author: Author<'_>,
+        from_agent: bool,
         person: &Actor,
     ) -> Result<QuestionDetail, AppError> {
         let origin_session = match author.session.filter(|_| !author.by_person) {
@@ -635,7 +636,7 @@ impl QuestionService {
         }
         write.commit().await?;
         self.signal.notify(&change);
-        if !author.by_person {
+        if from_agent {
             let record = question.record();
             let research = if has_options {
                 "research is in"
@@ -797,12 +798,13 @@ impl QuestionService {
         })
     }
 
-    /// Appends a round of options and context; the numbers go on after the earlier rounds.
+    /// Appends a round of options and context; only an agent request gives a notice.
     pub async fn add_research(
         &self,
         key: &str,
         input: &NewResearch,
         author: Author<'_>,
+        from_agent: bool,
         person: &Actor,
     ) -> Result<QuestionDetail, AppError> {
         let key = QuestionKey::parse(key).map_err(|error| invalid(&error))?;
@@ -834,7 +836,7 @@ impl QuestionService {
             .await?;
         write.commit().await?;
         self.signal.notify(&change);
-        if !author.by_person {
+        if from_agent {
             let record = before.record();
             let project = self.project_name(record.project).await;
             self.announce(

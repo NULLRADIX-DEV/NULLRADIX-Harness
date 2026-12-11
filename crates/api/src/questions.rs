@@ -541,6 +541,7 @@ pub(crate) async fn list_questions(
 pub(crate) async fn create_question(
     State(state): State<ApiState>,
     Extension(principal): Extension<Principal>,
+    Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<ProjectQuestionsPath>,
     ApiJson(input): ApiJson<CreateQuestion>,
 ) -> Result<(StatusCode, HeaderMap, Json<QuestionDetailDto>), ApiError> {
@@ -575,6 +576,7 @@ pub(crate) async fn create_question(
                 Id::from_uuid(path.project_id),
                 &question,
                 author,
+                context.is_agent(),
                 &state.person,
             )
             .await?,
@@ -721,6 +723,7 @@ pub(crate) async fn set_question_dependencies(
 pub(crate) async fn submit_research(
     State(state): State<ApiState>,
     Extension(principal): Extension<Principal>,
+    Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<QuestionPath>,
     ApiJson(input): ApiJson<SubmitResearch>,
 ) -> Result<(StatusCode, HeaderMap, Json<QuestionDetailDto>), ApiError> {
@@ -746,7 +749,13 @@ pub(crate) async fn submit_research(
     let detail = QuestionDetailDto::from(
         state
             .questions
-            .add_research(&path.question_key, &research, author, &state.person)
+            .add_research(
+                &path.question_key,
+                &research,
+                author,
+                context.is_agent(),
+                &state.person,
+            )
             .await?,
     );
     let mut headers = HeaderMap::new();
@@ -1545,5 +1554,62 @@ mod tests {
             (status, problem["code"].as_str()),
             (422, Some("board-repo-missing"))
         );
+    }
+
+    #[tokio::test]
+    async fn only_a_run_or_session_header_makes_a_question_or_research_tell_the_person() {
+        use nullradix_app::notifier::NoticeKind;
+
+        let (api, questions) = with_ticket().await;
+        let cookie = open_session(&api).await;
+        let post = |body: Value, builder: Builder| {
+            let request = builder
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let router = api.router.clone();
+            async move { send(&router, request).await.0 }
+        };
+        let research = json!({ "options": [{ "title": "File", "text": "A file" }] });
+        let research_path = "/api/v1/questions/ARC-Q1/research";
+        // a token with no header is a person at a terminal, and the app is the person
+        let created = post(
+            json!({ "title": "Typed" }),
+            bearer(Request::post(questions.as_str()), &api.token),
+        )
+        .await;
+        assert_eq!(created, StatusCode::CREATED);
+        let created = post(
+            json!({ "title": "Clicked" }),
+            as_person(Request::post(questions.as_str()), &cookie),
+        )
+        .await;
+        assert_eq!(created, StatusCode::CREATED);
+        let done = post(
+            research.clone(),
+            bearer(Request::post(research_path), &api.token),
+        )
+        .await;
+        assert_eq!(done, StatusCode::CREATED);
+        assert_eq!(api.notices.taken(), []);
+        // the same token inside a run or a session is an agent
+        for mark in [in_run, in_session] {
+            let created = post(
+                json!({ "title": "Asked by an agent" }),
+                mark(bearer(Request::post(questions.as_str()), &api.token)),
+            )
+            .await;
+            assert_eq!(created, StatusCode::CREATED);
+            let done = post(
+                research.clone(),
+                mark(bearer(Request::post(research_path), &api.token)),
+            )
+            .await;
+            assert_eq!(done, StatusCode::CREATED);
+            assert_eq!(
+                api.notices.taken(),
+                [NoticeKind::QuestionNew, NoticeKind::Research]
+            );
+        }
     }
 }

@@ -8,7 +8,8 @@
 mod common;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_app::boards::{BoardService, local_person};
@@ -60,8 +61,41 @@ impl Clock for Frozen {
     }
 }
 
+/// A clock the test sets.
+struct Dial(AtomicI64);
+
+impl Dial {
+    fn advance(&self, by: Duration) {
+        self.0
+            .fetch_add(i64::try_from(by.as_millis()).unwrap(), Ordering::SeqCst);
+    }
+}
+
+impl Clock for Dial {
+    fn now(&self) -> Timestamp {
+        Timestamp::from_millis(self.0.load(Ordering::SeqCst))
+    }
+}
+
+/// Holds the first delivery after it was armed, until released.
+struct Hold {
+    armed: AtomicBool,
+    entered: Notify,
+    release: Notify,
+}
+
+impl Hold {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            armed: AtomicBool::new(false),
+            entered: Notify::new(),
+            release: Notify::new(),
+        })
+    }
+}
+
 /// The desktop channel as a pipe the test reads.
-struct Recorder(mpsc::UnboundedSender<NoticeMessage>);
+struct Recorder(mpsc::UnboundedSender<NoticeMessage>, Arc<Hold>);
 
 #[async_trait]
 impl NoticeChannel for Recorder {
@@ -71,6 +105,10 @@ impl NoticeChannel for Recorder {
         _secret: Option<&Plaintext>,
         _settings: &NotificationSettings,
     ) -> Result<(), ChannelFailure> {
+        if self.1.armed.swap(false, Ordering::SeqCst) {
+            self.1.entered.notify_one();
+            self.1.release.notified().await;
+        }
         self.0.send(message.clone()).unwrap();
         Ok(())
     }
@@ -132,6 +170,8 @@ struct Fixture {
     sessions: Arc<SessionService>,
     hooks: Arc<HookService>,
     gate: Arc<Gated>,
+    hold: Arc<Hold>,
+    clock: Arc<Dial>,
     received: mpsc::UnboundedReceiver<NoticeMessage>,
     serial: AtomicU64,
     _worker: tokio::task::JoinHandle<()>,
@@ -149,13 +189,18 @@ async fn fixture() -> Fixture {
         signal.clone(),
     ));
     let (sender, received) = mpsc::unbounded_channel();
+    let hold = Hold::new();
+    let clock = Arc::new(Dial(AtomicI64::new(START)));
     let mut channels = Channels::new();
-    channels.insert(ChannelKind::Desktop, Arc::new(Recorder(sender)));
+    channels.insert(
+        ChannelKind::Desktop,
+        Arc::new(Recorder(sender, hold.clone())),
+    );
     let service = Arc::new(NotificationService::new(
         settings,
         vault,
         channels,
-        Arc::new(SystemClock),
+        clock.clone(),
         Arc::new(Utc),
     ));
     let worker = service.start();
@@ -185,6 +230,8 @@ async fn fixture() -> Fixture {
         sessions,
         hooks,
         gate,
+        hold,
+        clock,
         received,
         serial: AtomicU64::new(0),
         _worker: worker,
@@ -433,39 +480,62 @@ async fn an_answered_session_is_not_left_waiting_by_a_late_change() {
     assert_eq!(kinds(&taken), [NoticeKind::SessionWaiting]);
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sessions_changing_at_once_give_one_notice_each_in_the_order_of_their_count() {
+fn changed(service: &NotificationService, number: i64) {
+    let facts = SessionFacts {
+        id: format!("session-{number}"),
+        ..SessionFacts::default()
+    };
+    service.session_changed(&SessionChange {
+        facts: &facts,
+        stamp: number,
+        before: Some(SessionState::Running),
+        after: SessionState::Waiting,
+    });
+}
+
+#[tokio::test]
+async fn a_stuck_channel_holds_back_neither_the_count_nor_the_order_of_the_notices() {
     let mut f = fixture().await;
-    let count = 24_u32;
-    let mut tasks = Vec::new();
-    for number in 0..count {
-        let service = f.service.clone();
-        tasks.push(tokio::spawn(async move {
-            let facts = SessionFacts {
-                id: format!("session-{number}"),
-                ..SessionFacts::default()
-            };
-            service.session_changed(&SessionChange {
-                facts: &facts,
-                stamp: i64::from(number) + 1,
-                before: Some(SessionState::Running),
-                after: SessionState::Waiting,
-            });
-        }));
+    f.hold.armed.store(true, Ordering::SeqCst);
+    changed(&f.service, 1);
+    // the worker holds the first notice in the channel
+    f.hold.entered.notified().await;
+    // asking for the others does not wait for the delivery of the first
+    for number in 2..=4 {
+        changed(&f.service, number);
     }
-    for task in tasks {
-        task.await.unwrap();
-    }
+    f.hold.release.notify_one();
     let taken = f.drain().await;
-    assert_eq!(taken.len(), 24);
-    assert_eq!(taken[0].kind, NoticeKind::SessionWaiting);
-    for (index, message) in taken.iter().enumerate().skip(1) {
-        assert_eq!(message.kind, NoticeKind::SessionsWaiting);
-        assert_eq!(
-            message.title,
-            format!("{} sessions wait for you", index + 1)
-        );
-    }
+    let titles: Vec<&str> = taken.iter().map(|message| message.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Session needs your answer",
+            "2 sessions wait for you",
+            "3 sessions wait for you",
+            "4 sessions wait for you",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_session_never_seen_again_stops_counting_after_six_hours() {
+    let mut f = fixture().await;
+    f.hook(HookKind::Notification, A, waiting()).await;
+    f.clock.advance(Duration::from_hours(5));
+    f.hook(HookKind::Notification, B, waiting()).await;
+    let taken = f.drain().await;
+    assert_eq!(
+        kinds(&taken),
+        [NoticeKind::SessionWaiting, NoticeKind::SessionsWaiting]
+    );
+    assert_eq!(taken[1].title, "2 sessions wait for you");
+    // A is seven hours old now, B two: only B and the new one count
+    f.clock.advance(Duration::from_hours(2));
+    f.hook(HookKind::Notification, C, waiting()).await;
+    let taken = f.drain().await;
+    assert_eq!(kinds(&taken), [NoticeKind::SessionsWaiting]);
+    assert_eq!(taken[0].title, "2 sessions wait for you");
 }
 
 #[tokio::test]
@@ -574,7 +644,10 @@ async fn questions() -> Asker {
     ));
     let (sender, received) = mpsc::unbounded_channel();
     let mut channels = Channels::new();
-    channels.insert(ChannelKind::Desktop, Arc::new(Recorder(sender)));
+    channels.insert(
+        ChannelKind::Desktop,
+        Arc::new(Recorder(sender, Hold::new())),
+    );
     let service = Arc::new(NotificationService::new(
         settings,
         vault,
@@ -622,16 +695,51 @@ async fn questions() -> Asker {
     }
 }
 
-const PERSON: Author<'static> = Author {
-    by_person: true,
-    name: None,
-    session: None,
+/// Who writes, and whether the request names a run or a session of an agent.
+#[derive(Clone, Copy)]
+struct Writer {
+    author: Author<'static>,
+    agent: bool,
+}
+
+/// The person in the app.
+const PERSON: Writer = Writer {
+    author: Author {
+        by_person: true,
+        name: None,
+        session: None,
+    },
+    agent: false,
 };
 
-const AGENT: Author<'static> = Author {
-    by_person: false,
-    name: Some("claude"),
-    session: Some("s-1"),
+/// A session of an agent with a token and the session header.
+const AGENT: Writer = Writer {
+    author: Author {
+        by_person: false,
+        name: Some("claude"),
+        session: Some("s-1"),
+    },
+    agent: true,
+};
+
+/// A person at a terminal: the bearer token and no run or session header.
+const TERMINAL: Writer = Writer {
+    author: Author {
+        by_person: false,
+        name: None,
+        session: None,
+    },
+    agent: false,
+};
+
+/// A token inside a dispatcher run: the run header and no session.
+const RUN: Writer = Writer {
+    author: Author {
+        by_person: false,
+        name: None,
+        session: None,
+    },
+    agent: true,
 };
 
 fn option(title: &str, recommended: bool) -> OptionDraft {
@@ -672,9 +780,9 @@ impl Asker {
         }
     }
 
-    async fn ask(&self, input: &NewQuestion, author: Author<'_>) -> String {
+    async fn ask(&self, input: &NewQuestion, who: Writer) -> String {
         self.questions
-            .create(self.project, input, author, &self.person)
+            .create(self.project, input, who.author, who.agent, &self.person)
             .await
             .unwrap()
             .view
@@ -737,7 +845,8 @@ async fn what_a_person_writes_or_a_refused_write_tells_nothing() {
                 context: Some(String::from("my thoughts")),
                 options: vec![option("One", false)],
             },
-            PERSON,
+            PERSON.author,
+            PERSON.agent,
             &q.person,
         )
         .await
@@ -748,7 +857,7 @@ async fn what_a_person_writes_or_a_refused_write_tells_nothing() {
         ..NewQuestion::default()
     };
     q.questions
-        .create(q.project, &refused, AGENT, &q.person)
+        .create(q.project, &refused, AGENT.author, AGENT.agent, &q.person)
         .await
         .unwrap_err();
     let unknown = NewQuestion {
@@ -757,7 +866,7 @@ async fn what_a_person_writes_or_a_refused_write_tells_nothing() {
         ..NewQuestion::default()
     };
     q.questions
-        .create(q.project, &unknown, AGENT, &q.person)
+        .create(q.project, &unknown, AGENT.author, AGENT.agent, &q.person)
         .await
         .unwrap_err();
     q.questions
@@ -767,12 +876,45 @@ async fn what_a_person_writes_or_a_refused_write_tells_nothing() {
                 context: Some(String::from("x")),
                 options: Vec::new(),
             },
-            AGENT,
+            AGENT.author,
+            AGENT.agent,
             &q.person,
         )
         .await
         .unwrap_err();
     assert!(q.drain().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_token_at_a_terminal_tells_nothing_but_one_in_a_run_or_session_does() {
+    let mut q = questions().await;
+    let key = q.ask(&asked("Typed", None, Vec::new()), TERMINAL).await;
+    let research = NewResearch {
+        context: Some(String::from("my notes")),
+        options: vec![option("One", false)],
+    };
+    q.questions
+        .add_research(&key, &research, TERMINAL.author, TERMINAL.agent, &q.person)
+        .await
+        .unwrap();
+    assert!(q.drain().await.is_empty());
+    // the same token with the run header, or with the session header, tells
+    q.ask(&asked("From a run", None, Vec::new()), RUN).await;
+    q.questions
+        .add_research(&key, &research, RUN.author, RUN.agent, &q.person)
+        .await
+        .unwrap();
+    q.ask(&asked("From a session", None, Vec::new()), AGENT)
+        .await;
+    let taken = q.drain().await;
+    assert_eq!(
+        kinds(&taken),
+        [
+            NoticeKind::QuestionNew,
+            NoticeKind::Research,
+            NoticeKind::QuestionNew
+        ]
+    );
 }
 
 #[tokio::test]
@@ -788,14 +930,15 @@ async fn research_from_an_agent_gives_a_notice_with_the_options_it_brought() {
         vec![option("A", false), option("B", true), option("C", false)],
     );
     q.questions
-        .add_research(&key, &three, AGENT, &q.person)
+        .add_research(&key, &three, AGENT.author, AGENT.agent, &q.person)
         .await
         .unwrap();
     q.questions
         .add_research(
             &key,
             &research(None, vec![option("D", false)]),
-            AGENT,
+            AGENT.author,
+            AGENT.agent,
             &q.person,
         )
         .await
@@ -804,14 +947,15 @@ async fn research_from_an_agent_gives_a_notice_with_the_options_it_brought() {
         .add_research(
             &key,
             &research(Some("More context"), Vec::new()),
-            AGENT,
+            AGENT.author,
+            AGENT.agent,
             &q.person,
         )
         .await
         .unwrap();
     let again = research(None, vec![option("E", false), option("F", false)]);
     q.questions
-        .add_research(&key, &again, AGENT, &q.person)
+        .add_research(&key, &again, AGENT.author, AGENT.agent, &q.person)
         .await
         .unwrap();
     let taken = q.drain().await;
@@ -840,7 +984,8 @@ async fn questions_asked_at_once_give_one_notice_each() {
                 .create(
                     project,
                     &asked(&format!("Question {number}"), None, Vec::new()),
-                    AGENT,
+                    AGENT.author,
+                    AGENT.agent,
                     &person,
                 )
                 .await

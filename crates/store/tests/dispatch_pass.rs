@@ -2278,7 +2278,7 @@ impl Fixture {
             session: Some("s-1"),
         };
         self.questions
-            .create(self.board.project(), &input, author, &self.person)
+            .create(self.board.project(), &input, author, false, &self.person)
             .await
             .unwrap();
     }
@@ -4552,6 +4552,7 @@ impl Fixture {
                 self.board.project(),
                 &input,
                 Author::default(),
+                false,
                 &self.person,
             )
             .await
@@ -4593,7 +4594,7 @@ impl Fixture {
             session: Some("s-research"),
         };
         self.questions
-            .add_research(key, &input, author, &self.person)
+            .add_research(key, &input, author, true, &self.person)
             .await
             .unwrap();
     }
@@ -4629,7 +4630,7 @@ impl Fixture {
             ..NewQuestion::default()
         };
         self.questions
-            .create(other.id(), &input, Author::default(), &self.person)
+            .create(other.id(), &input, Author::default(), false, &self.person)
             .await
             .unwrap();
     }
@@ -5668,7 +5669,13 @@ async fn questions_of_people_are_not_autopilot_questions() {
         ..NewQuestion::default()
     };
     f.questions
-        .create(f.board.project(), &input, Author::default(), &f.person)
+        .create(
+            f.board.project(),
+            &input,
+            Author::default(),
+            false,
+            &f.person,
+        )
         .await
         .unwrap();
     assert!(f.dispatcher.pass.run().await.research.is_empty());
@@ -7572,7 +7579,13 @@ async fn a_planning_is_refused_for_the_reasons_legacy_gave() {
         ..NewQuestion::default()
     };
     f.questions
-        .create(f.board.project(), &input, Author::default(), &f.person)
+        .create(
+            f.board.project(),
+            &input,
+            Author::default(),
+            false,
+            &f.person,
+        )
         .await
         .unwrap();
     assert_eq!(f.plan_error(&asked).await, "plan-waiting-question");
@@ -7751,7 +7764,13 @@ async fn a_planning_that_asks_a_question_settles_as_a_question_without_a_comment
         ..NewQuestion::default()
     };
     f.questions
-        .create(f.board.project(), &input, Author::default(), &f.person)
+        .create(
+            f.board.project(),
+            &input,
+            Author::default(),
+            false,
+            &f.person,
+        )
         .await
         .unwrap();
     let run = f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
@@ -10147,7 +10166,13 @@ async fn a_plan_run_that_asks_a_question_returns_the_ticket_it_left_in_planning(
         ..NewQuestion::default()
     };
     f.questions
-        .create(f.board.project(), &input, Author::default(), &f.person)
+        .create(
+            f.board.project(),
+            &input,
+            Author::default(),
+            false,
+            &f.person,
+        )
         .await
         .unwrap();
     let run = f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;

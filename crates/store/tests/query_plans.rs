@@ -619,7 +619,7 @@ async fn questions_are_read_by_project_and_by_id_through_indexes() {
         session: None,
     };
     let key = questions
-        .create(board.main.project(), &asked, person, &board.person)
+        .create(board.main.project(), &asked, person, false, &board.person)
         .await
         .unwrap()
         .view
@@ -719,7 +719,7 @@ async fn deleting_a_ticket_reads_the_questions_naming_it_in_one_query_through_in
             ..NewQuestion::default()
         };
         questions
-            .create(board.main.project(), &asked, person, &board.person)
+            .create(board.main.project(), &asked, person, false, &board.person)
             .await
             .unwrap();
     }

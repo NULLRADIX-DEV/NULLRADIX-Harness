@@ -1,14 +1,18 @@
 //! Which interactive sessions wait for the person, and the words about them.
 
 use std::collections::{HashMap, VecDeque};
+use std::time::Duration;
 
-use nullradix_domain::SessionState;
+use nullradix_domain::{SessionState, Timestamp};
 
 use super::texts::squeeze;
 use crate::notifier::{Notice, NoticeKind, NoticeSubject};
 
 /// Sessions kept as waiting or done; the oldest one beyond is forgotten.
 const PENDING_MAX: usize = 256;
+
+/// How long a session stays counted; one never seen again, such as after a crash, goes after it.
+const PENDING_MAX_AGE: Duration = Duration::from_hours(6);
 
 /// Sessions whose last stamp is remembered; the oldest one beyond is forgotten.
 const SEEN_MAX: usize = 1024;
@@ -57,6 +61,8 @@ pub struct PendingSession {
     pub id: String,
     pub kind: AttentionKind,
     pub label: String,
+    /// When it began to wait or turned ready.
+    pub since: Timestamp,
 }
 
 /// Remembers the sessions that wait, in the order they began to.
@@ -74,15 +80,18 @@ impl AttentionTracker {
         Self::default()
     }
 
-    /// Applies one change; one older than a change already applied to the session is dropped.
+    /// Applies one change at `now`; a stale one is dropped, and so are entries past the age limit.
     pub fn observe(
         &mut self,
         id: &str,
         stamp: i64,
+        now: Timestamp,
         before: Option<SessionState>,
         after: SessionState,
         label: &str,
     ) -> Option<AttentionKind> {
+        self.pending
+            .retain(|session| now.saturating_since(session.since) <= PENDING_MAX_AGE);
         if self.seen.get(id).is_some_and(|seen| stamp <= *seen) {
             return None;
         }
@@ -92,7 +101,7 @@ impl AttentionTracker {
             return None;
         }
         let kind = AttentionKind::of(before, after)?;
-        self.add(id, kind, label);
+        self.add(id, kind, label, now);
         Some(kind)
     }
 
@@ -113,16 +122,18 @@ impl AttentionTracker {
         }
     }
 
-    fn add(&mut self, id: &str, kind: AttentionKind, label: &str) {
+    fn add(&mut self, id: &str, kind: AttentionKind, label: &str, now: Timestamp) {
         if let Some(known) = self.pending.iter_mut().find(|session| session.id == id) {
             known.kind = kind;
             label.clone_into(&mut known.label);
+            known.since = now;
             return;
         }
         self.pending.push(PendingSession {
             id: id.to_owned(),
             kind,
             label: label.to_owned(),
+            since: now,
         });
         if self.pending.len() > PENDING_MAX {
             self.pending.remove(0);
@@ -254,7 +265,7 @@ mod tests {
         before: Option<SessionState>,
         after: SessionState,
     ) -> Option<AttentionKind> {
-        tracker.observe(id, stamp, before, after, id)
+        tracker.observe(id, stamp, Timestamp::from_millis(0), before, after, id)
     }
 
     #[test]
@@ -319,6 +330,35 @@ mod tests {
         assert_eq!(ids, ["b"]);
     }
 
+    fn at(hours: i64) -> Timestamp {
+        Timestamp::from_millis(hours * 3_600_000)
+    }
+
+    fn ids(tracker: &AttentionTracker) -> Vec<&str> {
+        tracker.pending().iter().map(|s| s.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_session_counted_for_too_long_leaves_with_the_next_change() {
+        let mut tracker = AttentionTracker::new();
+        tracker.observe("a", 1, at(0), Some(Running), Waiting, "a");
+        tracker.observe("b", 2, at(5), Some(Running), Idle, "b");
+        // exactly at the limit it stays
+        tracker.observe("c", 3, at(6), Some(Running), Waiting, "c");
+        assert_eq!(ids(&tracker), ["a", "b", "c"]);
+        // past the limit it goes, and the others stay
+        let kind = tracker.observe("d", 4, at(7), Some(Running), Waiting, "d");
+        assert_eq!(kind, Some(AttentionKind::Waiting));
+        assert_eq!(ids(&tracker), ["b", "c", "d"]);
+        // a session that waits again starts its time over
+        tracker.observe("b", 5, at(8), Some(Idle), Waiting, "b");
+        tracker.observe("e", 6, at(13), Some(Running), Waiting, "e");
+        assert_eq!(ids(&tracker), ["b", "d", "e"]);
+        // a change that is dropped as stale still clears what is old
+        tracker.observe("e", 6, at(40), Some(Running), Waiting, "e");
+        assert_eq!(tracker.pending(), []);
+    }
+
     #[test]
     fn a_change_older_than_one_applied_is_dropped() {
         let mut tracker = AttentionTracker::new();
@@ -381,6 +421,7 @@ mod tests {
             id: label.to_owned(),
             kind,
             label: label.to_owned(),
+            since: Timestamp::from_millis(0),
         }
     }
 

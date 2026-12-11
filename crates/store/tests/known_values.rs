@@ -186,7 +186,7 @@ impl Fixture {
             ..NewQuestion::default()
         };
         self.questions
-            .create(board.project(), &input, BY_PERSON, &self.person)
+            .create(board.project(), &input, BY_PERSON, false, &self.person)
             .await
             .unwrap();
     }
