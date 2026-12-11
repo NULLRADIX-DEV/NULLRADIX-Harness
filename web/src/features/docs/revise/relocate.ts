@@ -12,22 +12,20 @@ function prefixTable(needle: readonly string[]): number[] {
   return table;
 }
 
-// The lines of the text where the original lines sit now, nearest to `near`; null when gone.
-export function findLines(content: string, original: string, near: number): LineRange | null {
+// Where the original lines sit in the text: none, one, or at least two places (the first two).
+export function findLines(content: string, original: string): LineRange[] {
   const lines = content.split('\n');
   const needle = original.split('\n');
   const table = prefixTable(needle);
-  let best: LineRange | null = null;
+  const found: LineRange[] = [];
   let matched = 0;
   for (const [at, line] of lines.entries()) {
     while (matched > 0 && line !== needle[matched]) matched = table[matched - 1] ?? 0;
     if (line === needle[matched]) matched += 1;
     if (matched < needle.length) continue;
-    const startLine = at + 2 - needle.length;
-    if (best === null || Math.abs(startLine - near) < Math.abs(best.startLine - near)) {
-      best = { startLine, endLine: at + 1 };
-    }
+    found.push({ startLine: at + 2 - needle.length, endLine: at + 1 });
+    if (found.length === 2) break;
     matched = table[matched - 1] ?? 0;
   }
-  return best;
+  return found;
 }

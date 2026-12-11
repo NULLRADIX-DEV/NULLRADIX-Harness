@@ -135,6 +135,7 @@ export function LoadFailedStep({ onRetry, onClose }: { onRetry: () => void; onCl
 
 export function WaitingStep({
   since,
+  kept,
   pending,
   problem,
   prompt,
@@ -142,6 +143,8 @@ export function WaitingStep({
   onClose,
 }: {
   since: number;
+  // whether this browser keeps the revision for a reload
+  kept: boolean;
   pending: boolean;
   problem: string | null;
   // the question about closing, which takes the place of the buttons
@@ -156,8 +159,9 @@ export function WaitingStep({
         Elapsed <Elapsed since={since} />. This can take up to 5 minutes.
       </p>
       <p className="muted revise-lead">
-        If you close this window, Claude keeps working. Reloading the page brings the window back
-        here.
+        {kept
+          ? 'If you close this window, Claude keeps working. Reloading the page brings the window back here.'
+          : 'This revision is too large to come back after a reload. Keep this page open until it is done.'}
       </p>
       <FormError message={problem} />
       {prompt ?? (
@@ -270,9 +274,10 @@ export function RunningPrompt({
   onStop: () => void;
   onKeep: () => void;
 }) {
+  const question = useId();
   return (
-    <div role="alertdialog" aria-label="Close while Claude works" className="actions">
-      <span>Claude is still working. Stop it, or let it keep running?</span>
+    <div role="group" aria-labelledby={question} className="actions">
+      <span id={question}>Claude is still working. Stop it, or let it keep running?</span>
       <Button type="button" variant="danger" disabled={pending} onClick={onStop}>
         Stop the run
       </Button>

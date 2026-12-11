@@ -6,7 +6,7 @@ import { json, problem } from '../../../test/fakeApi';
 import { renderApp } from '../../../test/renderApp';
 import { RUN_ID, reviseServer } from '../../../test/reviseServer';
 import { INSTRUCTION_MAX } from './messages';
-import { REVISION_STORAGE_PREFIX, type StoredRevision } from './reviseStore';
+import { REVISION_STORAGE_PREFIX, STORED_MAX, type StoredRevision } from './reviseStore';
 
 // the answer of the daemon is asked for again quickly, so a test need not wait seconds
 vi.mock('./poll', () => ({ REVISE_POLL_MS: 20 }));
@@ -40,6 +40,7 @@ const SECTION = `${LIST}/section`;
 const HASH = 'a'.repeat(64);
 const KEY = `${REVISION_STORAGE_PREFIX}${BOARD_ID}`;
 const TITLE = 'Change with Claude';
+const ASKED = 'Claude is still working. Stop it, or let it keep running?';
 
 interface Put {
   path: string;
@@ -354,12 +355,10 @@ describe('waiting', () => {
     await start();
     await waiting();
     await userEvent.keyboard('{Escape}');
-    const question = await screen.findByRole('alertdialog', { name: 'Close while Claude works' });
+    const question = await screen.findByRole('group', { name: ASKED });
     expect(within(question).getByRole('button', { name: 'Keep it running' })).toHaveFocus();
     await userEvent.keyboard('{Escape}');
-    expect(
-      screen.queryByRole('alertdialog', { name: 'Close while Claude works' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: ASKED })).not.toBeInTheDocument();
     expect(dialog()).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Keep it running' }));
@@ -412,6 +411,20 @@ describe('waiting', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Open the running revision' }));
     await waiting();
     expect(within(dialog()).getByText(/lines 9 to 12/)).toBeInTheDocument();
+  });
+
+  it('says that a reload will not bring a revision back when it is too large to keep', async () => {
+    const setupped = setup();
+    const big = `## Goals\n\n${'x'.repeat(STORED_MAX)}\n\n## Risks\n\nNone.\n`;
+    change(setupped.docs, big, HASH);
+    renderApp(at(SPEC));
+    await openFromHeading();
+    await start();
+    await waiting();
+    expect(window.localStorage.getItem(KEY)).toBeNull();
+    expect(within(dialog()).getByText(/too large to come back after a reload/)).toBeInTheDocument();
+    expect(within(dialog()).queryByText(/Reloading the page brings/)).not.toBeInTheDocument();
+    expect(setupped.run.state.starts).toHaveLength(1);
   });
 
   it('only says that a revision runs when this browser knows none', async () => {
@@ -496,6 +509,20 @@ describe('the review', () => {
     expect(proposalField().value).toBe(`${answer}\n`);
     expect(diffText()).not.toContain('- More.');
     expect(diffText()).toContain('+ Sign in fast.\n');
+    await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => {
+      expect(setupped.puts).toHaveLength(1);
+    });
+    expect(setupped.puts[0]?.content).toBe(`${answer}\n`);
+  });
+
+  it('re-adds only the newlines of the lines, not the spaces their last line ends on', async () => {
+    const setupped = setup();
+    change(setupped.docs, '## Goals\n\nSign in.  \n\n## Risks\n\nNone.\n', HASH);
+    const answer = '## Goals\n\nSign in fast.';
+    await toReview(setupped, answer);
+    expect(setupped.run.state.starts[0]).toMatchObject({ startLine: 1, endLine: 4 });
+    expect(proposalField().value).toBe(`${answer}\n`);
     await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
     await waitFor(() => {
       expect(setupped.puts).toHaveLength(1);
@@ -626,6 +653,27 @@ describe('a document that changed meanwhile', () => {
     expect(proposalField().value).toBe('my text');
     expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Copy text' })).toBeInTheDocument();
+  });
+
+  it('keeps the proposal and does not re-aim when its lines are in the new text twice', async () => {
+    const setupped = setup();
+    await toReview(setupped);
+    change(setupped.docs, `${TEXT}${GOALS}`);
+    fireEvent.change(proposalField(), { target: { value: 'my text' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Reload document' }));
+    expect(
+      await screen.findByText('These lines are in the document more than once; select them again.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/These are now lines/)).not.toBeInTheDocument();
+    expect(proposalField().value).toBe('my text');
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Copy text' })).toBeInTheDocument();
+    expect(JSON.parse(window.localStorage.getItem(KEY) ?? '{}')).toMatchObject({
+      startLine: 5,
+      endLine: 12,
+      hash: HASH,
+    });
   });
 
   it('shows the detail when the document cannot be reloaded', async () => {

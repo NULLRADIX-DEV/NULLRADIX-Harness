@@ -12,6 +12,7 @@ import { isDocChanged, reloadDocFile, useWriteSection } from '../queries';
 import { hasChange, lineDiff } from './lineDiff';
 import {
   GONE_MESSAGE,
+  MANY_MESSAGE,
   INSTRUCTION_MAX,
   applyProblem,
   cancelProblem,
@@ -22,7 +23,13 @@ import {
 } from './messages';
 import { docRevisionQuery, useCancelRevision, useStartRevision } from './queries';
 import { findLines } from './relocate';
-import { forgetRevision, keepRevision, storedRevision, type StoredRevision } from './reviseStore';
+import {
+  forgetRevision,
+  keepRevision,
+  storedRevision,
+  useStoredRevision,
+  type StoredRevision,
+} from './reviseStore';
 import {
   FailedStep,
   InstructionStep,
@@ -64,9 +71,11 @@ function basisOf(opening: ReviseOpening): Basis {
   };
 }
 
-// The daemon trims the end of the answer; the lines it replaces keep the blank lines they end on.
+// The daemon trims the end of the answer; the lines it replaces keep the newlines they end on.
 function proposalFor(proposal: string | null | undefined, original: string): string {
-  return (proposal ?? '').trimEnd() + original.slice(original.trimEnd().length);
+  let end = original.length;
+  while (end > 0 && original[end - 1] === '\n') end -= 1;
+  return (proposal ?? '').trimEnd() + original.slice(end);
 }
 
 function isGone(error: unknown): boolean {
@@ -107,6 +116,7 @@ export function ReviseDialog({
   const [reloading, setReloading] = useState(false);
   const [reloadProblem, setReloadProblem] = useState<string | null>(null);
   const [reloaded, setReloaded] = useState<string | null>(null);
+  const keptRevision = useStoredRevision(boardId);
   const start = useStartRevision();
   const cancel = useCancelRevision();
   const write = useWriteSection();
@@ -252,9 +262,10 @@ export function ReviseDialog({
     setReloaded(null);
     try {
       const fresh = await reloadDocFile(client, projectId, boardId, lines.path);
-      const at = findLines(fresh.content, lines.original, lines.startLine);
-      if (at === null) {
-        setReloadProblem(GONE_MESSAGE);
+      const found = findLines(fresh.content, lines.original);
+      const [at] = found;
+      if (at === undefined || found.length > 1) {
+        setReloadProblem(at === undefined ? GONE_MESSAGE : MANY_MESSAGE);
         return;
       }
       if (revision === null) {
@@ -377,6 +388,7 @@ export function ReviseDialog({
         return (
           <WaitingStep
             since={active.startedAt}
+            kept={keptRevision?.runId === active.runId}
             pending={cancel.isPending}
             problem={cancelProblem(cancel.error)}
             prompt={

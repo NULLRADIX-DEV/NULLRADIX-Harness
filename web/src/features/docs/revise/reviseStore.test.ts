@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   REVISION_STORAGE_PREFIX,
+  STORED_MAX,
   forgetRevision,
   keepRevision,
   storedRevision,
@@ -36,6 +37,15 @@ describe('the kept revision', () => {
     expect(storedRevision(BOARD)).toBeNull();
     window.localStorage.setItem(KEY, JSON.stringify({ ...REVISION, startLine: 0 }));
     expect(storedRevision(BOARD)).toBeNull();
+  });
+
+  it('does not keep a revision above the size cap and drops the older one', () => {
+    keepRevision(BOARD, REVISION);
+    keepRevision(BOARD, { ...REVISION, runId: 'run-2', original: 'x'.repeat(STORED_MAX) });
+    expect(window.localStorage.getItem(KEY)).toBeNull();
+    expect(storedRevision(BOARD)).toBeNull();
+    keepRevision(BOARD, { ...REVISION, original: 'x'.repeat(STORED_MAX - 1000) });
+    expect(storedRevision(BOARD)?.runId).toBe('run-1');
   });
 
   it('forgets only the run it is asked about', () => {

@@ -4,6 +4,7 @@ import { isDocChanged } from '../queries';
 
 export const INSTRUCTION_MAX = 4000;
 export const RUNNING_MESSAGE = 'A revision is already running for this board.';
+export const MANY_MESSAGE = 'These lines are in the document more than once; select them again.';
 export const GONE_MESSAGE =
   'Those lines are not in the new text any more. Copy the text before closing.';
 

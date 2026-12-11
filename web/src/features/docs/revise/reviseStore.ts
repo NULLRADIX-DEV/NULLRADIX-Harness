@@ -2,6 +2,9 @@ import { localValue, type LocalValue } from '../../../shared/lib/localSetting';
 
 export const REVISION_STORAGE_PREFIX = 'nullradix-doc-revision-';
 
+// A revision whose stored text is longer than this is not kept, so a reload cannot resume it.
+export const STORED_MAX = 256 * 1024;
+
 // What the start answered, with the instruction and the time the person pressed Start.
 export interface StoredRevision {
   runId: string;
@@ -63,8 +66,10 @@ export function storedRevision(boardId: string): StoredRevision | null {
   return storeOf(boardId).get();
 }
 
+// An older revision of the board goes either way, so a reload never resumes the wrong one.
 export function keepRevision(boardId: string, revision: StoredRevision): void {
-  storeOf(boardId).set(revision);
+  const store = storeOf(boardId);
+  store.set(JSON.stringify(revision).length > STORED_MAX ? null : revision);
 }
 
 // Only the run this dialog knows goes; another tab may have stored a newer one.
