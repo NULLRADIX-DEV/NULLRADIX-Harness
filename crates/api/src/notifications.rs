@@ -118,6 +118,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_browser_test_needs_an_open_tab_and_the_browser_delivery() {
+        let api = test_api().await;
+        let patch = bearer(Request::patch("/api/v1/settings/notifications"), &api.token)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({ "delivery": "browser" }).to_string()))
+            .unwrap();
+        let (status, _, answer) = send(&api.router, patch).await;
+        assert_eq!(status, 200, "{answer}");
+        let (status, body) = person(&api, &json!({ "channel": "browser" })).await;
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(body["code"], "notification-channel-not-ready");
+        assert!(body["detail"].as_str().unwrap().contains("no open tab"));
+        let mut tab = api.notice_hub.subscribe();
+        let (status, body) = person(&api, &json!({ "channel": "browser" })).await;
+        assert_eq!(status, 204, "{body}");
+        let notice = tab.try_recv().unwrap();
+        assert_eq!(notice.title, "Session needs your answer");
+        assert_eq!(notice.path, "/open/ticket/ARC-0042");
+    }
+
+    #[tokio::test]
     async fn a_token_may_send_a_test_but_an_agent_may_not() {
         let api = test_api().await;
         let body = json!({ "channel": "desktop" }).to_string();

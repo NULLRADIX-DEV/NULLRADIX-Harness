@@ -1,0 +1,123 @@
+[
+  {
+    "name": "the default delivery is the desktop, not the browser",
+    "request": {
+      "body": {
+        "channel": "browser"
+      },
+      "method": "POST",
+      "path": "/api/v1/notifications/test"
+    },
+    "response": {
+      "json": {
+        "code": "notification-channel-not-ready",
+        "detail": "delivery is desktop, not browser",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:notification-channel-not-ready"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "switch the delivery to the browser",
+    "request": {
+      "body": {
+        "delivery": "browser"
+      },
+      "method": "PATCH",
+      "path": "/api/v1/settings/notifications"
+    },
+    "response": {
+      "json": {
+        "delivery": "browser",
+        "discord": {
+          "enabled": false,
+          "events": [
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "budget"
+          ],
+          "hasWebhook": false,
+          "ready": false
+        },
+        "events": [
+          "session-waiting",
+          "session-ready",
+          "question",
+          "research",
+          "review",
+          "blocked",
+          "merge-waiting",
+          "merged",
+          "paused",
+          "budget"
+        ],
+        "heroImage": false,
+        "ntfy": {
+          "enabled": false,
+          "events": [
+            "session-waiting",
+            "session-ready",
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "merged",
+            "paused",
+            "budget"
+          ],
+          "hasToken": false,
+          "ready": false,
+          "server": "https://ntfy.sh",
+          "topic": ""
+        },
+        "quietHours": {
+          "enabled": false,
+          "from": "22:00",
+          "to": "07:00"
+        },
+        "saved": true,
+        "telegram": {
+          "chatId": "",
+          "enabled": false,
+          "events": [
+            "question",
+            "research",
+            "review",
+            "blocked",
+            "merge-waiting",
+            "budget"
+          ],
+          "hasToken": false,
+          "ready": false
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "no tab listens on the event stream",
+    "request": {
+      "body": {
+        "channel": "browser"
+      },
+      "method": "POST",
+      "path": "/api/v1/notifications/test"
+    },
+    "response": {
+      "json": {
+        "code": "notification-channel-not-ready",
+        "detail": "no open tab listens",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:notification-channel-not-ready"
+      },
+      "status": 409
+    }
+  }
+]

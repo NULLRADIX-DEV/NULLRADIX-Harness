@@ -15,6 +15,7 @@ use tokio::sync::mpsc::{self, error::TrySendError};
 use tokio::task::JoinHandle;
 
 use super::attention::{AttentionTracker, SessionFacts, collected};
+use super::browser::NO_LISTENER;
 use super::channel::{ChannelFailure, ChannelKind, NoticeChannel, NoticeMessage};
 use super::redact;
 use crate::dispatch::local_time::{LocalTime, minute_with_offset};
@@ -168,6 +169,9 @@ impl NotificationService {
             .await
             .map_err(|failure| {
                 let text: String = failure.text.chars().take(FAILURE_MAX).collect();
+                if failure.code == NO_LISTENER {
+                    return AppError::conflict("notification-channel-not-ready", text);
+                }
                 AppError::bad_gateway("notification-failed", text)
             })
     }
@@ -456,9 +460,13 @@ fn redact(mut failure: ChannelFailure, secret: Option<&Plaintext>) -> ChannelFai
 struct Told(Mutex<HashSet<ChannelKind>>);
 
 impl Told {
-    /// Whether a failure is worth a warning: a missing helper only the first time.
+    /// Whether a failure is worth a warning: a missing helper only the first time, no tab never.
     fn loud(&self, channel: ChannelKind, code: &str) -> bool {
-        code != HELPER_MISSING || self.0.lock().insert(channel)
+        match code {
+            NO_LISTENER => false,
+            HELPER_MISSING => self.0.lock().insert(channel),
+            _ => true,
+        }
     }
 }
 
@@ -482,6 +490,12 @@ mod tests {
         assert!(told.loud(ChannelKind::Browser, HELPER_MISSING));
         assert!(told.loud(ChannelKind::Desktop, "toast-failed"));
         assert!(told.loud(ChannelKind::Desktop, "toast-failed"));
+    }
+
+    #[test]
+    fn a_closed_browser_is_not_worth_a_warning() {
+        let told = Told::default();
+        assert!(!told.loud(ChannelKind::Browser, NO_LISTENER));
     }
 
     #[test]

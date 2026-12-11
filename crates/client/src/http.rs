@@ -2409,6 +2409,7 @@ mod tests {
                     Arc::new(nullradix_app::dispatch::local_time::UtcTime),
                 ),
             ),
+            notice_hub: Arc::new(nullradix_app::notifications::browser::NoticeHub::new()),
             autostart: Arc::new(nullradix_app::autostart::AutostartService::new(Arc::new(
                 nullradix_app::autostart::NoAutostart,
             ))),

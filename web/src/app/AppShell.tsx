@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { BrowserNotices } from '../features/notifications/BrowserNotices';
 import { GlobalShortcuts } from '../features/palette/GlobalShortcuts';
 import { SessionRequired } from '../features/session/SessionRequired';
 import { PluginPrompt } from '../features/setup/PluginPrompt';
@@ -25,6 +26,7 @@ export function AppShell() {
         <InterfaceSync />
         <SnippetsStylesheet />
         <GlobalShortcuts />
+        <BrowserNotices />
         <AppLayout />
         <PluginPrompt />
       </>

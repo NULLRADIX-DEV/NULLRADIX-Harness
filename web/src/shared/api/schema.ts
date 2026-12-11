@@ -5636,6 +5636,23 @@ export interface components {
         };
         /** @enum {string} */
         NoteStateDto: "open" | "promoted" | "dropped";
+        /** @description Data of a `notice` event: a system notification for an open tab; it has no id. */
+        NoticeEventDto: {
+            /** @description One or two lines separated by a line feed. */
+            body: string;
+            kind: components["schemas"]["NoticeKindDto"];
+            /** @description A path of the web app; it starts with one `/`. */
+            path: string;
+            /** @description A newer notice with the same tag replaces the older one. */
+            tag: string;
+            title: string;
+            urgent: boolean;
+        };
+        /**
+         * @description What a notice is about.
+         * @enum {string}
+         */
+        NoticeKindDto: "merged" | "blocked" | "question" | "paused" | "review" | "stuck" | "merge-waiting" | "session-waiting" | "sessions-waiting" | "session-ready" | "question-new" | "research" | "budget-warning" | "budget-reached";
         /**
          * @description A way to reach the person.
          * @enum {string}
@@ -10770,7 +10787,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Server-sent events. The stream starts with `ready` (data `StreamPosition`). `change` events (data `ChangeDto`) follow in commit order. `reset` (data `StreamPosition`) means the client must drop its cached data. Every event id is a sequence number for `Last-Event-ID`. */
+            /** @description Server-sent events. The stream starts with `ready` (data `StreamPosition`). `change` events (data `ChangeDto`) follow in commit order. `reset` (data `StreamPosition`) means the client must drop its cached data. Every one of these events has an id, a sequence number for `Last-Event-ID`. `notice` events (data `NoticeEventDto`) carry a system notification for an open tab while the delivery is `browser`: they have no id, are sent to the streams open at that moment only and are never replayed. */
             200: {
                 headers: {
                     [name: string]: unknown;

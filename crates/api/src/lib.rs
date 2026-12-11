@@ -106,6 +106,7 @@ use nullradix_app::known_values::KnownValueService;
 use nullradix_app::login::LoginService;
 use nullradix_app::notes::NoteService;
 use nullradix_app::notification_settings::NotificationSettingsService;
+use nullradix_app::notifications::browser::NoticeHub;
 use nullradix_app::notifications::service::NotificationService;
 use nullradix_app::plugin::PluginService;
 use nullradix_app::projects::ProjectService;
@@ -209,7 +210,9 @@ pub use docs::{
     DocDto, DocFileDto, DocGroupDto, DocHitDto, DocListDto, DocSearchDto, DocSectionDto,
     DocSourceDto, DocSourceStateDto, DocTicketDto, DocTicketsDto, WriteSection,
 };
-pub use events::{ChangeDto, ChangeOpDto, EntityDto, StreamPosition};
+pub use events::{
+    ChangeDto, ChangeOpDto, EntityDto, NoticeEventDto, NoticeKindDto, StreamPosition,
+};
 pub use extract::{ApiJson, ApiPath, ApiQuery, SecretJson};
 pub use favorites::{FavoriteDto, FavoriteList, MarkFavorite, ResumptionDto};
 pub use health::Health;
@@ -330,6 +333,8 @@ pub const API_PREFIX: &str = "/api/v1";
     components(schemas(
         Problem,
         ChangeDto,
+        NoticeEventDto,
+        NoticeKindDto,
         StreamPosition,
         CodeDirectionDto,
         DocCommentFilterDto
@@ -418,6 +423,8 @@ pub struct ApiState {
     pub interface_settings: Arc<InterfaceSettingsService>,
     pub notification_settings: Arc<NotificationSettingsService>,
     pub notifications: Arc<NotificationService>,
+    /// Open event streams listen here for notices of the browser delivery.
+    pub notice_hub: Arc<NoticeHub>,
     pub autostart: Arc<AutostartService>,
     pub plugin: Arc<PluginService>,
     pub backups: Arc<BackupService>,
@@ -1019,6 +1026,7 @@ pub(crate) mod tests {
 
     pub(crate) struct TestApi {
         pub(crate) notices: Arc<NoticeLog>,
+        pub(crate) notice_hub: Arc<NoticeHub>,
         pub(crate) router: Router,
         pub(crate) token: Secret,
         pub(crate) auth: Arc<AuthService>,
@@ -1570,10 +1578,16 @@ pub(crate) mod tests {
             Arc::new(SystemClock),
             signal.clone(),
         ));
+        let notice_hub = Arc::new(NoticeHub::new());
+        let mut channels = nullradix_app::notifications::service::Channels::new();
+        channels.insert(
+            nullradix_app::notifications::channel::ChannelKind::Browser,
+            notice_hub.clone(),
+        );
         let notifications = Arc::new(NotificationService::new(
             notification_settings.clone(),
             vault.clone(),
-            nullradix_app::notifications::service::Channels::new(),
+            channels,
             Arc::new(SystemClock),
             Arc::new(nullradix_app::dispatch::local_time::UtcTime),
         ));
@@ -1724,6 +1738,7 @@ pub(crate) mod tests {
             interface_settings: interface_settings.clone(),
             notification_settings,
             notifications,
+            notice_hub: notice_hub.clone(),
             autostart: Arc::new(nullradix_app::autostart::AutostartService::new(Arc::new(
                 crate::autostart::fake::Entry::default(),
             ))),
@@ -1765,6 +1780,7 @@ pub(crate) mod tests {
             router,
             token,
             notices,
+            notice_hub,
             auth,
             projects,
             boards,
