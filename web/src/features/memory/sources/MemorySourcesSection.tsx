@@ -26,6 +26,7 @@ import {
   useDiscoverMemorySources,
   useImportMemory,
   useRefreshMemory,
+  useResetMemoryDiscovery,
   useSwitchMemorySource,
   useSyncMemorySource,
   type ImportTarget,
@@ -69,6 +70,7 @@ const MESSAGES = {
   'memory-source-discovered': 'This source was found on its own: switch it off instead.',
   'memory-source-not-discovered': 'This source was added by hand: delete it instead.',
   'memory-discovery-running': 'A search for sources is running right now.',
+  'memory-discovery-damaged': 'The saved switches are damaged. Reset them to go on.',
   'memory-sync-running': 'This source is being synced right now.',
   'version-conflict': 'This source changed in the meantime. The list is up to date now.',
   'decision-needs-person': 'Only the person in the app can do this.',
@@ -304,6 +306,28 @@ function AddDialog({ onClose }: { onClose: () => void }) {
             ? problemMessage(create.error, MESSAGES, 'Could not add the source.')
             : null
         }
+      />
+    </FormDialog>
+  );
+}
+
+function ResetDialog({ onClose }: { onClose: () => void }) {
+  const reset = useResetMemoryDiscovery();
+  return (
+    <FormDialog
+      title="Reset the saved switches"
+      hint="Every switch you set on found sources is lost. The sources stay in the list, as if you had added them by hand."
+      submitLabel="Reset"
+      danger
+      ready
+      pending={reset.isPending}
+      onSubmit={() => {
+        reset.mutate(undefined, { onSuccess: onClose });
+      }}
+      onClose={onClose}
+    >
+      <FormError
+        message={problemMessage(reset.error, MESSAGES, 'Could not reset the saved switches.')}
       />
     </FormDialog>
   );
@@ -695,9 +719,11 @@ function Transfer() {
 
 export function MemorySourcesSection() {
   const sources = useQuery(memorySourcesQuery());
-  const items = sources.data ?? [];
+  const items = sources.data?.items ?? [];
+  const damaged = sources.data?.discoveryDamaged === true;
   const label = useSectionLabel('Memory sources');
   const [adding, setAdding] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const discover = useDiscoverMemorySources();
   const toast = useToast();
   return (
@@ -713,7 +739,7 @@ export function MemorySourcesSection() {
         </p>
         <span className="memory-source-head-actions">
           <Button
-            disabled={discover.isPending}
+            disabled={discover.isPending || damaged}
             onClick={() => {
               discover.mutate(undefined, {
                 onSuccess: (done) => {
@@ -738,6 +764,18 @@ export function MemorySourcesSection() {
       <FormError
         message={problemMessage(discover.error, MESSAGES, 'Could not search for sources.')}
       />
+      {damaged && (
+        <div className="memory-source-damaged" role="alert">
+          <span>Saved switches are damaged; Find sources is off.</span>
+          <Button
+            onClick={() => {
+              setResetting(true);
+            }}
+          >
+            {MEMORY_SOURCE_LABEL.reset}
+          </Button>
+        </div>
+      )}
       {sources.isPending && (
         <SkeletonGroup label="memory sources" className="skeleton-stack">
           <Skeleton variant="block" height="56px" />
@@ -771,6 +809,13 @@ export function MemorySourcesSection() {
         <AddDialog
           onClose={() => {
             setAdding(false);
+          }}
+        />
+      )}
+      {resetting && (
+        <ResetDialog
+          onClose={() => {
+            setResetting(false);
           }}
         />
       )}

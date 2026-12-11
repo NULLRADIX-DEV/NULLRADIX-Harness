@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    DISCOVERED_PER_AREA_MAX, DiscoveredSource, DiscoveryOrigin, DiscoveryState, FolderRules,
-    IMPORT_DEPTH_MAX, Id, MemorySource, MemorySourceKind, Timestamp, claude_folder_name,
-    import_targets, parent_folder, path_key, resolve_import, source_path,
+    DISCOVERED_PER_AREA_MAX, DiscoveredSource, DiscoveryFinding, DiscoveryOrigin, DiscoveryState,
+    FolderRules, IMPORT_DEPTH_MAX, Id, MemoryScope, MemorySource, MemorySourceKind, Timestamp,
+    claude_folder_name, import_targets, parent_folder, path_key, resolve_import, source_path,
 };
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -43,6 +43,8 @@ pub trait DiscoveryRepository: Send + Sync {
         edit: &DiscoveryEdit<'_>,
         at: Timestamp,
     ) -> Result<(String, Option<Change>), AppError>;
+    /// Deletes the row with every switch in it; none when there was no row.
+    async fn reset(&self, at: Timestamp) -> Result<Option<Change>, AppError>;
 }
 
 /// The `CLAUDE.md` files below a folder.
@@ -156,8 +158,22 @@ impl Discovery {
         }
     }
 
+    /// The state; a damaged row is an error, so nothing that writes goes on.
     pub(super) async fn state(&self) -> Result<DiscoveryState, AppError> {
         parse_state(self.records.read().await?.as_deref())
+    }
+
+    /// The state for reading: a damaged row counts as none, and says so in the log.
+    pub(super) async fn state_or_plain(&self) -> Result<DiscoveryState, AppError> {
+        match self.state().await {
+            Err(error) if error.code() == DAMAGED_CODE => Ok(DiscoveryState::default()),
+            other => other,
+        }
+    }
+
+    /// Whether the saved switches cannot be read.
+    pub(super) async fn damaged(&self) -> Result<bool, AppError> {
+        Ok(read_state(self.records.read().await?.as_deref()).is_none())
     }
 }
 
@@ -220,37 +236,41 @@ impl Drop for Pass {
     }
 }
 
+const DAMAGED_CODE: &str = "memory-discovery-damaged";
+
 fn discovery_damaged() -> AppError {
     tracing::error!("the saved choices about discovered memory sources cannot be read");
     AppError::new(
         ErrorKind::Internal,
-        "memory-discovery-damaged",
+        DAMAGED_CODE,
         "the saved choices about discovered memory sources cannot be read; nothing was changed",
     )
 }
 
 /// The state as the settings row holds it; a row nobody can read is refused, never replaced.
 fn parse_state(text: Option<&str>) -> Result<DiscoveryState, AppError> {
+    read_state(text).ok_or_else(discovery_damaged)
+}
+
+/// The state of the row; none when the row is damaged.
+fn read_state(text: Option<&str>) -> Option<DiscoveryState> {
     let Some(text) = text else {
-        return Ok(DiscoveryState::default());
+        return Some(DiscoveryState::default());
     };
     let Ok(Value::Object(root)) = serde_json::from_str::<Value>(text) else {
-        return Err(discovery_damaged());
+        return None;
     };
     let mut sources = BTreeMap::new();
     let listed = match root.get("sources") {
         None => None,
         Some(Value::Object(listed)) => Some(listed),
-        Some(_) => return Err(discovery_damaged()),
+        Some(_) => return None,
     };
     for (key, value) in listed.into_iter().flatten() {
-        let Some(origin) = value
+        let origin = value
             .get("origin")
             .and_then(Value::as_str)
-            .and_then(DiscoveryOrigin::parse)
-        else {
-            return Err(discovery_damaged());
-        };
+            .and_then(DiscoveryOrigin::parse)?;
         sources.insert(
             key.clone(),
             DiscoveredSource {
@@ -262,10 +282,18 @@ fn parse_state(text: Option<&str>) -> Result<DiscoveryState, AppError> {
                     .get("outside")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                areas: value
+                    .get("areas")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect(),
             },
         );
     }
-    Ok(DiscoveryState::from_sources(sources))
+    Some(DiscoveryState::from_sources(sources))
 }
 
 fn render_state(state: &DiscoveryState) -> String {
@@ -279,6 +307,7 @@ fn render_state(state: &DiscoveryState) -> String {
                 "off": source.off,
                 "found": source.found,
                 "outside": source.outside,
+                "areas": source.areas,
             }),
         );
     }
@@ -329,6 +358,23 @@ impl Wanted {
             },
         }
     }
+}
+
+/// What a search says about a source it found.
+struct Found {
+    path: String,
+    origin: DiscoveryOrigin,
+    from: Option<String>,
+    outside: bool,
+    areas: BTreeSet<String>,
+    widened: bool,
+}
+
+/// A known source whose scope follows what the search found.
+struct ScopeMove {
+    id: Id<MemorySource>,
+    scope: MemoryScope,
+    path: String,
 }
 
 /// What one search found, before anything is written.
@@ -415,21 +461,28 @@ impl Plan {
         self.unreadable.insert(key);
     }
 
-    /// Whether a source of `area` that this search did not find may be called lost.
-    fn sees_all_of(&self, area: &str, origin: DiscoveryOrigin) -> bool {
-        if self.incomplete.contains(area) {
-            return false;
+    /// Lost means no area that wanted it last time was left incomplete by this search.
+    fn sees_all_of(&self, known: &DiscoveredSource, own_area: &str) -> bool {
+        if known.areas.is_empty() {
+            // a state from before areas were kept: only General's own file is General's alone
+            return !self.incomplete.contains(own_area)
+                && (own_area != GENERAL
+                    || known.origin == DiscoveryOrigin::UserClaudeMd
+                    || self.incomplete.is_empty());
         }
-        // a General source may be wanted by projects too; only the person's own file is General's
-        area != GENERAL || origin == DiscoveryOrigin::UserClaudeMd || self.incomplete.is_empty()
+        !known
+            .areas
+            .iter()
+            .any(|area| self.incomplete.contains(area))
     }
 
-    /// An import that leaves the folders of every project that wants it starts switched off.
+    /// An import that leaves the folders of any project that wants it starts switched off.
     fn outside(&self, wanted: &Wanted) -> bool {
         wanted.origin == DiscoveryOrigin::Import
             && !wanted.areas.contains(GENERAL)
-            && !wanted.areas.iter().any(|area| {
-                self.roots
+            && wanted.areas.iter().any(|area| {
+                !self
+                    .roots
                     .get(area)
                     .into_iter()
                     .flatten()
@@ -707,8 +760,8 @@ impl MemorySourceService {
             }
             match by_key.get(key) {
                 Some(view) => {
-                    let area = view.project_key.as_deref().unwrap_or(GENERAL);
-                    if known.found && plan.sees_all_of(area, known.origin) {
+                    let own = view.project_key.as_deref().unwrap_or(GENERAL);
+                    if known.found && plan.sees_all_of(known, own) {
                         lost.push(view.source.record().path.clone());
                     }
                 }
@@ -717,22 +770,19 @@ impl MemorySourceService {
                 None => {}
             }
         }
-        let found: Vec<(String, DiscoveryOrigin, Option<String>, bool)> = ours
-            .iter()
-            .map(|wanted| {
-                (
-                    wanted.path.clone(),
-                    wanted.origin,
-                    wanted.from.clone(),
-                    plan.outside(wanted),
-                )
-            })
-            .collect();
+        let (finds, moves, switched) = self.compare(&plan, &ours, &by_key, &before).await;
         let (lost_paths, forgotten_keys) = (lost.clone(), forgotten.clone());
         let edit = move |text: Option<&str>| -> Result<String, AppError> {
             let mut state = parse_state(text)?;
-            for (path, origin, from, outside) in &found {
-                state.found(path, *origin, from.as_deref(), *outside);
+            for find in &finds {
+                state.found(DiscoveryFinding {
+                    path: &find.path,
+                    origin: find.origin,
+                    from: find.from.as_deref(),
+                    outside: find.outside,
+                    areas: find.areas.clone(),
+                    widened: find.widened,
+                });
             }
             for path in &lost_paths {
                 state.missing(path);
@@ -755,7 +805,10 @@ impl MemorySourceService {
             missing: lost.len() as u64,
             skipped: plan.skipped.clone(),
         };
-        let mut sync = self.apply_found(&ours, &by_key, &before, &mut report).await;
+        let mut sync = self
+            .apply_found(&ours, &by_key, &before, &moves, &mut report)
+            .await;
+        sync.extend(switched);
         for path in &lost {
             if let Some(view) = by_key.get(&path_key(path)) {
                 sync.push(view.source.id());
@@ -765,12 +818,67 @@ impl MemorySourceService {
         Ok(report)
     }
 
-    /// Makes the sources discovery found and rescopes the known ones; returns what to sync.
+    /// What the search says about each source it found, and the scope moves that follow.
+    async fn compare(
+        &self,
+        plan: &Plan,
+        ours: &[&Wanted],
+        by_key: &HashMap<String, &SourceView>,
+        before: &DiscoveryState,
+    ) -> (Vec<Found>, Vec<ScopeMove>, Vec<Id<MemorySource>>) {
+        let mut finds = Vec::new();
+        let mut moves = Vec::new();
+        let mut switched = Vec::new();
+        for wanted in ours {
+            let outside = plan.outside(wanted);
+            let mut widened = false;
+            if let Some(view) = by_key.get(&path_key(&wanted.path)) {
+                let known = before.get(&wanted.path);
+                let turned = outside && known.is_some_and(|known| !known.outside);
+                let current = view.source.record().scope;
+                match self.memory.scope(&wanted.scope()).await {
+                    Ok(scope) if scope != current => {
+                        let wider = scope == MemoryScope::Global && current != MemoryScope::Global;
+                        // an outside source the person did not take on stays as narrow as it is
+                        let unasked = outside && wider && known.is_some_and(|known| known.off);
+                        if !turned && !unasked {
+                            widened = wider;
+                            moves.push(ScopeMove {
+                                id: view.source.id(),
+                                scope,
+                                path: wanted.path.clone(),
+                            });
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, path = %wanted.path, "cannot scope a discovered source");
+                    }
+                }
+                // the search switches it off: its entries follow at once
+                if outside && (turned || widened) && known.is_some_and(|known| !known.off) {
+                    switched.push(view.source.id());
+                }
+            }
+            finds.push(Found {
+                path: wanted.path.clone(),
+                origin: wanted.origin,
+                from: wanted.from.clone(),
+                outside,
+                areas: wanted.areas.clone(),
+                widened,
+            });
+        }
+        (finds, moves, switched)
+    }
+
+    /// Makes the sources discovery found and moves the known ones; returns what to sync.
     async fn apply_found(
         &self,
         ours: &[&Wanted],
         by_key: &HashMap<String, &SourceView>,
         before: &DiscoveryState,
+        moves: &[ScopeMove],
         report: &mut DiscoveryReport,
     ) -> Vec<Id<MemorySource>> {
         let mut sync: Vec<Id<MemorySource>> = Vec::new();
@@ -781,7 +889,6 @@ impl MemorySourceService {
                 if before.get(&wanted.path).is_some_and(|known| !known.found) {
                     sync.push(view.source.id());
                 }
-                self.rescope_if_moved(view, wanted).await;
             } else {
                 let input = SourceInput {
                     kind: wanted.kind.as_str().to_owned(),
@@ -799,23 +906,34 @@ impl MemorySourceService {
                 }
             }
         }
+        for step in moves {
+            if let Err(error) = self.rescope(step.id, step.scope).await {
+                tracing::warn!(%error, path = %step.path, "cannot rescope a discovered source");
+            }
+        }
         sync
     }
 
-    /// A source the set of areas that want it moved away from keeps its entries and follows.
-    async fn rescope_if_moved(&self, view: &SourceView, wanted: &Wanted) {
-        let wanted_scope = match self.memory.scope(&wanted.scope()).await {
-            Ok(scope) => scope,
-            Err(error) => {
-                tracing::warn!(%error, path = %wanted.path, "cannot scope a discovered source");
-                return;
-            }
+    /// The person deletes the saved switches of discovered sources, which are damaged or not.
+    pub async fn reset_discovery(&self, actor: &MemoryActor) -> Result<(), AppError> {
+        actor.require_person("resetting the switches of discovered memory sources")?;
+        let Some(discovery) = &self.discovery else {
+            return Ok(());
         };
-        if view.source.record().scope == wanted_scope {
-            return;
+        let _pass = Pass::take(&discovery.running).ok_or_else(discovery_running)?;
+        tracing::warn!("the saved switches of discovered memory sources are deleted");
+        if let Some(change) = discovery.records.reset(self.clock.now()).await? {
+            self.signal.notify(&change);
         }
-        if let Err(error) = self.rescope(view.source.id(), wanted_scope).await {
-            tracing::warn!(%error, path = %wanted.path, "cannot rescope a discovered source");
+        Ok(())
+    }
+
+    /// Whether the saved switches of discovered sources cannot be read.
+    pub async fn discovery_damaged(&self, actor: &MemoryActor) -> Result<bool, AppError> {
+        actor.require_person("listing memory sources")?;
+        match &self.discovery {
+            Some(discovery) => discovery.damaged().await,
+            None => Ok(false),
         }
     }
 

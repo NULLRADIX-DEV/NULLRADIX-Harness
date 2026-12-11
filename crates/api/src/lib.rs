@@ -581,6 +581,7 @@ fn memory_source_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(memory_sources::sync_memory_source))
         .routes(routes!(memory_sources::switch_memory_source))
         .routes(routes!(memory_sources::discover_memory_sources))
+        .routes(routes!(memory_sources::reset_memory_discovery))
         .routes(routes!(memory_sources::export_memory))
         .routes(routes!(memory_sources::import_memory))
 }

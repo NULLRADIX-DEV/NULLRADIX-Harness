@@ -472,6 +472,28 @@ impl DiscoveryRepository for Store {
         write.commit().await.map_err(database)?;
         Ok((edited, Some(change)))
     }
+
+    async fn reset(&self, at: Timestamp) -> Result<Option<Change>, AppError> {
+        let mut write = self.begin().await?;
+        let gone = sqlx::query!("DELETE FROM settings WHERE key = ?", DISCOVERY_KEY)
+            .execute(&mut *write)
+            .await
+            .map_err(database)?
+            .rows_affected();
+        if gone == 0 {
+            return Ok(None);
+        }
+        let change = change_feed::record(
+            &mut write,
+            Entity::MemorySource,
+            DISCOVERY_FEED_ID,
+            ChangeOp::Update,
+            at,
+        )
+        .await?;
+        write.commit().await.map_err(database)?;
+        Ok(Some(change))
+    }
 }
 
 /// Files discovery looks at, below the same rules as a sync: no link is followed.

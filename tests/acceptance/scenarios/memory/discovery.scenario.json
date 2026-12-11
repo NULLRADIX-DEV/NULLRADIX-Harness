@@ -385,6 +385,30 @@
         "method": "GET",
         "path": "/api/v1/memory/sources"
       }
+    },
+    {
+      "name": "an agent may not reset the saved switches",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources/discovery/reset",
+        "headers": {
+          "X-Nullradix-Session": "s-1"
+        }
+      }
+    },
+    {
+      "name": "the person resets the saved switches",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources/discovery/reset"
+      }
+    },
+    {
+      "name": "the sources stay, as if added by hand",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/sources"
+      }
     }
   ]
 }

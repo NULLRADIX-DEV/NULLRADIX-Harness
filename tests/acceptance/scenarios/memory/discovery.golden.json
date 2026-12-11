@@ -167,6 +167,7 @@
     },
     "response": {
       "json": {
+        "discoveryDamaged": false,
         "items": [
           {
             "boardId": null,
@@ -297,6 +298,7 @@
     },
     "response": {
       "json": {
+        "discoveryDamaged": false,
         "items": [
           {
             "boardId": null,
@@ -486,6 +488,7 @@
     },
     "response": {
       "json": {
+        "discoveryDamaged": false,
         "items": [
           {
             "boardId": null,
@@ -1008,6 +1011,7 @@
     },
     "response": {
       "json": {
+        "discoveryDamaged": false,
         "items": [
           {
             "boardId": null,
@@ -1515,6 +1519,7 @@
     },
     "response": {
       "json": {
+        "discoveryDamaged": false,
         "items": [
           {
             "boardId": null,
@@ -1733,6 +1738,7 @@
     },
     "response": {
       "json": {
+        "discoveryDamaged": false,
         "items": [
           {
             "boardId": null,
@@ -1869,6 +1875,184 @@
               "origin": "claude-memory",
               "outside": false
             },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-13>",
+            "kind": "claude-memory",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/projects/<ARCHES_CLAUDE>/memory",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": null,
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-20>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/extra/CLAUDE.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an agent may not reset the saved switches",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/sources/discovery/reset"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "resetting the switches of discovered memory sources stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "the person resets the saved switches",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/discovery/reset"
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "the sources stay, as if added by hand",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "discoveryDamaged": false,
+        "items": [
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": null,
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-5>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/CLAUDE.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": null,
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-6>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/style.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": null,
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-9>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/CLAUDE.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": null,
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-10>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/web/CLAUDE.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": null,
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-12>",
+            "kind": "doc-repo",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/.remember",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": null,
             "entries": {
               "active": 1,
               "archived": 0

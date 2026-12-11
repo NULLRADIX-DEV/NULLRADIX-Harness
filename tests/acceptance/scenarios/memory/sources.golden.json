@@ -244,6 +244,7 @@
     },
     "response": {
       "json": {
+        "discoveryDamaged": false,
         "items": [
           {
             "boardId": null,

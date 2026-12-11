@@ -30,7 +30,7 @@ export const memorySourcesLive: ChangeRegistry = {
 export function memorySourcesQuery() {
   return queryOptions({
     queryKey: memorySourceKeys.list(),
-    queryFn: async () => unwrap(await api.GET('/api/v1/memory/sources')).items,
+    queryFn: async () => unwrap(await api.GET('/api/v1/memory/sources')),
   });
 }
 
@@ -81,6 +81,20 @@ export function useDiscoverMemorySources() {
   const invalidateEntries = useInvalidate(memoryKeys.all);
   return useMutation({
     mutationFn: async () => unwrap(await api.POST('/api/v1/memory/sources/discover')),
+    onSettled: async () => {
+      await Promise.all([invalidate(), invalidateEntries()]);
+    },
+  });
+}
+
+// Deletes the saved switches of found sources; every switch is lost.
+export function useResetMemoryDiscovery() {
+  const invalidate = useInvalidate(memorySourceKeys.all);
+  const invalidateEntries = useInvalidate(memoryKeys.all);
+  return useMutation({
+    mutationFn: async () => {
+      unwrapEmpty(await api.POST('/api/v1/memory/sources/discovery/reset'));
+    },
     onSettled: async () => {
       await Promise.all([invalidate(), invalidateEntries()]);
     },

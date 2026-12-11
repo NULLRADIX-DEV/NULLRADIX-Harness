@@ -1026,11 +1026,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Searches for sources on its own and syncs the ones it made or changed before it answers, so
-         *     a large repository makes the request slow.
-         */
+        /** Searches for sources and syncs the new, returned and lost ones inline before it answers. */
         post: operations["discover_memory_sources"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/sources/discovery/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Deletes the saved switches of discovered sources; every switch is lost, damaged row or not. */
+        post: operations["reset_memory_discovery"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5626,6 +5640,8 @@ export interface components {
         /** @enum {string} */
         MemorySourceKindDto: "claude-md" | "doc-repo" | "claude-memory";
         MemorySourceList: {
+            /** @description The saved switches of discovered sources cannot be read; reset them to search again. */
+            discoveryDamaged: boolean;
             items: components["schemas"]["MemorySourceDto"][];
         };
         /** @enum {string} */
@@ -12242,6 +12258,59 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `memory-discovery-damaged`: the saved switches cannot be read */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reset_memory_discovery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The saved switches are deleted; the sources stay */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-discovery-running`: a search is running right now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     delete_memory_source: {
@@ -12430,6 +12499,15 @@ export interface operations {
             };
             /** @description `memory-source-not-discovered`: only a source found on its own is switched */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-discovery-damaged`: the saved switches cannot be read */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

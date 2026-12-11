@@ -216,8 +216,11 @@ impl From<DiscoveryReport> for MemoryDiscoveryReportDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct MemorySourceList {
     pub items: Vec<MemorySourceDto>,
+    /// The saved switches of discovered sources cannot be read; reset them to search again.
+    pub discovery_damaged: bool,
 }
 
 /// A new source; a `claude-md` source makes an always rule.
@@ -369,8 +372,10 @@ pub(crate) async fn list_memory_sources(
 ) -> Result<Json<MemorySourceList>, ApiError> {
     let person = actor(&state, context, &headers).await?;
     let items = state.memory_sources.list_states(&person).await?;
+    let discovery_damaged = state.memory_sources.discovery_damaged(&person).await?;
     Ok(Json(MemorySourceList {
         items: items.into_iter().map(MemorySourceDto::from).collect(),
+        discovery_damaged,
     }))
 }
 
@@ -528,6 +533,7 @@ pub(crate) async fn sync_memory_source(
         (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent", body = Problem),
         (status = 404, body = Problem),
         (status = 422, description = "`memory-source-not-discovered`: only a source found on its own is switched", body = Problem),
+        (status = 500, description = "`memory-discovery-damaged`: the saved switches cannot be read", body = Problem),
     )
 )]
 pub(crate) async fn switch_memory_source(
@@ -555,6 +561,7 @@ pub(crate) async fn switch_memory_source(
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent", body = Problem),
         (status = 409, description = "`memory-discovery-running`: a search is running right now", body = Problem),
+        (status = 500, description = "`memory-discovery-damaged`: the saved switches cannot be read", body = Problem),
     )
 )]
 pub(crate) async fn discover_memory_sources(
@@ -565,6 +572,28 @@ pub(crate) async fn discover_memory_sources(
     let person = actor(&state, context, &headers).await?;
     let report = state.memory_sources.discover_now(&person).await?;
     Ok(Json(report.into()))
+}
+
+/// Deletes the saved switches of discovered sources; every switch is lost, damaged row or not.
+#[utoipa::path(
+    post,
+    path = "/memory/sources/discovery/reset",
+    tag = "memory",
+    responses(
+        (status = 204, description = "The saved switches are deleted; the sources stay"),
+        (status = 401, body = Problem),
+        (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent", body = Problem),
+        (status = 409, description = "`memory-discovery-running`: a search is running right now", body = Problem),
+    )
+)]
+pub(crate) async fn reset_memory_discovery(
+    State(state): State<ApiState>,
+    Extension(context): Extension<AgentContext>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    let person = actor(&state, context, &headers).await?;
+    state.memory_sources.reset_discovery(&person).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]

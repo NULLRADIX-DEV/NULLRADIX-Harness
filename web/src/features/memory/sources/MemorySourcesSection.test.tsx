@@ -372,6 +372,38 @@ describe('MemorySourcesSection', () => {
     expect(api.requests('POST /api/v1/memory/sources/discover')).toHaveLength(1);
   });
 
+  it('turns the search off and offers a reset when the saved switches are damaged', async () => {
+    let damaged = true;
+    const api = fakeApi({
+      [LIST]: () =>
+        json(200, {
+          items: [source({ kind: 'claude-md', discovery: null })],
+          discoveryDamaged: damaged,
+        }),
+      'POST /api/v1/memory/sources/discovery/reset': () => {
+        damaged = false;
+        return new Response(null, { status: 204 });
+      },
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    expect(
+      await panel.findByText('Saved switches are damaged; Find sources is off.'),
+    ).toBeInTheDocument();
+    expect(panel.getByRole('button', { name: 'Find sources' })).toBeDisabled();
+    await userEvent.click(panel.getByRole('button', { name: 'Reset' }));
+    // the dialog says that the switches are lost, and nothing is sent before the person confirms
+    const dialog = await screen.findByRole('alertdialog', { name: 'Reset the saved switches' });
+    expect(within(dialog).getByText(/Every switch you set on found sources is lost/)).toBeVisible();
+    expect(api.requests('POST /api/v1/memory/sources/discovery/reset')).toHaveLength(0);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reset' }));
+    await waitFor(() => {
+      expect(panel.queryByText('Saved switches are damaged; Find sources is off.')).toBeNull();
+    });
+    expect(api.requests('POST /api/v1/memory/sources/discovery/reset')).toHaveLength(1);
+    expect(panel.getByRole('button', { name: 'Find sources' })).toBeEnabled();
+  });
+
   it('says when a search is running already', async () => {
     fakeApi({
       [LIST]: () => json(200, { items: [] }),

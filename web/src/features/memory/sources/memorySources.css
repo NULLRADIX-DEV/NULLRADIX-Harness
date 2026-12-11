@@ -54,3 +54,10 @@
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-control);
 }
+
+.memory-source-damaged {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}

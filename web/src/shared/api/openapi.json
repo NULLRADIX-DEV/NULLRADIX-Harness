@@ -5169,7 +5169,7 @@
         "tags": [
           "memory"
         ],
-        "summary": "Searches for sources on its own and syncs the ones it made or changed before it answers, so\na large repository makes the request slow.",
+        "summary": "Searches for sources and syncs the new, returned and lost ones inline before it answers.",
         "operationId": "discover_memory_sources",
         "responses": {
           "200": {
@@ -5181,6 +5181,59 @@
                 }
               }
             }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`memory-discovery-running`: a search is running right now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`memory-discovery-damaged`: the saved switches cannot be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/sources/discovery/reset": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Deletes the saved switches of discovered sources; every switch is lost, damaged row or not.",
+        "operationId": "reset_memory_discovery",
+        "responses": {
+          "204": {
+            "description": "The saved switches are deleted; the sources stay"
           },
           "401": {
             "content": {
@@ -5448,6 +5501,16 @@
           },
           "422": {
             "description": "`memory-source-not-discovered`: only a source found on its own is switched",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`memory-discovery-damaged`: the saved switches cannot be read",
             "content": {
               "application/json": {
                 "schema": {
@@ -25926,9 +25989,14 @@
       "MemorySourceList": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "discoveryDamaged"
         ],
         "properties": {
+          "discoveryDamaged": {
+            "type": "boolean",
+            "description": "The saved switches of discovered sources cannot be read; reset them to search again."
+          },
           "items": {
             "type": "array",
             "items": {

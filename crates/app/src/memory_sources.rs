@@ -475,7 +475,7 @@ impl MemorySourceService {
         let Some(discovery) = &self.discovery else {
             return Ok(());
         };
-        match discovery.state().await?.get(path) {
+        match discovery.state_or_plain().await?.get(path) {
             Some(found) if !removing || found.found => Err(source_discovered(path)),
             _ => Ok(()),
         }
@@ -510,7 +510,7 @@ impl MemorySourceService {
 
     async fn discovered(&self) -> Result<nullradix_domain::DiscoveryState, AppError> {
         match &self.discovery {
-            Some(discovery) => discovery.state().await,
+            Some(discovery) => discovery.state_or_plain().await,
             None => Ok(nullradix_domain::DiscoveryState::default()),
         }
     }
@@ -520,18 +520,7 @@ impl MemorySourceService {
         let current = self.stored(id).await?.source;
         let (old, version) = (current.record().scope, current.record().version);
         let now = self.clock.now();
-        let next = current.edited(
-            MemorySourceChanges {
-                scope: Some(scope),
-                ..MemorySourceChanges::default()
-            },
-            now,
-        );
-        if next == current {
-            return Ok(());
-        }
-        let change = self.sources.update(&next, version).await?;
-        self.signal.notify(&change);
+        // the entries go first and the row last: a failure midway is mended by the next search
         for state in self.entries.source_files(id).await? {
             let mut write = self.entries.begin().await?;
             let Some(entry) = write.source_entry(id, &state.path).await? else {
@@ -549,6 +538,15 @@ impl MemorySourceService {
             };
             let change = write.update(&moved, entry.record().version).await?;
             write.commit().await?;
+            self.signal.notify(&change);
+        }
+        let changes = MemorySourceChanges {
+            scope: Some(scope),
+            ..MemorySourceChanges::default()
+        };
+        let next = current.edited(changes, now);
+        if next != current {
+            let change = self.sources.update(&next, version).await?;
             self.signal.notify(&change);
         }
         Ok(())

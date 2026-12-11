@@ -473,6 +473,10 @@ impl DiscoveryRepository for SwitchesBeforeWriting {
         }
         DiscoveryRepository::edit(self.inner.as_ref(), edit, at).await
     }
+
+    async fn reset(&self, at: Timestamp) -> Result<Option<Change>, AppError> {
+        DiscoveryRepository::reset(self.inner.as_ref(), at).await
+    }
 }
 
 #[tokio::test]
@@ -1098,13 +1102,17 @@ async fn a_project_that_shares_an_import_with_another_hands_it_to_general() {
     world.sources.discover().await.unwrap();
     let both = world.state_of(&shared).await;
     assert_eq!(both.view.project_key, None);
-    // what the shared file imports is shared with it
-    assert_eq!(world.state_of(&deep).await.view.project_key, None);
-    assert!(
-        !both.discovered.as_ref().unwrap().off,
-        "the person's switch stays"
+    // what the shared file imports was never taken on, so it stays as narrow as it is
+    assert_eq!(
+        world.state_of(&deep).await.view.project_key.as_deref(),
+        Some("ARC")
     );
-    assert_eq!(both.counts.active, 1);
+    // it leaves the folders of its projects, so the wider scope needs the person's yes again
+    assert!(
+        both.discovered.as_ref().unwrap().off,
+        "the switch did not widen"
+    );
+    assert_eq!(both.counts.active, 0);
     let scopes = world.entry_scopes().await;
     assert!(
         scopes
@@ -1112,6 +1120,9 @@ async fn a_project_that_shares_an_import_with_another_hands_it_to_general() {
             .any(|(path, scope)| path.ends_with("Rules.md") && scope == "global"),
         "{scopes:?}"
     );
+
+    world.sources.set_enabled(&PERSON, &id, true).await.unwrap();
+    assert_eq!(world.state_of(&shared).await.counts.active, 1);
 
     // the first project stops importing it: it moves to the one that still does
     write(&arches, "CLAUDE.md", "# Arches\nNo import any more.\n");
@@ -1289,14 +1300,126 @@ async fn a_damaged_row_of_choices_is_refused_and_left_as_it_is() {
         .await
         .unwrap_err();
     assert_eq!(error.code(), "memory-discovery-damaged");
-    let error = world.sources.list_states(&PERSON).await.unwrap_err();
-    assert_eq!(error.code(), "memory-discovery-damaged");
+    // reading goes on: the sources count as plain rows, and the list says the switches are damaged
+    let listed = world.sources.list_states(&PERSON).await.unwrap();
+    assert!(listed.iter().all(|state| state.discovered.is_none()));
+    assert!(world.sources.discovery_damaged(&PERSON).await.unwrap());
+    world.sources.sync(&PERSON, &id).await.unwrap();
     let kept: String =
         sqlx::query_scalar("SELECT value FROM settings WHERE key = 'memory-discovery'")
             .fetch_one(&world.raw)
             .await
             .unwrap();
     assert_eq!(kept, "[1]", "the damaged row was written over");
+
+    // only the person resets it, and every switch is lost
+    let error = world.sources.reset_discovery(&AGENT).await.unwrap_err();
+    assert_eq!(error.code(), "decision-needs-person");
+    world.sources.reset_discovery(&PERSON).await.unwrap();
+    assert!(!world.sources.discovery_damaged(&PERSON).await.unwrap());
+    let rows: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM settings WHERE key = 'memory-discovery'")
+            .fetch_one(&world.raw)
+            .await
+            .unwrap();
+    assert_eq!(rows, 0);
+    // a second reset has nothing to delete, and a search works again
+    world.sources.reset_discovery(&PERSON).await.unwrap();
+    world.sources.discover().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_importer_that_cannot_be_read_does_not_keep_other_areas_from_losing_imports() {
+    let world = world().await;
+    let repo = world.repo();
+    write(&world.home(), ".claude/CLAUDE.md", "# Mine\n@style.md\n");
+    write(&world.home(), ".claude/style.md", "# Style\nShort.\n");
+    write(&repo, "CLAUDE.md", "# Root\n@a.md\n");
+    write(&repo, "a.md", "# A\nLeaf.\n");
+    world.set_projects(&[&repo]);
+    assert_eq!(world.sources.discover().await.unwrap().found, 4);
+    // the project cannot be read in full now, but the import of the person was dropped
+    write(&world.home(), ".claude/CLAUDE.md", "# Mine\nNo import.\n");
+    let blind = world.service(
+        Arc::new(Unreadable {
+            inner: world.store.clone(),
+            path: canon(&repo.join("CLAUDE.md")),
+        }),
+        world.store.clone(),
+        world.store.clone(),
+    );
+    let report = blind.discover().await.unwrap();
+    assert_eq!(report.missing, 1);
+    let style = world.state_of(&world.home().join(".claude/style.md")).await;
+    assert!(!style.discovered.as_ref().unwrap().found);
+    let leaf = world.state_of(&repo.join("a.md")).await;
+    assert!(
+        leaf.discovered.as_ref().unwrap().found,
+        "the project's own file stays"
+    );
+}
+
+#[tokio::test]
+async fn a_shared_file_is_lost_only_when_every_area_that_wanted_it_was_seen_in_full() {
+    let world = world().await;
+    let (arches, bravo) = (world.repo(), world.other_repo());
+    write(&arches, "CLAUDE.md", "# Arches\n@../shared/R.md\n");
+    write(&bravo, "CLAUDE.md", "# Bravo\n@../shared/R.md\n");
+    write(world.dir.path(), "work/shared/R.md", "# R\nShared.\n");
+    world.set_areas(&[("ARC", &[&arches]), ("BRA", &[&bravo])]);
+    world.sources.discover().await.unwrap();
+    // nobody imports it any more, but one of its areas cannot be read in full
+    write(&arches, "CLAUDE.md", "# Arches\nNone.\n");
+    write(&bravo, "CLAUDE.md", "# Bravo\nNone.\n");
+    let blind = world.service(
+        Arc::new(Unreadable {
+            inner: world.store.clone(),
+            path: canon(&bravo.join("CLAUDE.md")),
+        }),
+        world.store.clone(),
+        world.store.clone(),
+    );
+    assert_eq!(blind.discover().await.unwrap().missing, 0);
+    // seen in full, it is lost
+    assert_eq!(world.sources.discover().await.unwrap().missing, 1);
+}
+
+#[tokio::test]
+async fn an_import_that_leaves_one_of_its_projects_is_switched_off_and_keeps_its_scope() {
+    let world = world().await;
+    let (arches, bravo) = (world.repo(), world.other_repo());
+    let private = arches.join("private.md");
+    write(&arches, "CLAUDE.md", "# Arches\n@private.md\n");
+    write(&arches, "private.md", "# Private\nOnly here.\n");
+    write(&bravo, "CLAUDE.md", "# Bravo\nNo import yet.\n");
+    world.set_areas(&[("ARC", &[&arches]), ("BRA", &[&bravo])]);
+    world.sources.discover().await.unwrap();
+    let first = world.state_of(&private).await;
+    assert_eq!(first.view.project_key.as_deref(), Some("ARC"));
+    assert!(!first.discovered.as_ref().unwrap().off);
+    assert_eq!(first.counts.active, 1);
+
+    // the other project imports it from outside its own folders
+    write(&bravo, "CLAUDE.md", "# Bravo\n@../arches/private.md\n");
+    for _ in 0..2 {
+        world.sources.discover().await.unwrap();
+        let state = world.state_of(&private).await;
+        let found = state.discovered.as_ref().unwrap();
+        assert!(found.off && found.outside, "it asks the person again");
+        assert_eq!(
+            state.view.project_key.as_deref(),
+            Some("ARC"),
+            "it did not widen"
+        );
+        assert_eq!(state.counts.active, 0);
+    }
+    let scopes = world.entry_scopes().await;
+    assert!(
+        scopes
+            .iter()
+            .any(|(path, scope)| path.ends_with("private.md") && scope == "project"),
+        "{scopes:?}"
+    );
 }
 
 #[tokio::test]
