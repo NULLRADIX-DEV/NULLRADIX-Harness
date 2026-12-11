@@ -24,16 +24,22 @@ interface TimeRowProps {
   error: string | undefined;
   disabled: boolean;
   onCommit: (time: string) => void;
+  // the person types again, so a refusal of the old time no longer applies
+  onEdit: () => void;
 }
 
-// A time of day that is kept while it is edited and saved once it is a whole HH:MM.
-function TimeRow({ label, hint, value, error, disabled, onCommit }: TimeRowProps) {
+// A time of day kept while it is edited and saved when the field is left or Enter is pressed.
+function TimeRow({ label, hint, value, error, disabled, onCommit, onEdit }: TimeRowProps) {
   const [draft, setDraft] = useState(value);
   const [shown, setShown] = useState(value);
   // a saved value arriving from elsewhere, or a refused one put back, replaces the draft
   if (value !== shown) {
     setShown(value);
     setDraft(value);
+  }
+  // typing 23:15 passes 23:01, so nothing is saved before the person is done
+  function commit() {
+    if (TIME.test(draft) && draft !== value) onCommit(draft);
   }
   return (
     <SettingRow label={label} hint={hint} error={error}>
@@ -46,7 +52,11 @@ function TimeRow({ label, hint, value, error, disabled, onCommit }: TimeRowProps
           value={draft}
           onChange={(event) => {
             setDraft(event.target.value);
-            if (TIME.test(event.target.value)) onCommit(event.target.value);
+            onEdit();
+          }}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') commit();
           }}
         />
       )}
@@ -101,22 +111,28 @@ export function QuietHoursPanel({ controls }: { controls: NotificationControls }
       </SettingRow>
       <TimeRow
         label={NOTIFICATION_TEXT.quietStart}
-        hint="Your local time, included."
+        hint="The time of the computer that runs NULLRADIX. Included."
         value={quiet.from}
         error={shown('from')}
         disabled={!ready || !quiet.enabled}
         onCommit={(time) => {
           commit('from', time);
         }}
+        onEdit={() => {
+          setEqual(null);
+        }}
       />
       <TimeRow
         label={NOTIFICATION_TEXT.quietEnd}
-        hint="Your local time, left out. An earlier time than the start ends on the next day."
+        hint="The time of the computer that runs NULLRADIX. Left out; an earlier time than the start ends on the next day."
         value={quiet.to}
         error={shown('to')}
         disabled={!ready || !quiet.enabled}
         onCommit={(time) => {
           commit('to', time);
+        }}
+        onEdit={() => {
+          setEqual(null);
         }}
       />
     </Panel>

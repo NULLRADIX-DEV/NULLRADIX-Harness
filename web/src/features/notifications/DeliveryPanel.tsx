@@ -85,13 +85,17 @@ export function DeliveryPanel({ controls }: { controls: NotificationControls }) 
       {shell ? (
         <SettingRow
           label={NOTIFICATION_TEXT.show}
-          hint="A system notice, also while the window is hidden."
+          hint={
+            delivery === 'browser'
+              ? 'Notices show in browser tabs, not in this app. Turn off to stop them.'
+              : 'A system notice, also while the window is hidden.'
+          }
         >
           {(control) => (
             <Switch
               {...control}
               disabled={!ready || asking}
-              checked={delivery === 'desktop'}
+              checked={delivery !== 'off'}
               onChange={(on) => {
                 void choose(on ? 'desktop' : 'off');
               }}

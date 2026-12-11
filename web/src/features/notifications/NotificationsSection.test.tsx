@@ -52,6 +52,12 @@ function box(name: string) {
   return screen.getByRole('checkbox', { name });
 }
 
+// A time typed into a field and left, which is when it is saved.
+function setTime(input: HTMLElement, value: string) {
+  fireEvent.change(input, { target: { value } });
+  fireEvent.blur(input);
+}
+
 function start() {
   return screen.getByLabelText('Starts at');
 }
@@ -237,6 +243,19 @@ describe('the delivery', () => {
     });
   });
 
+  it('shows the switch on inside the desktop shell when the delivery is browser tabs', async () => {
+    inShell();
+    const { server } = serve({ delivery: 'browser' });
+    await open();
+    const switchBox = screen.getByRole('switch', { name: 'Show notifications' });
+    expect(switchBox).toBeChecked();
+    expect(switchBox).toHaveAccessibleDescription(/browser tabs, not in this app/);
+    await userEvent.click(switchBox);
+    await waitFor(() => {
+      expect(server.patches).toEqual([{ delivery: 'off' }]);
+    });
+  });
+
   it('never asks for the permission inside the desktop shell', async () => {
     inShell();
     const request = stubNotice('default', 'granted');
@@ -348,6 +367,60 @@ describe('the events', () => {
     });
   });
 
+  it('drops a change queued behind a refused one instead of saving the refused one', async () => {
+    const { server, api } = serve();
+    const route = 'PATCH /api/v1/settings/notifications';
+    let refuse: (response: Response) => void = () => undefined;
+    api.set(
+      route,
+      () =>
+        new Promise<Response>((resolve) => {
+          refuse = resolve;
+        }),
+    );
+    await open();
+    await userEvent.click(box('Merged'));
+    // built on the list without Merged, while the first save is still running
+    await userEvent.click(box('Budget'));
+    expect(api.requests(route)).toHaveLength(1);
+    refuse(problem(500, 'internal', 'the database is locked'));
+    await waitFor(() => {
+      expect(box('Merged')).toBeChecked();
+    });
+    await waitFor(() => {
+      expect(box('Budget')).toBeChecked();
+    });
+    // nothing but the refused request ever went out, and the screen matches the daemon
+    expect(api.requests(route)).toHaveLength(1);
+    expect(server.state().events).toEqual(NOTIFICATION_EVENTS);
+    expect(box('Merged')).toBeChecked();
+    expect(screen.getAllByRole('alert').length).toBeGreaterThan(0);
+  });
+
+  it('saves a later change normally after a refused one', async () => {
+    const { server, api } = serve();
+    const route = 'PATCH /api/v1/settings/notifications';
+    const accept = api.get(route);
+    let refuse = true;
+    api.set(route, (request) =>
+      refuse
+        ? problem(500, 'internal', 'the database is locked')
+        : (accept?.(request) ?? problem(404, 'not-found', route)),
+    );
+    await open();
+    await userEvent.click(box('Merged'));
+    await waitFor(() => {
+      expect(box('Merged')).toBeChecked();
+    });
+    refuse = false;
+    await userEvent.click(box('Budget'));
+    await waitFor(() => {
+      expect(server.patches).toEqual([
+        { events: NOTIFICATION_EVENTS.filter((event) => event !== 'budget') },
+      ]);
+    });
+  });
+
   it('puts the box back and says why when the daemon refuses', async () => {
     const { api } = serve();
     api.set('PATCH /api/v1/settings/notifications', () =>
@@ -402,15 +475,45 @@ describe('the quiet hours', () => {
     });
   });
 
+  it('saves nothing while a time is typed, only when the field is left', async () => {
+    const { server } = serve({ quietHours: { enabled: true, from: '22:00', to: '07:00' } });
+    await open();
+    // typing 23:15 passes 23:01 on the way
+    fireEvent.change(start(), { target: { value: '23:01' } });
+    fireEvent.change(start(), { target: { value: '23:15' } });
+    expect(server.patches).toEqual([]);
+    fireEvent.blur(start());
+    await waitFor(() => {
+      expect(server.patches).toEqual([{ quietHours: { from: '23:15' } }]);
+    });
+  });
+
+  it('saves a typed time with Enter', async () => {
+    const { server } = serve({ quietHours: { enabled: true, from: '22:00', to: '07:00' } });
+    await open();
+    fireEvent.change(end(), { target: { value: '08:00' } });
+    await userEvent.type(end(), '{Enter}');
+    await waitFor(() => {
+      expect(server.patches).toEqual([{ quietHours: { to: '08:00' } }]);
+    });
+  });
+
+  it('names the clock the times follow', async () => {
+    serve();
+    await open();
+    expect(start()).toHaveAccessibleDescription(/The time of the computer that runs NULLRADIX/);
+    expect(end()).toHaveAccessibleDescription(/The time of the computer that runs NULLRADIX/);
+  });
+
   it('saves a changed start without touching the end', async () => {
     const { server } = serve({ quietHours: { enabled: true, from: '22:00', to: '07:00' } });
     await open();
-    fireEvent.change(start(), { target: { value: '21:30' } });
+    setTime(start(), '21:30');
     await waitFor(() => {
       expect(server.patches).toEqual([{ quietHours: { from: '21:30' } }]);
     });
     expect(server.state().quietHours).toEqual({ enabled: true, from: '21:30', to: '07:00' });
-    fireEvent.change(end(), { target: { value: '08:15' } });
+    setTime(end(), '08:15');
     await waitFor(() => {
       expect(server.patches[1]).toEqual({ quietHours: { to: '08:15' } });
     });
@@ -419,20 +522,20 @@ describe('the quiet hours', () => {
   it('sends nothing while the time is not a whole HH:MM', async () => {
     const { server } = serve({ quietHours: { enabled: true, from: '22:00', to: '07:00' } });
     await open();
-    fireEvent.change(start(), { target: { value: '' } });
-    fireEvent.change(start(), { target: { value: '25:00' } });
+    setTime(start(), '');
+    setTime(start(), '25:00');
     expect(server.patches).toEqual([]);
   });
 
   it('refuses an equal start and end without asking the daemon', async () => {
     const { server } = serve({ quietHours: { enabled: true, from: '22:00', to: '07:00' } });
     await open();
-    fireEvent.change(end(), { target: { value: '22:00' } });
+    setTime(end(), '22:00');
     expect(end()).toHaveAccessibleDescription(/must be different times/);
     expect(end()).toBeInvalid();
     expect(start()).not.toHaveAccessibleDescription(/must be different times/);
     expect(server.patches).toEqual([]);
-    fireEvent.change(end(), { target: { value: '06:00' } });
+    setTime(end(), '06:00');
     await waitFor(() => {
       expect(server.patches).toEqual([{ quietHours: { to: '06:00' } }]);
     });
@@ -450,7 +553,7 @@ describe('the quiet hours', () => {
       ]),
     );
     await open();
-    fireEvent.change(screen.getByLabelText(label), { target: { value: '20:00' } });
+    setTime(screen.getByLabelText(label), '20:00');
     await waitFor(() => {
       expect(screen.getByLabelText(label)).toHaveAccessibleDescription(
         new RegExp(`the ${edge} time is refused`),

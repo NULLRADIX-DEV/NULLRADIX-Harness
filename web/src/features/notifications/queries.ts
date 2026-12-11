@@ -130,11 +130,21 @@ function revertPatch(
   };
 }
 
-// How many patches each client has sent and not yet seen answered.
-const saving = new WeakMap<QueryClient, number>();
+const SAVE_KEY = ['notification-settings', 'save'] as const;
 
-function savingCount(client: QueryClient): number {
-  return saving.get(client) ?? 0;
+// Counts failed saves of a client; a patch made before the latest failure is dropped.
+const FAILED_KEY = ['notification-failed-saves'] as const;
+
+function failedSaves(client: QueryClient): number {
+  return client.getQueryData<number>(FAILED_KEY) ?? 0;
+}
+
+// A patch that was queued behind a save that failed is not sent: it was built on the failed one.
+export class DroppedSaveError extends Error {
+  constructor() {
+    super('An earlier change was not saved, so this one was dropped.');
+    this.name = 'DroppedSaveError';
+  }
 }
 
 export function notificationSettingsQuery() {
@@ -144,7 +154,7 @@ export function notificationSettingsQuery() {
       const settings = unwrap(await api.GET('/api/v1/settings/notifications'));
       // an answer without a patch still on its way would undo it; the last patch asks again
       const shown = client.getQueryData<NotificationSettings>(notificationKeys.all);
-      if (savingCount(client) > 0 && shown) return shown;
+      if (client.isMutating({ mutationKey: SAVE_KEY }) > 0 && shown) return shown;
       return settings;
     },
   });
@@ -168,25 +178,34 @@ interface Saving {
   patch: NotificationPatch;
   // what was shown before the patch, to put back what the daemon refused
   before: NotificationSettings;
+  // failed saves seen when the patch was made
+  failures: number;
 }
 
-// Saves a patch at once on screen and on the daemon; a refusal puts the fields back.
+// Saves a patch at once; a refusal puts the fields back, drops queued patches and asks again.
 export function usePatchNotificationSettings() {
   const queryClient = useQueryClient();
   const { mutateAsync } = useMutation({
+    mutationKey: SAVE_KEY,
     // one patch at a time, in the order they were made
     scope: { id: 'notification-settings' },
-    mutationFn: async ({ patch }: Saving) =>
-      unwrap(await api.PATCH('/api/v1/settings/notifications', { body: patch })),
-    onError: (_error, { patch, before }) => {
+    mutationFn: async ({ patch, failures }: Saving) => {
+      if (failures !== failedSaves(queryClient)) throw new DroppedSaveError();
+      return unwrap(await api.PATCH('/api/v1/settings/notifications', { body: patch }));
+    },
+    onError: (error, { patch, before }) => {
+      // a dropped patch changed nothing on the daemon; the new answer replaces the screen
+      if (error instanceof DroppedSaveError) return;
+      queryClient.setQueryData(FAILED_KEY, failedSaves(queryClient) + 1);
       queryClient.setQueryData<NotificationSettings>(notificationKeys.all, (current) =>
         revertPatch(current ?? before, before, patch),
       );
     },
     onSettled: () => {
-      const left = savingCount(queryClient) - 1;
-      saving.set(queryClient, left);
-      if (left === 0) void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+      // this save still counts as running here
+      if (queryClient.isMutating({ mutationKey: SAVE_KEY }) <= 1) {
+        void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+      }
     },
   });
   return useCallback(
@@ -196,8 +215,7 @@ export function usePatchNotificationSettings() {
         queryClient.getQueryData<NotificationSettings>(notificationKeys.all) ??
         NOTIFICATION_DEFAULTS;
       queryClient.setQueryData(notificationKeys.all, applyPatch(before, patch));
-      saving.set(queryClient, savingCount(queryClient) + 1);
-      mutateAsync({ patch, before }).catch((error: unknown) => {
+      mutateAsync({ patch, before, failures: failedSaves(queryClient) }).catch((error: unknown) => {
         options?.onError?.(error);
       });
     },
