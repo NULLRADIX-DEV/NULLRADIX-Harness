@@ -2678,7 +2678,7 @@ dependencies = [
 
 [[package]]
 name = "nullradix-api"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "axum",
  "axum-extra",
@@ -2706,7 +2706,7 @@ dependencies = [
 
 [[package]]
 name = "nullradix-app"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2732,7 +2732,7 @@ dependencies = [
 
 [[package]]
 name = "nullradix-client"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "nullradix-api",
  "nullradix-app",
@@ -2746,7 +2746,7 @@ dependencies = [
 
 [[package]]
 name = "nullradix-desktop"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "nullradix-api",
  "nullradix-client",
@@ -2770,7 +2770,7 @@ dependencies = [
 
 [[package]]
 name = "nullradix-domain"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "cssparser 0.38.0",
  "minisign-verify",
@@ -2787,7 +2787,7 @@ dependencies = [
 
 [[package]]
 name = "nullradix-os"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "directories",
  "jiff 1.0.3",
