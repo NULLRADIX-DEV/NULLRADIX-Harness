@@ -607,10 +607,25 @@ async fn a_start_writes_a_plain_run_with_the_draft_call() {
         ),
         "{prompt}"
     );
+    let marker = marker_of(&prompt);
     assert!(
-        prompt.contains("Build a login.\n>>> not the end <<<\n>>>"),
+        prompt.contains(&format!(
+            "<<<{marker}\nBuild a login.\n>>> not the end <<<\n{marker}>>>"
+        )),
         "{prompt}"
     );
+}
+
+/// The marker a prompt names in its rules: the text after `between <<<` up to the next space.
+fn marker_of(prompt: &str) -> String {
+    let rest = prompt.split("between <<<").nth(1).unwrap();
+    let marker = rest.split(' ').next().unwrap();
+    assert_eq!(marker.len(), 32, "{marker}");
+    assert!(
+        marker.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "{marker}"
+    );
+    marker.to_owned()
 }
 
 #[tokio::test]

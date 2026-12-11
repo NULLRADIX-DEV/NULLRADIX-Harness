@@ -713,6 +713,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/doc-revisions/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_doc_revision"];
+        put?: never;
+        post?: never;
+        delete: operations["cancel_doc_revision"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events": {
         parameters: {
             query?: never;
@@ -1555,6 +1571,22 @@ export interface paths {
         get: operations["read_doc"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_doc_revision"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4722,6 +4754,43 @@ export interface components {
             /** @description More documents than the limit were there; the newest are listed. */
             truncated: boolean;
         };
+        /** @description A revision run; a start fills `path`, the lines, `hash` and `original`, a read leaves them null. */
+        DocRevisionDto: {
+            /** Format: uuid */
+            boardId: string;
+            /**
+             * Format: int32
+             * @description Included.
+             */
+            endLine?: number | null;
+            failure?: components["schemas"]["DocRevisionFailureDto"] | null;
+            /** @description The hash of the document the run was started on; the apply sends it as `expectedHash`. */
+            hash?: string | null;
+            /** @description The lines as they were at the start. */
+            original?: string | null;
+            path?: string | null;
+            /** @description The text Claude proposes for the lines, once the run is `ready`. */
+            proposal?: string | null;
+            /** Format: uuid */
+            runId: string;
+            /**
+             * Format: int32
+             * @description From 1.
+             */
+            startLine?: number | null;
+            state: components["schemas"]["DocRevisionStateDto"];
+        };
+        /** @description Why a revision run gave no proposal. */
+        DocRevisionFailureDto: {
+            /** @description `doc-revision-run-failed` or `doc-revision-answer-invalid`. */
+            code: string;
+            message: string;
+        };
+        /**
+         * @description How far a revision run has come.
+         * @enum {string}
+         */
+        DocRevisionStateDto: "running" | "ready" | "failed" | "cancelled";
         DocSearchDto: {
             /** @description By path and line; at most 100. */
             items: components["schemas"]["DocHitDto"][];
@@ -6948,6 +7017,25 @@ export interface components {
             prompt: string;
             /** @description Ticket key, or question key for research runs. */
             subjectKey: string;
+        };
+        /** @description Lines of a document and what the person wants done with them. */
+        StartDocRevision: {
+            /**
+             * Format: int64
+             * @description Included; not before `startLine`, not past the last line.
+             */
+            endLine: number;
+            /** @description The `hash` of the read the lines come from. */
+            expectedHash: string;
+            /** @description 1 to 4000 characters after trimming. */
+            instruction: string;
+            /** @description Relative to the checkout; only specs, plans and maps can be revised. */
+            path: string;
+            /**
+             * Format: int64
+             * @description From 1.
+             */
+            startLine: number;
         };
         StartLogin: {
             /** @description Filled into the login page of the browser. */
@@ -10782,6 +10870,120 @@ export interface operations {
             };
         };
     };
+    get_doc_revision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the revision run. */
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The state and, once `ready`, the proposal; `path`, the lines, `hash` and `original` are null */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocRevisionDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `doc-revision-not-found`: no such run, or not a revision run */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `path-invalid` for an id that is no UUID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancel_doc_revision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the revision run. */
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run was asked to stop */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `doc-revision-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `run-finished`: the run has ended */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `path-invalid` for an id that is no UUID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     events: {
         parameters: {
             query?: {
@@ -14564,6 +14766,90 @@ export interface operations {
             };
         };
     };
+    start_doc_revision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id. */
+                projectId: string;
+                /** @description Board id. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartDocRevision"];
+            };
+        };
+        responses: {
+            /** @description The run proposes new text for the lines; the document is not changed */
+            202: {
+                headers: {
+                    /** @description URL of the revision */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocRevisionDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of the board or is gone */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `doc-changed`: the document no longer has `expectedHash`; `doc-revision-running`: the board has a running revision; `dispatch-no-account`: no Claude account is free */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `board-repository-missing`, `checkout-missing`, `doc-not-editable`, `doc-too-large`, `doc-range-invalid` with the field `startLine` or `endLine`, `doc-revision-invalid` with the field `instruction`, `input-invalid`, `path-invalid` for an id that is no UUID, `dispatch-profile-unknown`: the planning profile is gone, `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The runner could not start it */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     search_docs: {
         parameters: {
             query: {
@@ -16576,7 +16862,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `run-label-invalid`, `run-label-reserved` (labels starting with `ticket-draft ` belong to ticket drafts), `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid` */
+            /** @description `run-label-invalid`, `run-label-reserved` (labels starting with `ticket-draft ` or `doc-revision ` belong to the daemon), `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid` */
             422: {
                 headers: {
                     [name: string]: unknown;

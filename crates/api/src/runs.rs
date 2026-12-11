@@ -228,7 +228,7 @@ pub(crate) async fn list_runs(
             headers(("Location" = String, description = "URL of the new run"))),
         (status = 401, body = Problem),
         (status = 403, description = "Browser sessions cannot start runs", body = Problem),
-        (status = 422, description = "`run-label-invalid`, `run-label-reserved` (labels starting with `ticket-draft ` belong to ticket drafts), `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`", body = Problem),
+        (status = 422, description = "`run-label-invalid`, `run-label-reserved` (labels starting with `ticket-draft ` or `doc-revision ` belong to the daemon), `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`", body = Problem),
         (status = 503, description = "The runner could not start it", body = Problem),
     )
 )]

@@ -233,9 +233,9 @@ impl From<DocSearch> for DocSearchDto {
 #[into_params(parameter_in = Path, rename_all = "camelCase")]
 pub(crate) struct DocsPath {
     /// Project id.
-    project_id: Uuid,
+    pub(crate) project_id: Uuid,
     /// Board id.
-    board_id: Uuid,
+    pub(crate) board_id: Uuid,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -423,7 +423,7 @@ pub struct WriteSection {
 }
 
 /// A line number below 1 is no line; the domain refuses the 0 it becomes.
-fn line_of(number: i64) -> usize {
+pub(crate) fn line_of(number: i64) -> usize {
     usize::try_from(number).unwrap_or(0)
 }
 

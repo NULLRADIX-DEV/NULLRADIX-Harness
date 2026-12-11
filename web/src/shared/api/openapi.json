@@ -3659,6 +3659,139 @@
         }
       }
     },
+    "/api/v1/doc-revisions/{runId}": {
+      "get": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "get_doc_revision",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "description": "Id of the revision run.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The state and, once `ready`, the proposal; `path`, the lines, `hash` and `original` are null",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocRevisionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`doc-revision-not-found`: no such run, or not a revision run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`path-invalid` for an id that is no UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "cancel_doc_revision",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "description": "Id of the revision run.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The run was asked to stop"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`doc-revision-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`run-finished`: the run has ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`path-invalid` for an id that is no UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/events": {
       "get": {
         "tags": [
@@ -8781,6 +8914,125 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/boards/{boardId}/docs/revisions": {
+      "post": {
+        "tags": [
+          "docs"
+        ],
+        "operationId": "start_doc_revision",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "boardId",
+            "in": "path",
+            "description": "Board id.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartDocRevision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The run proposes new text for the lines; the document is not changed",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "URL of the revision"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocRevisionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of the board or is gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`doc-changed`: the document no longer has `expectedHash`; `doc-revision-running`: the board has a running revision; `dispatch-no-account`: no Claude account is free",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`board-repository-missing`, `checkout-missing`, `doc-not-editable`, `doc-too-large`, `doc-range-invalid` with the field `startLine` or `endLine`, `doc-revision-invalid` with the field `instruction`, `input-invalid`, `path-invalid` for an id that is no UUID, `dispatch-profile-unknown`: the planning profile is gone, `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The runner could not start it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{projectId}/boards/{boardId}/docs/search": {
       "get": {
         "tags": [
@@ -11575,7 +11827,7 @@
             }
           },
           "422": {
-            "description": "`run-label-invalid`, `run-label-reserved` (labels starting with `ticket-draft ` belong to ticket drafts), `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`",
+            "description": "`run-label-invalid`, `run-label-reserved` (labels starting with `ticket-draft ` or `doc-revision ` belong to the daemon), `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`",
             "content": {
               "application/json": {
                 "schema": {
@@ -22850,6 +23102,110 @@
           }
         }
       },
+      "DocRevisionDto": {
+        "type": "object",
+        "description": "A revision run; a start fills `path`, the lines, `hash` and `original`, a read leaves them null.",
+        "required": [
+          "runId",
+          "boardId",
+          "state"
+        ],
+        "properties": {
+          "boardId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "endLine": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Included.",
+            "minimum": 0
+          },
+          "failure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DocRevisionFailureDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hash": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The hash of the document the run was started on; the apply sends it as `expectedHash`."
+          },
+          "original": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The lines as they were at the start."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "proposal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The text Claude proposes for the lines, once the run is `ready`."
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "startLine": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "From 1.",
+            "minimum": 0
+          },
+          "state": {
+            "$ref": "#/components/schemas/DocRevisionStateDto"
+          }
+        }
+      },
+      "DocRevisionFailureDto": {
+        "type": "object",
+        "description": "Why a revision run gave no proposal.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "`doc-revision-run-failed` or `doc-revision-answer-invalid`."
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "DocRevisionStateDto": {
+        "type": "string",
+        "description": "How far a revision run has come.",
+        "enum": [
+          "running",
+          "ready",
+          "failed",
+          "cancelled"
+        ]
+      },
       "DocSearchDto": {
         "type": "object",
         "required": [
@@ -29718,6 +30074,42 @@
           "subjectKey": {
             "type": "string",
             "description": "Ticket key, or question key for research runs."
+          }
+        },
+        "additionalProperties": false
+      },
+      "StartDocRevision": {
+        "type": "object",
+        "description": "Lines of a document and what the person wants done with them.",
+        "required": [
+          "path",
+          "startLine",
+          "endLine",
+          "instruction",
+          "expectedHash"
+        ],
+        "properties": {
+          "endLine": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Included; not before `startLine`, not past the last line."
+          },
+          "expectedHash": {
+            "type": "string",
+            "description": "The `hash` of the read the lines come from."
+          },
+          "instruction": {
+            "type": "string",
+            "description": "1 to 4000 characters after trimming."
+          },
+          "path": {
+            "type": "string",
+            "description": "Relative to the checkout; only specs, plans and maps can be revised."
+          },
+          "startLine": {
+            "type": "integer",
+            "format": "int64",
+            "description": "From 1."
           }
         },
         "additionalProperties": false
