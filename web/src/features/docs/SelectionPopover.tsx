@@ -1,7 +1,7 @@
 import { useEffect, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '../../shared/ui/Button';
-import { CommentIcon, EditIcon } from '../../shared/ui/icons';
+import { ClaudeIcon, CommentIcon, EditIcon } from '../../shared/ui/icons';
 import { POPOVER_CLASS } from '../../shared/ui/popover';
 import { ThemeIcon } from '../../shared/ui/ThemeIcon';
 import type { Anchor } from './docSelection';
@@ -14,6 +14,7 @@ export function SelectionPopover({
   anchor,
   article,
   onEdit,
+  onRevise,
   onComment,
   onClose,
 }: {
@@ -22,6 +23,7 @@ export function SelectionPopover({
   article: RefObject<HTMLElement | null>;
   // left out where the document or the selection cannot be edited
   onEdit?: (() => void) | undefined;
+  onRevise?: (() => void) | undefined;
   onComment?: (() => void) | undefined;
   onClose: () => void;
 }) {
@@ -47,7 +49,7 @@ export function SelectionPopover({
     };
   }, [article, onClose]);
 
-  if (onEdit === undefined && onComment === undefined) return null;
+  if (onEdit === undefined && onRevise === undefined && onComment === undefined) return null;
   return createPortal(
     <div
       role="toolbar"
@@ -68,6 +70,12 @@ export function SelectionPopover({
             <EditIcon />
           </ThemeIcon>
           Edit
+        </Button>
+      )}
+      {onRevise !== undefined && (
+        <Button type="button" className="small" onClick={onRevise}>
+          <ClaudeIcon />
+          Change with Claude
         </Button>
       )}
       {onComment !== undefined && (

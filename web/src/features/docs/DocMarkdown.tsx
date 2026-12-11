@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../../shared/ui/Button';
-import { EditIcon } from '../../shared/ui/icons';
+import { ClaudeIcon, EditIcon } from '../../shared/ui/icons';
 import { ThemeIcon } from '../../shared/ui/ThemeIcon';
 import { Tooltip } from '../../shared/ui/Tooltip';
 import { MarkdownView } from '../markdown/MarkdownView';
@@ -35,6 +35,7 @@ export function DocMarkdown({
   term,
   jump = '',
   onEdit,
+  onRevise,
   comments,
   tickets,
 }: {
@@ -44,6 +45,8 @@ export function DocMarkdown({
   term?: string | null | undefined;
   jump?: string | undefined;
   onEdit?: ((index: number) => void) | undefined;
+  // with `onRevise` the same headings get a button that hands the section to Claude
+  onRevise?: ((index: number) => void) | undefined;
   // open comments, their passages marked where the browser can
   comments?: readonly DocComment[] | undefined;
   // tickets that came from a heading, shown as chips at it
@@ -131,6 +134,20 @@ export function DocMarkdown({
               </ThemeIcon>
             </Button>
           </Tooltip>
+          {onRevise !== undefined && (
+            <Tooltip label={`Change with Claude: ${spot.label}`}>
+              <Button
+                type="button"
+                className="action-icon"
+                aria-label={`Change with Claude: ${spot.label}`}
+                onClick={() => {
+                  onRevise(spot.index);
+                }}
+              >
+                <ClaudeIcon />
+              </Button>
+            </Tooltip>
+          )}
         </span>
       ))}
     </div>

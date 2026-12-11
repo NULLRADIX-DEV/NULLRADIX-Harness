@@ -15,6 +15,7 @@ use zeroize::Zeroizing;
 
 use crate::auth::CommandRefusal;
 use crate::notification_row;
+use crate::notifications::redact::redact;
 use crate::secrets::repository::ChannelSecretWrite;
 use crate::secrets::service::{SecretVault, vault_changed};
 use crate::settings_problems as problems;
@@ -54,6 +55,22 @@ pub trait NotificationSettingsRepository: Send + Sync {
         at: Timestamp,
     ) -> Result<(StoredNotifications, Option<Change>), AppError>;
 }
+
+/// One chat a Telegram bot saw lately; the id is text, as group ids are negative and long.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TelegramChat {
+    pub id: String,
+    pub title: String,
+}
+
+/// Asks Telegram which chats a bot saw lately; an error says why it could not, without the token.
+#[async_trait]
+pub trait TelegramChats: Send + Sync {
+    async fn recent_chats(&self, token: &str) -> Result<Vec<TelegramChat>, String>;
+}
+
+/// Longest failure text a chat listing answers.
+const FAILURE_MAX: usize = 300;
 
 /// Who asks for a change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +190,7 @@ pub struct NotificationSettingsService {
     vault: Arc<SecretVault>,
     clock: Arc<dyn Clock>,
     signal: ChangeSignal,
+    chats: Option<Arc<dyn TelegramChats>>,
 }
 
 impl std::fmt::Debug for NotificationSettingsService {
@@ -195,7 +213,15 @@ impl NotificationSettingsService {
             vault,
             clock,
             signal,
+            chats: None,
         }
+    }
+
+    /// Lets the service list the chats of the Telegram bot; call before the service is shared.
+    #[must_use]
+    pub fn with_telegram_chats(mut self, chats: Arc<dyn TelegramChats>) -> Self {
+        self.chats = Some(chats);
+        self
     }
 
     async fn state_of(&self, stored: Option<&str>) -> Result<NotificationState, AppError> {
@@ -239,6 +265,22 @@ impl NotificationSettingsService {
             self.signal.notify(&change);
         }
         self.state_of(Some(&stored.text)).await
+    }
+
+    /// The chats the Telegram bot saw lately, newest first; the person picks the chat id from them.
+    pub async fn telegram_chats(&self) -> Result<Vec<TelegramChat>, AppError> {
+        let not_ready = |reason: &str| AppError::conflict("notification-channel-not-ready", reason);
+        let Some(token) = self.vault.reveal_channel(RemoteChannel::Telegram).await? else {
+            return Err(not_ready("Telegram has no bot token"));
+        };
+        let Some(chats) = &self.chats else {
+            return Err(not_ready("Telegram is not available on this machine"));
+        };
+        let token = String::from_utf8_lossy(token.expose()).into_owned();
+        chats.recent_chats(&token).await.map_err(|text| {
+            let text: String = redact(&text, &token).chars().take(FAILURE_MAX).collect();
+            AppError::bad_gateway("notification-failed", text)
+        })
     }
 
     /// Seals the secret of a channel; `refusal` comes first, before anything is read.

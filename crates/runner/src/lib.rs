@@ -37,7 +37,9 @@ pub use detached::LocalDetached;
 pub use local::{LocalRunner, SupervisorCommand};
 pub use login_process::LocalLoginRunner;
 pub use merge::LocalMergeGit;
-pub use notify::{CurlPost, DiscordChannel, NtfyChannel, Post, PostAnswer, PostRequest};
+pub use notify::{
+    CurlPost, DiscordChannel, NtfyChannel, Post, PostAnswer, PostRequest, TelegramChannel,
+};
 pub use oauth_refresh::{
     CLIENT_ID, CurlTokenEndpoint, LocalLoginRenewal, TOKEN_URL, TokenEndpoint, TokenReply,
 };
