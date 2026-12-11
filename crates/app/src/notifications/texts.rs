@@ -39,8 +39,8 @@ const fn heading(kind: NoticeKind) -> &'static str {
     }
 }
 
-/// One line: spaces and controls become single spaces, and a long text is cut.
-fn line(text: &str) -> String {
+/// One line of at most `max` characters: whitespace and controls become single spaces.
+pub(super) fn squeeze(text: &str, max: usize) -> String {
     let head: String = text.chars().take(READ_MAX).collect();
     let mut words = head
         .split(|c: char| c.is_whitespace() || c.is_control())
@@ -53,11 +53,18 @@ fn line(text: &str) -> String {
         joined.push(' ');
         joined.push_str(word);
     }
-    if joined.chars().count() <= LINE_MAX {
+    if joined.chars().count() <= max {
         return joined;
     }
-    let kept: String = joined.chars().take(LINE_MAX - DOTS.len()).collect();
+    let kept: String = joined
+        .chars()
+        .take(max.saturating_sub(DOTS.len()))
+        .collect();
     format!("{}{DOTS}", kept.trim_end())
+}
+
+fn line(text: &str) -> String {
+    squeeze(text, LINE_MAX)
 }
 
 /// The heading and lines of a notice; the collected notice brings its own heading and both lines.

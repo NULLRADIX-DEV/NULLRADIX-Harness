@@ -8,12 +8,13 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures_util::future::join_all;
 use nullradix_domain::{
-    Delivery, NotificationEvent, NotificationSettings, QuietHours, RemoteChannel,
+    Delivery, NotificationEvent, NotificationSettings, QuietHours, RemoteChannel, SessionState,
 };
 use parking_lot::Mutex;
 use tokio::sync::mpsc::{self, error::TrySendError};
 use tokio::task::JoinHandle;
 
+use super::attention::{AttentionTracker, SessionFacts, collected};
 use super::channel::{ChannelFailure, ChannelKind, NoticeChannel, NoticeMessage};
 use crate::dispatch::local_time::{LocalTime, minute_with_offset};
 use crate::notification_settings::{NotificationSettingsService, NotificationState};
@@ -50,6 +51,18 @@ pub struct NotificationService {
     receiver: Mutex<Option<mpsc::Receiver<Notice>>>,
     dropped: AtomicUsize,
     sending: Arc<Sending>,
+    /// Held while a session notice is queued, so the queue keeps the order of the changes.
+    attention: Mutex<AttentionTracker>,
+}
+
+/// One stored change of an interactive session.
+#[derive(Debug, Clone, Copy)]
+pub struct SessionChange<'a> {
+    pub facts: &'a SessionFacts,
+    /// Orders the changes of the session: the sequence number of the change that stored it.
+    pub stamp: i64,
+    pub before: Option<SessionState>,
+    pub after: SessionState,
 }
 
 impl std::fmt::Debug for NotificationService {
@@ -85,6 +98,7 @@ impl NotificationService {
             sender,
             receiver: Mutex::new(Some(receiver)),
             dropped: AtomicUsize::new(0),
+            attention: Mutex::new(AttentionTracker::new()),
             sending: Arc::new(Sending {
                 settings,
                 vault,
@@ -158,9 +172,29 @@ impl NotificationService {
     }
 }
 
-#[async_trait]
-impl Notifier for NotificationService {
-    async fn notify(&self, notice: &Notice) -> Result<(), AppError> {
+impl NotificationService {
+    /// Queues what a change of an interactive session tells the person, one notice for all waiting.
+    pub fn session_changed(&self, change: &SessionChange<'_>) {
+        let facts = change.facts;
+        let mut tracker = self.attention.lock();
+        let Some(kind) = tracker.observe(
+            &facts.id,
+            change.stamp,
+            change.before,
+            change.after,
+            &facts.label(),
+        ) else {
+            return;
+        };
+        let notice = match tracker.pending() {
+            [_] => facts.notice(kind),
+            pending => collected(pending),
+        };
+        // queued under the lock: a later change never overtakes an earlier one
+        self.enqueue(&notice);
+    }
+
+    fn enqueue(&self, notice: &Notice) {
         match self.sender.try_send(notice.clone()) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => {
@@ -175,6 +209,13 @@ impl Notifier for NotificationService {
                 tracing::debug!(kind = notice.kind.as_str(), "the notice queue is closed");
             }
         }
+    }
+}
+
+#[async_trait]
+impl Notifier for NotificationService {
+    async fn notify(&self, notice: &Notice) -> Result<(), AppError> {
+        self.enqueue(notice);
         Ok(())
     }
 }

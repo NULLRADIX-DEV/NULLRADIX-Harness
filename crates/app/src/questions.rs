@@ -17,6 +17,7 @@ use nullradix_domain::{
 use crate::authors::{self, Author};
 use crate::boards::ActorRepository;
 use crate::comments;
+use crate::notifier::{NoNotifier, Notice, NoticeKind, NoticeSubject, Notifier};
 use crate::projects::{self, ProjectRepository};
 use crate::tickets::{self, TicketRepository, TicketWrite};
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
@@ -526,6 +527,7 @@ pub struct QuestionService {
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
     signal: ChangeSignal,
+    notifier: Arc<dyn Notifier>,
 }
 
 impl std::fmt::Debug for QuestionService {
@@ -553,7 +555,15 @@ impl QuestionService {
             clock,
             ids,
             signal,
+            notifier: Arc::new(NoNotifier),
         }
+    }
+
+    /// Tells the person when an agent asks a question or adds research.
+    #[must_use]
+    pub fn with_notifier(mut self, notifier: Arc<dyn Notifier>) -> Self {
+        self.notifier = notifier;
+        self
     }
 
     /// Asks a question on the project, checking in the legacy order before the number is taken.
@@ -611,7 +621,8 @@ impl QuestionService {
             now,
         );
         let change = write.insert_question(&question).await?;
-        if !options.is_empty() {
+        let has_options = !options.is_empty();
+        if has_options {
             let research = Research {
                 id: self.ids.next(),
                 question: question.id(),
@@ -624,6 +635,23 @@ impl QuestionService {
         }
         write.commit().await?;
         self.signal.notify(&change);
+        if !author.by_person {
+            let record = question.record();
+            let research = if has_options {
+                "research is in"
+            } else {
+                "no research yet"
+            };
+            let occasion = record.occasion.as_deref().unwrap_or("not given");
+            self.announce(
+                NoticeKind::QuestionNew,
+                Some(project.name().as_str()),
+                &key,
+                record.title.as_str(),
+                format!("Occasion: {occasion} - {research}"),
+            )
+            .await;
+        }
         self.read(&key).await
     }
 
@@ -791,6 +819,7 @@ impl QuestionService {
         let earlier = write.research(before.id()).await?;
         let options = number_options(&input.options, &earlier).map_err(research_invalid)?;
         let now = self.clock.now();
+        let summary = research_summary(&options);
         let research = Research {
             id: self.ids.next(),
             question: before.id(),
@@ -805,7 +834,58 @@ impl QuestionService {
             .await?;
         write.commit().await?;
         self.signal.notify(&change);
+        if !author.by_person {
+            let record = before.record();
+            let project = self.project_name(record.project).await;
+            self.announce(
+                NoticeKind::Research,
+                project.as_deref(),
+                &key,
+                record.title.as_str(),
+                summary,
+            )
+            .await;
+        }
         self.read(&key).await
+    }
+
+    /// The name of the project for a notice; a notice without it is still worth sending.
+    async fn project_name(&self, id: Id<Project>) -> Option<String> {
+        match self.projects.get(id).await {
+            Ok(project) => project.map(|project| project.name().as_str().to_owned()),
+            Err(error) => {
+                tracing::warn!(code = error.code(), "cannot read the project of a notice");
+                None
+            }
+        }
+    }
+
+    /// Hands the notice over; telling the person never fails the write that was committed.
+    async fn announce(
+        &self,
+        kind: NoticeKind,
+        project: Option<&str>,
+        key: &QuestionKey,
+        title: &str,
+        text: String,
+    ) {
+        let first = match project {
+            Some(project) => format!("{project} - {key} {title}"),
+            None => format!("{key} {title}"),
+        };
+        let notice = Notice {
+            kind,
+            subject: NoticeSubject::Question(key.to_string()),
+            title: first,
+            text,
+        };
+        if let Err(error) = self.notifier.notify(&notice).await {
+            tracing::warn!(
+                code = error.code(),
+                kind = kind.as_str(),
+                "cannot tell about a question"
+            );
+        }
     }
 
     /// A comment of the dispatcher marking what a run did; its version bump is as a comment's.
@@ -1046,6 +1126,28 @@ fn earlier_decision(detail: &QuestionDetail) -> Option<(String, String)> {
     Some((describe(record.state, decision, &options), by))
 }
 
+/// `3 options (O3 to O5), O4 recommended`, `1 option (O1)`, or `Context added` without options.
+fn research_summary(options: &[QuestionOption]) -> String {
+    let (Some(first), Some(last)) = (options.first(), options.last()) else {
+        return String::from("Context added");
+    };
+    let (count, range) = if options.len() == 1 {
+        (String::from("1 option"), first.key())
+    } else {
+        (
+            format!("{} options", options.len()),
+            format!("{} to {}", first.key(), last.key()),
+        )
+    };
+    let recommended = options
+        .iter()
+        .find(|option| option.recommended)
+        .map_or_else(String::new, |option| {
+            format!(", {} recommended", option.key())
+        });
+    format!("{count} ({range}){recommended}")
+}
+
 /// The question with this key, still at `expected` when one is given.
 async fn load(
     write: &mut dyn TicketWrite,
@@ -1117,6 +1219,29 @@ mod tests {
     use nullradix_domain::TextError;
 
     use super::*;
+
+    fn option(number: u32, recommended: bool) -> QuestionOption {
+        QuestionOption {
+            number,
+            title: format!("Option {number}"),
+            text: String::new(),
+            pros: Vec::new(),
+            cons: Vec::new(),
+            recommended,
+        }
+    }
+
+    #[test]
+    fn the_research_summary_counts_the_options_and_names_the_recommended_one() {
+        let summary = |options: &[QuestionOption]| research_summary(options);
+        assert_eq!(summary(&[]), "Context added");
+        assert_eq!(summary(&[option(1, false)]), "1 option (O1)");
+        assert_eq!(summary(&[option(1, true)]), "1 option (O1), O1 recommended");
+        let three = [option(3, false), option(4, true), option(5, false)];
+        assert_eq!(summary(&three), "3 options (O3 to O5), O4 recommended");
+        let two = [option(6, false), option(7, false)];
+        assert_eq!(summary(&two), "2 options (O6 to O7)");
+    }
 
     #[test]
     fn maps_question_errors_to_legacy_codes() {

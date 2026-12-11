@@ -317,7 +317,15 @@ async fn serve(
     let roots =
         start_transcript_roots(config, &account_services.accounts, &signal, &shutdown).await?;
     let (runner, runners) = start_runners(config, &store, &signal, roots).await?;
-    let board = start_board(&store, &runners, &signal).await?;
+    let notification_settings = Arc::new(NotificationSettingsService::new(
+        Arc::new(store.clone()),
+        account_services.vault.clone(),
+        Arc::new(SystemClock),
+        signal.clone(),
+    ));
+    let notifications = start_notifier(config, &notification_settings, &account_services.vault);
+    let notice_worker = notifications.start();
+    let board = start_board(&store, &runners, &signal, &notifications).await?;
     let (code_map_service, mut code_map) =
         start_code_map(config, &store, &runners, &signal, &shutdown);
     let (runs, dispatch_runs) = start_runs(
@@ -356,7 +364,7 @@ async fn serve(
         Arc::new(SystemClock),
         signal.clone(),
     ));
-    let (favorites, sessions) = start_sessions(&store, &runners, &signal);
+    let (favorites, sessions) = start_sessions(&store, &runners, &signal, &notifications);
     let code_query = Arc::new(CodeQueryService::new(CodeQueryParts {
         indexes: Arc::new(store.clone()),
         views: Arc::new(store.clone()),
@@ -384,14 +392,6 @@ async fn serve(
         Arc::new(UuidV7Generator),
         signal.clone(),
     ));
-    let notification_settings = Arc::new(NotificationSettingsService::new(
-        Arc::new(store.clone()),
-        account_services.vault.clone(),
-        Arc::new(SystemClock),
-        signal.clone(),
-    ));
-    let notifications = start_notifier(config, &notification_settings, &account_services.vault);
-    let notice_worker = notifications.start();
     let (dispatcher, account_pauses, deciding, dispatching) = start_dispatcher(
         &store,
         &signal,
@@ -1001,6 +1001,7 @@ fn start_sessions(
     store: &Store,
     runners: &Arc<RunnerService>,
     signal: &ChangeSignal,
+    notifications: &Arc<NotificationService>,
 ) -> (Arc<FavoriteService>, Arc<SessionService>) {
     let favorites = Arc::new(FavoriteService::new(
         Arc::new(store.clone()),
@@ -1009,13 +1010,16 @@ fn start_sessions(
         Arc::new(UuidV7Generator),
         signal.clone(),
     ));
-    let sessions = Arc::new(SessionService::new(
-        Arc::new(store.clone()),
-        runners.clone(),
-        Arc::new(SystemClock),
-        Arc::new(UuidV7Generator),
-        signal.clone(),
-    ));
+    let sessions = Arc::new(
+        SessionService::new(
+            Arc::new(store.clone()),
+            runners.clone(),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        )
+        .with_notices(notifications.clone()),
+    );
     (favorites, sessions)
 }
 
@@ -1235,6 +1239,7 @@ async fn start_board(
     store: &Store,
     runners: &Arc<RunnerService>,
     signal: &ChangeSignal,
+    notifications: &Arc<NotificationService>,
 ) -> anyhow::Result<BoardServices> {
     let person = local_person(store, &person_name(), &UuidV7Generator, &SystemClock)
         .await
@@ -1264,15 +1269,18 @@ async fn start_board(
         Arc::new(UuidV7Generator),
         signal.clone(),
     ));
-    let questions = Arc::new(QuestionService::new(
-        Arc::new(store.clone()),
-        Arc::new(store.clone()),
-        Arc::new(store.clone()),
-        Arc::new(store.clone()),
-        Arc::new(SystemClock),
-        Arc::new(UuidV7Generator),
-        signal.clone(),
-    ));
+    let questions = Arc::new(
+        QuestionService::new(
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        )
+        .with_notifier(notifications.clone()),
+    );
     let worktrees = Arc::new(WorktreeService::new(
         Arc::clone(&tickets),
         Arc::new(store.clone()),
