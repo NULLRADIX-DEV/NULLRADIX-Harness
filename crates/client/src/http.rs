@@ -2225,6 +2225,11 @@ mod tests {
             Arc::new(SystemClock),
             signal.clone(),
         ));
+        let doc_revisions = Arc::new(nullradix_app::docs::DocRevisions::new(
+            docs.clone(),
+            assembled.drafts.answers(),
+            runs.clone(),
+        ));
         ApiState {
             auth,
             projects,
@@ -2278,6 +2283,7 @@ mod tests {
                 docs,
                 Arc::new(nullradix_app::UuidV7Generator),
             )),
+            doc_revisions,
             boards,
             tickets,
             dependency_graph: Arc::new(

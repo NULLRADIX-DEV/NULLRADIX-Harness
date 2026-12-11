@@ -274,6 +274,9 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// Prefix of the labels of ticket draft runs; only the draft service may start them.
 pub const DRAFT_LABEL_PREFIX: &str = "ticket-draft ";
 
+/// Prefix of the labels of document revision runs; only the revision service may start them.
+pub const DOC_REVISION_LABEL_PREFIX: &str = "doc-revision ";
+
 pub struct RunService {
     repository: Arc<dyn RunRepository>,
     runner: Arc<dyn RunnerPort>,
@@ -322,6 +325,14 @@ impl RunService {
             return Err(AppError::invalid(
                 "run-label-reserved",
                 format!("labels starting with \"{DRAFT_LABEL_PREFIX}\" are kept for ticket drafts"),
+            ));
+        }
+        if label.trim_start().starts_with(DOC_REVISION_LABEL_PREFIX) {
+            return Err(AppError::invalid(
+                "run-label-reserved",
+                format!(
+                    "labels starting with \"{DOC_REVISION_LABEL_PREFIX}\" are kept for document revisions"
+                ),
             ));
         }
         self.start_planned(self.next_id(), label, spec, None).await

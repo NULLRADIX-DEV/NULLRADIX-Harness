@@ -21,6 +21,7 @@ mod dispatcher_control;
 mod dispatcher_overview;
 mod dispatcher_prompts;
 mod doc_comments;
+mod doc_revisions;
 mod docs;
 mod events;
 mod extract;
@@ -204,6 +205,9 @@ pub use doc_comments::{
     CreateDocComment, DocCommentDto, DocCommentFilterDto, DocCommentListDto, DocCommentStatusDto,
     EditDocComment, ReopenDocComment, ResolveDocComment,
 };
+pub use doc_revisions::{
+    DocRevisionDto, DocRevisionFailureDto, DocRevisionStateDto, StartDocRevision,
+};
 pub use docs::{
     DocDto, DocFileDto, DocGroupDto, DocHitDto, DocListDto, DocSearchDto, DocSectionDto,
     DocSourceDto, DocSourceStateDto, DocTicketDto, DocTicketsDto, WriteSection,
@@ -384,6 +388,8 @@ pub struct ApiState {
     pub boards: Arc<BoardService>,
     pub docs: Arc<DocsService>,
     pub doc_comments: Arc<DocCommentService>,
+    /// Claude proposes new text for lines of a document.
+    pub doc_revisions: Arc<nullradix_app::docs::DocRevisions>,
     pub tickets: Arc<TicketService>,
     pub dependency_graph: Arc<DependencyGraphService>,
     pub spec_progress: Arc<SpecProgressService>,
@@ -580,6 +586,17 @@ fn doc_routes() -> OpenApiRouter<ApiState> {
         // routes registered above this layer get the body limit
         .layer(DefaultBodyLimit::max(docs::SECTION_BODY_MAX))
         .merge(doc_comment_routes())
+        .merge(doc_revision_routes())
+}
+
+fn doc_revision_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(doc_revisions::start_doc_revision))
+        .routes(routes!(
+            doc_revisions::get_doc_revision,
+            doc_revisions::cancel_doc_revision
+        ))
+        .layer(DefaultBodyLimit::max(doc_revisions::REVISION_BODY_MAX))
 }
 
 fn doc_comment_routes() -> OpenApiRouter<ApiState> {
@@ -1609,6 +1626,11 @@ pub(crate) mod tests {
             Arc::new(SystemClock),
             signal.clone(),
         ));
+        let doc_revisions = Arc::new(nullradix_app::docs::DocRevisions::new(
+            docs.clone(),
+            assembled.drafts.answers(),
+            runs.clone(),
+        ));
         let router = router(ApiState {
             auth: auth.clone(),
             projects: projects.clone(),
@@ -1647,6 +1669,7 @@ pub(crate) mod tests {
             boards: boards.clone(),
             docs: docs.clone(),
             doc_comments: Arc::new(DocCommentService::new(docs, Arc::new(UuidV7Generator))),
+            doc_revisions,
             tickets,
             dependency_graph: Arc::new(DependencyGraphService::new(store.clone())),
             spec_progress: Arc::new(SpecProgressService::new(store.clone())),
