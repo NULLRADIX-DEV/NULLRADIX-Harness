@@ -909,14 +909,17 @@ async fn start_accounts(
         Arc::new(SystemClock),
     ));
     spawn_secret_check(vault.clone(), shutdown.clone());
-    let accounts = Arc::new(AccountService::new(
-        Arc::new(store.clone()),
-        vault.clone(),
-        Arc::new(account_folders(config)),
-        Arc::new(SystemClock),
-        Arc::new(UuidV7Generator),
-        signal.clone(),
-    ));
+    let accounts = Arc::new(
+        AccountService::new(
+            Arc::new(store.clone()),
+            vault.clone(),
+            Arc::new(account_folders(config)),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        )
+        .with_token_cleanup(secret_store),
+    );
     let files = Arc::new(claude_logins(config));
     let renewal = LocalLoginRenewal::new(
         files.clone(),

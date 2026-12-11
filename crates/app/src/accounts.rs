@@ -14,10 +14,10 @@ use zeroize::Zeroizing;
 
 use crate::auth::CommandRefusal;
 use crate::repositories::refusal_on;
-use crate::secrets::SecretValue;
 use crate::secrets::repository::SecretWrite;
 use crate::secrets::service::{SecretVault, VaultStatus, vault_changed};
 use crate::secrets::vault::SecretPurpose;
+use crate::secrets::{SecretStore, SecretValue};
 use crate::usage::LoginRenewal;
 use crate::{AppError, Change, ChangeSignal, Clock, IdGenerator};
 
@@ -223,6 +223,8 @@ pub struct AccountService {
     ids: Arc<dyn IdGenerator>,
     signal: ChangeSignal,
     renewal: Option<Arc<dyn LoginRenewal>>,
+    /// Where a run token that never moved into the vault may still sit under its default key.
+    token_cleanup: Option<Arc<dyn SecretStore>>,
     /// One lock per account; token and row changes of an account never interleave.
     locks: Mutex<HashMap<Id<Account>, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -251,6 +253,7 @@ impl AccountService {
             ids,
             signal,
             renewal: None,
+            token_cleanup: None,
             locks: Mutex::new(HashMap::new()),
         }
     }
@@ -259,6 +262,13 @@ impl AccountService {
     #[must_use]
     pub fn with_renewal(mut self, renewal: Arc<dyn LoginRenewal>) -> Self {
         self.renewal = Some(renewal);
+        self
+    }
+
+    /// Lets removing an account or its run token delete a token left in the platform store.
+    #[must_use]
+    pub fn with_token_cleanup(mut self, store: Arc<dyn SecretStore>) -> Self {
+        self.token_cleanup = Some(store);
         self
     }
 
@@ -433,6 +443,7 @@ impl AccountService {
             .delete(id, expected, self.clock.now())
             .await?;
         self.signal.notify(&change);
+        self.drop_unmoved_token(&current).await;
         self.locks.lock().remove(&id);
         Ok(())
     }
@@ -506,7 +517,7 @@ impl AccountService {
         }
     }
 
-    /// Removes a secret of the account; none there leaves the account as it is.
+    /// Removes a secret of the account, and a run token left under its default platform key.
     pub async fn clear_secret(
         &self,
         id: Id<Account>,
@@ -540,6 +551,7 @@ impl AccountService {
         } else {
             current.clone()
         };
+        self.drop_unmoved_token(&current).await;
         Ok(account)
     }
 
@@ -601,6 +613,17 @@ impl AccountService {
             return Ok(Some(SecretValue::new(text)));
         }
         Ok(None)
+    }
+
+    /// Deletes the default-key token an old install never moved; a failure only leaves it there.
+    async fn drop_unmoved_token(&self, account: &Account) {
+        let Some(store) = &self.token_cleanup else {
+            return;
+        };
+        let key = format!("account-token/{}", account.id());
+        if let Err(error) = store.delete(&key).await {
+            tracing::warn!(account = %account.slug(), code = error.code(), "an old run token is left in the secret store");
+        }
     }
 
     async fn lock(&self, id: Id<Account>) -> tokio::sync::OwnedMutexGuard<()> {

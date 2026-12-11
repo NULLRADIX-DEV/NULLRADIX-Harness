@@ -18,7 +18,7 @@ use nullradix_app::secrets::repository::{
 use nullradix_app::secrets::service::{SecretVault, VaultStatus};
 use nullradix_app::secrets::testing::{CountingStore, FailingSecretStore};
 use nullradix_app::secrets::vault::{MAX_PLAINTEXT_LEN, SecretPurpose, SecretStoreKeys, VaultId};
-use nullradix_app::secrets::{MemorySecretStore, SecretStore};
+use nullradix_app::secrets::{MemorySecretStore, SecretStore, SecretValue};
 use nullradix_app::{AppError, ChangeFeed, ChangeSignal, ErrorKind, SystemClock, UuidV7Generator};
 use nullradix_domain::{
     Account, AccountKind, AccountSlug, ConfigDir, Id, RemoteChannel, Timestamp, Version,
@@ -803,4 +803,123 @@ async fn a_set_that_sealed_before_a_reset_is_a_conflict_and_stores_nothing() {
     );
     assert!(!store.has_any_secret().await.unwrap());
     assert!(!accounts.get(max.id()).await.unwrap().has_run_token());
+}
+
+fn cleaning(store: &Arc<Store>, old: Arc<dyn SecretStore>) -> AccountService {
+    service(store, Arc::new(MemorySecretStore::new())).with_token_cleanup(old)
+}
+
+fn old_key(account: &Account) -> String {
+    format!("account-token/{}", account.id())
+}
+
+#[tokio::test]
+async fn removing_an_account_deletes_a_token_that_never_moved() {
+    let store = Arc::new(Store::in_memory().await.unwrap());
+    let old = Arc::new(MemorySecretStore::new());
+    let accounts = cleaning(&store, old.clone());
+    let max = accounts.create("Max", None, None).await.unwrap();
+    let other = accounts.create("Other", None, None).await.unwrap();
+    for account in [&max, &other] {
+        old.put(&old_key(account), &SecretValue::new(TOKEN))
+            .await
+            .unwrap();
+    }
+    accounts
+        .remove(max.id(), max.version(), false, None)
+        .await
+        .unwrap();
+    assert_eq!(old.keys(), vec![old_key(&other)]);
+    assert_eq!(
+        accounts.get(max.id()).await.unwrap_err().code(),
+        "account-not-found"
+    );
+}
+
+#[tokio::test]
+async fn removing_the_run_token_deletes_a_token_that_never_moved() {
+    let store = Arc::new(Store::in_memory().await.unwrap());
+    let old = Arc::new(MemorySecretStore::new());
+    let accounts = cleaning(&store, old.clone());
+    let max = accounts.create("Max", None, None).await.unwrap();
+    let set = accounts
+        .set_token(max.id(), TOKEN, max.version(), None)
+        .await
+        .unwrap();
+    old.put(&old_key(&max), &SecretValue::new(TOKEN))
+        .await
+        .unwrap();
+    let cleared = accounts
+        .clear_token(max.id(), set.version(), None)
+        .await
+        .unwrap();
+    assert!(!cleared.has_run_token());
+    assert!(!sealed(&store, &max).await);
+    assert_eq!(old.keys(), Vec::<String>::new());
+
+    let plain = accounts.create("Plain", None, None).await.unwrap();
+    old.put(&old_key(&plain), &SecretValue::new(TOKEN))
+        .await
+        .unwrap();
+    let untouched = accounts
+        .clear_token(plain.id(), plain.version(), None)
+        .await
+        .unwrap();
+    assert_eq!(untouched.version(), plain.version());
+    assert_eq!(old.keys(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_stale_clear_keeps_the_old_entry() {
+    let store = Arc::new(Store::in_memory().await.unwrap());
+    let old = Arc::new(MemorySecretStore::new());
+    let accounts = cleaning(&store, old.clone());
+    let max = accounts.create("Max", None, None).await.unwrap();
+    accounts
+        .set_token(max.id(), TOKEN, max.version(), None)
+        .await
+        .unwrap();
+    old.put(&old_key(&max), &SecretValue::new(TOKEN))
+        .await
+        .unwrap();
+    let stale = accounts
+        .clear_token(max.id(), max.version(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(stale.code(), "version-conflict");
+    assert_eq!(old.keys(), vec![old_key(&max)]);
+}
+
+#[tokio::test]
+async fn a_failing_delete_in_the_old_store_is_logged_and_stops_nothing() {
+    let captured = Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(captured.clone())
+        .with_max_level(tracing::Level::TRACE)
+        .finish();
+    let _logging = tracing::subscriber::set_default(subscriber);
+
+    let store = Arc::new(Store::in_memory().await.unwrap());
+    let accounts = cleaning(&store, Arc::new(FailingSecretStore));
+    let max = accounts.create("Max", None, None).await.unwrap();
+    let set = accounts
+        .set_token(max.id(), TOKEN, max.version(), None)
+        .await
+        .unwrap();
+    let cleared = accounts
+        .clear_token(max.id(), set.version(), None)
+        .await
+        .unwrap();
+    assert!(!sealed(&store, &max).await);
+    accounts
+        .remove(max.id(), cleared.version(), false, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        accounts.get(max.id()).await.unwrap_err().code(),
+        "account-not-found"
+    );
+    let logs = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    assert!(logs.contains("left in the secret store"), "{logs}");
+    assert!(!logs.contains(TOKEN));
 }
