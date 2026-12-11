@@ -2,6 +2,7 @@
 
 mod discord;
 mod ntfy;
+mod telegram;
 
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -15,6 +16,7 @@ use crate::curl::{self, PinError, Resolve, SystemResolver};
 pub use discord::DiscordChannel;
 pub use ntfy::NtfyChannel;
 pub(crate) use nullradix_app::notifications::redact::redact;
+pub use telegram::TelegramChannel;
 
 /// Time a request may take in all, and to connect.
 const REQUEST_LIMIT: Duration = Duration::from_secs(10);
@@ -176,11 +178,20 @@ impl Voice {
         outcome: Result<PostAnswer, String>,
         secret: Option<&str>,
     ) -> Result<(), ChannelFailure> {
+        self.answer(outcome, secret).map(|_| ())
+    }
+
+    /// The answer when it is a 2xx one, else the failure.
+    pub(crate) fn answer(
+        self,
+        outcome: Result<PostAnswer, String>,
+        secret: Option<&str>,
+    ) -> Result<PostAnswer, ChannelFailure> {
         // the whole text is redacted before the one cut, so no piece of a secret survives it
         let hide =
             |text: &str| secret.map_or_else(|| text.to_owned(), |secret| redact(text, secret));
         match outcome {
-            Ok(answer) if (200..300).contains(&answer.status) => Ok(()),
+            Ok(answer) if (200..300).contains(&answer.status) => Ok(answer),
             Ok(answer) => {
                 let body = cut(hide(answer.body.trim()).trim(), ANSWER_SHOWN);
                 let text = if body.is_empty() {

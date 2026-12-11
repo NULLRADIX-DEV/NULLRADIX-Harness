@@ -1,0 +1,28 @@
+{
+  "title": "Listing the chats of the Telegram bot stays with the person in the app, and the test route knows Telegram",
+  "steps": [
+    {
+      "name": "a token cannot list the chats",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/notifications/telegram/chats"
+      }
+    },
+    {
+      "name": "an agent cannot list the chats",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/notifications/telegram/chats",
+        "headers": { "X-Nullradix-Run": "run-1" }
+      }
+    },
+    {
+      "name": "a test to Telegram says it is not switched on",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/notifications/test",
+        "body": { "channel": "telegram" }
+      }
+    }
+  ]
+}

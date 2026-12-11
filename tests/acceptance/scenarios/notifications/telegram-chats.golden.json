@@ -1,0 +1,59 @@
+[
+  {
+    "name": "a token cannot list the chats",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/notifications/telegram/chats"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "listing the chats of the Telegram bot stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an agent cannot list the chats",
+    "request": {
+      "headers": {
+        "X-Nullradix-Run": "run-1"
+      },
+      "method": "GET",
+      "path": "/api/v1/notifications/telegram/chats"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "listing the chats of the Telegram bot stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a test to Telegram says it is not switched on",
+    "request": {
+      "body": {
+        "channel": "telegram"
+      },
+      "method": "POST",
+      "path": "/api/v1/notifications/test"
+    },
+    "response": {
+      "json": {
+        "code": "notification-channel-not-ready",
+        "detail": "Telegram is not switched on",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:notification-channel-not-ready"
+      },
+      "status": 409
+    }
+  }
+]
