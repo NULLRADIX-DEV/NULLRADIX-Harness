@@ -80,7 +80,7 @@ fn canonical(host: String, parts: Vec<String>) -> (String, Vec<String>) {
     (host, parts)
 }
 
-/// `%20` and the like back to letters; none when the bytes are no text.
+/// `%20` and the like back to letters; `%2F` becomes a `/` inside the part on purpose.
 fn decode(part: &str) -> Option<String> {
     let bytes = part.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -103,7 +103,9 @@ fn decode(part: &str) -> Option<String> {
             }
         }
     }
-    String::from_utf8(out).ok()
+    String::from_utf8(out)
+        .ok()
+        .filter(|text| !text.chars().any(char::is_control))
 }
 
 /// `host` and the path of `user@host:path`; a drive path such as `C:\repo` is no remote.
@@ -269,6 +271,9 @@ mod tests {
         assert_eq!(same("https://h.com/o/100%"), "h.com/o/100%");
         assert_eq!(same("https://h.com/o/a%zzb"), "h.com/o/a%zzb");
         assert_eq!(normalize_remote("https://h.com/o/%ff"), None);
+        assert_eq!(normalize_remote("https://h.com/o/a%00b"), None);
+        assert_eq!(normalize_remote("https://h.com/o/a%0ab"), None);
+        assert_eq!(normalize_remote("https://h.com/o/a%7fb"), None);
     }
 
     #[test]

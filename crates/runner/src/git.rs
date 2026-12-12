@@ -290,6 +290,28 @@ mod tests {
     }
 
     #[test]
+    fn a_worktree_checkout_reports_the_origin_of_its_main_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("main");
+        fs::create_dir(&main).unwrap();
+        git(&main, &["init", "-q"]);
+        git(&main, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        git(
+            &main,
+            &["remote", "add", "origin", "git@github.com:Acme/Arches.git"],
+        );
+        let linked = dir.path().join("linked");
+        git(
+            &main,
+            &["worktree", "add", "-q", "-b", "side", &text(&linked)],
+        );
+        // the linked checkout holds a `.git` file, not a folder
+        assert!(linked.join(".git").is_file());
+        let url = run(remote_url(&text(&linked)));
+        assert_eq!(url.as_deref(), Some("git@github.com:Acme/Arches.git"));
+    }
+
+    #[test]
     fn the_origin_url_is_read_as_git_stores_it() {
         let dir = tempfile::tempdir().unwrap();
         git(dir.path(), &["init", "-q"]);

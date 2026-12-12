@@ -852,7 +852,7 @@ impl Discovery {
         let name = claude_folder_name(root);
         match self.files.folder_named(&projects, &name).await {
             Ok(Some(name)) => {
-                plan.claimed.insert(name.to_lowercase());
+                plan.claimed.insert(path_key(&name));
                 let memory = join(&join(&projects, &name), "memory");
                 self.plan_folder(
                     plan,
@@ -898,7 +898,7 @@ impl Discovery {
         };
         let mut probes = 0;
         for folder in folders {
-            if plan.claimed.contains(&folder.name.to_lowercase()) {
+            if plan.claimed.contains(&path_key(&folder.name)) {
                 continue;
             }
             let memory = join(&join(&parent, &folder.name), "memory");
@@ -950,7 +950,7 @@ impl Discovery {
         projects: &[ProjectRoots],
         plan: &mut Plan,
     ) -> Option<String> {
-        let key = cwd.to_lowercase();
+        let key = path_key(cwd);
         let known = {
             let seen = self.probed.lock().unwrap_or_else(PoisonError::into_inner);
             seen.get(&key)
