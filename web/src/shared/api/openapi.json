@@ -5164,6 +5164,109 @@
         }
       }
     },
+    "/api/v1/memory/sources/discover": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Searches for sources and syncs the new, returned and lost ones inline before it answers.",
+        "operationId": "discover_memory_sources",
+        "responses": {
+          "200": {
+            "description": "The search ran and the sources it found are synced",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDiscoveryReportDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`memory-discovery-running`: a search is running right now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`memory-discovery-damaged`: the saved switches cannot be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/sources/discovery/reset": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Deletes the saved switches of discovered sources; every switch is lost, damaged row or not.",
+        "operationId": "reset_memory_discovery",
+        "responses": {
+          "204": {
+            "description": "The saved switches are deleted; the sources stay"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`memory-discovery-running`: a search is running right now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/memory/sources/{id}": {
       "delete": {
         "tags": [
@@ -5224,7 +5327,7 @@
             }
           },
           "409": {
-            "description": "Stale version",
+            "description": "Stale version, or `memory-source-discovered`: a source found on its own is switched off, and removed only once it is gone",
             "content": {
               "application/json": {
                 "schema": {
@@ -5309,7 +5412,7 @@
             }
           },
           "409": {
-            "description": "Stale version, or `memory-source-exists`",
+            "description": "Stale version, `memory-source-exists`, or `memory-source-discovered`: a source found on its own is switched, not edited",
             "content": {
               "application/json": {
                 "schema": {
@@ -5319,6 +5422,95 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/sources/{id}/enabled": {
+      "put": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "switch_memory_source",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the source.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchMemorySource"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The source after its entries followed the switch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySourceDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`memory-source-not-discovered`: only a source found on its own is switched",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`memory-discovery-damaged`: the saved switches cannot be read",
             "content": {
               "application/json": {
                 "schema": {
@@ -25242,6 +25434,113 @@
           }
         }
       },
+      "MemoryDiscoveryDto": {
+        "type": "object",
+        "description": "What discovery knows about a source it found on its own.",
+        "required": [
+          "origin",
+          "enabled",
+          "found",
+          "counted",
+          "pendingProjects"
+        ],
+        "properties": {
+          "counted": {
+            "type": "boolean",
+            "description": "False while no project and not General counts it, so it makes no entries."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "False once the person switched the source off; its entries are archived then."
+          },
+          "found": {
+            "type": "boolean",
+            "description": "False once the file or folder is gone."
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The file whose `@path` import named this one."
+          },
+          "origin": {
+            "$ref": "#/components/schemas/MemoryDiscoveryOriginDto"
+          },
+          "pendingProjects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Projects that import it from outside their folders; switching it on approves them."
+          }
+        }
+      },
+      "MemoryDiscoveryOriginDto": {
+        "type": "string",
+        "description": "Where a discovered source comes from.",
+        "enum": [
+          "user-claude-md",
+          "repository-claude-md",
+          "import",
+          "claude-memory",
+          "remember"
+        ]
+      },
+      "MemoryDiscoveryReportDto": {
+        "type": "object",
+        "description": "What a search for sources found.",
+        "required": [
+          "found",
+          "added",
+          "missing",
+          "skipped"
+        ],
+        "properties": {
+          "added": {
+            "type": "integer",
+            "format": "int64",
+            "description": "New sources made.",
+            "minimum": 0
+          },
+          "found": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sources found, new or known.",
+            "minimum": 0
+          },
+          "missing": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Known sources not found again.",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryDiscoverySkippedDto"
+            },
+            "description": "Places left out on purpose."
+          }
+        }
+      },
+      "MemoryDiscoverySkippedDto": {
+        "type": "object",
+        "description": "A place a search left out, and why.",
+        "required": [
+          "path",
+          "reason"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "`link`: the path is a link, which is never followed."
+          }
+        }
+      },
       "MemoryDto": {
         "type": "object",
         "description": "A memory entry; timestamps are Unix milliseconds.",
@@ -25585,6 +25884,7 @@
           "kind",
           "path",
           "scope",
+          "entries",
           "createdAt",
           "updatedAt",
           "version"
@@ -25600,6 +25900,20 @@
           "createdAt": {
             "type": "integer",
             "format": "int64"
+          },
+          "discovery": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MemoryDiscoveryDto",
+                "description": "Set for a source found on its own; the person switches those and cannot edit them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entries": {
+            "$ref": "#/components/schemas/MemorySourceEntriesDto"
           },
           "id": {
             "type": "string",
@@ -25652,6 +25966,26 @@
           }
         }
       },
+      "MemorySourceEntriesDto": {
+        "type": "object",
+        "description": "Entries made from a source.",
+        "required": [
+          "active",
+          "archived"
+        ],
+        "properties": {
+          "active": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "archived": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "MemorySourceKindDto": {
         "type": "string",
         "enum": [
@@ -25663,9 +25997,14 @@
       "MemorySourceList": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "discoveryDamaged"
         ],
         "properties": {
+          "discoveryDamaged": {
+            "type": "boolean",
+            "description": "The saved switches of discovered sources cannot be read; reset them to search again."
+          },
           "items": {
             "type": "array",
             "items": {
@@ -31283,6 +31622,30 @@
             "description": "Unix milliseconds the runs looked at start from."
           }
         }
+      },
+      "SwitchMemorySource": {
+        "type": "object",
+        "description": "Turns a switch on or off.",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "approve": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "With `enabled`: the waiting projects to approve; left out, all that wait are approved."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "False archives the entries of the source; true brings them back."
+          }
+        },
+        "additionalProperties": false
       },
       "SystemLevelDto": {
         "type": "string",

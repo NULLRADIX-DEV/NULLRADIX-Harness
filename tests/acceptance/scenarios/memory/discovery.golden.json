@@ -1,0 +1,2240 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "field": "items.0.local",
+    "name": "the local runner",
+    "reached": true,
+    "wait": "/api/v1/runners"
+  },
+  {
+    "name": "init a repository",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "git init",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-4>",
+        "label": "git init",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "initialized",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-4>"
+  },
+  {
+    "file": "<WORK>/claude-config/CLAUDE.md",
+    "lines": 0,
+    "name": "the CLAUDE.md of the person"
+  },
+  {
+    "file": "<WORK>/claude-config/style.md",
+    "lines": 0,
+    "name": "a file it pulls in"
+  },
+  {
+    "file": "<WORK>/arches/CLAUDE.md",
+    "lines": 0,
+    "name": "the CLAUDE.md of the repository"
+  },
+  {
+    "file": "<WORK>/arches/web/CLAUDE.md",
+    "lines": 0,
+    "name": "a CLAUDE.md in a folder of the repository"
+  },
+  {
+    "file": "<WORK>/arches/node_modules/pkg/CLAUDE.md",
+    "lines": 0,
+    "name": "a CLAUDE.md below a skipped folder"
+  },
+  {
+    "file": "<WORK>/doc/Rules.md",
+    "lines": 0,
+    "name": "the doc repository outside the repository"
+  },
+  {
+    "file": "<WORK>/claude-config/projects/<ARCHES_CLAUDE>/memory/note.md",
+    "lines": 0,
+    "name": "a note in the Claude Code memory folder"
+  },
+  {
+    "file": "<WORK>/claude-config/projects/<ARCHES_CLAUDE>/memory/MEMORY.md",
+    "lines": 0,
+    "name": "its index is no entry"
+  },
+  {
+    "file": "<WORK>/arches/.remember/day.md",
+    "lines": 0,
+    "name": "a note of .remember"
+  },
+  {
+    "name": "only General is found before a project has a repository",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/discover"
+    },
+    "response": {
+      "json": {
+        "added": 2,
+        "found": 2,
+        "missing": 0,
+        "skipped": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "no sources yet",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "discoveryDamaged": false,
+        "items": [
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "user-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-5>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/CLAUDE.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": "<WORK>/claude-config/CLAUDE.md",
+              "origin": "import",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-6>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/style.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the board points to the repository",
+    "request": {
+      "body": {
+        "path": "<WORK>/arches",
+        "runnerId": "<ID-7>",
+        "version": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/repository"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": "<ID-8>",
+        "repositoryName": "arches",
+        "updatedAt": "<TIME>",
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an agent may not search",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/sources/discover"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "searching for memory sources stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "the person searches",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/discover"
+    },
+    "response": {
+      "json": {
+        "added": 5,
+        "found": 7,
+        "missing": 0,
+        "skipped": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the discovered sources, with origin, counts and last sync",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "discoveryDamaged": false,
+        "items": [
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "user-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-5>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/CLAUDE.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": "<WORK>/claude-config/CLAUDE.md",
+              "origin": "import",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-6>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/style.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "repository-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-9>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/CLAUDE.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "repository-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-10>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/web/CLAUDE.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": false,
+              "enabled": false,
+              "found": true,
+              "from": "<WORK>/arches/CLAUDE.md",
+              "origin": "import",
+              "pendingProjects": [
+                "ARC"
+              ]
+            },
+            "entries": {
+              "active": 0,
+              "archived": 0
+            },
+            "id": "<ID-11>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/doc/Rules.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "remember",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-12>",
+            "kind": "doc-repo",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/.remember",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "claude-memory",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-13>",
+            "kind": "claude-memory",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/projects/<ARCHES_CLAUDE>/memory",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "remember the first source",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "discoveryDamaged": false,
+        "items": [
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "user-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-5>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/CLAUDE.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": "<WORK>/claude-config/CLAUDE.md",
+              "origin": "import",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-6>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/style.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "repository-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-9>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/CLAUDE.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "repository-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-10>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/web/CLAUDE.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": false,
+              "enabled": false,
+              "found": true,
+              "from": "<WORK>/arches/CLAUDE.md",
+              "origin": "import",
+              "pendingProjects": [
+                "ARC"
+              ]
+            },
+            "entries": {
+              "active": 0,
+              "archived": 0
+            },
+            "id": "<ID-11>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/doc/Rules.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "remember",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-12>",
+            "kind": "doc-repo",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/.remember",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "claude-memory",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-13>",
+            "kind": "claude-memory",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/projects/<ARCHES_CLAUDE>/memory",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a second search changes nothing",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/discover"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "found": 7,
+        "missing": 0,
+        "skipped": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the person switches the import from outside the repository on",
+    "request": {
+      "body": {
+        "approve": [
+          "ARC"
+        ],
+        "enabled": true
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/sources/<ID-11>/enabled"
+    },
+    "response": {
+      "json": {
+        "boardId": null,
+        "createdAt": "<TIME>",
+        "discovery": {
+          "counted": true,
+          "enabled": true,
+          "found": true,
+          "from": "<WORK>/arches/CLAUDE.md",
+          "origin": "import",
+          "pendingProjects": []
+        },
+        "entries": {
+          "active": 1,
+          "archived": 0
+        },
+        "id": "<ID-11>",
+        "kind": "claude-md",
+        "lastError": null,
+        "lastSyncedAt": "<TIME>",
+        "path": "<WORK>/doc/Rules.md",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "scope": "project",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "rules from CLAUDE.md files are always",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?origin=file&always=true"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "always": true,
+            "boardId": null,
+            "excerpt": "# Private rules\nKeep secrets.\n",
+            "id": "<ID-14>",
+            "kind": "rule",
+            "origin": "file",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "proposedBy": null,
+            "scope": "project",
+            "sourcePath": "Rules.md",
+            "state": "active",
+            "summary": "Keep secrets.",
+            "tags": [],
+            "title": "Private rules",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          },
+          {
+            "always": true,
+            "boardId": null,
+            "excerpt": "# Web\nUse TypeScript.\n",
+            "id": "<ID-15>",
+            "kind": "rule",
+            "origin": "file",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "proposedBy": null,
+            "scope": "project",
+            "sourcePath": "CLAUDE.md",
+            "state": "active",
+            "summary": "Use TypeScript.",
+            "tags": [],
+            "title": "Web",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          },
+          {
+            "always": true,
+            "boardId": null,
+            "excerpt": "# Arches\nPrivate rules live in @../doc/Rules.md\n",
+            "id": "<ID-16>",
+            "kind": "rule",
+            "origin": "file",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "proposedBy": null,
+            "scope": "project",
+            "sourcePath": "CLAUDE.md",
+            "state": "active",
+            "summary": "Private rules live in @../doc/Rules.md",
+            "tags": [],
+            "title": "Arches",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          },
+          {
+            "always": true,
+            "boardId": null,
+            "excerpt": "# Style\nNo filler.\n",
+            "id": "<ID-17>",
+            "kind": "rule",
+            "origin": "file",
+            "projectId": null,
+            "projectKey": null,
+            "proposedBy": null,
+            "scope": "global",
+            "sourcePath": "style.md",
+            "state": "active",
+            "summary": "No filler.",
+            "tags": [],
+            "title": "Style",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          },
+          {
+            "always": true,
+            "boardId": null,
+            "excerpt": "# My rules\nAnswer short. See @style.md and @missing.md and @~/outside.txt\n",
+            "id": "<ID-18>",
+            "kind": "rule",
+            "origin": "file",
+            "projectId": null,
+            "projectKey": null,
+            "proposedBy": null,
+            "scope": "global",
+            "sourcePath": "CLAUDE.md",
+            "state": "active",
+            "summary": "Answer short. See @style.md and @missing.md and @~/outside.txt",
+            "tags": [],
+            "title": "My rules",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          }
+        ],
+        "more": false,
+        "next": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an agent may not switch",
+    "request": {
+      "body": {
+        "enabled": false
+      },
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/sources/<ID-9>/enabled"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "switching a memory source stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "the person switches the repository CLAUDE.md off",
+    "request": {
+      "body": {
+        "enabled": false
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/sources/<ID-9>/enabled"
+    },
+    "response": {
+      "json": {
+        "boardId": null,
+        "createdAt": "<TIME>",
+        "discovery": {
+          "counted": true,
+          "enabled": false,
+          "found": true,
+          "from": null,
+          "origin": "repository-claude-md",
+          "pendingProjects": []
+        },
+        "entries": {
+          "active": 0,
+          "archived": 1
+        },
+        "id": "<ID-9>",
+        "kind": "claude-md",
+        "lastError": null,
+        "lastSyncedAt": "<TIME>",
+        "path": "<WORK>/arches/CLAUDE.md",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "scope": "project",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "its entry is archived",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?origin=file&state=archived"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "always": true,
+            "boardId": null,
+            "excerpt": "# Arches\nPrivate rules live in @../doc/Rules.md\n",
+            "id": "<ID-16>",
+            "kind": "rule",
+            "origin": "file",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "proposedBy": null,
+            "scope": "project",
+            "sourcePath": "CLAUDE.md",
+            "state": "archived",
+            "summary": "Private rules live in @../doc/Rules.md",
+            "tags": [],
+            "title": "Arches",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 2
+          }
+        ],
+        "more": false,
+        "next": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a search keeps it off",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/discover"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "found": 7,
+        "missing": 0,
+        "skipped": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a sync of everything keeps it off",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/<ID-9>/sync"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "archived": 0,
+        "restored": 0,
+        "skipped": 0,
+        "source": {
+          "boardId": null,
+          "createdAt": "<TIME>",
+          "discovery": {
+            "counted": true,
+            "enabled": false,
+            "found": true,
+            "from": null,
+            "origin": "repository-claude-md",
+            "pendingProjects": []
+          },
+          "entries": {
+            "active": 0,
+            "archived": 1
+          },
+          "id": "<ID-9>",
+          "kind": "claude-md",
+          "lastError": null,
+          "lastSyncedAt": "<TIME>",
+          "path": "<WORK>/arches/CLAUDE.md",
+          "projectId": "<ID-1>",
+          "projectKey": "ARC",
+          "scope": "project",
+          "updatedAt": "<TIME>",
+          "version": 1
+        },
+        "truncated": false,
+        "unchanged": 0,
+        "updated": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the list shows it off",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "discoveryDamaged": false,
+        "items": [
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "user-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-5>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/CLAUDE.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": "<WORK>/claude-config/CLAUDE.md",
+              "origin": "import",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-6>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/style.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": false,
+              "found": true,
+              "from": null,
+              "origin": "repository-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 0,
+              "archived": 1
+            },
+            "id": "<ID-9>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/CLAUDE.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "repository-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-10>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/web/CLAUDE.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": "<WORK>/arches/CLAUDE.md",
+              "origin": "import",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-11>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/doc/Rules.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "remember",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-12>",
+            "kind": "doc-repo",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/.remember",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "claude-memory",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-13>",
+            "kind": "claude-memory",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/projects/<ARCHES_CLAUDE>/memory",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a discovered source cannot be edited",
+    "request": {
+      "body": {
+        "path": "<WORK>/arches/web/CLAUDE.md",
+        "version": 1
+      },
+      "method": "PATCH",
+      "path": "/api/v1/memory/sources/<ID-9>"
+    },
+    "response": {
+      "json": {
+        "code": "memory-source-discovered",
+        "detail": "<WORK>/arches/CLAUDE.md was found on its own: switch it off instead of changing it",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:memory-source-discovered"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "a found source cannot be deleted",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/memory/sources/<ID-9>?version=1"
+    },
+    "response": {
+      "json": {
+        "code": "memory-source-discovered",
+        "detail": "<WORK>/arches/CLAUDE.md was found on its own: switch it off instead of changing it",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:memory-source-discovered"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "an unknown id cannot be switched",
+    "request": {
+      "body": {
+        "enabled": true
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/sources/<ID-19>/enabled"
+    },
+    "response": {
+      "json": {
+        "code": "memory-source-not-found",
+        "detail": "there is no memory source <ID-19>",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:memory-source-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "the person switches it on",
+    "request": {
+      "body": {
+        "enabled": true
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/sources/<ID-9>/enabled"
+    },
+    "response": {
+      "json": {
+        "boardId": null,
+        "createdAt": "<TIME>",
+        "discovery": {
+          "counted": true,
+          "enabled": true,
+          "found": true,
+          "from": null,
+          "origin": "repository-claude-md",
+          "pendingProjects": []
+        },
+        "entries": {
+          "active": 1,
+          "archived": 0
+        },
+        "id": "<ID-9>",
+        "kind": "claude-md",
+        "lastError": null,
+        "lastSyncedAt": "<TIME>",
+        "path": "<WORK>/arches/CLAUDE.md",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "scope": "project",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "its entry is active again",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?origin=file&always=true"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "always": true,
+            "boardId": null,
+            "excerpt": "# Arches\nPrivate rules live in @../doc/Rules.md\n",
+            "id": "<ID-16>",
+            "kind": "rule",
+            "origin": "file",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "proposedBy": null,
+            "scope": "project",
+            "sourcePath": "CLAUDE.md",
+            "state": "active",
+            "summary": "Private rules live in @../doc/Rules.md",
+            "tags": [],
+            "title": "Arches",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 3
+          },
+          {
+            "always": true,
+            "boardId": null,
+            "excerpt": "# Private rules\nKeep secrets.\n",
+            "id": "<ID-14>",
+            "kind": "rule",
+            "origin": "file",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "proposedBy": null,
+            "scope": "project",
+            "sourcePath": "Rules.md",
+            "state": "active",
+            "summary": "Keep secrets.",
+            "tags": [],
+            "title": "Private rules",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          },
+          {
+            "always": true,
+            "boardId": null,
+            "excerpt": "# Web\nUse TypeScript.\n",
+            "id": "<ID-15>",
+            "kind": "rule",
+            "origin": "file",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "proposedBy": null,
+            "scope": "project",
+            "sourcePath": "CLAUDE.md",
+            "state": "active",
+            "summary": "Use TypeScript.",
+            "tags": [],
+            "title": "Web",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          },
+          {
+            "always": true,
+            "boardId": null,
+            "excerpt": "# Style\nNo filler.\n",
+            "id": "<ID-17>",
+            "kind": "rule",
+            "origin": "file",
+            "projectId": null,
+            "projectKey": null,
+            "proposedBy": null,
+            "scope": "global",
+            "sourcePath": "style.md",
+            "state": "active",
+            "summary": "No filler.",
+            "tags": [],
+            "title": "Style",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          },
+          {
+            "always": true,
+            "boardId": null,
+            "excerpt": "# My rules\nAnswer short. See @style.md and @missing.md and @~/outside.txt\n",
+            "id": "<ID-18>",
+            "kind": "rule",
+            "origin": "file",
+            "projectId": null,
+            "projectKey": null,
+            "proposedBy": null,
+            "scope": "global",
+            "sourcePath": "CLAUDE.md",
+            "state": "active",
+            "summary": "Answer short. See @style.md and @missing.md and @~/outside.txt",
+            "tags": [],
+            "title": "My rules",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          }
+        ],
+        "more": false,
+        "next": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "file": "<WORK>/extra/CLAUDE.md",
+    "lines": 0,
+    "name": "a source added by hand"
+  },
+  {
+    "name": "add it by hand",
+    "request": {
+      "body": {
+        "kind": "claude-md",
+        "path": "<WORK>/extra/CLAUDE.md"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "boardId": null,
+        "createdAt": "<TIME>",
+        "discovery": null,
+        "entries": {
+          "active": 0,
+          "archived": 0
+        },
+        "id": "<ID-20>",
+        "kind": "claude-md",
+        "lastError": null,
+        "lastSyncedAt": null,
+        "path": "<WORK>/extra/CLAUDE.md",
+        "projectId": null,
+        "projectKey": null,
+        "scope": "global",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/memory/sources/<ID-20>",
+      "status": 201
+    }
+  },
+  {
+    "field": "items.7.lastSyncedAt",
+    "name": "the hand-made source finishes its first sync",
+    "reached": null,
+    "wait": "/api/v1/memory/sources"
+  },
+  {
+    "name": "a hand-made source cannot be switched",
+    "request": {
+      "body": {
+        "enabled": false
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/sources/<ID-20>/enabled"
+    },
+    "response": {
+      "json": {
+        "code": "memory-source-not-discovered",
+        "detail": "<WORK>/extra/CLAUDE.md was added by hand: remove it instead of switching it",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-source-not-discovered"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a discovered path cannot be added by hand",
+    "request": {
+      "body": {
+        "kind": "claude-md",
+        "path": "<WORK>/claude-config/style.md"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "code": "memory-source-exists",
+        "detail": "there is already a memory source for <WORK>/claude-config/style.md",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:memory-source-exists"
+      },
+      "status": 409
+    }
+  },
+  {
+    "file": "<WORK>/arches/CLAUDE.md",
+    "lines": 0,
+    "name": "the import disappears"
+  },
+  {
+    "name": "the next search marks the import as not found",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/discover"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "found": 6,
+        "missing": 1,
+        "skipped": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the imported file is not found any more",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "discoveryDamaged": false,
+        "items": [
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "user-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-5>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/CLAUDE.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": "<WORK>/claude-config/CLAUDE.md",
+              "origin": "import",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-6>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/style.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "repository-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-9>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/CLAUDE.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "repository-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-10>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/web/CLAUDE.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": false,
+              "from": "<WORK>/arches/CLAUDE.md",
+              "origin": "import",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 0,
+              "archived": 1
+            },
+            "id": "<ID-11>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/doc/Rules.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "remember",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-12>",
+            "kind": "doc-repo",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/.remember",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "claude-memory",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-13>",
+            "kind": "claude-memory",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/projects/<ARCHES_CLAUDE>/memory",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": null,
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-20>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/extra/CLAUDE.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a source that is not found may be removed",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/memory/sources/<ID-11>?version=1"
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "the removed source is gone",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "discoveryDamaged": false,
+        "items": [
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "user-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-5>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/CLAUDE.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": "<WORK>/claude-config/CLAUDE.md",
+              "origin": "import",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-6>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/style.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "repository-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-9>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/CLAUDE.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "repository-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-10>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/web/CLAUDE.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "remember",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-12>",
+            "kind": "doc-repo",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/.remember",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "claude-memory",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-13>",
+            "kind": "claude-memory",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/projects/<ARCHES_CLAUDE>/memory",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": null,
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-20>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/extra/CLAUDE.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an agent may not reset the saved switches",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/sources/discovery/reset"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "resetting the switches of discovered memory sources stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "the person resets the saved switches",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/discovery/reset"
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "the found sources are gone, the one added by hand stays",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "discoveryDamaged": false,
+        "items": [
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": null,
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-20>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/extra/CLAUDE.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a search finds them again",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/discover"
+    },
+    "response": {
+      "json": {
+        "added": 6,
+        "found": 6,
+        "missing": 0,
+        "skipped": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the import from outside waits for the person again",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "discoveryDamaged": false,
+        "items": [
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": null,
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-20>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/extra/CLAUDE.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "user-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-21>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/CLAUDE.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": "<WORK>/claude-config/CLAUDE.md",
+              "origin": "import",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-22>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/style.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "repository-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-23>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/CLAUDE.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "repository-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-24>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/web/CLAUDE.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "remember",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-25>",
+            "kind": "doc-repo",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/.remember",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "claude-memory",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-26>",
+            "kind": "claude-memory",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/projects/<ARCHES_CLAUDE>/memory",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          }
+        ]
+      },
+      "status": 200
+    }
+  }
+]

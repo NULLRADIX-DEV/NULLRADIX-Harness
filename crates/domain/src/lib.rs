@@ -34,6 +34,7 @@ mod image;
 mod inbox;
 mod interface_settings;
 mod memory;
+mod memory_discovery;
 mod memory_graph;
 mod memory_source;
 mod memory_summary;
@@ -203,6 +204,12 @@ pub use memory::{
     MemoryOrigin, MemoryQuery, MemoryRecord, MemoryScope, MemoryState, SectionEntry, SectionLimit,
     Validity, claude_code_writer, memory_body, memory_denied_tools, memory_note, memory_section,
     memory_section_within, memory_tags, memory_title, memory_tools, memory_writer,
+};
+pub use memory_discovery::{
+    DISCOVERED_PER_AREA_MAX, DiscoveredSource, DiscoveryFinding, DiscoveryOrigin, DiscoveryState,
+    FIND_DEPTH_MAX, FIND_ENTRIES_MAX, FIND_FILES_MAX, FIND_SKIP_DIRS, FIND_SKIP_PATHS,
+    IMPORT_DEPTH_MAX, IMPORT_TOKEN_MAX, IMPORTS_PER_FILE_MAX, claude_folder_name, import_targets,
+    judge_areas, parent_folder, path_key, resolve_import,
 };
 pub use memory_graph::{
     BodyReferences, GRAPH_EDGES_MAX, GRAPH_EDGES_PER_ENTRY_MAX, GRAPH_LOOKUP_MAX, GRAPH_NODES_MAX,

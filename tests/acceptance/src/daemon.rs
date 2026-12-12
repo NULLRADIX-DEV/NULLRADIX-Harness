@@ -339,6 +339,8 @@ fn command(program: &Path, home: &Path, env: &BTreeMap<String, String>) -> Comma
         .env("NULLRADIX_SESSION_CONTEXT_WAIT_MS", "30000")
         // transcripts are read below `projects` of this folder only
         .env("CLAUDE_CONFIG_DIR", home.join("work").join("claude-config"))
+        // the test folders live below the system temp folder, which discovery skips
+        .env("NULLRADIX_MEMORY_TEMP_DIRS", home.join("no-temp-folder"))
         .envs(env);
     command
 }

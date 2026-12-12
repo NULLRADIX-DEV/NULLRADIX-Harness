@@ -28,6 +28,10 @@ pub(crate) fn play(scenario: &Scenario, binaries: &Binaries) -> anyhow::Result<V
             ("FAKE_CLAUDE", &binaries.fake_claude),
         ],
         &[
+            (
+                "ARCHES_CLAUDE",
+                format!("{}-arches", claude_folder(&daemon.work)),
+            ),
             ("ADDRESS", daemon.address.to_string()),
             ("VERSION", String::from(env!("CARGO_PKG_VERSION"))),
         ],
@@ -42,6 +46,10 @@ pub(crate) fn play(scenario: &Scenario, binaries: &Binaries) -> anyhow::Result<V
         (
             String::from("WORK"),
             daemon.work.to_string_lossy().into_owned(),
+        ),
+        (
+            String::from("ARCHES_CLAUDE"),
+            format!("{}-arches", claude_folder(&daemon.work)),
         ),
         (
             String::from("FAKE_CLAUDE"),
@@ -72,6 +80,24 @@ pub(crate) fn play(scenario: &Scenario, binaries: &Binaries) -> anyhow::Result<V
         recording.push(named);
     }
     Ok(recording)
+}
+
+/// The name Claude Code gives the memory folder of a project folder.
+fn claude_folder(path: &std::path::Path) -> String {
+    // the daemon names a folder as the runner resolved it: long names, no `\\?\` prefix
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = resolved.to_string_lossy().into_owned();
+    text.strip_prefix(r"\\?\")
+        .unwrap_or(&text)
+        .chars()
+        .map(|letter| {
+            if letter.is_ascii_alphanumeric() {
+                letter
+            } else {
+                '-'
+            }
+        })
+        .collect()
 }
 
 /// Replaces `{{name}}` with saved values, in text and inside JSON, keys included.

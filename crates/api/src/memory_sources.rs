@@ -11,9 +11,9 @@ use nullradix_app::memory::{
     IMPORT_MAX, ImportOptions, ImportReport, ScopeInput, import_too_large,
 };
 use nullradix_app::memory_sources::{
-    SourceInput, SourcePatch, SourceView, SyncOutcome, SyncReport,
+    DiscoveryReport, SourceCounts, SourceInput, SourcePatch, SourceState, SyncReport,
 };
-use nullradix_domain::{MemorySourceKind, Timestamp};
+use nullradix_domain::{DiscoveredSource, DiscoveryOrigin, MemorySourceKind, Timestamp};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -44,6 +44,81 @@ impl From<MemorySourceKind> for MemorySourceKindDto {
     }
 }
 
+/// Where a discovered source comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum MemoryDiscoveryOriginDto {
+    /// The `CLAUDE.md` of the Claude Code folder, for General.
+    UserClaudeMd,
+    /// A `CLAUDE.md` inside a repository of the project.
+    RepositoryClaudeMd,
+    /// A file an `@path` import of another file names.
+    Import,
+    /// The `memory` folder Claude Code keeps for the project folder.
+    ClaudeMemory,
+    /// The `.remember` folder of a repository.
+    Remember,
+}
+
+impl From<DiscoveryOrigin> for MemoryDiscoveryOriginDto {
+    fn from(origin: DiscoveryOrigin) -> Self {
+        match origin {
+            DiscoveryOrigin::UserClaudeMd => Self::UserClaudeMd,
+            DiscoveryOrigin::RepositoryClaudeMd => Self::RepositoryClaudeMd,
+            DiscoveryOrigin::Import => Self::Import,
+            DiscoveryOrigin::ClaudeMemory => Self::ClaudeMemory,
+            DiscoveryOrigin::Remember => Self::Remember,
+        }
+    }
+}
+
+/// What discovery knows about a source it found on its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryDiscoveryDto {
+    pub origin: MemoryDiscoveryOriginDto,
+    /// The file whose `@path` import named this one.
+    pub from: Option<String>,
+    /// False once the person switched the source off; its entries are archived then.
+    pub enabled: bool,
+    /// False once the file or folder is gone.
+    pub found: bool,
+    /// False while no project and not General counts it, so it makes no entries.
+    pub counted: bool,
+    /// Projects that import it from outside their folders; switching it on approves them.
+    pub pending_projects: Vec<String>,
+}
+
+impl From<DiscoveredSource> for MemoryDiscoveryDto {
+    fn from(source: DiscoveredSource) -> Self {
+        Self {
+            origin: source.origin.into(),
+            from: source.from,
+            enabled: !source.off,
+            found: source.found,
+            counted: !source.areas.is_empty(),
+            pending_projects: source.pending.into_iter().collect(),
+        }
+    }
+}
+
+/// Entries made from a source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemorySourceEntriesDto {
+    pub active: u64,
+    pub archived: u64,
+}
+
+impl From<SourceCounts> for MemorySourceEntriesDto {
+    fn from(counts: SourceCounts) -> Self {
+        Self {
+            active: counts.active,
+            archived: counts.archived,
+        }
+    }
+}
+
 /// A file or folder whose Markdown files become entries; timestamps are Unix milliseconds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -59,13 +134,21 @@ pub struct MemorySourceDto {
     pub last_synced_at: Option<i64>,
     /// What the last sync could not do; none when it went through.
     pub last_error: Option<String>,
+    /// Set for a source found on its own; the person switches those and cannot edit them.
+    pub discovery: Option<MemoryDiscoveryDto>,
+    pub entries: MemorySourceEntriesDto,
     pub created_at: i64,
     pub updated_at: i64,
     pub version: i64,
 }
 
-impl From<SourceView> for MemorySourceDto {
-    fn from(view: SourceView) -> Self {
+impl From<SourceState> for MemorySourceDto {
+    fn from(state: SourceState) -> Self {
+        let SourceState {
+            view,
+            discovered,
+            counts,
+        } = state;
         let record = view.source.record();
         Self {
             id: record.id.as_uuid(),
@@ -77,6 +160,8 @@ impl From<SourceView> for MemorySourceDto {
             board_id: record.scope.board().map(|id| id.as_uuid()),
             last_synced_at: record.last_synced_at.map(Timestamp::as_millis),
             last_error: record.last_error.clone(),
+            discovery: discovered.map(MemoryDiscoveryDto::from),
+            entries: counts.into(),
             created_at: record.created_at.as_millis(),
             updated_at: record.updated_at.as_millis(),
             version: record.version.value(),
@@ -84,9 +169,64 @@ impl From<SourceView> for MemorySourceDto {
     }
 }
 
+/// Turns a switch on or off.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SwitchMemorySource {
+    /// False archives the entries of the source; true brings them back.
+    pub enabled: bool,
+    /// With `enabled`: the waiting projects to approve; left out, all that wait are approved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approve: Option<Vec<String>>,
+}
+
+/// What a search for sources found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryDiscoveryReportDto {
+    /// Sources found, new or known.
+    pub found: u64,
+    /// New sources made.
+    pub added: u64,
+    /// Known sources not found again.
+    pub missing: u64,
+    /// Places left out on purpose.
+    pub skipped: Vec<MemoryDiscoverySkippedDto>,
+}
+
+/// A place a search left out, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryDiscoverySkippedDto {
+    pub path: String,
+    /// `link`: the path is a link, which is never followed.
+    pub reason: String,
+}
+
+impl From<DiscoveryReport> for MemoryDiscoveryReportDto {
+    fn from(report: DiscoveryReport) -> Self {
+        Self {
+            found: report.found,
+            added: report.added,
+            missing: report.missing,
+            skipped: report
+                .skipped
+                .into_iter()
+                .map(|skipped| MemoryDiscoverySkippedDto {
+                    path: skipped.path,
+                    reason: skipped.reason.to_owned(),
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct MemorySourceList {
     pub items: Vec<MemorySourceDto>,
+    /// The saved switches of discovered sources cannot be read; reset them to search again.
+    pub discovery_damaged: bool,
 }
 
 /// A new source; a `claude-md` source makes an always rule.
@@ -139,8 +279,8 @@ pub struct MemorySyncDto {
     pub source: MemorySourceDto,
 }
 
-impl From<SyncOutcome> for MemorySyncDto {
-    fn from(outcome: SyncOutcome) -> Self {
+impl MemorySyncDto {
+    fn new(report: SyncReport, source: SourceState) -> Self {
         let SyncReport {
             added,
             updated,
@@ -149,7 +289,7 @@ impl From<SyncOutcome> for MemorySyncDto {
             restored,
             skipped,
             truncated,
-        } = outcome.report;
+        } = report;
         Self {
             added,
             updated,
@@ -158,7 +298,7 @@ impl From<SyncOutcome> for MemorySyncDto {
             restored,
             skipped,
             truncated,
-            source: outcome.source.into(),
+            source: source.into(),
         }
     }
 }
@@ -237,9 +377,14 @@ pub(crate) async fn list_memory_sources(
     headers: HeaderMap,
 ) -> Result<Json<MemorySourceList>, ApiError> {
     let person = actor(&state, context, &headers).await?;
-    let items = state.memory_sources.list(&person).await?;
+    let overview = state.memory_sources.list_overview(&person).await?;
     Ok(Json(MemorySourceList {
-        items: items.into_iter().map(MemorySourceDto::from).collect(),
+        items: overview
+            .states
+            .into_iter()
+            .map(MemorySourceDto::from)
+            .collect(),
+        discovery_damaged: overview.discovery_damaged,
     }))
 }
 
@@ -269,9 +414,9 @@ pub(crate) async fn create_memory_source(
         project: None,
         board: None,
     });
-    let view = state
+    let created = state
         .memory_sources
-        .create(
+        .create_described(
             &person,
             &SourceInput {
                 kind: input.kind,
@@ -280,7 +425,7 @@ pub(crate) async fn create_memory_source(
             },
         )
         .await?;
-    let dto = MemorySourceDto::from(view);
+    let dto = MemorySourceDto::from(created);
     let mut response = HeaderMap::new();
     if let Ok(value) = HeaderValue::from_str(&format!("{API_PREFIX}/memory/sources/{}", dto.id)) {
         response.insert(header::LOCATION, value);
@@ -299,7 +444,7 @@ pub(crate) async fn create_memory_source(
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "Stale version, or `memory-source-exists`", body = Problem),
+        (status = 409, description = "Stale version, `memory-source-exists`, or `memory-source-discovered`: a source found on its own is switched, not edited", body = Problem),
         (status = 422, body = Problem),
     )
 )]
@@ -325,7 +470,7 @@ pub(crate) async fn update_memory_source(
             AppError::client_version(input.version)?,
         )
         .await?;
-    Ok(Json(view.into()))
+    Ok(Json(state.memory_sources.describe(view).await?.into()))
 }
 
 #[utoipa::path(
@@ -338,7 +483,7 @@ pub(crate) async fn update_memory_source(
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "Stale version", body = Problem),
+        (status = 409, description = "Stale version, or `memory-source-discovered`: a source found on its own is switched off, and removed only once it is gone", body = Problem),
         (status = 422, body = Problem),
     )
 )]
@@ -378,7 +523,86 @@ pub(crate) async fn sync_memory_source(
 ) -> Result<Json<MemorySyncDto>, ApiError> {
     let person = actor(&state, context, &headers).await?;
     let outcome = state.memory_sources.sync(&person, &path.id).await?;
-    Ok(Json(outcome.into()))
+    let source = state
+        .memory_sources
+        .describe(outcome.source.clone())
+        .await?;
+    Ok(Json(MemorySyncDto::new(outcome.report, source)))
+}
+
+#[utoipa::path(
+    put,
+    path = "/memory/sources/{id}/enabled",
+    tag = "memory",
+    params(SourcePath),
+    request_body = SwitchMemorySource,
+    responses(
+        (status = 200, description = "The source after its entries followed the switch", body = MemorySourceDto),
+        (status = 401, body = Problem),
+        (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent", body = Problem),
+        (status = 404, body = Problem),
+        (status = 422, description = "`memory-source-not-discovered`: only a source found on its own is switched", body = Problem),
+        (status = 500, description = "`memory-discovery-damaged`: the saved switches cannot be read", body = Problem),
+    )
+)]
+pub(crate) async fn switch_memory_source(
+    State(state): State<ApiState>,
+    Extension(context): Extension<AgentContext>,
+    headers: HeaderMap,
+    ApiPath(path): ApiPath<SourcePath>,
+    ApiJson(input): ApiJson<SwitchMemorySource>,
+) -> Result<Json<MemorySourceDto>, ApiError> {
+    let person = actor(&state, context, &headers).await?;
+    let source = state
+        .memory_sources
+        .set_enabled(&person, &path.id, input.enabled, input.approve.as_deref())
+        .await?;
+    Ok(Json(source.into()))
+}
+
+/// Searches for sources and syncs the new, returned and lost ones inline before it answers.
+#[utoipa::path(
+    post,
+    path = "/memory/sources/discover",
+    tag = "memory",
+    responses(
+        (status = 200, description = "The search ran and the sources it found are synced", body = MemoryDiscoveryReportDto),
+        (status = 401, body = Problem),
+        (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent", body = Problem),
+        (status = 409, description = "`memory-discovery-running`: a search is running right now", body = Problem),
+        (status = 500, description = "`memory-discovery-damaged`: the saved switches cannot be read", body = Problem),
+    )
+)]
+pub(crate) async fn discover_memory_sources(
+    State(state): State<ApiState>,
+    Extension(context): Extension<AgentContext>,
+    headers: HeaderMap,
+) -> Result<Json<MemoryDiscoveryReportDto>, ApiError> {
+    let person = actor(&state, context, &headers).await?;
+    let report = state.memory_sources.discover_now(&person).await?;
+    Ok(Json(report.into()))
+}
+
+/// Deletes the saved switches of discovered sources; every switch is lost, damaged row or not.
+#[utoipa::path(
+    post,
+    path = "/memory/sources/discovery/reset",
+    tag = "memory",
+    responses(
+        (status = 204, description = "The saved switches are deleted; the sources stay"),
+        (status = 401, body = Problem),
+        (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent", body = Problem),
+        (status = 409, description = "`memory-discovery-running`: a search is running right now", body = Problem),
+    )
+)]
+pub(crate) async fn reset_memory_discovery(
+    State(state): State<ApiState>,
+    Extension(context): Extension<AgentContext>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    let person = actor(&state, context, &headers).await?;
+    state.memory_sources.reset_discovery(&person).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
