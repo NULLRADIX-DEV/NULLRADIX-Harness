@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT seq AS \"seq!: i64\" FROM memory_entries\n               WHERE state = 'active' AND always = 1 AND kind <> 'journal'\n                 AND (valid_from IS NULL OR valid_from <= ?3)\n                 AND (valid_until IS NULL OR valid_until > ?3)\n                 AND (scope = 'global'\n                   OR (scope = 'project' AND project_id = ?1)\n                   OR (scope = 'board' AND board_id = ?2))\n               ORDER BY seq",
+  "describe": {
+    "columns": [
+      {
+        "name": "seq!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "seq"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "677f144086db2fc36eb52f63f3e970f2fd14639e9bdab1bf2ee1a14f6cb92cab"
+}

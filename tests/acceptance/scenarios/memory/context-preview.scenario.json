@@ -119,6 +119,14 @@
       }
     },
     {
+      "name": "a body without the budget key is refused",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/memory/context/{{project}}/budget",
+        "body": {}
+      }
+    },
+    {
       "name": "null goes back to the default",
       "http": {
         "method": "PUT",

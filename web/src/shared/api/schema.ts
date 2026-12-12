@@ -4328,7 +4328,7 @@ export interface components {
             budget: components["schemas"]["ContextBudgetDto"];
             /** Format: uuid */
             projectId: string;
-            /** @description The Memory section a run prompt carries. */
+            /** @description The Memory section a run prompt carries, without board entries. */
             run: components["schemas"]["ContextTextDto"];
             /** @description The hint lines and the Memory section; a real start adds the code map hint on top. */
             session: components["schemas"]["ContextTextDto"];
@@ -7372,9 +7372,9 @@ export interface components {
         SetContextBudget: {
             /**
              * Format: int32
-             * @description Tokens for the full entries; `null` goes back to the default.
+             * @description Tokens for the full entries; `null` goes back to the default, the key itself is required.
              */
-            budget?: number | null;
+            budget: number | null;
         };
         SetPrompt: {
             /** @description The own template; blank goes back to the default. */

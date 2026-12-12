@@ -1121,6 +1121,7 @@ fn append_lines(
         } else {
             0
         };
+        // lines stop at the first that does not fit, on purpose: a shorter later one never jumps it
         if limit.size(text) + header + limit.size(&line) > room {
             break;
         }

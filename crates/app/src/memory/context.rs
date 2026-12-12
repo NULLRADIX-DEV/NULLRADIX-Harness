@@ -55,7 +55,7 @@ pub struct ContextPreview {
     pub budget: ContextBudget,
     /// The hint lines and the Memory section; the code map hint comes on top at a real start.
     pub session: ContextText,
-    /// The Memory section a run prompt carries.
+    /// The Memory section a run prompt carries, without board entries.
     pub run: ContextText,
 }
 

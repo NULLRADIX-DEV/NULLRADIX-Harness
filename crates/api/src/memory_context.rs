@@ -127,7 +127,7 @@ pub struct ContextPreviewDto {
     pub budget: ContextBudgetDto,
     /// The hint lines and the Memory section; a real start adds the code map hint on top.
     pub session: ContextTextDto,
-    /// The Memory section a run prompt carries.
+    /// The Memory section a run prompt carries, without board entries.
     pub run: ContextTextDto,
 }
 
@@ -146,7 +146,9 @@ impl From<ContextPreview> for ContextPreviewDto {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetContextBudget {
-    /// Tokens for the full entries; `null` goes back to the default.
+    /// Tokens for the full entries; `null` goes back to the default, the key itself is required.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schema(required = true, nullable = true)]
     pub budget: Option<u32>,
 }
 

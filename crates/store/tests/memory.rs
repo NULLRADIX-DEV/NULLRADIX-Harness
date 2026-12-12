@@ -1317,3 +1317,88 @@ async fn a_damaged_budget_row_reads_as_the_default_and_a_save_repairs_it() {
         .unwrap();
     assert_eq!(after.budget.tokens, 900);
 }
+
+#[tokio::test]
+async fn a_budget_outside_the_range_reads_as_the_default() {
+    let fx = fixture().await;
+    for stored in [199, 50_001, 0] {
+        let value = format!(r#"{{"budgets":{{"{}":{stored}}}}}"#, fx.project.as_uuid());
+        sqlx::query(
+            "INSERT OR REPLACE INTO settings (key, value, version, updated_at) VALUES ('memory-context', ?, 1, 0)",
+        )
+        .bind(value)
+        .execute(&fx.raw)
+        .await
+        .unwrap();
+        let budget = fx
+            .memory
+            .context_preview(&MemoryActor::Person, fx.project)
+            .await
+            .unwrap()
+            .budget;
+        assert!(!budget.custom, "{stored}");
+        assert_eq!(budget.tokens, 4000, "{stored}");
+    }
+    for stored in [200, 50_000] {
+        let value = format!(r#"{{"budgets":{{"{}":{stored}}}}}"#, fx.project.as_uuid());
+        sqlx::query("UPDATE settings SET value = ? WHERE key = 'memory-context'")
+            .bind(value)
+            .execute(&fx.raw)
+            .await
+            .unwrap();
+        let budget = fx
+            .memory
+            .context_preview(&MemoryActor::Person, fx.project)
+            .await
+            .unwrap()
+            .budget;
+        assert_eq!(budget.tokens, stored);
+    }
+}
+
+/// The entries the store reads for one index besides the always ones.
+const INDEX_LIMIT: usize = 400;
+
+#[tokio::test]
+async fn the_index_load_is_bounded_ordered_and_leaves_out_journals_and_long_bodies() {
+    let fx = fixture().await;
+    let person = MemoryActor::Person;
+    for n in 0..=INDEX_LIMIT {
+        let mut entry = input("global", &format!("Note {n:03}"), "x");
+        entry.kind = String::from("experience");
+        fx.memory.create(&person, &entry).await.unwrap();
+    }
+    let mut rule = input("global", "Late rule", &"r".repeat(5000));
+    rule.kind = String::from("rule");
+    fx.memory.create(&person, &rule).await.unwrap();
+    let mut journal = input("global", "Day log", "x");
+    journal.kind = String::from("journal");
+    fx.memory.create(&person, &journal).await.unwrap();
+    remember(&fx, "global", "Always one", &"a".repeat(5000), true).await;
+    // the rule takes a place of the limit, so the two oldest experiences fall off it
+    sqlx::query("UPDATE memory_entries SET updated_at = 1 WHERE title = 'Note 000'")
+        .execute(&fx.raw)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE memory_entries SET updated_at = 2 WHERE title = 'Note 001'")
+        .execute(&fx.raw)
+        .await
+        .unwrap();
+    let store: &dyn MemoryRepository = fx.store.as_ref();
+    let views = store.prompt_entries(None, None, NOW).await.unwrap();
+    let titles: Vec<&str> = views
+        .iter()
+        .map(|view| view.entry.record().title.as_str())
+        .collect();
+    assert_eq!(views.len(), INDEX_LIMIT + 1);
+    assert_eq!(titles[0], "Always one");
+    assert_eq!(titles[1], "Late rule");
+    assert!(!titles.contains(&"Day log"));
+    assert!(!titles.contains(&"Note 000"));
+    assert!(!titles.contains(&"Note 001"));
+    assert!(titles.contains(&"Note 002"));
+    // always entries keep the whole body, the others a bounded head
+    assert_eq!(views[0].entry.record().body.len(), 5000);
+    assert!(views[1].entry.record().body.len() <= 400);
+    assert!(views[1].entry.record().body.starts_with("rrr"));
+}

@@ -60,6 +60,7 @@ function BudgetRow({ project, budget }: { project: string; budget: ContextBudget
           type="number"
           value={shown}
           aria-describedby={helpId}
+          {...(draft !== null && !valid ? { 'aria-invalid': true as const } : {})}
           onChange={setDraft}
         />
         <Button type="submit" variant="primary" disabled={!changed || !valid || save.isPending}>
@@ -69,7 +70,11 @@ function BudgetRow({ project, budget }: { project: string; budget: ContextBudget
           Use default
         </Button>
       </div>
-      <p id={helpId} className="mem-budget-help">
+      <p
+        id={helpId}
+        className="mem-budget-help"
+        role={draft !== null && !valid ? 'alert' : undefined}
+      >
         {draft !== null && !valid
           ? `Between ${NUMBER.format(budget.min)} and ${NUMBER.format(budget.max)} tokens.`
           : `Always entries beyond it become one line; the default is ${NUMBER.format(budget.default)} tokens. Agents read an entry in full with memory_get.`}
@@ -111,10 +116,13 @@ function Stats({ text, unit }: { text: ContextText; unit: string }) {
 }
 
 function Largest({ text }: { text: ContextText }) {
+  const headingId = useId();
   if (text.largest.length === 0) return null;
   return (
-    <section aria-label="Largest parts">
-      <h3 className="mem-ctx-sub">Largest parts</h3>
+    <section aria-labelledby={headingId}>
+      <h3 id={headingId} className="mem-ctx-sub">
+        Largest parts
+      </h3>
       <ol className="mem-ctx-largest">
         {text.largest.map((part) => (
           <li key={part.id}>
@@ -133,6 +141,7 @@ function Largest({ text }: { text: ContextText }) {
 export function ContextPanel({ project }: { project: Project }) {
   const preview = useQuery(contextQuery(project.id));
   const [start, setStart] = useState<Start>('session');
+  const textId = useId();
   if (preview.status === 'pending') {
     return (
       <SkeletonGroup label="context preview">
@@ -157,7 +166,8 @@ export function ContextPanel({ project }: { project: Project }) {
     <div className="mem-ctx">
       <p className="mem-ctx-intro">
         Exactly what a Claude Code session in {project.key} and a run on it get from the memory:
-        General and the project, always entries in full, every other entry as one line.
+        General and the project, always entries in full, every other entry as one line. The Run
+        preview is without board entries.
       </p>
       <BudgetRow
         key={`${String(data.budget.tokens)}-${String(data.budget.custom)}`}
@@ -173,14 +183,20 @@ export function ContextPanel({ project }: { project: Project }) {
       >
         <Stats text={text} unit={start === 'session' ? 'units' : 'bytes'} />
         <Largest text={text} />
-        <section aria-label={start === 'session' ? 'Session text' : 'Run text'}>
-          <h3 className="mem-ctx-sub">Text</h3>
+        <section aria-labelledby={textId}>
+          <h3 id={textId} className="mem-ctx-sub">
+            Text
+          </h3>
           {text.text === '' ? (
             <p className="mem-ctx-empty">
               A run gets no Memory section: no entry reaches a prompt.
             </p>
           ) : (
-            <pre className="mem-ctx-text" tabIndex={0}>
+            <pre
+              className="mem-ctx-text"
+              tabIndex={0}
+              aria-label={start === 'session' ? 'Session text' : 'Run text'}
+            >
               {text.text}
             </pre>
           )}

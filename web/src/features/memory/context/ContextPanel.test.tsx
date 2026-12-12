@@ -57,6 +57,9 @@ describe('the context preview of a project', () => {
     const largest = within(screen.getByRole('region', { name: 'Largest parts' }));
     expect(largest.getByText('Big rule')).toBeInTheDocument();
     expect(largest.getByText('line')).toBeInTheDocument();
+    expect(screen.getByLabelText('Session text')).toHaveTextContent('Session text.');
+    expect(screen.getByRole('region', { name: 'Text' })).toBeInTheDocument();
+    expect(screen.getByText(/without board entries/)).toBeInTheDocument();
   });
 
   it('switches to the text of a run', async () => {
@@ -64,6 +67,7 @@ describe('the context preview of a project', () => {
     const user = await open();
     await user.click(screen.getByRole('tab', { name: 'Run' }));
     expect(screen.getByText(/Only the run\./)).toBeInTheDocument();
+    expect(screen.getByLabelText('Run text')).toHaveTextContent('Only the run.');
     expect(screen.queryByText(/Session text\./)).not.toBeInTheDocument();
     expect(screen.getByText('500 of 32,768 bytes')).toBeInTheDocument();
   });
@@ -83,10 +87,12 @@ describe('the context preview of a project', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     await user.clear(field);
     await user.type(field, '100');
-    expect(screen.getByText(/Between 200 and 50,000 tokens/)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(/Between 200 and 50,000 tokens/);
+    expect(field).toBeInvalid();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     await user.clear(field);
     await user.type(field, '1500');
+    expect(field).toBeValid();
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByDisplayValue('1500');
     expect(await api.requests(`PUT ${BUDGET}`)[0]?.clone().json()).toEqual({ budget: 1500 });

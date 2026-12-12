@@ -417,6 +417,24 @@
     }
   },
   {
+    "name": "a body without the budget key is refused",
+    "request": {
+      "body": {},
+      "method": "PUT",
+      "path": "/api/v1/memory/context/<ID-1>/budget"
+    },
+    "response": {
+      "json": {
+        "code": "input-invalid",
+        "detail": "Failed to deserialize the JSON body into the target type: missing field `budget` at line 1 column 2",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:input-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
     "name": "null goes back to the default",
     "request": {
       "body": {

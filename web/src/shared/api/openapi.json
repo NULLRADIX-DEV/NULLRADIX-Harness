@@ -22083,7 +22083,7 @@
           },
           "run": {
             "$ref": "#/components/schemas/ContextTextDto",
-            "description": "The Memory section a run prompt carries."
+            "description": "The Memory section a run prompt carries, without board entries."
           },
           "session": {
             "$ref": "#/components/schemas/ContextTextDto",
@@ -31469,6 +31469,9 @@
       "SetContextBudget": {
         "type": "object",
         "description": "Sets or clears the budget.",
+        "required": [
+          "budget"
+        ],
         "properties": {
           "budget": {
             "type": [
@@ -31476,7 +31479,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "Tokens for the full entries; `null` goes back to the default.",
+            "description": "Tokens for the full entries; `null` goes back to the default, the key itself is required.",
             "minimum": 0
           }
         },

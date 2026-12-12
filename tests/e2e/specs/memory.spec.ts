@@ -90,3 +90,24 @@ test('the entries are a graph of what their texts refer to, and a box opens its 
   await expect(page).not.toHaveURL(/view=graph/);
   await expect(page.getByRole('button', { name: /Keep PRs small/ })).toBeVisible();
 });
+
+test('the memory header keeps its four views and the new button inside a narrow screen', async ({
+  page,
+  daemon,
+}) => {
+  await seedProject(daemon);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/memory?project=ARC');
+  await expect(page.getByRole('radio', { name: 'Context' })).toBeVisible();
+  // the page never scrolls sideways and every control of the header ends inside the screen
+  const scrollWidth = await page.evaluate<number>('document.documentElement.scrollWidth');
+  expect(scrollWidth).toBeLessThanOrEqual(390);
+  for (const control of [
+    page.getByRole('radiogroup', { name: 'Memory view' }),
+    page.getByRole('button', { name: 'New entry' }),
+  ]) {
+    const box = await control.boundingBox();
+    expect(box).not.toBeNull();
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+  }
+});
