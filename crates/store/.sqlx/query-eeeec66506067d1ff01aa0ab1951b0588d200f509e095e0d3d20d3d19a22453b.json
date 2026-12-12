@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO memory_entries (id, scope, project_id, board_id, kind, state, title,\n                 body, tags, always, origin, proposed_by, source_id, source_path, source_hash,\n                 valid_from, valid_until, decided_at, decision_note, created_at, updated_at,\n                 version, why, how_to_apply, description, review_at, origin_ref)\n             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,\n                 ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 27
+    },
+    "nullable": []
+  },
+  "hash": "eeeec66506067d1ff01aa0ab1951b0588d200f509e095e0d3d20d3d19a22453b"
+}

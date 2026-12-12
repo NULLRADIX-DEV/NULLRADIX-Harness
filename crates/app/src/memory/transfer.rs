@@ -265,7 +265,7 @@ type ScopeKey = (String, Option<String>, Option<String>);
 /// A parsed document: the blocks of an export, or the one entry of a plain file.
 enum Document {
     Export(Parsed),
-    Plain(Result<Option<Prepared>, MemoryError>),
+    Plain(Box<Result<Option<Prepared>, MemoryError>>),
 }
 
 fn file_invalid(error: &MemoryError) -> AppError {
@@ -399,6 +399,7 @@ fn changes_of(draft: MemoryDraft, text_only: bool, keep_scope: bool) -> MemoryCh
         tags: Some(draft.tags),
         always: Some(draft.always),
         validity: Some(draft.validity),
+        details: None,
     }
 }
 
@@ -621,7 +622,7 @@ impl MemoryService {
             if is_export(text, &parsed) {
                 Document::Export(parsed)
             } else {
-                Document::Plain(plain_entry(plain_scope, name.as_deref(), text))
+                Document::Plain(Box::new(plain_entry(plain_scope, name.as_deref(), text)))
             }
         })
         .await
@@ -629,9 +630,11 @@ impl MemoryService {
         let mut report = ImportReport::default();
         let mut entries = Vec::new();
         match document {
-            Document::Plain(Err(error)) => return Err(file_invalid(&error)),
-            Document::Plain(Ok(Some(entry))) => entries.push(entry),
-            Document::Plain(Ok(None)) => report.skipped += 1,
+            Document::Plain(plain) => match *plain {
+                Err(error) => return Err(file_invalid(&error)),
+                Ok(Some(entry)) => entries.push(entry),
+                Ok(None) => report.skipped += 1,
+            },
             Document::Export(parsed) => {
                 // a title with nothing under it still shows that the import saw the file
                 let hollow = parsed.blocks.is_empty() && parsed.damaged == 0;

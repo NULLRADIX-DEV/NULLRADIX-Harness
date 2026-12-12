@@ -25838,7 +25838,8 @@
           "decision",
           "knowledge",
           "doc",
-          "experience"
+          "experience",
+          "journal"
         ]
       },
       "MemoryList": {
@@ -25999,7 +26000,8 @@
         "enum": [
           "claude-md",
           "doc-repo",
-          "claude-memory"
+          "claude-memory",
+          "skills"
         ]
       },
       "MemorySourceList": {

@@ -62,8 +62,10 @@ pub(crate) fn string_schema(description: &str) -> Value {
 }
 
 fn kind_schema(description: &str) -> Value {
+    // the journal is written by the daemon's own passes, not offered to agents
     let kinds: Vec<&str> = MemoryKind::VARIANTS
         .iter()
+        .filter(|kind| **kind != MemoryKind::Journal)
         .map(|kind| kind.as_str())
         .collect();
     json!({ "type": "string", "enum": kinds, "description": description })

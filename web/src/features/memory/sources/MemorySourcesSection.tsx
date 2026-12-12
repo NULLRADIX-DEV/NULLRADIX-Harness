@@ -45,6 +45,7 @@ const KIND_TEXT: Record<MemorySourceKind, string> = {
   'claude-md': MEMORY_SOURCE_LABEL.claudeMd,
   'doc-repo': MEMORY_SOURCE_LABEL.docRepo,
   'claude-memory': MEMORY_SOURCE_LABEL.claudeMemory,
+  skills: 'Skill folders',
 };
 
 const KIND_HINT: Record<MemorySourceKind, string> = {
@@ -53,6 +54,7 @@ const KIND_HINT: Record<MemorySourceKind, string> = {
     'Path of a folder. Every .md file below it becomes a doc; .git and node_modules are skipped.',
   'claude-memory':
     'Path of a ~/.claude/projects folder or of one memory folder. MEMORY.md indexes are skipped.',
+  skills: 'Path of a folder of skills. Every .md file below it becomes a doc.',
 };
 
 const ORIGIN_TEXT: Record<MemoryDiscoveryOrigin, string> = {
@@ -63,7 +65,8 @@ const ORIGIN_TEXT: Record<MemoryDiscoveryOrigin, string> = {
   remember: '.remember folder',
 };
 
-const KINDS = Object.keys(KIND_TEXT) as MemorySourceKind[];
+// skills are not offered until the skills source is built
+const KINDS: MemorySourceKind[] = ['claude-md', 'doc-repo', 'claude-memory'];
 
 const MESSAGES = {
   'memory-source-exists': 'There is already a source for this path.',

@@ -7,6 +7,7 @@ use strum::{EnumString, IntoStaticStr, VariantArray};
 use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
+use crate::memory_details::MemoryDetails;
 use crate::memory_source::{EntrySource, SOURCE_GONE_NOTE, SOURCE_KEPT_NOTE, SourceEntry};
 use crate::search::{
     SEARCH_QUERY_MAX, SEARCH_SHORT_TERMS_MAX, SEARCH_TERMS_MAX, SearchQuery, SearchQueryError,
@@ -20,6 +21,16 @@ const MEMORY_TAGS_MAX: usize = 20;
 const MEMORY_TAG_MAX: usize = 40;
 const MEMORY_NOTE_MAX: usize = 1000;
 const MEMORY_WRITER_MAX: usize = 200;
+/// Largest why in bytes.
+pub const MEMORY_WHY_MAX: usize = 4 * 1024;
+/// Largest how to apply in bytes.
+pub const MEMORY_HOW_TO_APPLY_MAX: usize = 4 * 1024;
+/// Longest description in UTF-16 units: the line of the compact index.
+pub const MEMORY_DESCRIPTION_MAX: usize = 300;
+/// Longest origin reference in characters.
+pub const MEMORY_ORIGIN_REF_MAX: usize = MEMORY_WRITER_MAX;
+/// Longest link target in characters.
+pub const MEMORY_LINK_TARGET_MAX: usize = 4096;
 /// Largest memory section of a run prompt in bytes.
 const MEMORY_SECTION_MAX: usize = 32 * 1024;
 /// Titles named at most when entries do not fit into the prompt section.
@@ -46,12 +57,20 @@ pub enum MemoryKind {
     Knowledge,
     Doc,
     Experience,
+    /// A day log of a project; searchable, but never part of a prompt or the compact index.
+    Journal,
 }
 
 impl MemoryKind {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         self.into()
+    }
+
+    /// Whether entries of the kind may reach prompts, session context and the compact index.
+    #[must_use]
+    pub const fn in_prompts(self) -> bool {
+        !matches!(self, Self::Journal)
     }
 
     pub fn parse(text: &str) -> Result<Self, MemoryError> {
@@ -165,13 +184,44 @@ pub enum MemoryError {
     BodyControl,
     #[error("a write needs the run or session it comes from")]
     WriterUnknown,
+    #[error("the why has more than {MEMORY_WHY_MAX} bytes")]
+    WhyTooLong,
+    #[error(
+        "the why holds control, invisible or text direction characters besides tabs and line ends"
+    )]
+    WhyControl,
+    #[error("the how to apply has more than {MEMORY_HOW_TO_APPLY_MAX} bytes")]
+    HowToApplyTooLong,
+    #[error(
+        "the how to apply holds control, invisible or text direction characters besides tabs and line ends"
+    )]
+    HowToApplyControl,
+    #[error("the description is one line; details go into the body")]
+    DescriptionMultiline,
+    #[error("the description holds control, invisible or text direction characters")]
+    DescriptionControl,
+    #[error("the description is too long ({0} characters, at most {MEMORY_DESCRIPTION_MAX})")]
+    DescriptionTooLong(usize),
+    #[error(
+        "the origin {0:?} is invalid: run:<id>, session:<id> or claude-session:<id> of visible \
+         characters, at most {MEMORY_ORIGIN_REF_MAX} in all"
+    )]
+    InvalidOriginRef(String),
+    #[error("link kind {0} is invalid; allowed: supersedes, symbol, file")]
+    InvalidLinkKind(String),
+    #[error(
+        "the link target is empty, holds a control character or has more than {MEMORY_LINK_TARGET_MAX} characters"
+    )]
+    InvalidLinkTarget,
     #[error("an entry has at most {MEMORY_TAGS_MAX} tags")]
     TooManyTags,
     #[error(
         "the tag {0:?} is invalid: 1 to {MEMORY_TAG_MAX} characters from a-z, 0-9 and - _ . : /"
     )]
     InvalidTag(String),
-    #[error("kind {0} is invalid; allowed: rule, constraint, decision, knowledge, doc, experience")]
+    #[error(
+        "kind {0} is invalid; allowed: rule, constraint, decision, knowledge, doc, experience, journal"
+    )]
     InvalidKind(String),
     #[error("state {0} is invalid; allowed: proposed, active, rejected, archived")]
     InvalidState(String),
@@ -241,7 +291,7 @@ pub fn memory_body(text: &str) -> Result<String, MemoryError> {
 }
 
 /// Whether multi-line text holds a control character besides line feed and tab, or a hidden one.
-fn unreadable(text: &str) -> bool {
+pub(crate) fn unreadable(text: &str) -> bool {
     text.chars()
         .any(|letter| (letter.is_control() && letter != '\n' && letter != '\t') || hidden(letter))
 }
@@ -408,6 +458,8 @@ pub struct MemoryDraft {
     pub tags: Vec<String>,
     pub always: bool,
     pub validity: Validity,
+    /// The optional v2 fields; none until a caller sets them.
+    pub details: MemoryDetails,
 }
 
 impl MemoryDraft {
@@ -429,7 +481,14 @@ impl MemoryDraft {
             tags: memory_tags(tags)?,
             always,
             validity,
+            details: MemoryDetails::default(),
         })
+    }
+
+    #[must_use]
+    pub fn with_details(mut self, details: MemoryDetails) -> Self {
+        self.details = details;
+        self
     }
 }
 
@@ -450,6 +509,7 @@ pub struct MemoryRecord {
     /// The file of a sync source; none once the source is deleted.
     pub source: Option<EntrySource>,
     pub validity: Validity,
+    pub details: MemoryDetails,
     pub decided_at: Option<Timestamp>,
     pub decision_note: Option<String>,
     pub created_at: Timestamp,
@@ -467,6 +527,7 @@ pub struct MemoryChanges {
     pub tags: Option<Vec<String>>,
     pub always: Option<bool>,
     pub validity: Option<Validity>,
+    pub details: Option<MemoryDetails>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -493,6 +554,7 @@ impl MemoryEntry {
             proposed_by: None,
             source: None,
             validity: draft.validity,
+            details: draft.details,
             decided_at: None,
             decision_note: None,
             created_at: now,
@@ -581,6 +643,9 @@ impl MemoryEntry {
         }
         if let Some(validity) = changes.validity {
             record.validity = validity;
+        }
+        if let Some(details) = changes.details {
+            record.details = details;
         }
         if record == self.0 {
             return Ok(self.clone());
@@ -862,7 +927,10 @@ pub fn memory_section_within(
 ) -> Option<String> {
     let mut shown: Vec<(&MemoryRecord, &str)> = entries
         .iter()
-        .filter(|item| item.entry.record().always && item.entry.in_force(now))
+        .filter(|item| {
+            let record = item.entry.record();
+            record.always && record.kind.in_prompts() && item.entry.in_force(now)
+        })
         .map(|item| (item.entry.record(), item.scope))
         .collect();
     if shown.is_empty() {
@@ -1374,6 +1442,76 @@ mod tests {
         );
         assert!(!text.contains("Plain") && !text.contains("Old") && !text.contains("Wish"));
         assert!(text.contains("memory_search"));
+    }
+
+    #[test]
+    fn a_journal_entry_never_reaches_a_prompt_even_when_always_and_in_force() {
+        let journal = MemoryEntry::by_person(id(1), draft(MemoryKind::Journal, "Day", true), at(1));
+        let rule = MemoryEntry::by_person(id(2), draft(MemoryKind::Rule, "Kept", true), at(1));
+        assert!(journal.in_force(at(10)));
+        assert_eq!(section(std::slice::from_ref(&journal), at(10)), None);
+        let text = section(&[journal, rule], at(10)).unwrap();
+        assert!(
+            text.contains("Title: Kept") && !text.contains("Day"),
+            "{text}"
+        );
+        assert!(!MemoryKind::Journal.in_prompts());
+        assert!(
+            MemoryKind::VARIANTS
+                .iter()
+                .all(|kind| *kind == MemoryKind::Journal || kind.in_prompts())
+        );
+    }
+
+    #[test]
+    fn the_journal_kind_parses_and_sorts_last() {
+        assert_eq!(MemoryKind::parse("journal"), Ok(MemoryKind::Journal));
+        assert_eq!(MemoryKind::Journal.as_str(), "journal");
+        assert!(
+            MemoryKind::VARIANTS
+                .iter()
+                .all(|kind| *kind <= MemoryKind::Journal)
+        );
+    }
+
+    #[test]
+    fn details_ride_with_a_draft_and_an_edit_replaces_them() {
+        let details = MemoryDetails::new(Some("Because"), None, Some("Short"), None, None).unwrap();
+        let entry = MemoryEntry::by_person(
+            id(1),
+            draft(MemoryKind::Rule, "R", false).with_details(details.clone()),
+            at(1),
+        );
+        assert_eq!(entry.record().details, details);
+        assert_eq!(
+            draft(MemoryKind::Rule, "R", false).details,
+            MemoryDetails::default()
+        );
+        let next = MemoryDetails {
+            how_to_apply: Some(String::from("Always")),
+            ..MemoryDetails::default()
+        };
+        let edited = entry
+            .edited(
+                MemoryChanges {
+                    details: Some(next.clone()),
+                    ..MemoryChanges::default()
+                },
+                at(2),
+            )
+            .unwrap();
+        assert_eq!(edited.record().details, next);
+        assert_eq!(edited.record().version, entry.record().version.next());
+        let same = edited
+            .edited(
+                MemoryChanges {
+                    details: Some(next),
+                    ..MemoryChanges::default()
+                },
+                at(3),
+            )
+            .unwrap();
+        assert_eq!(same, edited, "equal details change nothing");
     }
 
     #[test]

@@ -5599,7 +5599,7 @@ export interface components {
             updated: number;
         };
         /** @enum {string} */
-        MemoryKindDto: "rule" | "constraint" | "decision" | "knowledge" | "doc" | "experience";
+        MemoryKindDto: "rule" | "constraint" | "decision" | "knowledge" | "doc" | "experience" | "journal";
         MemoryList: {
             items: components["schemas"]["MemorySummaryDto"][];
             /** @description Whether another page follows. */
@@ -5645,7 +5645,7 @@ export interface components {
             archived: number;
         };
         /** @enum {string} */
-        MemorySourceKindDto: "claude-md" | "doc-repo" | "claude-memory";
+        MemorySourceKindDto: "claude-md" | "doc-repo" | "claude-memory" | "skills";
         MemorySourceList: {
             /** @description The saved switches of discovered sources cannot be read; reset them to search again. */
             discoveryDamaged: boolean;

@@ -368,6 +368,23 @@ pub fn memory_invalid(error: &MemoryError) -> AppError {
         | MemoryError::QueryTooManyTerms
         | MemoryError::QueryTooManyShortTerms
         | MemoryError::QueryControl => field("memory-query-invalid", "q", message),
+        MemoryError::WhyTooLong | MemoryError::WhyControl => {
+            field("memory-why-invalid", "why", message)
+        }
+        MemoryError::HowToApplyTooLong | MemoryError::HowToApplyControl => {
+            field("memory-how-to-apply-invalid", "howToApply", message)
+        }
+        MemoryError::DescriptionMultiline
+        | MemoryError::DescriptionControl
+        | MemoryError::DescriptionTooLong(_) => {
+            field("memory-description-invalid", "description", message)
+        }
+        MemoryError::InvalidOriginRef(_) => {
+            field("memory-origin-ref-invalid", "originRef", message)
+        }
+        MemoryError::InvalidLinkKind(_) | MemoryError::InvalidLinkTarget => {
+            field("memory-link-invalid", "link", message)
+        }
         MemoryError::WriterUnknown => AppError::forbidden("memory-writer-unknown", message),
         MemoryError::NotProposed(_)
         | MemoryError::NotActive(_)
@@ -743,6 +760,7 @@ impl MemoryService {
                 .validity
                 .map(|(from, until)| validity(from, until))
                 .transpose()?,
+            details: None,
         };
         refuse_secrets(changes_fields(&changes)).await?;
         self.change(id, expected, |entry, now| {

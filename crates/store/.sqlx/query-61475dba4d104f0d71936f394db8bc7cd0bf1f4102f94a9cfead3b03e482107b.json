@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT m.id AS \"id: Uuid\", m.scope, m.project_id AS \"project_id: Uuid\",\n               m.board_id AS \"board_id: Uuid\", m.kind, m.state, m.title, m.body, m.tags,\n               m.always, m.origin, m.proposed_by, m.source_id AS \"source_id: Uuid\", m.source_path,\n               m.source_hash, m.valid_from, m.valid_until, m.decided_at,\n               m.decision_note, m.created_at, m.updated_at, m.version,\n               p.key AS \"project_key?\"\n           FROM json_each(?1) j\n           JOIN memory_entries m ON m.seq = j.value\n           LEFT JOIN projects p ON p.id = m.project_id\n           ORDER BY j.key",
+  "query": "SELECT m.id AS \"id: Uuid\", m.scope, m.project_id AS \"project_id: Uuid\",\n               m.board_id AS \"board_id: Uuid\", m.kind, m.state, m.title, m.body, m.tags,\n               m.always, m.origin, m.proposed_by, m.source_id AS \"source_id: Uuid\", m.source_path,\n               m.source_hash, m.valid_from, m.valid_until, m.decided_at,\n               m.decision_note, m.created_at, m.updated_at, m.version, m.why, m.how_to_apply,\n               m.description, m.review_at, m.origin_ref, p.key AS \"project_key?\"\n           FROM json_each(?1) j\n           JOIN memory_entries m ON m.seq = j.value\n           LEFT JOIN projects p ON p.id = m.project_id\n           ORDER BY j.key",
   "describe": {
     "columns": [
       {
@@ -246,8 +246,63 @@
         }
       },
       {
-        "name": "project_key?",
+        "name": "why",
         "ordinal": 22,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "why"
+          }
+        }
+      },
+      {
+        "name": "how_to_apply",
+        "ordinal": 23,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "how_to_apply"
+          }
+        }
+      },
+      {
+        "name": "description",
+        "ordinal": 24,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "name": "review_at",
+        "ordinal": 25,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "review_at"
+          }
+        }
+      },
+      {
+        "name": "origin_ref",
+        "ordinal": 26,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "origin_ref"
+          }
+        }
+      },
+      {
+        "name": "project_key?",
+        "ordinal": 27,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -283,8 +338,13 @@
       false,
       false,
       false,
+      true,
+      true,
+      true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "e126ab365783a7b826f837f26e6889c358c3cb9922da8d70654eb2e8149302b3"
+  "hash": "61475dba4d104f0d71936f394db8bc7cd0bf1f4102f94a9cfead3b03e482107b"
 }
