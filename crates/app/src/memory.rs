@@ -14,12 +14,14 @@ use uuid::Uuid;
 
 use crate::auth::decision_needs_person;
 use crate::boards::BoardRepository;
+use crate::dispatch::local_time::{LocalTime, UtcTime};
 use crate::memory_secrets::{changes_fields, draft_fields, record_fields, refuse_secrets};
 use crate::projects::ProjectRepository;
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
 mod graph;
 mod history;
+mod journal;
 mod transfer;
 
 pub use graph::{GraphFilter, GraphLookup, GraphNode, GraphRows, MemoryGraph};
@@ -27,6 +29,7 @@ pub use history::{
     StoredVersion, SyncAndPrune, VERSION_PAGE_DEFAULT, VERSION_PAGE_MAX, VersionDetail,
     VersionPage, VersionSummary,
 };
+pub use journal::{JOURNAL_DAY_MAX, JOURNAL_TEXT_MAX, JournalAppend};
 pub use transfer::{
     IMPORT_MAX, IMPORT_NAME_MAX, ImportOptions, ImportReport, export_too_large, import_too_large,
 };
@@ -73,6 +76,14 @@ pub trait MemoryWrite: Send {
     ) -> Result<Option<MemoryEntry>, AppError>;
     /// Whether the source still exists; a sync of a deleted source stops.
     async fn source_exists(&mut self, source: Id<MemorySource>) -> Result<bool, AppError>;
+    /// The journal entry of a project day, titled `day`; none when the day has none yet.
+    async fn journal_day(
+        &mut self,
+        project: Id<Project>,
+        day: &str,
+    ) -> Result<Option<MemoryEntry>, AppError>;
+    /// Like `update`, but keeps no old state: a journal append would fill the history.
+    async fn append(&mut self, entry: &MemoryEntry, previous: Version) -> Result<Change, AppError>;
     async fn commit(self: Box<Self>) -> Result<(), AppError>;
 }
 
@@ -96,6 +107,8 @@ pub enum ScopeFilter {
 pub struct MemoryFilter {
     pub query: MemoryQuery,
     pub kind: Option<MemoryKind>,
+    /// Entries of this kind are left out; a list with no kind leaves out the journal.
+    pub kind_not: Option<MemoryKind>,
     pub state: Option<MemoryState>,
     pub origin: Option<MemoryOrigin>,
     pub tag: Option<String>,
@@ -125,6 +138,7 @@ impl MemoryFilter {
         };
         scope
             && self.kind.is_none_or(|kind| item.kind == kind)
+            && self.kind_not != Some(item.kind)
             && self.state.is_none_or(|state| item.state == state)
             && self.origin.is_none_or(|origin| item.origin == origin)
             && self.always.is_none_or(|always| item.always == always)
@@ -427,6 +441,14 @@ pub fn missing(id: impl std::fmt::Display) -> AppError {
     AppError::not_found("memory-not-found", format!("there is no memory entry {id}"))
 }
 
+/// An agent asked to write the journal in any way but `memory_journal_append`.
+fn journal_append_only() -> AppError {
+    AppError::forbidden(
+        "memory-journal-append-only",
+        "agents only add lines to the journal with memory_journal_append",
+    )
+}
+
 fn write_limit(message: String) -> AppError {
     AppError::conflict("memory-write-limit", message)
 }
@@ -506,6 +528,8 @@ pub struct MemoryService {
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
     signal: ChangeSignal,
+    /// The clock the journal days are read in.
+    local: Arc<dyn LocalTime>,
 }
 
 impl std::fmt::Debug for MemoryService {
@@ -531,7 +555,15 @@ impl MemoryService {
             clock,
             ids,
             signal,
+            local: Arc::new(UtcTime),
         }
+    }
+
+    /// Reads the days of the journal in the machine's local time instead of UTC.
+    #[must_use]
+    pub fn with_local_time(mut self, local: Arc<dyn LocalTime>) -> Self {
+        self.local = local;
+        self
     }
 
     /// A project by its id or key.
@@ -650,6 +682,9 @@ impl MemoryService {
         }
         let mut filter = filter.clone();
         filter.limit = filter.limit.clamp(1, MEMORY_PAGE_MAX);
+        if filter.kind.is_none() {
+            filter.kind_not = Some(MemoryKind::Journal);
+        }
         if let MemoryActor::Agent { .. } = actor {
             filter.state = Some(MemoryState::Active);
             filter.in_force_at = Some(self.clock.now());
@@ -665,6 +700,7 @@ impl MemoryService {
     ) -> Result<Vec<AreaCount>, AppError> {
         let mut filter = MemoryFilter {
             state: Some(state),
+            kind_not: Some(MemoryKind::Journal),
             ..MemoryFilter::default()
         };
         if let MemoryActor::Agent { .. } = actor {
@@ -720,6 +756,9 @@ impl MemoryService {
         input: &MemoryInput,
     ) -> Result<MemoryView, AppError> {
         let mut draft = self.draft(input).await?;
+        if draft.kind == MemoryKind::Journal && matches!(actor, MemoryActor::Agent { .. }) {
+            return Err(journal_append_only());
+        }
         refuse_secrets(draft_fields(&draft)).await?;
         let now = self.clock.now();
         let id = self.ids.next();
@@ -1060,6 +1099,8 @@ mod tests {
     struct Rows {
         entries: Mutex<BTreeMap<Id<MemoryEntry>, MemoryEntry>>,
         seq: Mutex<i64>,
+        /// The entries changed through `append`, which keeps no history.
+        appends: Mutex<Vec<Id<MemoryEntry>>>,
     }
 
     impl Rows {
@@ -1143,6 +1184,34 @@ mod tests {
 
         async fn source_exists(&mut self, _source: Id<MemorySource>) -> Result<bool, AppError> {
             unreachable!()
+        }
+
+        async fn journal_day(
+            &mut self,
+            project: Id<Project>,
+            day: &str,
+        ) -> Result<Option<MemoryEntry>, AppError> {
+            Ok(self
+                .0
+                .entries
+                .lock()
+                .values()
+                .find(|entry| {
+                    let record = entry.record();
+                    record.kind == MemoryKind::Journal
+                        && record.scope == MemoryScope::Project(project)
+                        && record.title == day
+                })
+                .cloned())
+        }
+
+        async fn append(
+            &mut self,
+            entry: &MemoryEntry,
+            previous: Version,
+        ) -> Result<Change, AppError> {
+            self.0.appends.lock().push(entry.id());
+            self.update(entry, previous).await
         }
 
         async fn commit(self: Box<Self>) -> Result<(), AppError> {
@@ -2360,6 +2429,175 @@ mod tests {
                 .await
                 .unwrap();
         }
+    }
+
+    /// Local time a fixed number of minutes ahead of UTC.
+    struct Ahead(i32);
+
+    #[async_trait]
+    impl LocalTime for Ahead {
+        async fn offset_minutes(&self, _at: Timestamp) -> i32 {
+            self.0
+        }
+    }
+
+    const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+    #[tokio::test]
+    async fn journal_lines_of_a_day_go_into_one_entry_without_history() {
+        let rows = Arc::new(Rows::default());
+        let clock = Arc::new(AtomicI64::new(START + 13 * 3_600_000 + 5 * 60_000));
+        let memory = service_over(rows.clone(), clock.clone());
+        let first = memory
+            .append_journal(&agent(), "ARC", "started the\nmigration")
+            .await
+            .unwrap();
+        assert!(first.created);
+        let record = first.view.entry.record();
+        assert_eq!(record.kind, MemoryKind::Journal);
+        assert_eq!(record.title, "1970-01-01");
+        assert_eq!(
+            record.scope,
+            MemoryScope::Project(Id::from_uuid(Uuid::from_u128(PROJECT)))
+        );
+        assert_eq!(record.proposed_by.as_deref(), Some("run:r1"));
+        assert!(!record.always);
+        assert_eq!(record.body, "- 13:05 run:r1: started the migration");
+        clock.fetch_add(60_000, Ordering::SeqCst);
+        let second = memory
+            .append_journal(&agent_named("session:s2"), "arc", "tests green")
+            .await
+            .unwrap();
+        assert!(!second.created);
+        let record = second.view.entry.record();
+        assert_eq!(record.id, first.view.entry.id());
+        assert_eq!(
+            record.body,
+            "- 13:05 run:r1: started the migration\n- 13:06 session:s2: tests green"
+        );
+        // the writer of the day stays the first one; the version moves so an edit sees it
+        assert_eq!(record.proposed_by.as_deref(), Some("run:r1"));
+        assert_eq!(record.version, first.view.entry.record().version.next());
+        assert_eq!(rows.appends.lock().len(), 1);
+        // the next day makes a new entry
+        clock.fetch_add(DAY_MS, Ordering::SeqCst);
+        let next = memory
+            .append_journal(&agent(), "ARC", "a new day")
+            .await
+            .unwrap();
+        assert!(next.created);
+        assert_ne!(next.view.entry.id(), first.view.entry.id());
+        assert_eq!(next.view.entry.record().title, "1970-01-02");
+    }
+
+    #[tokio::test]
+    async fn the_journal_day_is_the_local_day() {
+        let rows = Arc::new(Rows::default());
+        // 23:30 UTC is 01:30 of the next day two hours ahead
+        let clock = Arc::new(AtomicI64::new(23 * 3_600_000 + 30 * 60_000));
+        let memory = service_over(rows, clock).with_local_time(Arc::new(Ahead(120)));
+        let appended = memory
+            .append_journal(&agent(), "ARC", "late")
+            .await
+            .unwrap();
+        let record = appended.view.entry.record();
+        assert_eq!(record.title, "1970-01-02");
+        assert_eq!(record.body, "- 01:30 run:r1: late");
+    }
+
+    #[tokio::test]
+    async fn journal_lines_are_checked_and_scanned_and_a_day_has_a_size_cap() {
+        let memory = service();
+        for (text, code) in [
+            ("", "memory-journal-text-invalid"),
+            ("  \n ", "memory-journal-text-invalid"),
+            ("bad\u{7}bell", "memory-journal-text-invalid"),
+            (
+                &"x".repeat(JOURNAL_TEXT_MAX + 1),
+                "memory-journal-text-invalid",
+            ),
+            (&format!("the token is {}", token()), "memory-secret"),
+        ] {
+            let error = memory
+                .append_journal(&agent(), "ARC", text)
+                .await
+                .unwrap_err();
+            assert_eq!(error.code(), code, "{text:?}");
+        }
+        assert!(
+            memory
+                .append_journal(&agent(), "ARC", &"y".repeat(JOURNAL_TEXT_MAX))
+                .await
+                .is_ok()
+        );
+        let nobody = MemoryActor::Agent { writer: None };
+        assert_eq!(
+            memory
+                .append_journal(&nobody, "ARC", "hi")
+                .await
+                .unwrap_err()
+                .code(),
+            "memory-writer-unknown"
+        );
+        assert_eq!(
+            memory
+                .append_journal(&agent(), "NOPE", "hi")
+                .await
+                .unwrap_err()
+                .code(),
+            "memory-scope-invalid"
+        );
+        let mut lines = 1;
+        let full = loop {
+            match memory
+                .append_journal(&agent(), "ARC", &"z".repeat(JOURNAL_TEXT_MAX))
+                .await
+            {
+                Ok(_) => lines += 1,
+                Err(error) => break error,
+            }
+            assert!(lines < 100, "the cap never came");
+        };
+        assert_eq!(full.code(), "memory-journal-full");
+        assert!(lines * (JOURNAL_TEXT_MAX + 1) <= JOURNAL_DAY_MAX + JOURNAL_TEXT_MAX);
+    }
+
+    #[tokio::test]
+    async fn agents_cannot_create_journal_entries_the_normal_way_but_the_person_can() {
+        let memory = service();
+        let mut journal = input("journal", false);
+        journal.scope = ScopeInput {
+            scope: String::from("project"),
+            project: Some(String::from("ARC")),
+            board: None,
+        };
+        let refused = memory.create(&agent(), &journal).await.unwrap_err();
+        assert_eq!(refused.code(), "memory-journal-append-only");
+        assert_eq!(refused.kind(), ErrorKind::Forbidden);
+        let by_session = memory
+            .create(&agent_named("claude-code:ARC"), &journal)
+            .await
+            .unwrap_err();
+        assert_eq!(by_session.code(), "memory-journal-append-only");
+        assert!(memory.create(&MemoryActor::Person, &journal).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_journal_day_the_person_archived_takes_no_more_lines() {
+        let rows = Arc::new(Rows::default());
+        let memory = service_over(rows, Arc::new(AtomicI64::new(START)));
+        let first = memory.append_journal(&agent(), "ARC", "one").await.unwrap();
+        let id = first.view.entry.id().to_string();
+        let version = first.view.entry.record().version;
+        memory
+            .archive(&MemoryActor::Person, &id, version)
+            .await
+            .unwrap();
+        let refused = memory
+            .append_journal(&agent(), "ARC", "two")
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), "memory-state-conflict");
     }
 
     #[tokio::test]

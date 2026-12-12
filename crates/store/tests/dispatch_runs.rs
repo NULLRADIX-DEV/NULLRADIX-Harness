@@ -450,13 +450,14 @@ async fn a_started_run_records_its_settings_and_hands_the_prompt_over() {
     assert_eq!(spec.env.set["NULLRADIX_RUN"], run.id().to_string());
     assert_eq!(spec.args, dispatch.args);
     assert_eq!(spec.args[0], "-p");
-    assert_eq!(memory_grants(&spec.args), [SEARCH, GET, PROPOSE]);
+    assert_eq!(memory_grants(&spec.args), [SEARCH, GET, PROPOSE, JOURNAL]);
     assert_eq!(spec.args.iter().filter(|arg| *arg == PROPOSE).count(), 1);
 }
 
 const SEARCH: &str = "mcp__plugin_nullradix_memory__memory_search";
 const GET: &str = "mcp__plugin_nullradix_memory__memory_get";
 const PROPOSE: &str = "mcp__plugin_nullradix_memory__memory_propose";
+const JOURNAL: &str = "mcp__plugin_nullradix_memory__memory_journal_append";
 
 /// The memory tools among the allowed tools of a run.
 fn memory_grants(args: &[String]) -> Vec<&str> {

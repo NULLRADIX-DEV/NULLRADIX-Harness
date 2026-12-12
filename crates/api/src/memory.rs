@@ -679,6 +679,7 @@ async fn filter(state: &ApiState, query: &MemoryListQuery) -> Result<MemoryFilte
         query: MemoryQuery::parse(query.q.as_deref().unwrap_or_default())
             .map_err(|error| memory_invalid(&error))?,
         kind: parse_kind(query.kind.as_deref())?,
+        kind_not: None,
         state: query
             .state
             .as_deref()

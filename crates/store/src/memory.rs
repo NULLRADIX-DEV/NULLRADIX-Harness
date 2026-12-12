@@ -599,6 +599,87 @@ fn columns(record: &MemoryRecord) -> Columns {
 
 pub(crate) struct Write(Transaction<'static, Sqlite>, Revision);
 
+impl Write {
+    /// Updates the guarded row; `keep` saves its old state in the history too.
+    async fn write_update(
+        &mut self,
+        entry: &MemoryEntry,
+        previous: Version,
+        keep: bool,
+    ) -> Result<Change, AppError> {
+        let record = entry.record();
+        let id = record.id.as_uuid();
+        let values = columns(record);
+        let updated_at = record.updated_at.as_millis();
+        let version = record.version.value();
+        let previous = previous.value();
+        let source_hash = record.source.as_ref().map(|source| source.hash.as_str());
+        let old = if keep {
+            load(&mut self.0, record.id).await?
+        } else {
+            None
+        };
+        let updated = sqlx::query!(
+            "UPDATE memory_entries
+             SET scope = ?, project_id = ?, board_id = ?, kind = ?, state = ?, title = ?,
+                 body = ?, tags = ?, always = ?, source_hash = COALESCE(?, source_hash),
+                 valid_from = ?, valid_until = ?, decided_at = ?, decision_note = ?,
+                 updated_at = ?, version = ?, why = ?, how_to_apply = ?, description = ?,
+                 review_at = ?, origin_ref = ?
+             WHERE id = ? AND version = ?",
+            values.scope,
+            values.project,
+            values.board,
+            values.kind,
+            values.state,
+            record.title,
+            record.body,
+            values.tags,
+            record.always,
+            source_hash,
+            values.valid_from,
+            values.valid_until,
+            values.decided_at,
+            record.decision_note,
+            updated_at,
+            version,
+            record.details.why,
+            record.details.how_to_apply,
+            record.details.description,
+            values.review_at,
+            values.origin_ref,
+            id,
+            previous,
+        )
+        .execute(&mut *self.0)
+        .await
+        .map_err(database)?;
+        if updated.rows_affected() == 0 {
+            let present =
+                sqlx::query_scalar!("SELECT version FROM memory_entries WHERE id = ?", id)
+                    .fetch_optional(&mut *self.0)
+                    .await;
+            return Err(missed_guard(
+                present,
+                AppError::version_conflict("memory entry", record.id),
+                missing(record.id),
+            ));
+        }
+        // the old state of the guarded row, kept in the same transaction
+        if let (true, Some(old)) = (keep, old) {
+            memory_history::keep(&mut self.0, old.entry.record(), record, &self.1).await?;
+        }
+        Ok(change_feed::record(
+            &mut self.0,
+            Entity::Memory,
+            id,
+            ChangeOp::Update,
+            record.updated_at,
+        )
+        .await?)
+    }
+}
+
 #[async_trait]
 impl MemoryWrite for Write {
     async fn entry(&mut self, id: Id<MemoryEntry>) -> Result<Option<MemoryEntry>, AppError> {
@@ -688,72 +769,36 @@ impl MemoryWrite for Write {
     }
 
     async fn update(&mut self, entry: &MemoryEntry, previous: Version) -> Result<Change, AppError> {
-        let record = entry.record();
-        let id = record.id.as_uuid();
-        let values = columns(record);
-        let updated_at = record.updated_at.as_millis();
-        let version = record.version.value();
-        let previous = previous.value();
-        let source_hash = record.source.as_ref().map(|source| source.hash.as_str());
-        let old = load(&mut self.0, record.id).await?;
-        let updated = sqlx::query!(
-            "UPDATE memory_entries
-             SET scope = ?, project_id = ?, board_id = ?, kind = ?, state = ?, title = ?,
-                 body = ?, tags = ?, always = ?, source_hash = COALESCE(?, source_hash),
-                 valid_from = ?, valid_until = ?, decided_at = ?, decision_note = ?,
-                 updated_at = ?, version = ?, why = ?, how_to_apply = ?, description = ?,
-                 review_at = ?, origin_ref = ?
-             WHERE id = ? AND version = ?",
-            values.scope,
-            values.project,
-            values.board,
-            values.kind,
-            values.state,
-            record.title,
-            record.body,
-            values.tags,
-            record.always,
-            source_hash,
-            values.valid_from,
-            values.valid_until,
-            values.decided_at,
-            record.decision_note,
-            updated_at,
-            version,
-            record.details.why,
-            record.details.how_to_apply,
-            record.details.description,
-            values.review_at,
-            values.origin_ref,
-            id,
-            previous,
+        self.write_update(entry, previous, true).await
+    }
+
+    async fn append(&mut self, entry: &MemoryEntry, previous: Version) -> Result<Change, AppError> {
+        self.write_update(entry, previous, false).await
+    }
+
+    async fn journal_day(
+        &mut self,
+        project: Id<Project>,
+        day: &str,
+    ) -> Result<Option<MemoryEntry>, AppError> {
+        let project = project.as_uuid();
+        let seq = sqlx::query_scalar!(
+            "SELECT seq FROM memory_entries
+             WHERE kind = 'journal' AND scope = 'project' AND project_id = ? AND title = ?
+             ORDER BY seq LIMIT 1",
+            project,
+            day,
         )
-        .execute(&mut *self.0)
+        .fetch_optional(&mut *self.0)
         .await
         .map_err(database)?;
-        if updated.rows_affected() == 0 {
-            let present =
-                sqlx::query_scalar!("SELECT version FROM memory_entries WHERE id = ?", id)
-                    .fetch_optional(&mut *self.0)
-                    .await;
-            return Err(missed_guard(
-                present,
-                AppError::version_conflict("memory entry", record.id),
-                missing(record.id),
-            ));
+        match seq {
+            Some(seq) => Ok(views(&mut self.0, &[seq])
+                .await?
+                .pop()
+                .map(|view| view.entry)),
+            None => Ok(None),
         }
-        // the old state of the guarded row, kept in the same transaction
-        if let Some(old) = old {
-            memory_history::keep(&mut self.0, old.entry.record(), record, &self.1).await?;
-        }
-        Ok(change_feed::record(
-            &mut self.0,
-            Entity::Memory,
-            id,
-            ChangeOp::Update,
-            record.updated_at,
-        )
-        .await?)
     }
 
     async fn delete(
@@ -873,6 +918,9 @@ fn push_conditions(builder: &mut QueryBuilder<Sqlite>, filter: &MemoryFilter) {
     }
     if let Some(kind) = filter.kind {
         builder.push(" AND m.kind = ").push_bind(kind.as_str());
+    }
+    if let Some(kind) = filter.kind_not {
+        builder.push(" AND m.kind <> ").push_bind(kind.as_str());
     }
     if let Some(state) = filter.state {
         builder.push(" AND m.state = ").push_bind(state.as_str());

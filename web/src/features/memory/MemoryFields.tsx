@@ -52,6 +52,8 @@ export function MemoryFields({
   const boards = useQuery(boardsQuery());
   const errors = fieldErrors(problem);
   const hints = DETAIL_HINTS[draft.kind];
+  // a journal day can be edited but not chosen: only sessions and runs make them
+  const kinds = draft.kind === 'journal' ? [...KINDS, draft.kind] : KINDS;
   const name = (field: string) => `${base}-${field}`;
   const invalid = (field: string) => (errors[field] === undefined ? undefined : true);
   const about = (field: string) =>
@@ -155,9 +157,9 @@ export function MemoryFields({
             aria-invalid={invalid('kind')}
             aria-describedby={about('kind')}
             value={draft.kind}
-            options={KINDS.map((kind) => ({ value: kind, label: KIND_LABELS[kind] }))}
+            options={kinds.map((kind) => ({ value: kind, label: KIND_LABELS[kind] }))}
             onChange={(value) => {
-              onChange({ kind: KINDS.find((kind) => kind === value) ?? draft.kind });
+              onChange({ kind: kinds.find((kind) => kind === value) ?? draft.kind });
             }}
           />
         </div>

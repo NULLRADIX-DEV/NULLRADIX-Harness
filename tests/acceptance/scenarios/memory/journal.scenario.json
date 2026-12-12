@@ -1,0 +1,354 @@
+{
+  "title": "Sessions append to the journal of a project, which only a search by kind finds and no prompt holds",
+  "steps": [
+    {
+      "name": "project ARC",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      }
+    },
+    {
+      "name": "project BOX",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "BOX", "name": "Boxes" }
+      }
+    },
+    {
+      "name": "a rule that stays in the list",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "Use WAL mode",
+          "body": "The database runs in WAL mode."
+        }
+      }
+    },
+    {
+      "name": "a session adds a line to the journal of ARC",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "memory_journal_append",
+            "arguments": { "project": "ARC", "text": "ported the journal module" }
+          }
+        },
+        "headers": { "X-Nullradix-Session": "s-1" },
+        "keep": [
+          "result.isError",
+          "result.structuredContent.kind",
+          "result.structuredContent.scope",
+          "result.structuredContent.state",
+          "result.structuredContent.always"
+        ]
+      }
+    },
+    {
+      "name": "the entry of the day",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?kind=journal&project=ARC",
+        "keep": [
+          "items.0.kind",
+          "items.0.scope",
+          "items.0.projectKey",
+          "items.0.origin",
+          "items.0.proposedBy",
+          "items.0.always",
+          "items.1",
+          "more"
+        ]
+      },
+      "save": { "day": "json.items.0.id" }
+    },
+    {
+      "name": "another session adds a line to the same day",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "tools/call",
+          "params": {
+            "name": "memory_journal_append",
+            "arguments": { "project": "arc", "text": "tests pass" }
+          }
+        },
+        "headers": { "X-Nullradix-Session": "s-2" },
+        "keep": ["result.isError", "result.structuredContent.id", "result.structuredContent.scope"]
+      }
+    },
+    {
+      "name": "a line for another project starts another entry",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 3,
+          "method": "tools/call",
+          "params": {
+            "name": "memory_journal_append",
+            "arguments": { "project": "BOX", "text": "unpacked" }
+          }
+        },
+        "headers": { "X-Nullradix-Session": "s-1" },
+        "keep": ["result.isError", "result.structuredContent.id", "result.structuredContent.scope"]
+      }
+    },
+    {
+      "name": "the day moved on by one append and kept the first writer",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{day}}",
+        "keep": ["kind", "scope", "state", "version", "origin", "proposedBy", "tags", "always"]
+      }
+    },
+    {
+      "name": "an append keeps no history",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{day}}/versions",
+        "keep": ["items", "more"]
+      }
+    },
+    {
+      "name": "a project must be named by a session outside a project folder",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 4,
+          "method": "tools/call",
+          "params": { "name": "memory_journal_append", "arguments": { "text": "lost" } }
+        },
+        "headers": { "X-Nullradix-Session": "s-1" },
+        "keep": ["result.isError", "result.structuredContent.code"]
+      }
+    },
+    {
+      "name": "a line with a secret is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 5,
+          "method": "tools/call",
+          "params": {
+            "name": "memory_journal_append",
+            "arguments": { "project": "ARC", "text": "client_secret: a8Fk3Lm9Qp2Zx7Vb" }
+          }
+        },
+        "headers": { "X-Nullradix-Session": "s-1" },
+        "keep": ["result.isError", "result.structuredContent.code"]
+      }
+    },
+    {
+      "name": "a caller without a run or session is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 6,
+          "method": "tools/call",
+          "params": {
+            "name": "memory_journal_append",
+            "arguments": { "project": "ARC", "text": "anonymous" }
+          }
+        },
+        "keep": ["result.isError", "result.structuredContent.code"]
+      }
+    },
+    {
+      "name": "propose cannot write the journal",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 7,
+          "method": "tools/call",
+          "params": {
+            "name": "memory_propose",
+            "arguments": {
+              "kind": "journal",
+              "title": "2026-12-12",
+              "body": "x",
+              "scope": "project",
+              "project": "ARC"
+            }
+          }
+        },
+        "headers": { "X-Nullradix-Session": "s-1" },
+        "keep": ["result.isError", "result.structuredContent.code"]
+      }
+    },
+    {
+      "name": "an agent cannot write the journal over the API either",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "journal",
+          "title": "2026-12-12",
+          "body": "x",
+          "scope": "project",
+          "project": "ARC"
+        },
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "a search by an agent leaves the journal out",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 8,
+          "method": "tools/call",
+          "params": { "name": "memory_search", "arguments": {} }
+        },
+        "headers": { "X-Nullradix-Session": "s-1" },
+        "keep": [
+          "result.structuredContent.items.0.kind",
+          "result.structuredContent.items.1",
+          "result.structuredContent.more"
+        ]
+      }
+    },
+    {
+      "name": "a search by kind finds the day of the project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 9,
+          "method": "tools/call",
+          "params": {
+            "name": "memory_search",
+            "arguments": { "query": "journal", "kind": "journal", "project": "ARC" }
+          }
+        },
+        "headers": { "X-Nullradix-Session": "s-1" },
+        "keep": [
+          "result.structuredContent.items.0.kind",
+          "result.structuredContent.items.0.scope",
+          "result.structuredContent.items.1",
+          "result.structuredContent.more"
+        ]
+      }
+    },
+    {
+      "name": "the list of the person leaves the journal out",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?limit=50",
+        "keep": ["items.0.kind", "items.0.title", "items.1", "more"]
+      }
+    },
+    {
+      "name": "so do the counts of the areas",
+      "http": { "method": "GET", "path": "/api/v1/memory/counts", "keep": ["items"] }
+    },
+    {
+      "name": "the person edits the day",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/memory/{{day}}",
+        "body": { "body": "- 09:00 person: tidied up", "version": 2 },
+        "keep": ["kind", "version", "state"]
+      }
+    },
+    {
+      "name": "the edit kept the state it replaced",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{day}}/versions",
+        "keep": ["items.0.version", "items.0.change", "items.0.by", "items.1", "more"]
+      }
+    },
+    {
+      "name": "a session appends again after the edit",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 10,
+          "method": "tools/call",
+          "params": {
+            "name": "memory_journal_append",
+            "arguments": { "project": "ARC", "text": "back again" }
+          }
+        },
+        "headers": { "X-Nullradix-Session": "s-1" },
+        "keep": ["result.isError", "result.structuredContent.id"]
+      }
+    },
+    {
+      "name": "the person archives the day",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{day}}/archive",
+        "body": { "version": 4 },
+        "keep": ["state", "version"]
+      }
+    },
+    {
+      "name": "an archived day takes no more lines",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 11,
+          "method": "tools/call",
+          "params": {
+            "name": "memory_journal_append",
+            "arguments": { "project": "ARC", "text": "too late" }
+          }
+        },
+        "headers": { "X-Nullradix-Session": "s-1" },
+        "keep": ["result.isError", "result.structuredContent.code"]
+      }
+    },
+    {
+      "name": "the person deletes the day",
+      "http": { "method": "DELETE", "path": "/api/v1/memory/{{day}}?version=5" }
+    },
+    {
+      "name": "the next line opens the day again as a new entry",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 12,
+          "method": "tools/call",
+          "params": {
+            "name": "memory_journal_append",
+            "arguments": { "project": "ARC", "text": "fresh start" }
+          }
+        },
+        "headers": { "X-Nullradix-Session": "s-1" },
+        "keep": ["result.isError", "result.structuredContent.id"]
+      }
+    }
+  ]
+}
