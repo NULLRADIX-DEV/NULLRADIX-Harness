@@ -969,7 +969,7 @@ pub fn hint_text(repository: &str, index: &CodeIndex) -> Option<String> {
         }
     };
     Some(format!(
-        "NULLRADIX code map: the code of {repository} {state}. For definitions, callers and \
+        "The code of {repository} {state}. For definitions, callers and \
          structure ask the MCP tools code_overview, code_find, code_outline and code_deps of the \
          NULLRADIX memory server before you search or read many files."
     ))

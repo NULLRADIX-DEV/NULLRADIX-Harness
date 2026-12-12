@@ -1,5 +1,5 @@
 {
-  "title": "Hooks reach the daemon silently and once per event",
+  "title": "Hooks reach the daemon once per event and a session start hears the memory hints",
   "env": {
     "NULLRADIX_TICKET": "ARC-0007",
     "CLAUDE_CODE_ENTRYPOINT": "cli",

@@ -29,6 +29,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
 /// Hooks whose answer reaches the conversation may wait longer than mere notices.
 const ANSWER_TIMEOUT: Duration = Duration::from_millis(1000);
 const NOTICE_TIMEOUT: Duration = Duration::from_millis(300);
+/// A start waits for the memory of its folder, which the daemon gives up on after 800 ms.
+const START_TIMEOUT: Duration = Duration::from_millis(2000);
 /// Time kept back from the daemon call so the spool is written before the deadline.
 const SPOOL_RESERVE: Duration = Duration::from_millis(800);
 /// Claude Code stops a hook after 5 s; a longer deadline makes no sense.
@@ -207,6 +209,15 @@ enum Delivery {
     Unreachable(String),
 }
 
+/// How long a hook of this kind lets the daemon take at most.
+fn wait_for(kind: HookKindDto) -> Duration {
+    match kind {
+        HookKindDto::SessionStart => START_TIMEOUT,
+        _ if kind.answers() => ANSWER_TIMEOUT,
+        _ => NOTICE_TIMEOUT,
+    }
+}
+
 /// How long the daemon may take to answer, or none when asking would eat the spool's time.
 fn ask_timeout(wanted: Duration, remaining: Duration) -> Option<Duration> {
     let timeout = wanted.min(remaining.saturating_sub(SPOOL_RESERVE));
@@ -224,11 +235,7 @@ fn deliver(paths: &Paths, kind: HookKindDto, event: &HookEventDto, deadline: Ins
         Ok(None) => return Delivery::Unreachable(String::from("no local token")),
         Err(error) => return Delivery::Unreachable(error.to_string()),
     };
-    let wanted = if kind.answers() {
-        ANSWER_TIMEOUT
-    } else {
-        NOTICE_TIMEOUT
-    };
+    let wanted = wait_for(kind);
     let remaining = deadline.saturating_duration_since(Instant::now());
     let Some(timeout) = ask_timeout(wanted, remaining) else {
         return Delivery::Unreachable(String::from("no time left to ask the daemon"));
@@ -431,6 +438,21 @@ mod tests {
         append_env(&nothing, &BTreeMap::new(), |_| None).unwrap();
         assert!(!nothing.exists());
     }
+    #[test]
+    fn a_session_start_waits_longest_for_the_memory_of_its_folder() {
+        assert_eq!(wait_for(HookKindDto::SessionStart), START_TIMEOUT);
+        assert_eq!(wait_for(HookKindDto::UserPrompt), ANSWER_TIMEOUT);
+        assert_eq!(wait_for(HookKindDto::Stop), NOTICE_TIMEOUT);
+        assert_eq!(wait_for(HookKindDto::SessionEnd), NOTICE_TIMEOUT);
+        // it still leaves the spool its time before the deadline
+        let ms = Duration::from_millis;
+        assert_eq!(ask_timeout(START_TIMEOUT, ms(2500)), Some(ms(1700)));
+        assert_eq!(ask_timeout(START_TIMEOUT, DEADLINE), Some(START_TIMEOUT));
+        // stdin a second late leaves 2 s of the deadline, more than the daemon takes at most
+        let late = ms(2000);
+        assert!(ask_timeout(START_TIMEOUT, late) > Some(ms(1000)));
+    }
+
     #[test]
     fn the_daemon_is_asked_only_while_the_spool_keeps_its_time() {
         let ms = Duration::from_millis;

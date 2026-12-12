@@ -200,9 +200,9 @@ pub use interface_settings::{
 };
 pub use memory::{
     MEMORY_BODY_MAX, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind,
-    MemoryOrigin, MemoryQuery, MemoryRecord, MemoryScope, MemoryState, SectionEntry, Validity,
-    claude_code_writer, memory_body, memory_denied_tools, memory_note, memory_section, memory_tags,
-    memory_title, memory_tools, memory_writer,
+    MemoryOrigin, MemoryQuery, MemoryRecord, MemoryScope, MemoryState, SectionEntry, SectionLimit,
+    Validity, claude_code_writer, memory_body, memory_denied_tools, memory_note, memory_section,
+    memory_section_within, memory_tags, memory_title, memory_tools, memory_writer,
 };
 pub use memory_graph::{
     BodyReferences, GRAPH_EDGES_MAX, GRAPH_EDGES_PER_ENTRY_MAX, GRAPH_LOOKUP_MAX, GRAPH_NODES_MAX,
