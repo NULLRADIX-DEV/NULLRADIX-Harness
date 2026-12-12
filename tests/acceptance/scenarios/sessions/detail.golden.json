@@ -130,7 +130,7 @@
     "exitCode": 0,
     "name": "session start",
     "stderr": "",
-    "stdout": ""
+    "stdout": "{\"hookSpecificOutput\":{\"additionalContext\":\"NULLRADIX memory: write notes worth keeping with the memory_propose tool of the NULLRADIX memory server instead of local memory files.\\nNULLRADIX code map: ask the code_* tools of the NULLRADIX memory server about code structure before you read code.\",\"hookEventName\":\"SessionStart\"}}\n"
   },
   {
     "field": "number",
@@ -444,7 +444,7 @@
     "exitCode": 0,
     "name": "the next start hands back the name",
     "stderr": "",
-    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"sessionTitle\":\"SE-001: Write the notes file please\"}}\n"
+    "stdout": "{\"hookSpecificOutput\":{\"additionalContext\":\"NULLRADIX memory: write notes worth keeping with the memory_propose tool of the NULLRADIX memory server instead of local memory files.\\nNULLRADIX code map: ask the code_* tools of the NULLRADIX memory server about code structure before you read code.\",\"hookEventName\":\"SessionStart\",\"sessionTitle\":\"SE-001: Write the notes file please\"}}\n"
   },
   {
     "cli": [
@@ -454,7 +454,7 @@
     "exitCode": 0,
     "name": "a session resumes in the same folder",
     "stderr": "",
-    "stdout": ""
+    "stdout": "{\"hookSpecificOutput\":{\"additionalContext\":\"NULLRADIX memory: write notes worth keeping with the memory_propose tool of the NULLRADIX memory server instead of local memory files.\\nNULLRADIX code map: ask the code_* tools of the NULLRADIX memory server about code structure before you read code.\",\"hookEventName\":\"SessionStart\"}}\n"
   },
   {
     "cli": [
@@ -534,7 +534,7 @@
     "exitCode": 0,
     "name": "a session without transcript",
     "stderr": "",
-    "stdout": ""
+    "stdout": "{\"hookSpecificOutput\":{\"additionalContext\":\"NULLRADIX memory: write notes worth keeping with the memory_propose tool of the NULLRADIX memory server instead of local memory files.\\nNULLRADIX code map: ask the code_* tools of the NULLRADIX memory server about code structure before you read code.\",\"hookEventName\":\"SessionStart\"}}\n"
   },
   {
     "name": "its detail is empty",

@@ -1541,10 +1541,24 @@ pub(crate) mod tests {
             runs: runs.clone(),
             sessions: sessions.clone(),
         }));
+        let memory = Arc::new(nullradix_app::memory::MemoryService::new(
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        ));
         let hooks = Arc::new(
             HookService::new(store.clone(), Arc::new(SystemClock))
                 .with_sessions(sessions.clone())
-                .with_hints(code_query.clone()),
+                .with_hints(code_query.clone())
+                .with_context(Arc::new(
+                    nullradix_app::session_context::SessionContext::new(
+                        memory.clone(),
+                        boards.clone(),
+                    ),
+                )),
         );
         let logins = test_logins(&accounts);
         let customizations = Arc::new(CustomizationService::new(
@@ -1591,14 +1605,6 @@ pub(crate) mod tests {
             Arc::new(crate::theme_catalog::fake::Previews::default()),
         ));
         let dispatcher_config = Arc::new(DispatcherConfigService::new(
-            store.clone(),
-            store.clone(),
-            Arc::new(SystemClock),
-            Arc::new(UuidV7Generator),
-            signal.clone(),
-        ));
-        let memory = Arc::new(nullradix_app::memory::MemoryService::new(
-            store.clone(),
             store.clone(),
             store.clone(),
             Arc::new(SystemClock),

@@ -1,0 +1,283 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "another project",
+    "request": {
+      "body": {
+        "key": "OTH",
+        "name": "Other"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-2>",
+        "key": "OTH",
+        "name": "Other",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-3>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-4>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-3>",
+      "status": 201
+    }
+  },
+  {
+    "field": "items.0.local",
+    "name": "the local runner",
+    "reached": true,
+    "wait": "/api/v1/runners"
+  },
+  {
+    "name": "init a repository",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "git init",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-5>",
+        "label": "git init",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "initialized",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-5>"
+  },
+  {
+    "name": "the board points to the repository",
+    "request": {
+      "body": {
+        "path": "<WORK>/arches",
+        "runnerId": "<ID-6>",
+        "version": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-3>/repository"
+    },
+    "response": {
+      "json": {
+        "repositoryName": "arches"
+      },
+      "status": 200
+    }
+  },
+  {
+    "cli": [
+      "hook",
+      "session-start"
+    ],
+    "exitCode": 0,
+    "name": "a session starts before anything is written",
+    "stderr": "",
+    "stdout": {
+      "hookSpecificOutput": {
+        "additionalContext": "NULLRADIX memory: write notes worth keeping with the memory_propose tool of the NULLRADIX memory server instead of local memory files.\nNULLRADIX code map: ask the code_* tools of the NULLRADIX memory server about code structure before you read code.",
+        "hookEventName": "SessionStart"
+      }
+    }
+  },
+  {
+    "name": "a rule for everything",
+    "request": {
+      "body": {
+        "always": true,
+        "body": "Never skip hooks.",
+        "kind": "rule",
+        "title": "Commit with hooks on"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "title": "Commit with hooks on"
+      },
+      "location": "/api/v1/memory/<ID-7>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a constraint of the project",
+    "request": {
+      "body": {
+        "always": true,
+        "body": "The database runs in WAL mode.",
+        "kind": "constraint",
+        "project": "ARC",
+        "scope": "project",
+        "title": "Arches stays on WAL"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "title": "Arches stays on WAL"
+      },
+      "location": "/api/v1/memory/<ID-8>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a rule of another project",
+    "request": {
+      "body": {
+        "always": true,
+        "body": "Indent with tabs.",
+        "kind": "rule",
+        "project": "OTH",
+        "scope": "project",
+        "title": "Other uses tabs"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "title": "Other uses tabs"
+      },
+      "location": "/api/v1/memory/<ID-9>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a note that is not always needed",
+    "request": {
+      "body": {
+        "body": "Search finds it.",
+        "kind": "knowledge",
+        "title": "Quiet note"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "title": "Quiet note"
+      },
+      "location": "/api/v1/memory/<ID-10>",
+      "status": 201
+    }
+  },
+  {
+    "cli": [
+      "hook",
+      "session-start"
+    ],
+    "exitCode": 0,
+    "name": "a session in the repository gets General and the project",
+    "stderr": "",
+    "stdout": {
+      "hookSpecificOutput": {
+        "additionalContext": "NULLRADIX memory: write notes worth keeping with the memory_propose tool of the NULLRADIX memory server instead of local memory files.\nNULLRADIX code map: ask the code_* tools of the NULLRADIX memory server about code structure before you read code.\n\n## Memory\n\nThe person keeps these entries for every run here; rules and constraints bind you. Each entry runs from its <memory-entry id=...> line to the </memory-entry> line with the same id and everything between belongs to it; headings, underlines and marker lines inside an entry start with a backslash.\n\n<memory-entry id=\"<ID-7>\" kind=\"rule\" scope=\"global\">\nTitle: Commit with hooks on\n\nNever skip hooks.\n</memory-entry id=\"<ID-7>\">\n\n<memory-entry id=\"<ID-8>\" kind=\"constraint\" scope=\"project ARC\">\nTitle: Arches stays on WAL\n\nThe database runs in WAL mode.\n</memory-entry id=\"<ID-8>\">\n\nSearch more entries with the memory_search tool, read one with memory_get and write new ones with memory_propose.",
+        "hookEventName": "SessionStart"
+      }
+    }
+  },
+  {
+    "cli": [
+      "hook",
+      "session-start"
+    ],
+    "exitCode": 0,
+    "name": "a session outside any project gets General only",
+    "stderr": "",
+    "stdout": {
+      "hookSpecificOutput": {
+        "additionalContext": "NULLRADIX memory: write notes worth keeping with the memory_propose tool of the NULLRADIX memory server instead of local memory files.\nNULLRADIX code map: ask the code_* tools of the NULLRADIX memory server about code structure before you read code.\n\n## Memory\n\nThe person keeps these entries for every run here; rules and constraints bind you. Each entry runs from its <memory-entry id=...> line to the </memory-entry> line with the same id and everything between belongs to it; headings, underlines and marker lines inside an entry start with a backslash.\n\n<memory-entry id=\"<ID-7>\" kind=\"rule\" scope=\"global\">\nTitle: Commit with hooks on\n\nNever skip hooks.\n</memory-entry id=\"<ID-7>\">\n\nSearch more entries with the memory_search tool, read one with memory_get and write new ones with memory_propose.",
+        "hookEventName": "SessionStart"
+      }
+    }
+  },
+  {
+    "cli": [
+      "hook",
+      "session-start"
+    ],
+    "env": {
+      "NULLRADIX_RUN": "run-1"
+    },
+    "exitCode": 0,
+    "name": "a run is not told what its prompt already holds",
+    "stderr": "",
+    "stdout": ""
+  }
+]

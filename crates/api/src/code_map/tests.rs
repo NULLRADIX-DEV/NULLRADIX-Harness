@@ -1033,16 +1033,25 @@ async fn placed_session(m: &Mapped, session: &str, cwd: &str) {
     m.sessions.settled().await;
 }
 
+/// What the reply says about the code map; the memory hints every session start gets stay out.
+fn map_hint(reply: &Value) -> Option<String> {
+    let text = reply["additionalContext"].as_str()?;
+    text.split("\n\n")
+        .find(|part| part.starts_with("NULLRADIX code map: the code of"))
+        .map(str::to_owned)
+}
+
 #[tokio::test]
 async fn a_session_starting_in_a_placed_repository_is_told_about_the_tools() {
     let m = mapped().await;
-    // the first session of a folder is placed behind its start, and hears nothing yet
+    // the first session of a folder is placed behind its start, and hears no map yet
     let first = hook(&m, "session-start", "s-1", &m.root).await;
-    assert_eq!(first["additionalContext"], Value::Null);
+    assert_eq!(map_hint(&first), None);
     assert_eq!(first["env"]["NULLRADIX_SESSION"], "s-1");
     m.sessions.settled().await;
     let reply = hook(&m, "session-start", "s-2", &m.root).await;
-    let told = reply["additionalContext"].as_str().unwrap();
+    let told = map_hint(&reply).unwrap();
+    let told = told.as_str();
     assert!(
         told.contains("the code of Arches is mapped (6 files, 13 symbols)"),
         "{told}"
@@ -1053,13 +1062,13 @@ async fn a_session_starting_in_a_placed_repository_is_told_about_the_tools() {
     assert_eq!(reply["env"]["NULLRADIX_SESSION"], "s-2");
     // the same session starting again, and a folder inside the repository, hear the same
     let again = hook(&m, "session-start", "s-2", &m.root).await;
-    assert_eq!(again["additionalContext"].as_str(), Some(told));
+    assert_eq!(map_hint(&again).as_deref(), Some(told));
     let inside = std::path::Path::new(&m.root).join("sub");
     std::fs::create_dir_all(&inside).unwrap();
     let inside = inside.to_string_lossy().replace('\\', "/");
     placed_session(&m, "s-3", &inside).await;
     let reply = hook(&m, "session-start", "s-4", &inside).await;
-    assert_eq!(reply["additionalContext"].as_str(), Some(told));
+    assert_eq!(map_hint(&reply).as_deref(), Some(told));
     // no other event is told anything
     let prompt = hook(&m, "user-prompt", "s-2", &m.root).await;
     assert_eq!(prompt["additionalContext"], Value::Null);
@@ -1076,27 +1085,27 @@ async fn a_session_starting_in_a_placed_repository_is_told_about_the_tools() {
     m.put_state(IndexState::Idle).await;
     m.put_state(IndexState::Failed).await;
     let failed = hook(&m, "session-start", "s-6", &m.root).await;
-    assert_eq!(failed["additionalContext"], Value::Null);
+    assert_eq!(map_hint(&failed), None);
 }
 
 #[tokio::test]
-async fn a_session_is_told_nothing_where_there_is_no_map_to_ask() {
+async fn a_session_is_told_no_map_where_there_is_none_to_ask() {
     let m = mapped().await;
     // outside every repository
     let outside = tempfile::tempdir().unwrap();
     let outside = outside.path().to_string_lossy().replace('\\', "/");
     placed_session(&m, "o-1", &outside).await;
     assert_eq!(
-        hook(&m, "session-start", "o-2", &outside).await["additionalContext"],
-        Value::Null
+        map_hint(&hook(&m, "session-start", "o-2", &outside).await),
+        None
     );
     // a repository the worker has not reached
     let dir = tempfile::tempdir().unwrap();
     let (_, _, root) = fixture::bind(&m, "NEW", "Fresh", dir.path()).await;
     placed_session(&m, "f-1", &root).await;
     assert_eq!(
-        hook(&m, "session-start", "f-2", &root).await["additionalContext"],
-        Value::Null
+        map_hint(&hook(&m, "session-start", "f-2", &root).await),
+        None
     );
 }
 

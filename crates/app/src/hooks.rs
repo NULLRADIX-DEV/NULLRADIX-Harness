@@ -7,6 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use nullradix_domain::{HookError, HookEvent, HookKind, Id, Repository, Timestamp};
 
+use crate::session_context::SessionContext;
 use crate::sessions::SessionService;
 use crate::{AppError, Clock};
 
@@ -56,6 +57,7 @@ pub struct HookService {
     clock: Arc<dyn Clock>,
     sessions: Option<Arc<SessionService>>,
     hints: Option<Arc<dyn SessionHints>>,
+    context: Option<Arc<SessionContext>>,
 }
 
 impl std::fmt::Debug for HookService {
@@ -72,7 +74,15 @@ impl HookService {
             clock,
             sessions: None,
             hints: None,
+            context: None,
         }
+    }
+
+    /// Also hands each interactive session the memory of its folder.
+    #[must_use]
+    pub fn with_context(mut self, context: Arc<SessionContext>) -> Self {
+        self.context = Some(context);
+        self
     }
 
     /// Also tells each starting session what `hints` has for its folder.
@@ -113,11 +123,31 @@ impl HookService {
             let (env, repository) = self.session_env(event).await;
             reply.env = env;
             // no folder lookup here: a session not placed in its repository yet hears nothing
-            if let (Some(hints), Some(repository)) = (&self.hints, repository) {
-                reply.additional_context = hints.hint(repository).await;
-            }
+            let hint = match (&self.hints, repository) {
+                (Some(hints), Some(repository)) => hints.hint(repository).await,
+                _ => None,
+            };
+            let memory = self.session_memory(event).await;
+            let told: Vec<String> = memory.into_iter().chain(hint).collect();
+            reply.additional_context = (!told.is_empty()).then(|| told.join("\n\n"));
         }
         Ok(reply)
+    }
+
+    /// The memory text for an interactive session; none for a run, whose prompt carries it.
+    async fn session_memory(&self, event: &HookEvent) -> Option<String> {
+        let context = self.context.as_ref()?;
+        if event.details().run.is_some() {
+            return None;
+        }
+        // a slow or failing lookup leaves the session without it, never without its start
+        match context.text(event.cwd()).await {
+            Ok(text) => Some(text),
+            Err(error) => {
+                tracing::warn!(%error, "cannot build the memory of a session");
+                None
+            }
+        }
     }
 
     /// The session id and its first ticket for the session's environment, and its repository.

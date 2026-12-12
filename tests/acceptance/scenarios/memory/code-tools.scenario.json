@@ -244,7 +244,7 @@
       }
     },
     {
-      "name": "the first session of a folder is placed behind its start and told nothing yet",
+      "name": "the first session of a folder is placed behind its start and told the memory hints only",
       "http": {
         "method": "POST",
         "path": "/api/v1/hooks/session-start",
@@ -280,7 +280,7 @@
       }
     },
     {
-      "name": "a session starting elsewhere is told nothing",
+      "name": "a session starting elsewhere is told the memory hints only",
       "http": {
         "method": "POST",
         "path": "/api/v1/hooks/session-start",

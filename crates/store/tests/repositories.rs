@@ -390,3 +390,41 @@ async fn a_folder_names_a_project_only_when_one_project_claims_its_repository() 
         none
     );
 }
+
+#[tokio::test]
+async fn the_project_of_a_local_folder_is_named_by_id() {
+    let fx = fixture().await;
+    let main = fx.board("ARC", "Main").await;
+    let project_at = |path: &'static str| {
+        let boards = &fx.boards;
+        async move { boards.local_project_at(path).await.unwrap() }
+    };
+    assert_eq!(project_at("/work/Arches").await, None);
+    fx.boards
+        .set_repository(
+            main.board.project(),
+            main.board.id(),
+            fx.local(),
+            "/work/Arches",
+            Version::INITIAL,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        project_at("/work/arches/docs").await,
+        Some(main.board.project())
+    );
+    assert_eq!(project_at("/elsewhere").await, None);
+    let shared = fx.board("CHR", "Main").await;
+    fx.boards
+        .set_repository(
+            shared.board.project(),
+            shared.board.id(),
+            fx.local(),
+            "/work/Arches",
+            Version::INITIAL,
+        )
+        .await
+        .unwrap();
+    assert_eq!(project_at("/work/Arches").await, None);
+}

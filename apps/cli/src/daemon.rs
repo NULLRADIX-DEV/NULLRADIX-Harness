@@ -56,6 +56,7 @@ use nullradix_app::review::{ReviewParts, ReviewService};
 use nullradix_app::runs::RunService;
 use nullradix_app::secrets::service::SecretVault;
 use nullradix_app::secrets::vault::SecretStoreKeys;
+use nullradix_app::session_context::SessionContext;
 use nullradix_app::sessions::SessionService;
 use nullradix_app::snippets::SnippetService;
 use nullradix_app::theme_catalog::CatalogService;
@@ -389,8 +390,18 @@ async fn serve(
         runs: runs.clone(),
         sessions: sessions.clone(),
     }));
-    let hooks = start_hooks(config, &store, &sessions, &code_query, &shutdown);
     let memory = memory_service(&store, &signal);
+    let session_context = Arc::new(SessionContext::new(memory.clone(), board.boards.clone()));
+    let hooks = start_hooks(
+        config,
+        &store,
+        HookParts {
+            sessions: &sessions,
+            hints: &code_query,
+            context: session_context,
+        },
+        &shutdown,
+    );
     let memory_sources = memory_source_service(&store, &memory, &signal);
     let dispatcher_prompts =
         dispatcher_prompt_service(&dispatcher_config, &board, &memory, &dispatch_runs);
@@ -1479,18 +1490,25 @@ async fn start_runs(
     Ok((runs, dispatch))
 }
 
+/// What the hook service answers from.
+struct HookParts<'a> {
+    sessions: &'a Arc<SessionService>,
+    hints: &'a Arc<CodeQueryService>,
+    context: Arc<SessionContext>,
+}
+
 /// Hook service; what hooks spooled while the daemon was away is taken in alongside.
 fn start_hooks(
     config: &Config,
     store: &Store,
-    sessions: &Arc<SessionService>,
-    hints: &Arc<CodeQueryService>,
+    parts: HookParts<'_>,
     shutdown: &CancellationToken,
 ) -> Arc<HookService> {
     let hooks = Arc::new(
         HookService::new(Arc::new(store.clone()), Arc::new(SystemClock))
-            .with_sessions(Arc::clone(sessions))
-            .with_hints(hints.clone()),
+            .with_sessions(Arc::clone(parts.sessions))
+            .with_hints(parts.hints.clone())
+            .with_context(parts.context),
     );
     let spool = Spool::in_dir(&config.paths.data);
     intake::start(Arc::clone(&hooks), spool, shutdown.clone());
