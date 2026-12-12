@@ -336,7 +336,9 @@ const FILE_EXTENSIONS: &[&str] = &[
 
 /// The name of a file or of a resource: a path, a file with an extension, or words with a version.
 fn is_resource_name(value: &str) -> bool {
-    value.contains('/') || has_file_extension(value) || is_versioned_kebab(value)
+    (value.contains('/') && !value.contains(['+', '=']))
+        || has_file_extension(value)
+        || is_versioned_kebab(value)
 }
 
 fn has_file_extension(value: &str) -> bool {
@@ -524,11 +526,12 @@ fn reads_as_digest(run: &str, context: &str) -> bool {
         && !assigned_directly(context)
 }
 
-/// The run follows `name:` or `name=` straight away, as a value does.
+/// The run follows `name:`, `name=` or the word `Bearer` straight away, as a value does.
 fn assigned_directly(context: &str) -> bool {
-    context
-        .trim_end_matches(['"', '\'', ' ', '\t'])
-        .ends_with([':', '='])
+    let trimmed = context.trim_end_matches(['"', '\'', ' ', '\t']);
+    let bytes = trimmed.as_bytes();
+    trimmed.ends_with([':', '='])
+        || (bytes.len() >= 6 && bytes[bytes.len() - 6..].eq_ignore_ascii_case(b"bearer"))
 }
 
 fn entropy_hit(text: &str) -> bool {

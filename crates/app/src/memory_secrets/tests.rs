@@ -346,6 +346,16 @@ fn token_format_cases() -> Vec<(&'static str, String, SecretKind)> {
             format!("signing key={SHA_256}"),
             SecretKind::HighEntropy,
         ),
+        (
+            "hex token of sha 256 length in a bearer header",
+            format!("curl -H \"Authorization: Bearer {SHA_256}\" http://x"),
+            SecretKind::HighEntropy,
+        ),
+        (
+            "short base64 password with a slash",
+            String::from("password: Ab3/xY9+Qz7k"),
+            SecretKind::Assignment,
+        ),
     ]
 }
 
