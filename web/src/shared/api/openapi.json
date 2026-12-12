@@ -4638,7 +4638,7 @@
             }
           },
           "422": {
-            "description": "Bad field or scope, or `memory-secret`: the title, body or tags seem to hold a key, token, private key or password",
+            "description": "Bad field or scope, or `memory-secret`: the title, body, why, how to apply, description or tags seem to hold a key, token, private key or password",
             "content": {
               "application/json": {
                 "schema": {
@@ -5793,7 +5793,7 @@
             }
           },
           "422": {
-            "description": "Bad field or scope, or `memory-secret`: the title, body or tags seem to hold a key, token, private key or password",
+            "description": "Bad field or scope, or `memory-secret`: the title, body, why, how to apply, description or tags seem to hold a key, token, private key or password",
             "content": {
               "application/json": {
                 "schema": {
@@ -22193,6 +22193,20 @@
             "type": "string",
             "description": "Markdown, at most 256 KiB."
           },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One line, at most 300 characters, for the compact index."
+          },
+          "howToApply": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Markdown, at most 4 KiB: when and how to apply it."
+          },
           "kind": {
             "$ref": "#/components/schemas/MemoryKindDto"
           },
@@ -22238,6 +22252,13 @@
               "null"
             ],
             "format": "int64"
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Markdown, at most 4 KiB: why the entry holds."
           }
         },
         "additionalProperties": false
@@ -25899,6 +25920,20 @@
               "null"
             ]
           },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One line for the compact index."
+          },
+          "howToApply": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Markdown: when and how to apply it; at most 4 KiB."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -25908,6 +25943,13 @@
           },
           "origin": {
             "$ref": "#/components/schemas/MemoryOriginDto"
+          },
+          "originRef": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`run:<id>`, `session:<id>` or `claude-session:<id>`; an import takes it as given."
           },
           "projectId": {
             "type": [
@@ -25972,6 +26014,13 @@
           "version": {
             "type": "integer",
             "format": "int64"
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Markdown: why the entry holds; at most 4 KiB."
           }
         }
       },
@@ -33787,6 +33836,20 @@
               "null"
             ]
           },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Replaces the description; left out or null keeps it, blank clears it."
+          },
+          "howToApply": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Replaces the how to apply; left out or null keeps it, blank clears it."
+          },
           "kind": {
             "oneOf": [
               {
@@ -33843,6 +33906,13 @@
             "type": "integer",
             "format": "int64",
             "description": "Version the change is based on."
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Replaces the why; left out or null keeps it, blank clears it."
           }
         },
         "additionalProperties": false

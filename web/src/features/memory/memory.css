@@ -203,6 +203,21 @@
   overflow-wrap: anywhere;
 }
 
+.mem-extras {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.mem-extra-title {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-ui);
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
 .mem-edit,
 .mem-actions,
 .mem-conflict {

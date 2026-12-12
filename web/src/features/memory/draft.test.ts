@@ -42,6 +42,30 @@ describe('memory draft', () => {
     expect(toLocalInput(null)).toBe('');
   });
 
+  it('reads the details into the draft and sends only the changed ones', () => {
+    const opened = draftOf(entry({ why: 'Because', howToApply: 'Often', description: 'One' }));
+    expect(opened).toMatchObject({ why: 'Because', howToApply: 'Often', description: 'One' });
+    expect(draftOf(entry())).toMatchObject({ why: '', howToApply: '', description: '' });
+    expect(patchOf(opened, { ...opened })).toEqual({});
+    expect(patchOf(opened, { ...opened, why: '', description: ' Two ' })).toEqual({
+      why: '',
+      description: 'Two',
+    });
+    expect(patchOf(opened, { ...opened, howToApply: 'Never' })).toEqual({ howToApply: 'Never' });
+  });
+
+  it('leaves blank details out of the create input', () => {
+    const base = { ...draftOf(entry()), title: 'T' };
+    const plain = createInput({ ...base, why: ' ', description: '' });
+    expect(Object.keys(plain)).not.toContain('why');
+    expect(Object.keys(plain)).not.toContain('description');
+    expect(createInput({ ...base, why: 'W', howToApply: 'H', description: ' D ' })).toMatchObject({
+      why: 'W',
+      howToApply: 'H',
+      description: 'D',
+    });
+  });
+
   it('builds the create input with the scope target', () => {
     const base = draftOf(entry());
     expect(createInput({ ...base, title: ' T ', scope: 'board', boardId: 'b1' })).toMatchObject({

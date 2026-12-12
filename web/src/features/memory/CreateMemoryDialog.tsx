@@ -24,7 +24,14 @@ export function CreateMemoryDialog({
   const [draft, setDraft] = useState<MemoryDraft>({ ...EMPTY_DRAFT, ...initial });
   const [asking, setAsking] = useState(false);
   const create = useCreateMemory();
-  const dirty = draft.title.trim() !== '' || draft.body.trim() !== '' || draft.tags.trim() !== '';
+  const dirty = [
+    draft.title,
+    draft.body,
+    draft.tags,
+    draft.description,
+    draft.why,
+    draft.howToApply,
+  ].some((text) => text.trim() !== '');
   const unplaced = hasUnplacedProblem(create.error, FIELD_NAMES);
 
   function submit(event: SubmitEvent<HTMLFormElement>) {

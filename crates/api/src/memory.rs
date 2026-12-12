@@ -137,6 +137,18 @@ pub struct MemoryDto {
     pub valid_from: Option<i64>,
     pub valid_until: Option<i64>,
     pub decided_at: Option<i64>,
+    /// Markdown: why the entry holds; at most 4 KiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// Markdown: when and how to apply it; at most 4 KiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub how_to_apply: Option<String>,
+    /// One line for the compact index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// `run:<id>`, `session:<id>` or `claude-session:<id>`; an import takes it as given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_ref: Option<String>,
     pub decision_note: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -165,6 +177,10 @@ impl From<MemoryView> for MemoryDto {
             valid_until: record.validity.until.map(Timestamp::as_millis),
             decided_at: record.decided_at.map(Timestamp::as_millis),
             decision_note: record.decision_note.clone(),
+            why: record.details.why.clone(),
+            how_to_apply: record.details.how_to_apply.clone(),
+            description: record.details.description.clone(),
+            origin_ref: record.details.origin_ref.as_ref().map(ToString::to_string),
             created_at: record.created_at.as_millis(),
             updated_at: record.updated_at.as_millis(),
             version: record.version.value(),
@@ -390,6 +406,12 @@ pub struct CreateMemory {
     pub always: bool,
     pub valid_from: Option<i64>,
     pub valid_until: Option<i64>,
+    /// Markdown, at most 4 KiB: why the entry holds.
+    pub why: Option<String>,
+    /// Markdown, at most 4 KiB: when and how to apply it.
+    pub how_to_apply: Option<String>,
+    /// One line, at most 300 characters, for the compact index.
+    pub description: Option<String>,
 }
 
 /// Validity to replace; both ends are set together.
@@ -415,6 +437,12 @@ pub struct UpdateMemory {
     pub tags: Option<Vec<String>>,
     pub always: Option<bool>,
     pub validity: Option<ValidityDto>,
+    /// Replaces the why; left out or null keeps it, blank clears it.
+    pub why: Option<String>,
+    /// Replaces the how to apply; left out or null keeps it, blank clears it.
+    pub how_to_apply: Option<String>,
+    /// Replaces the description; left out or null keeps it, blank clears it.
+    pub description: Option<String>,
     /// Version the change is based on.
     pub version: i64,
 }
@@ -793,7 +821,7 @@ pub(crate) async fn memory_graph(
         (status = 401, body = Problem),
         (status = 403, description = "`memory-writer-unknown`: an agent names no run, session or Claude Code client", body = Problem),
         (status = 409, description = "`memory-write-limit`: the run, session or Claude Code project wrote too much in the last day", body = Problem),
-        (status = 422, description = "Bad field or scope, or `memory-secret`: the title, body or tags seem to hold a key, token, private key or password", body = Problem),
+        (status = 422, description = "Bad field or scope, or `memory-secret`: the title, body, why, how to apply, description or tags seem to hold a key, token, private key or password", body = Problem),
     )
 )]
 pub(crate) async fn create_memory(
@@ -815,6 +843,9 @@ pub(crate) async fn create_memory(
         always: input.always,
         valid_from: input.valid_from,
         valid_until: input.valid_until,
+        why: input.why,
+        how_to_apply: input.how_to_apply,
+        description: input.description,
     };
     let view = state
         .memory
@@ -864,7 +895,7 @@ pub(crate) async fn get_memory(
         (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent", body = Problem),
         (status = 404, body = Problem),
         (status = 409, description = "Stale version, or `memory-state-conflict` for a rejected entry", body = Problem),
-        (status = 422, description = "Bad field or scope, or `memory-secret`: the title, body or tags seem to hold a key, token, private key or password", body = Problem),
+        (status = 422, description = "Bad field or scope, or `memory-secret`: the title, body, why, how to apply, description or tags seem to hold a key, token, private key or password", body = Problem),
     )
 )]
 pub(crate) async fn update_memory(
@@ -898,6 +929,9 @@ pub(crate) async fn update_memory(
         validity: input
             .validity
             .map(|validity| (validity.from, validity.until)),
+        why: input.why,
+        how_to_apply: input.how_to_apply,
+        description: input.description,
     };
     let view = state
         .memory

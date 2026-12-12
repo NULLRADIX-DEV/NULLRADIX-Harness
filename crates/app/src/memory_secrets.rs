@@ -587,7 +587,7 @@ pub async fn scan_blocking(
 }
 
 /// The optional text fields of an entry, under the names a request gives them.
-fn details_fields(details: &MemoryDetails) -> Vec<(&'static str, String)> {
+pub(crate) fn details_fields(details: &MemoryDetails) -> Vec<(&'static str, String)> {
     // every field is named, so a new one fails to compile until it is scanned or let go
     let MemoryDetails {
         why,

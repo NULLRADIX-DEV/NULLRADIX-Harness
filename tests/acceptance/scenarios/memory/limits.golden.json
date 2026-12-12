@@ -807,7 +807,7 @@
     "response": {
       "json": {
         "code": "input-invalid",
-        "detail": "Failed to deserialize the JSON body into the target type: colour: unknown field `colour`, expected one of `scope`, `project`, `board`, `kind`, `title`, `body`, `tags`, `always`, `validFrom`, `validUntil` at line 3 column 10",
+        "detail": "Failed to deserialize the JSON body into the target type: colour: unknown field `colour`, expected one of `scope`, `project`, `board`, `kind`, `title`, `body`, `tags`, `always`, `validFrom`, `validUntil`, `why`, `howToApply`, `description` at line 3 column 10",
         "status": 422,
         "title": "Unprocessable Entity",
         "type": "urn:nullradix:problem:input-invalid"

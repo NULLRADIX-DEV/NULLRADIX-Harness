@@ -4,10 +4,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    Board, Id, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind, MemoryOrigin,
-    MemoryQuery, MemoryScope, MemorySource, MemoryState, Project, Revision, SectionEntry,
-    SectionLimit, Timestamp, Validity, Version, memory_body, memory_note, memory_section_within,
-    memory_tags, memory_title,
+    Board, Id, MemoryChanges, MemoryDetails, MemoryDraft, MemoryEntry, MemoryError, MemoryKind,
+    MemoryOrigin, MemoryQuery, MemoryScope, MemorySource, MemoryState, OriginRef, Project,
+    Revision, SectionEntry, SectionLimit, Timestamp, Validity, Version, memory_body,
+    memory_description, memory_how_to_apply, memory_note, memory_section_within, memory_tags,
+    memory_title, memory_why,
 };
 use uuid::Uuid;
 
@@ -329,6 +330,9 @@ pub struct MemoryInput {
     pub always: bool,
     pub valid_from: Option<i64>,
     pub valid_until: Option<i64>,
+    pub why: Option<String>,
+    pub how_to_apply: Option<String>,
+    pub description: Option<String>,
 }
 
 /// What an edit changes; `None` keeps a field.
@@ -342,6 +346,10 @@ pub struct MemoryPatch {
     pub always: Option<bool>,
     /// Replaces both ends of the validity.
     pub validity: Option<(Option<i64>, Option<i64>)>,
+    /// Blank text clears a field; none keeps it.
+    pub why: Option<String>,
+    pub how_to_apply: Option<String>,
+    pub description: Option<String>,
 }
 
 /// A scope or scope filter refused for the field it names.
@@ -686,7 +694,14 @@ impl MemoryService {
         refuse_tags(&input.tags).await?;
         let scope = self.scope(&input.scope).await?;
         let kind = invalid(MemoryKind::parse(&input.kind))?;
-        invalid(MemoryDraft::new(
+        let details = invalid(MemoryDetails::new(
+            input.why.as_deref(),
+            input.how_to_apply.as_deref(),
+            input.description.as_deref(),
+            None,
+            None,
+        ))?;
+        let draft = invalid(MemoryDraft::new(
             scope,
             kind,
             &input.title,
@@ -694,7 +709,8 @@ impl MemoryService {
             &input.tags,
             input.always,
             validity(input.valid_from, input.valid_until)?,
-        ))
+        ))?;
+        Ok(draft.with_details(details))
     }
 
     /// Entries of the person and of agents are active at once; agents write within a daily limit.
@@ -703,7 +719,7 @@ impl MemoryService {
         actor: &MemoryActor,
         input: &MemoryInput,
     ) -> Result<MemoryView, AppError> {
-        let draft = self.draft(input).await?;
+        let mut draft = self.draft(input).await?;
         refuse_secrets(draft_fields(&draft)).await?;
         let now = self.clock.now();
         let id = self.ids.next();
@@ -719,6 +735,7 @@ impl MemoryService {
                 );
                 // counted in the write: parallel writes cannot pass the limit together
                 check_totals(write.written_by(&writer, since).await?, &draft.body)?;
+                draft.details.origin_ref = OriginRef::from_writer(&writer);
                 MemoryEntry::by_agent(id, draft, writer, now)
             }
         };
@@ -762,6 +779,7 @@ impl MemoryService {
         if let Some(tags) = &patch.tags {
             refuse_tags(tags).await?;
         }
+        let details = self.patched_details(id, patch).await?;
         let changes = MemoryChanges {
             scope: match &patch.scope {
                 Some(scope) => Some(self.scope(scope).await?),
@@ -792,7 +810,7 @@ impl MemoryService {
                 .validity
                 .map(|(from, until)| validity(from, until))
                 .transpose()?,
-            details: None,
+            details,
         };
         let fields = self.fields_to_scan(id, &changes).await?;
         refuse_secrets(fields).await?;
@@ -800,6 +818,38 @@ impl MemoryService {
             invalid(entry.edited(changes, now))
         })
         .await
+    }
+
+    /// The details after an edit that names some of them; none when it names none.
+    async fn patched_details(
+        &self,
+        id: &str,
+        patch: &MemoryPatch,
+    ) -> Result<Option<MemoryDetails>, AppError> {
+        if patch.why.is_none() && patch.how_to_apply.is_none() && patch.description.is_none() {
+            return Ok(None);
+        }
+        let current = self.stored(parse_id(id)?).await?;
+        let kept = &current.entry.record().details;
+        let why = match &patch.why {
+            Some(text) => invalid(memory_why(Some(text)))?,
+            None => kept.why.clone(),
+        };
+        let how_to_apply = match &patch.how_to_apply {
+            Some(text) => invalid(memory_how_to_apply(Some(text)))?,
+            None => kept.how_to_apply.clone(),
+        };
+        let description = match &patch.description {
+            Some(text) => invalid(memory_description(Some(text)))?,
+            None => kept.description.clone(),
+        };
+        Ok(Some(MemoryDetails {
+            why,
+            how_to_apply,
+            description,
+            review_at: kept.review_at,
+            origin_ref: kept.origin_ref.clone(),
+        }))
     }
 
     /// The fields an edit scans: its own, or the whole entry when it reaches more readers.
@@ -1907,6 +1957,220 @@ mod tests {
             }
         }
         assert!(rows.entries.lock().is_empty());
+    }
+
+    fn detailed(why: &str, how: &str, description: &str) -> MemoryInput {
+        MemoryInput {
+            why: Some(why.to_owned()),
+            how_to_apply: Some(how.to_owned()),
+            description: Some(description.to_owned()),
+            ..input("rule", false)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_write_keeps_why_how_to_apply_and_description_and_a_person_names_no_origin() {
+        let memory = service();
+        let view = memory
+            .create(
+                &MemoryActor::Person,
+                &detailed(" Reads block \n", "On new stores.", "WAL for every store"),
+            )
+            .await
+            .unwrap();
+        let details = &view.entry.record().details;
+        assert_eq!(details.why.as_deref(), Some("Reads block"));
+        assert_eq!(details.how_to_apply.as_deref(), Some("On new stores."));
+        assert_eq!(details.description.as_deref(), Some("WAL for every store"));
+        assert_eq!(details.origin_ref, None);
+        let blank = memory
+            .create(&MemoryActor::Person, &detailed(" ", "", "  "))
+            .await
+            .unwrap();
+        assert_eq!(blank.entry.record().details, MemoryDetails::default());
+    }
+
+    #[tokio::test]
+    async fn an_agent_write_records_its_run_or_session_as_the_origin() {
+        let memory = service();
+        for (writer, origin) in [
+            ("run:r1", Some("run:r1")),
+            ("session:s9", Some("session:s9")),
+            ("claude-code:ARC", None),
+        ] {
+            let view = memory
+                .create(&agent_named(writer), &detailed("w", "h", "d"))
+                .await
+                .unwrap();
+            let record = view.entry.record();
+            assert_eq!(
+                record.details.origin_ref.as_ref().map(ToString::to_string),
+                origin.map(str::to_owned),
+                "{writer}"
+            );
+            assert_eq!(record.details.why.as_deref(), Some("w"));
+        }
+    }
+
+    #[tokio::test]
+    async fn bad_why_how_to_apply_and_description_are_named_field_problems() {
+        let memory = service();
+        let cases = [
+            (
+                detailed(&"w".repeat(4097), "", ""),
+                "memory-why-invalid",
+                "why",
+            ),
+            (
+                detailed("", &"h".repeat(4097), ""),
+                "memory-how-to-apply-invalid",
+                "howToApply",
+            ),
+            (
+                detailed("", "", "two\nlines"),
+                "memory-description-invalid",
+                "description",
+            ),
+            (
+                detailed("", "", &"d".repeat(301)),
+                "memory-description-invalid",
+                "description",
+            ),
+        ];
+        for (write, code, field) in cases {
+            let error = memory
+                .create(&MemoryActor::Person, &write)
+                .await
+                .unwrap_err();
+            assert_eq!(error.code(), code);
+            assert_eq!(error.fields()[0].field, field);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_edit_sets_clears_and_keeps_the_details_one_by_one() {
+        let memory = service();
+        let view = memory
+            .create(
+                &agent_named("run:r1"),
+                &detailed("why one", "how one", "desc one"),
+            )
+            .await
+            .unwrap();
+        let id = view.entry.id().to_string();
+        let version = view.entry.record().version;
+        let patch = MemoryPatch {
+            why: Some(String::from("why two")),
+            how_to_apply: Some(String::from("  ")),
+            ..MemoryPatch::default()
+        };
+        let edited = memory
+            .update(&MemoryActor::Person, &id, &patch, version)
+            .await
+            .unwrap();
+        let details = &edited.entry.record().details;
+        assert_eq!(details.why.as_deref(), Some("why two"));
+        assert_eq!(details.how_to_apply, None);
+        assert_eq!(details.description.as_deref(), Some("desc one"));
+        // the origin of the agent stays with the entry
+        assert_eq!(
+            details.origin_ref.as_ref().map(ToString::to_string),
+            Some(String::from("run:r1"))
+        );
+        let bad = MemoryPatch {
+            description: Some(String::from("a\nb")),
+            ..MemoryPatch::default()
+        };
+        let error = memory
+            .update(
+                &MemoryActor::Person,
+                &id,
+                &bad,
+                edited.entry.record().version,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "memory-description-invalid");
+        // an edit of other fields leaves the details alone
+        let other = MemoryPatch {
+            title: Some(String::from("Renamed")),
+            ..MemoryPatch::default()
+        };
+        let renamed = memory
+            .update(
+                &MemoryActor::Person,
+                &id,
+                &other,
+                edited.entry.record().version,
+            )
+            .await
+            .unwrap();
+        assert_eq!(renamed.entry.record().details, *details);
+    }
+
+    #[tokio::test]
+    async fn a_secret_in_why_how_to_apply_or_description_is_refused_on_write_and_edit() {
+        let memory = service();
+        let secret = format!("the token is {}", token());
+        for (write, field) in [
+            (detailed(&secret, "", ""), "why"),
+            (detailed("", &secret, ""), "howToApply"),
+            (detailed("", "", &secret), "description"),
+        ] {
+            let error = memory.create(&agent(), &write).await.unwrap_err();
+            assert_eq!(error.code(), "memory-secret", "{field}");
+            assert_eq!(error.fields()[0].field, field);
+            assert!(!mentions_the_token(&error), "{field}");
+        }
+        let view = memory
+            .create(&MemoryActor::Person, &input("rule", false))
+            .await
+            .unwrap();
+        let patch = MemoryPatch {
+            why: Some(secret),
+            ..MemoryPatch::default()
+        };
+        let error = memory
+            .update(
+                &MemoryActor::Person,
+                &view.entry.id().to_string(),
+                &patch,
+                view.entry.record().version,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "memory-secret");
+        assert_eq!(error.fields()[0].field, "why");
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_widens_an_entry_scans_the_details_it_keeps() {
+        let rows = Arc::new(Rows::default());
+        let memory = service_over(rows.clone(), Arc::new(AtomicI64::new(START)));
+        let view = memory
+            .create(&MemoryActor::Person, &input("rule", false))
+            .await
+            .unwrap();
+        // a secret that was stored before the scan existed
+        let mut record = view.entry.record().clone();
+        record.details.why = Some(format!("old key {}", token()));
+        let id = record.id;
+        rows.entries.lock().insert(id, MemoryEntry::restore(record));
+        let widen = MemoryPatch {
+            always: Some(true),
+            ..MemoryPatch::default()
+        };
+        let error = memory
+            .update(
+                &MemoryActor::Person,
+                &id.to_string(),
+                &widen,
+                view.entry.record().version,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "memory-secret");
+        assert_eq!(error.fields()[0].field, "why");
     }
 
     #[tokio::test]

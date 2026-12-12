@@ -7,6 +7,7 @@ import { Select } from '../../shared/ui/Select';
 import { boardsQuery } from '../boards/queries';
 import { projectsQuery } from '../projects/queries';
 import type { MemoryDraft } from './draft';
+import { DESCRIPTION_MAX, DETAIL_HINTS } from './details';
 import { KIND_LABELS, KINDS } from './filter';
 import type { MemoryScope } from './queries';
 
@@ -14,6 +15,9 @@ import type { MemoryScope } from './queries';
 export const FIELD_NAMES: readonly string[] = [
   'title',
   'body',
+  'description',
+  'why',
+  'howToApply',
   'kind',
   'tags',
   'scope',
@@ -47,6 +51,7 @@ export function MemoryFields({
   const projects = useQuery(projectsQuery());
   const boards = useQuery(boardsQuery());
   const errors = fieldErrors(problem);
+  const hints = DETAIL_HINTS[draft.kind];
   const name = (field: string) => `${base}-${field}`;
   const invalid = (field: string) => (errors[field] === undefined ? undefined : true);
   const about = (field: string) =>
@@ -84,6 +89,20 @@ export function MemoryFields({
       </label>
       <FieldError id={name('title-error')} message={errors['title']} />
       <label className="field">
+        <span>Description (one line, for the compact index)</span>
+        <input
+          value={draft.description}
+          autoComplete="off"
+          maxLength={DESCRIPTION_MAX}
+          aria-invalid={invalid('description')}
+          aria-describedby={about('description')}
+          onChange={(event) => {
+            onChange({ description: event.target.value });
+          }}
+        />
+      </label>
+      <FieldError id={name('description-error')} message={errors['description']} />
+      <label className="field">
         <span>Body (Markdown)</span>
         <Input
           multiline
@@ -98,6 +117,36 @@ export function MemoryFields({
         />
       </label>
       <FieldError id={name('body-error')} message={errors['body']} />
+      <label className="field">
+        <span>Why (Markdown, optional)</span>
+        <Input
+          multiline
+          rows={3}
+          value={draft.why}
+          placeholder={hints.why}
+          aria-invalid={invalid('why')}
+          {...described('why')}
+          onChange={(why) => {
+            onChange({ why });
+          }}
+        />
+      </label>
+      <FieldError id={name('why-error')} message={errors['why']} />
+      <label className="field">
+        <span>How to apply (Markdown, optional)</span>
+        <Input
+          multiline
+          rows={3}
+          value={draft.howToApply}
+          placeholder={hints.howToApply}
+          aria-invalid={invalid('howToApply')}
+          {...described('howToApply')}
+          onChange={(howToApply) => {
+            onChange({ howToApply });
+          }}
+        />
+      </label>
+      <FieldError id={name('howToApply-error')} message={errors['howToApply']} />
       <div className="mem-row">
         <div className="field">
           <span id={name('kind')}>Kind</span>

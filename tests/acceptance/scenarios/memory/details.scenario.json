@@ -1,0 +1,192 @@
+{
+  "title": "Memory entries keep why, how to apply, description and the origin that wrote them",
+  "steps": [
+    {
+      "name": "the person writes a rule with all three fields",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "Use WAL mode",
+          "body": "Open every database in WAL mode.",
+          "why": "  Readers block writers in the default journal mode.  ",
+          "howToApply": "On every new store:\n\n- set the pragma\n- test a reader during a write",
+          "description": "WAL mode for every database"
+        }
+      },
+      "save": { "rule": "json.id" }
+    },
+    {
+      "name": "an agent session writes an entry with them",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "experience",
+          "title": "Heredocs unescape backslashes",
+          "body": "Edit such files with the editor tools.",
+          "why": "The shell rewrites the escapes.",
+          "howToApply": "Any edit that holds a backslash.",
+          "description": "Backslash edits go through files"
+        },
+        "headers": { "X-Nullradix-Session": "s-1" }
+      },
+      "save": { "agent": "json.id" }
+    },
+    {
+      "name": "the agent entry names its session as the origin",
+      "http": { "method": "GET", "path": "/api/v1/memory/{{agent}}" }
+    },
+    {
+      "name": "an agent proposes through MCP with the fields",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": {
+            "name": "memory_propose",
+            "arguments": {
+              "kind": "decision",
+              "title": "Squash merges",
+              "body": "One commit per ticket.",
+              "why": "The history stays readable.",
+              "howToApply": "Merge every pull request squashed.",
+              "description": "Squash every pull request"
+            }
+          }
+        },
+        "headers": { "X-Nullradix-Session": "s-2" },
+        "keep": ["result.isError", "result.structuredContent"]
+      },
+      "save": { "mcp": "json.result.structuredContent.id" }
+    },
+    {
+      "name": "memory_get shows them after the text",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "tools/call",
+          "params": { "name": "memory_get", "arguments": { "id": "{{mcp}}" } }
+        },
+        "headers": { "X-Nullradix-Session": "s-2" },
+        "keep": ["result.isError", "result.content", "result.structuredContent"]
+      }
+    },
+    {
+      "name": "an edit replaces one field, clears one and keeps the origin",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/memory/{{agent}}",
+        "body": { "why": "The shell unescapes them.", "howToApply": "  ", "version": 1 }
+      }
+    },
+    {
+      "name": "a description of two lines is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "Bad",
+          "body": "x",
+          "description": "one\ntwo"
+        }
+      }
+    },
+    {
+      "name": "a why with a secret is refused naming the field",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/memory/{{rule}}",
+        "body": { "why": "client_secret: a8Fk3Lm9Qp2Zx7Vb", "version": 1 }
+      }
+    },
+    {
+      "name": "a how to apply with a secret from an agent is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "Leaky",
+          "body": "x",
+          "howToApply": "api_key: Zk82mQ91xLpR7vTn4Wc"
+        },
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "the export carries the fields on the opening lines",
+      "http": { "method": "GET", "path": "/api/v1/memory/export" }
+    },
+    {
+      "name": "a document whose text holds Why and How lines",
+      "file": {
+        "path": "{{WORK}}/import.md",
+        "text": "<!-- memory {\"id\":\"00000000-0000-7000-8000-000000000001\",\"scope\":\"global\",\"kind\":\"rule\",\"title\":\"Imported\"} -->\nKeep releases small.\n\n**Why:** big releases hide regressions.\n\n**How to apply:** cut a release per feature.\n<!-- /memory -->\n"
+      }
+    },
+    {
+      "name": "the import moves the lines into the fields",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/import",
+        "bodyFile": "{{WORK}}/import.md"
+      }
+    },
+    {
+      "name": "the imported entry has them as fields and a clean text",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/00000000-0000-7000-8000-000000000001"
+      }
+    },
+    {
+      "name": "the same document again changes nothing",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/import",
+        "bodyFile": "{{WORK}}/import.md"
+      }
+    },
+    {
+      "name": "a Claude memory file with front matter and the lines",
+      "file": {
+        "path": "{{WORK}}/claude/proj1/memory/heredocs.md",
+        "text": "---\nname: Heredoc escapes\ndescription: Escapes go through files\ntype: feedback\noriginSessionId: 7f3e-aa01\n---\nEdit with the editor tools.\n\n**Why:** shells unescape them.\n\n**How to apply:** any edit with a backslash.\n"
+      }
+    },
+    {
+      "name": "a Claude memory source for it",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources",
+        "body": { "kind": "claude-memory", "path": "{{WORK}}/claude" }
+      }
+    },
+    {
+      "name": "its first sync finishes",
+      "wait": { "path": "/api/v1/memory/sources", "field": "items.0.lastSyncedAt", "notNull": true }
+    },
+    {
+      "name": "the synced entry",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?origin=file",
+        "keep": ["items.0.title", "items.0.kind", "items.0.origin"]
+      },
+      "save": { "file": "json.items.0.id" }
+    },
+    {
+      "name": "it holds the fields and the session of the file",
+      "http": { "method": "GET", "path": "/api/v1/memory/{{file}}" }
+    }
+  ]
+}
