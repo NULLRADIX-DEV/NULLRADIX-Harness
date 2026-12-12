@@ -255,9 +255,8 @@ describe('RunsSection', () => {
     await open(/cargo build/);
     const output = await screen.findByRole('region', { name: 'cargo build' });
     expect(await within(output).findByText(`out ${String(total)}`)).toBeInTheDocument();
-    const view = within(output).getByRole('log', {
-      name: `Output of cargo build, ${String(total)} lines`,
-    });
+    const view = within(output).getByRole('log', { name: 'Output of cargo build' });
+    expect(view).toHaveAccessibleDescription(`${String(total)} lines`);
     expect(within(output).queryByText(/not shown/)).not.toBeInTheDocument();
     expect(view.querySelectorAll('.run-line').length).toBeLessThan(100);
     view.scrollTop = 0;

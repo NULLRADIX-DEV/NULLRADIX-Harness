@@ -6,7 +6,10 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type KeyboardEvent,
   type RefObject,
+  type TouchEvent,
+  type WheelEvent,
 } from 'react';
 import type { OutputLine } from './queries';
 
@@ -26,6 +29,8 @@ interface Lines {
 interface Placement extends Lines {
   scroller: HTMLDivElement | null;
   following: RefObject<boolean>;
+  // the line at the top of the plain log, kept for the switch to the window
+  anchor: RefObject<number | null>;
 }
 
 function lineClass(line: OutputLine): string {
@@ -57,8 +62,22 @@ function useStyleLength(
       // the font scale is a data attribute of the root element
       const changes = new MutationObserver(onChange);
       changes.observe(document.documentElement, { attributes: true });
+      // a theme or snippet stylesheet that arrives later changes the styles too
+      const sheets = new MutationObserver(onChange);
+      sheets.observe(document.head, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+      });
+      const loaded = (event: Event) => {
+        if (event.target instanceof HTMLLinkElement) onChange();
+      };
+      document.addEventListener('load', loaded, true);
       return () => {
         changes.disconnect();
+        sheets.disconnect();
+        document.removeEventListener('load', loaded, true);
       };
     },
     [scroller],
@@ -71,7 +90,7 @@ function useStyleLength(
 }
 
 // Draws only the lines in view, placed inline so a theme cannot move them out of their slot.
-function WindowedLines({ lines, count, scroller, following }: Placement) {
+function WindowedLines({ lines, count, scroller, following, anchor }: Placement) {
   const lineHeight = useStyleLength(scroller, 'lineHeight', LINE_ESTIMATE);
   const top = useStyleLength(scroller, 'paddingTop', 0);
   // an index never changes its line: lines are only appended
@@ -126,6 +145,15 @@ function WindowedLines({ lines, count, scroller, following }: Placement) {
     };
   }, [scroller, remeasure]);
 
+  // A reader who scrolled up in the plain log is put back on their line, still not following.
+  useLayoutEffect(() => {
+    const line = anchor.current;
+    anchor.current = null;
+    if (scroller && !following.current && line !== null) {
+      virtualizer.scrollToIndex(line, { align: 'start' });
+    }
+  }, [scroller, anchor, following, virtualizer]);
+
   // the reader's own scrolling decides; the library's follow gives up when a page lands mid-scroll
   const total = virtualizer.getTotalSize();
   useLayoutEffect(() => {
@@ -166,12 +194,32 @@ function WindowedLines({ lines, count, scroller, following }: Placement) {
   );
 }
 
+function distanceFromEnd(scroller: HTMLDivElement): number {
+  return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+}
+
+// The line at the top of the plain log, found by halving the lines.
+function lineAtTop(scroller: HTMLDivElement): number {
+  const rows = scroller.firstElementChild?.children;
+  const edge = scroller.getBoundingClientRect().top;
+  let low = 0;
+  let high = Math.max((rows?.length ?? 0) - 1, 0);
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((rows?.[middle]?.getBoundingClientRect().bottom ?? 0) > edge) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+}
+
 // Shows the first `count` of `lines`; none is ever dropped, a long log is only drawn in part.
 export function RunLines({ lines, count, label }: Lines & { label: string }) {
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const element = useRef<HTMLDivElement | null>(null);
   const following = useRef(true);
   const lastTop = useRef(0);
+  const touchY = useRef(0);
+  const anchor = useRef<number | null>(null);
   const windowed = count > WINDOW_FROM;
   const attach = useCallback((node: HTMLDivElement | null) => {
     element.current = node;
@@ -187,13 +235,37 @@ export function RunLines({ lines, count, label }: Lines & { label: string }) {
   // Only scrolling up leaves the end; a page that stretches the list first must not count.
   function onScroll() {
     if (!scroller) return;
-    const away = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-    if (away < FOLLOW_SLACK) following.current = true;
-    else if (scroller.scrollTop < lastTop.current) following.current = false;
-    lastTop.current = scroller.scrollTop;
+    const top = scroller.scrollTop;
+    const away = distanceFromEnd(scroller);
+    // a step up inside the slack is no return to the end, nor is a clamp when the window takes over
+    if (away < FOLLOW_SLACK) {
+      if (top >= lastTop.current) following.current = true;
+    } else if (top < lastTop.current) following.current = false;
+    lastTop.current = top;
+    if (!windowed) anchor.current = following.current ? null : lineAtTop(scroller);
   }
 
-  const placement = { lines, count, scroller, following };
+  // The scroll event of an upward move comes after the next page; the move itself stops following.
+  function leave() {
+    if (scroller && scroller.scrollTop > 0) following.current = false;
+  }
+  function onWheel(event: WheelEvent) {
+    if (event.deltaY < 0) leave();
+  }
+  function onTouchStart(event: TouchEvent) {
+    touchY.current = event.touches[0]?.clientY ?? 0;
+  }
+  function onTouchMove(event: TouchEvent) {
+    const y = event.touches[0]?.clientY ?? 0;
+    // the finger moves down while the text moves down: the view goes up
+    if (y > touchY.current) leave();
+    touchY.current = y;
+  }
+  function onKeyDown(event: KeyboardEvent) {
+    if (event.key === 'ArrowUp' || event.key === 'PageUp' || event.key === 'Home') leave();
+  }
+
+  const placement = { lines, count, scroller, following, anchor };
   return (
     <div
       ref={attach}
@@ -201,8 +273,13 @@ export function RunLines({ lines, count, label }: Lines & { label: string }) {
       role="log"
       aria-live="off"
       tabIndex={0}
-      aria-label={windowed ? `${label}, ${String(count)} lines` : label}
+      aria-label={label}
+      aria-description={windowed ? `${String(count)} lines` : undefined}
       onScroll={onScroll}
+      onWheel={onWheel}
+      onTouchStart={onTouchStart}
+      onTouchMove={onTouchMove}
+      onKeyDown={onKeyDown}
     >
       {windowed ? <WindowedLines {...placement} /> : <PlainLines lines={lines} count={count} />}
     </div>
