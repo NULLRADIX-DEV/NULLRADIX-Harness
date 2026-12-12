@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import type { ProblemFix } from '../api/problemFixes';
 import { Button } from './Button';
 import { LinkButton } from './LinkButton';
@@ -12,6 +12,8 @@ export function Alert({
   fix,
   id,
   role,
+  ref,
+  tabIndex,
 }: {
   tone: 'info' | 'warning' | 'danger';
   title: string;
@@ -22,9 +24,14 @@ export function Alert({
   id?: string;
   // Static text that must not be announced on its own: pass `note`.
   role?: 'alert' | 'status' | 'note';
+  // For a caller that moves the focus to the message.
+  ref?: Ref<HTMLDivElement>;
+  tabIndex?: number;
 }) {
   return (
     <div
+      ref={ref}
+      tabIndex={tabIndex}
       id={id}
       className={`alert alert-${tone}`}
       role={role ?? (tone === 'danger' ? 'alert' : 'status')}
