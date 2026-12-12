@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { LOG_PADDING_TOP, LOG_VIEW_HEIGHT, layOutLog, type LogLayout } from '../../test/logLayout';
 import { FakeResizeObserver } from '../../test/resizeObserver';
 import { LINE_ESTIMATE, RunLines, WINDOW_FROM } from './RunLines';
@@ -212,6 +212,68 @@ describe('RunLines', () => {
     expect(listHeight()).toBeGreaterThan(TOTAL * 24 - 100 * 24);
   });
 
+  it('ignores a change of the head that touches no stylesheet', async () => {
+    render(<RunLines lines={lines(TOTAL)} count={TOTAL} label="Output" />);
+    await settle();
+    layout.lineHeight = 24;
+    const meta = document.createElement('meta');
+    onTestFinished(() => {
+      meta.remove();
+    });
+    await act(async () => {
+      document.head.append(meta);
+      meta.setAttribute('name', 'other');
+      await Promise.resolve();
+    });
+    expect(listHeight()).toBe(TOTAL * LINE_ESTIMATE);
+  });
+
+  it('estimates again when a font has loaded', async () => {
+    const fonts = new EventTarget();
+    Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+    onTestFinished(() => {
+      Reflect.deleteProperty(document, 'fonts');
+    });
+    render(<RunLines lines={lines(TOTAL)} count={TOTAL} label="Output" />);
+    await settle();
+    layout.lineHeight = 24;
+    expect(listHeight()).toBe(TOTAL * LINE_ESTIMATE);
+    await act(async () => {
+      fonts.dispatchEvent(new Event('loadingdone'));
+      await Promise.resolve();
+    });
+    expect(listHeight()).toBeGreaterThan(TOTAL * 24 - 100 * 24);
+  });
+
+  it('stops watching the styles once the log is gone', async () => {
+    const fonts = new EventTarget();
+    Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = 'data:text/css,';
+    const sheet = document.createElement('style');
+    onTestFinished(() => {
+      Reflect.deleteProperty(document, 'fonts');
+      link.remove();
+      sheet.remove();
+    });
+    const { unmount } = render(<RunLines lines={lines(TOTAL)} count={TOTAL} label="Output" />);
+    await settle();
+    unmount();
+    const styles = vi.spyOn(window, 'getComputedStyle');
+    styles.mockClear();
+    await act(async () => {
+      document.head.append(sheet, link);
+      sheet.textContent = '.run-lines { line-height: 24px; }';
+      link.dispatchEvent(new Event('load'));
+      fonts.dispatchEvent(new Event('loadingdone'));
+      document.documentElement.dataset['fontScale'] = 'large';
+      await Promise.resolve();
+    });
+    delete document.documentElement.dataset['fontScale'];
+    expect(styles).not.toHaveBeenCalled();
+  });
+
   it('measures the lines again when the width of the log changes', async () => {
     render(<RunLines lines={lines(TOTAL)} count={TOTAL} label="Output" />);
     const before = listHeight();
@@ -230,6 +292,12 @@ describe('RunLines', () => {
     const { rerender } = render(<RunLines lines={all} count={TOTAL} label="Output" />);
     expect(log()).toHaveAccessibleName('Output');
     expect(log()).toHaveAccessibleDescription(`${String(TOTAL)} lines`);
+    // the count is a hidden element outside the log, not part of its name or its lines
+    const count = screen.getByText(`${String(TOTAL)} lines`);
+    expect(count).toHaveClass('visually-hidden');
+    expect(log()).not.toContainElement(count);
+    expect(log()).toHaveAttribute('aria-describedby', count.id);
+    expect(log()).not.toHaveAttribute('aria-description');
     rerender(<RunLines lines={all} count={TOTAL + 500} label="Output" />);
     expect(log()).toHaveAccessibleName('Output');
     expect(log()).toHaveAccessibleDescription(`${String(TOTAL + 500)} lines`);
@@ -249,14 +317,17 @@ describe('RunLines', () => {
     const gestures = {
       wheel: () => fireEvent.wheel(log(), { deltaY: -3 }),
       touch: () => {
-        fireEvent.touchStart(log(), { touches: [{ clientY: 100 }] });
-        fireEvent.touchMove(log(), { touches: [{ clientY: 110 }] });
+        fireEvent.touchStart(log(), { touches: [{ clientX: 50, clientY: 100 }] });
+        fireEvent.touchMove(log(), { touches: [{ clientX: 52, clientY: 110 }] });
       },
-      key: () => fireEvent.keyDown(log(), { key: 'ArrowUp' }),
+      'arrow key': () => fireEvent.keyDown(log(), { key: 'ArrowUp' }),
+      'page key': () => fireEvent.keyDown(log(), { key: 'PageUp' }),
+      'home key': () => fireEvent.keyDown(log(), { key: 'Home' }),
+      'shift and space': () => fireEvent.keyDown(log(), { key: ' ', shiftKey: true }),
     };
 
     // the scroll event of the move comes after the next page, so only the gesture itself is seen
-    it.each(Object.entries(gestures))('stops following on a %s up', (_name, gesture) => {
+    it.each(Object.entries(gestures))('stops following on %s', (_name, gesture) => {
       const all = lines(TOTAL + 500);
       const { rerender } = render(<RunLines lines={all} count={TOTAL} label="Output" />);
       const end = log().scrollTop;
@@ -283,9 +354,11 @@ describe('RunLines', () => {
       const all = lines(TOTAL + 500);
       const { rerender } = render(<RunLines lines={all} count={TOTAL} label="Output" />);
       fireEvent.wheel(log(), { deltaY: 3 });
-      fireEvent.touchStart(log(), { touches: [{ clientY: 110 }] });
-      fireEvent.touchMove(log(), { touches: [{ clientY: 100 }] });
+      fireEvent.touchStart(log(), { touches: [{ clientX: 50, clientY: 110 }] });
+      fireEvent.touchMove(log(), { touches: [{ clientX: 50, clientY: 100 }] });
       fireEvent.keyDown(log(), { key: 'ArrowDown' });
+      fireEvent.keyDown(log(), { key: ' ' });
+      fireEvent.keyDown(log(), { key: 'PageDown' });
       rerender(<RunLines lines={all} count={TOTAL + 500} label="Output" />);
       expect(screen.getByText(`line ${String(TOTAL + 500)}`)).toBeInTheDocument();
     });
@@ -300,6 +373,99 @@ describe('RunLines', () => {
       scrollTo(end - 3);
       rerender(<RunLines lines={all} count={TOTAL + 500} label="Output" />);
       expect(log().scrollTop).toBe(end - 3);
+    });
+
+    it('keeps following on a Ctrl and wheel up, which zooms', () => {
+      const all = lines(TOTAL + 500);
+      const { rerender } = render(<RunLines lines={all} count={TOTAL} label="Output" />);
+      fireEvent.wheel(log(), { deltaY: -3, ctrlKey: true });
+      rerender(<RunLines lines={all} count={TOTAL + 500} label="Output" />);
+      expect(screen.getByText(`line ${String(TOTAL + 500)}`)).toBeInTheDocument();
+    });
+
+    const jitter = {
+      'a tap': () => {
+        fireEvent.touchStart(log(), { touches: [{ clientX: 50, clientY: 100 }] });
+        fireEvent.touchEnd(log());
+      },
+      'a shake of a few pixels': () => {
+        fireEvent.touchStart(log(), { touches: [{ clientX: 50, clientY: 100 }] });
+        fireEvent.touchMove(log(), { touches: [{ clientX: 50, clientY: 106 }] });
+      },
+      'a swipe sideways': () => {
+        fireEvent.touchStart(log(), { touches: [{ clientX: 50, clientY: 100 }] });
+        fireEvent.touchMove(log(), { touches: [{ clientX: 150, clientY: 120 }] });
+      },
+      'a pinch': () => {
+        const fingers = [
+          { clientX: 50, clientY: 100 },
+          { clientX: 90, clientY: 100 },
+        ];
+        fireEvent.touchStart(log(), { touches: fingers });
+        fireEvent.touchMove(log(), {
+          touches: [
+            { clientX: 50, clientY: 140 },
+            { clientX: 90, clientY: 100 },
+          ],
+        });
+      },
+      'a move that reports two fingers': () => {
+        fireEvent.touchStart(log(), { touches: [{ clientX: 50, clientY: 100 }] });
+        fireEvent.touchMove(log(), {
+          touches: [
+            { clientX: 50, clientY: 140 },
+            { clientX: 90, clientY: 100 },
+          ],
+        });
+      },
+      'a second finger that joins a drag': () => {
+        fireEvent.touchStart(log(), { touches: [{ clientX: 50, clientY: 100 }] });
+        fireEvent.touchStart(log(), {
+          touches: [
+            { clientX: 50, clientY: 100 },
+            { clientX: 90, clientY: 100 },
+          ],
+        });
+        fireEvent.touchMove(log(), { touches: [{ clientX: 50, clientY: 140 }] });
+      },
+    };
+
+    it.each(Object.entries(jitter))('keeps following on %s', (_name, touch) => {
+      const all = lines(TOTAL + 500);
+      const { rerender } = render(<RunLines lines={all} count={TOTAL} label="Output" />);
+      touch();
+      rerender(<RunLines lines={all} count={TOTAL + 500} label="Output" />);
+      expect(screen.getByText(`line ${String(TOTAL + 500)}`)).toBeInTheDocument();
+    });
+
+    it.each(Object.entries(gestures))(
+      'changes nothing at the top of a log on %s',
+      (_name, gesture) => {
+        const all = lines(100);
+        const { rerender } = render(<RunLines lines={all} count={50} label="Output" />);
+        // a log that does not fill its box is not scrolled, and a move up has nowhere to go
+        log().scrollTop = 0;
+        act(() => {
+          gesture();
+        });
+        rerender(<RunLines lines={all} count={100} label="Output" />);
+        expect(log().scrollTop).toBe(100 * LINE_ESTIMATE);
+      },
+    );
+
+    it('does not follow again on a scroll event that steps up to the end, with no wheel', () => {
+      const all = lines(WINDOW_FROM);
+      const { rerender } = render(
+        <RunLines lines={all} count={WINDOW_FROM - 100} label="Output" />,
+      );
+      const end = log().scrollTop;
+      scrollTo(end);
+      scrollTo(end - 800);
+      // fewer lines shrink the list; a browser clamps the offset up to the new end and says so
+      rerender(<RunLines lines={all} count={WINDOW_FROM - 150} label="Output" />);
+      scrollTo(end - 50 * LINE_ESTIMATE);
+      rerender(<RunLines lines={all} count={WINDOW_FROM} label="Output" />);
+      expect(log().scrollTop).toBe(end - 50 * LINE_ESTIMATE);
     });
 
     it('follows again when the reader returns to the end', () => {

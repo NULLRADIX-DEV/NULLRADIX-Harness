@@ -2,6 +2,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -20,6 +21,8 @@ export const LINE_ESTIMATE = 18;
 const OVERSCAN = 20;
 // Within this many pixels of the end the view counts as following the newest line.
 const FOLLOW_SLACK = 24;
+// A finger that moves less than this many pixels is a tap, not a scroll.
+const TOUCH_SLOP = 8;
 
 interface Lines {
   lines: readonly OutputLine[];
@@ -50,6 +53,15 @@ function PlainLines({ lines, count }: Lines) {
   );
 }
 
+// A stylesheet changes the styles; a mutation of any other node of the head does not.
+function touchesStyle(record: MutationRecord): boolean {
+  const nodes = [record.target, ...record.addedNodes, ...record.removedNodes];
+  return nodes.some((node) => {
+    const element = node instanceof Element ? node : node.parentElement;
+    return element?.matches('style, link') === true;
+  });
+}
+
 // A length of the styles of the log box in pixels; it changes with the font scale and the theme.
 function useStyleLength(
   scroller: HTMLDivElement | null,
@@ -63,7 +75,9 @@ function useStyleLength(
       const changes = new MutationObserver(onChange);
       changes.observe(document.documentElement, { attributes: true });
       // a theme or snippet stylesheet that arrives later changes the styles too
-      const sheets = new MutationObserver(onChange);
+      const sheets = new MutationObserver((records) => {
+        if (records.some(touchesStyle)) onChange();
+      });
       sheets.observe(document.head, {
         childList: true,
         subtree: true,
@@ -74,10 +88,14 @@ function useStyleLength(
         if (event.target instanceof HTMLLinkElement) onChange();
       };
       document.addEventListener('load', loaded, true);
+      // a browser without the font set has no such event
+      const { fonts } = document as { fonts?: FontFaceSet };
+      fonts?.addEventListener('loadingdone', onChange);
       return () => {
         changes.disconnect();
         sheets.disconnect();
         document.removeEventListener('load', loaded, true);
+        fonts?.removeEventListener('loadingdone', onChange);
       };
     },
     [scroller],
@@ -218,7 +236,8 @@ export function RunLines({ lines, count, label }: Lines & { label: string }) {
   const element = useRef<HTMLDivElement | null>(null);
   const following = useRef(true);
   const lastTop = useRef(0);
-  const touchY = useRef(0);
+  const touch = useRef<{ x: number; y: number } | null>(null);
+  const countId = useId();
   const anchor = useRef<number | null>(null);
   const windowed = count > WINDOW_FROM;
   const attach = useCallback((node: HTMLDivElement | null) => {
@@ -250,38 +269,53 @@ export function RunLines({ lines, count, label }: Lines & { label: string }) {
     if (scroller && scroller.scrollTop > 0) following.current = false;
   }
   function onWheel(event: WheelEvent) {
-    if (event.deltaY < 0) leave();
+    // with Ctrl the wheel zooms
+    if (event.deltaY < 0 && !event.ctrlKey) leave();
   }
   function onTouchStart(event: TouchEvent) {
-    touchY.current = event.touches[0]?.clientY ?? 0;
+    const only = event.touches[0];
+    touch.current =
+      event.touches.length === 1 && only ? { x: only.clientX, y: only.clientY } : null;
   }
+  // Only one finger that moves down more than a tap, mostly straight, scrolls the view up.
   function onTouchMove(event: TouchEvent) {
-    const y = event.touches[0]?.clientY ?? 0;
-    // the finger moves down while the text moves down: the view goes up
-    if (y > touchY.current) leave();
-    touchY.current = y;
+    const only = event.touches[0];
+    if (event.touches.length !== 1 || !only || !touch.current) {
+      touch.current = null;
+      return;
+    }
+    const down = only.clientY - touch.current.y;
+    if (down > TOUCH_SLOP && down > Math.abs(only.clientX - touch.current.x)) leave();
   }
   function onKeyDown(event: KeyboardEvent) {
-    if (event.key === 'ArrowUp' || event.key === 'PageUp' || event.key === 'Home') leave();
+    const paging = event.key === 'ArrowUp' || event.key === 'PageUp' || event.key === 'Home';
+    if (paging || (event.key === ' ' && event.shiftKey)) leave();
   }
 
   const placement = { lines, count, scroller, following, anchor };
   return (
-    <div
-      ref={attach}
-      className="run-lines"
-      role="log"
-      aria-live="off"
-      tabIndex={0}
-      aria-label={label}
-      aria-description={windowed ? `${String(count)} lines` : undefined}
-      onScroll={onScroll}
-      onWheel={onWheel}
-      onTouchStart={onTouchStart}
-      onTouchMove={onTouchMove}
-      onKeyDown={onKeyDown}
-    >
-      {windowed ? <WindowedLines {...placement} /> : <PlainLines lines={lines} count={count} />}
-    </div>
+    <>
+      <div
+        ref={attach}
+        className="run-lines"
+        role="log"
+        aria-live="off"
+        tabIndex={0}
+        aria-label={label}
+        aria-describedby={windowed ? countId : undefined}
+        onScroll={onScroll}
+        onWheel={onWheel}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onKeyDown={onKeyDown}
+      >
+        {windowed ? <WindowedLines {...placement} /> : <PlainLines lines={lines} count={count} />}
+      </div>
+      {windowed && (
+        <span id={countId} className="visually-hidden">
+          {`${String(count)} lines`}
+        </span>
+      )}
+    </>
   );
 }
