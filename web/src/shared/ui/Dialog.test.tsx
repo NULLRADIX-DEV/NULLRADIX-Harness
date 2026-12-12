@@ -326,6 +326,13 @@ describe('Dialog focus', () => {
     });
 
     it('leaves the focus to a parent that restores it while the dialog closes', async () => {
+      // a frame can come before a timer set at the same time; make it come at once
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+        queueMicrotask(() => {
+          callback(performance.now());
+        });
+        return 0;
+      });
       function Panel({ onClose }: { onClose: () => void }) {
         useEffect(
           () => () => {
