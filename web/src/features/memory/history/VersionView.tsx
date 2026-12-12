@@ -49,7 +49,8 @@ export function VersionView({
       />
     );
   }
-  const { before, after } = detail.data;
+  const { before } = detail.data;
+  const after = detail.data.after ?? null;
   const fields = after === null ? [] : fieldChanges(before, after, names);
   const rows = after === null ? [] : bodyDiff(before.body, after.body);
   return (
