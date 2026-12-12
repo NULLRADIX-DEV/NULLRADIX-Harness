@@ -528,7 +528,9 @@ pub fn parse_source_file(
         MemorySourceKind::DocRepo | MemorySourceKind::Skills => MemoryKind::Doc,
         MemorySourceKind::ClaudeMemory => memory_file_kind(&front),
     };
-    let split = split_why_how(text, true, true);
+    // a memory file holds one fact; the other files hold many, so a Why there is not the file's
+    let one_fact = kind == MemorySourceKind::ClaudeMemory;
+    let split = split_why_how(text, one_fact, one_fact);
     let details = MemoryDetails {
         why: split.why,
         how_to_apply: split.how_to_apply,
@@ -861,6 +863,23 @@ mod tests {
             "---\nname: Heredocs\ndescription: Use files for escapes\ntype: feedback\n\
              originSessionId: 7f3e-aa\n---\nWrite escapes with Edit.\n"
         );
+    }
+
+    #[test]
+    fn only_a_memory_file_gives_up_its_why_and_a_file_with_two_stays_whole() {
+        let rules = "# Rules\n\nUse WAL.\n\n**Why:** speed.\n\nUse CI.\n";
+        for kind in [
+            MemorySourceKind::ClaudeMd,
+            MemorySourceKind::DocRepo,
+            MemorySourceKind::Skills,
+        ] {
+            let entry = parse(kind, "CLAUDE.md", rules);
+            assert_eq!(entry.body, rules);
+            assert_eq!(entry.details.why, None);
+        }
+        let two = "Fact.\n\n**Why:** one.\n\nMore.\n\n**Why:** two.\n";
+        let entry = parse(MemorySourceKind::ClaudeMemory, "m.md", two);
+        assert_eq!((entry.body.as_str(), &entry.details.why), (two, &None));
     }
 
     #[test]

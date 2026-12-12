@@ -74,6 +74,8 @@ struct Header<'a> {
     description: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     origin_ref: Option<String>,
+    /// Format mark: the fields above are complete, the text holds no Why or How lines to move.
+    details: u8,
 }
 
 /// The fields an import reads; anything else on the line is ignored.
@@ -96,6 +98,7 @@ struct Fields {
     how_to_apply: Option<String>,
     description: Option<String>,
     origin_ref: Option<String>,
+    details: Option<u8>,
 }
 
 fn is_marker(line: &str) -> bool {
@@ -152,6 +155,7 @@ pub(super) fn render(views: &[MemoryView], limit: usize) -> Result<String, Rende
             how_to_apply: record.details.how_to_apply.as_deref(),
             description: record.details.description.as_deref(),
             origin_ref: record.details.origin_ref.as_ref().map(ToString::to_string),
+            details: 1,
         };
         text.push_str(OPEN);
         text.push(' ');
@@ -401,6 +405,7 @@ fn plain_entry(
 }
 
 /// The details after an import: what it names wins, the rest stays as the person left it.
+// an import keeps a field its block leaves out, so it cannot clear one; originRef is taken as is
 fn merged_details(current: &MemoryDetails, incoming: MemoryDetails) -> MemoryDetails {
     MemoryDetails {
         why: incoming.why.or_else(|| current.why.clone()),
@@ -610,8 +615,13 @@ impl MemoryService {
         ) else {
             return Ok(None);
         };
-        // a field on the opening line wins; the others may stand in the text
-        let split = split_why_how(&body, fields.why.is_none(), fields.how_to_apply.is_none());
+        // a field on the opening line wins; a block without the format mark may hold them in
+        // its text, one of an export holds the text as it is
+        let split = split_why_how(
+            &body,
+            fields.details.is_none() && fields.why.is_none(),
+            fields.details.is_none() && fields.how_to_apply.is_none(),
+        );
         let Ok(details) = MemoryDetails::new(
             fields.why.as_deref().or(split.why.as_deref()),
             fields

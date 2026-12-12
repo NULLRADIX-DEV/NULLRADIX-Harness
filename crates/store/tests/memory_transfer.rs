@@ -1339,3 +1339,26 @@ async fn a_plain_claude_memory_file_brings_why_how_description_and_origin() {
     let again = plain(&fx, text, &file("memory/heredocs.md")).await;
     assert_eq!((again.unchanged, again.updated, again.added), (1, 0, 0));
 }
+
+#[tokio::test]
+async fn an_unchanged_export_imports_unchanged_although_a_body_holds_a_why_line() {
+    let fx = fixture().await;
+    let body = "Always WAL mode.\n\n**Why:** readers block writers.\n";
+    let id = create(&fx, &entry("global", "rule", "Old style", body)).await;
+    let version = fx
+        .memory
+        .get(&PERSON, &id)
+        .await
+        .unwrap()
+        .entry
+        .record()
+        .version;
+    let text = fx.memory.export(&PERSON, ScopeFilter::Any).await.unwrap();
+    assert!(text.contains("\"details\":1"), "{text}");
+    let report = fx.memory.import(&PERSON, text.into_bytes()).await.unwrap();
+    assert_eq!((report.unchanged, report.updated, report.added), (1, 0, 0));
+    let kept = fx.memory.get(&PERSON, &id).await.unwrap();
+    assert_eq!(kept.entry.record().version, version);
+    assert_eq!(kept.entry.record().body, body);
+    assert_eq!(kept.entry.record().details.why, None);
+}

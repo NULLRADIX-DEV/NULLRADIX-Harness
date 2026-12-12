@@ -26,17 +26,22 @@ function OriginText({ originRef }: { originRef: string }) {
 export function MemoryExtras({ memory }: { memory: Memory }) {
   const { description, why, howToApply, originRef } = memory;
   if (description == null && why == null && howToApply == null && originRef == null) return null;
+  const base = `mem-extra-${memory.id}`;
   return (
     <div className="mem-extras">
       {why != null && (
-        <section aria-label="Why">
-          <h3 className="mem-extra-title">Why</h3>
+        <section aria-labelledby={`${base}-why`}>
+          <h3 id={`${base}-why`} className="mem-extra-title">
+            Why
+          </h3>
           <MarkdownView source={why} diagramTitle={memory.title} />
         </section>
       )}
       {howToApply != null && (
-        <section aria-label="How to apply">
-          <h3 className="mem-extra-title">How to apply</h3>
+        <section aria-labelledby={`${base}-how`}>
+          <h3 id={`${base}-how`} className="mem-extra-title">
+            How to apply
+          </h3>
           <MarkdownView source={howToApply} diagramTitle={memory.title} />
         </section>
       )}

@@ -146,7 +146,8 @@ pub struct MemoryDto {
     /// One line for the compact index.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// `run:<id>`, `session:<id>` or `claude-session:<id>`: what wrote the entry.
+    /// `run:<id>`, `session:<id>` or `claude-session:<id>`: what wrote the entry. An import takes
+    /// the one on a block header as given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_ref: Option<String>,
     pub decision_note: Option<String>,
@@ -437,11 +438,11 @@ pub struct UpdateMemory {
     pub tags: Option<Vec<String>>,
     pub always: Option<bool>,
     pub validity: Option<ValidityDto>,
-    /// Replaces the why; blank clears it, left out keeps it.
+    /// Replaces the why; left out or null keeps it, blank clears it.
     pub why: Option<String>,
-    /// Replaces the how to apply; blank clears it, left out keeps it.
+    /// Replaces the how to apply; left out or null keeps it, blank clears it.
     pub how_to_apply: Option<String>,
-    /// Replaces the description; blank clears it, left out keeps it.
+    /// Replaces the description; left out or null keeps it, blank clears it.
     pub description: Option<String>,
     /// Version the change is based on.
     pub version: i64,

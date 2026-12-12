@@ -378,10 +378,10 @@ async fn get(
         record.body
     );
     if let Some(why) = &details.why {
-        let _ = write!(text, "\n\n**Why:** {why}");
+        let _ = write!(text, "\n\n**Why:**\n{why}");
     }
     if let Some(how) = &details.how_to_apply {
-        let _ = write!(text, "\n\n**How to apply:** {how}");
+        let _ = write!(text, "\n\n**How to apply:**\n{how}");
     }
     Ok(Outcome {
         text,
@@ -1215,11 +1215,11 @@ mod tests {
         // memory_get shows them in its text and data
         let got = tool(&api, "memory_get", json!({ "id": id })).await;
         assert!(
-            text(&got).contains("Always.\n\n**Why:** Hooks stay quiet."),
+            text(&got).contains("Always.\n\n**Why:**\nHooks stay quiet."),
             "{got}"
         );
         assert!(
-            text(&got).contains("**How to apply:** On every hook."),
+            text(&got).contains("**How to apply:**\nOn every hook."),
             "{got}"
         );
         assert_eq!(got["structuredContent"]["description"], "Quiet hooks");

@@ -897,10 +897,10 @@ fn with_details(record: &MemoryRecord) -> Cow<'_, str> {
     }
     let mut text = record.body.trim_end().to_owned();
     if let Some(why) = &details.why {
-        let _ = write!(text, "\n\n**Why:** {why}");
+        let _ = write!(text, "\n\n**Why:**\n{why}");
     }
     if let Some(how) = &details.how_to_apply {
-        let _ = write!(text, "\n\n**How to apply:** {how}");
+        let _ = write!(text, "\n\n**How to apply:**\n{how}");
     }
     Cow::Owned(text)
 }
@@ -1504,7 +1504,7 @@ mod tests {
         let text = section(&[rule], at(2)).unwrap();
         assert!(
             text.contains(
-                "Body text\n\n**Why:** Costs a day\n\\# not a heading\n\n**How to apply:** Every \
+                "Body text\n\n**Why:**\nCosts a day\n\\# not a heading\n\n**How to apply:**\nEvery \
                  release\n"
             ),
             "{text}"

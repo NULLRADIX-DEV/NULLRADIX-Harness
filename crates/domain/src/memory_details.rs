@@ -198,8 +198,8 @@ fn ends_section(line: &str) -> bool {
         || trimmed.starts_with('#')
         || trimmed.starts_with("```")
         || trimmed.starts_with("~~~")
-        || trimmed.starts_with(WHY_MARK)
-        || trimmed.starts_with(HOW_MARK)
+        || opens_with(line, WHY_MARK)
+        || opens_with(line, HOW_MARK)
 }
 
 /// The paragraph a mark on line `at` opens, and the line after it.
@@ -214,7 +214,7 @@ fn section(lines: &[&str], at: usize, mark: &str) -> (String, usize) {
     (text.trim().to_owned(), end)
 }
 
-/// Moves the first wanted `**Why:**` and `**How to apply:**` paragraph out of a text.
+/// Moves a wanted `**Why:**` and `**How to apply:**` paragraph out of a text; a mark twice stays.
 #[must_use]
 pub fn split_why_how(text: &str, want_why: bool, want_how: bool) -> SplitBody {
     let unchanged = || SplitBody {
@@ -233,19 +233,25 @@ pub fn split_why_how(text: &str, want_why: bool, want_how: bool) -> SplitBody {
     let lines: Vec<&str> = after.split('\n').collect();
     let (mut why, mut how_to_apply) = (None, None);
     let mut kept: Vec<&str> = Vec::with_capacity(lines.len());
-    let mut fence = false;
+    let fenced = fenced_lines(&lines);
+    // a mark that stands more than once belongs to several facts, so none moves
+    let wants = |mark: &str, want: bool| {
+        want && lines
+            .iter()
+            .zip(&fenced)
+            .filter(|(line, fenced)| !**fenced && opens_with(line, mark))
+            .count()
+            == 1
+    };
+    let (want_why, want_how) = (wants(WHY_MARK, want_why), wants(HOW_MARK, want_how));
     let mut at = 0;
     while at < lines.len() {
         let line = lines[at];
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fence = !fence;
-        }
-        let wanted = if fence {
+        let wanted = if fenced[at] {
             None
-        } else if want_why && why.is_none() && trimmed.starts_with(WHY_MARK) {
+        } else if want_why && why.is_none() && opens_with(line, WHY_MARK) {
             Some(WHY_MARK)
-        } else if want_how && how_to_apply.is_none() && trimmed.starts_with(HOW_MARK) {
+        } else if want_how && how_to_apply.is_none() && opens_with(line, HOW_MARK) {
             Some(HOW_MARK)
         } else {
             None
@@ -295,6 +301,44 @@ pub fn split_why_how(text: &str, want_why: bool, want_how: bool) -> SplitBody {
         why,
         how_to_apply,
     }
+}
+
+/// Whether a line opens with a mark, indented by at most three spaces.
+fn opens_with(line: &str, mark: &str) -> bool {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    indent <= 3 && line[indent..].starts_with(mark)
+}
+
+/// The fence a line opens: its character and length.
+fn fence_open(line: &str) -> Option<(char, usize)> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    let rest = &line[indent..];
+    let fence = rest.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let length = rest.chars().take_while(|c| *c == fence).count();
+    (indent <= 3 && length >= 3).then_some((fence, length))
+}
+
+/// Per line: whether it is a fence line or stands inside a fenced code block.
+fn fenced_lines(lines: &[&str]) -> Vec<bool> {
+    let mut open: Option<(char, usize)> = None;
+    lines
+        .iter()
+        .map(|line| match (open, fence_open(line)) {
+            (None, Some(fence)) => {
+                open = Some(fence);
+                true
+            }
+            // only a bare fence of the same character and at least the same length closes
+            (Some((c, n)), Some((d, m)))
+                if c == d && m >= n && line.trim().chars().all(|x| x == c) =>
+            {
+                open = None;
+                true
+            }
+            (Some(_), _) => true,
+            (None, None) => false,
+        })
+        .collect()
 }
 
 /// How an entry links: it replaces another entry, or points at a symbol or a file of the code map.
@@ -531,15 +575,37 @@ mod tests {
     }
 
     #[test]
-    fn front_matter_and_code_fences_stay_and_only_the_first_paragraph_moves() {
-        let text = "---\nname: n\n---\nRule\n```\n**Why:** in code\n```\n**Why:** first\n\
-                    **Why:** second\n";
+    fn front_matter_and_code_fences_stay_and_a_mark_standing_twice_does_not_move() {
+        let text = "---\nname: n\n---\nRule\n```\n**Why:** in code\n```\n**Why:** only\n";
         let split = split_why_how(text, true, false);
-        assert_eq!(split.why.as_deref(), Some("first"));
+        assert_eq!(split.why.as_deref(), Some("only"));
         assert_eq!(
             split.body,
-            "---\nname: n\n---\nRule\n```\n**Why:** in code\n```\n**Why:** second\n"
+            "---\nname: n\n---\nRule\n```\n**Why:** in code\n```\n"
         );
+        let twice = "Rule\n\n**Why:** a\n\nNext\n\n**Why:** b\n";
+        let split = split_why_how(twice, true, true);
+        assert_eq!((split.body.as_str(), &split.why), (twice, &None));
+    }
+
+    #[test]
+    fn a_fence_closes_only_on_a_bare_fence_of_its_character_and_length() {
+        let text =
+            "Rule\n````\n```\n**Why:** inside\n~~~~\n**Why:** still inside\n````\n**Why:** out\n";
+        let split = split_why_how(text, true, false);
+        assert_eq!(split.why.as_deref(), Some("out"));
+        assert!(split.body.contains("**Why:** inside"));
+        assert!(split.body.contains("**Why:** still inside"));
+        let short_close = "Rule\n```\n**Why:** a\n`` x\n**Why:** b\n```\n";
+        assert_eq!(split_why_how(short_close, true, false).why, None);
+    }
+
+    #[test]
+    fn an_indented_mark_moves_up_to_three_spaces_and_not_more() {
+        let three = split_why_how("Rule\n\n   **Why:** a\n", true, false);
+        assert_eq!(three.why.as_deref(), Some("a"));
+        let four = "Rule\n\n    **Why:** code block\n";
+        assert_eq!(split_why_how(four, true, false).body, four);
     }
 
     #[test]
