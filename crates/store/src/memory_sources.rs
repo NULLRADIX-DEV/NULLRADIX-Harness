@@ -1,17 +1,22 @@
+use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 
 use async_trait::async_trait;
 use nullradix_app::memory_sources::{
-    FileListing, FileText, MemorySourceRepository, SourceFiles, SourceProblem, SourceView,
-    SyncRecord, path_taken, source_missing,
+    DISCOVERY_FEED_ID, DISCOVERY_KEY, DiscoveryEdit, DiscoveryFiles, DiscoveryRepository,
+    FileListing, FileText, FoundFiles, MemorySourceRepository, SourceCounts, SourceFiles,
+    SourceProblem, SourceView, SyncRecord, path_taken, source_missing,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
+use nullradix_domain::{
+    FIND_DEPTH_MAX, FIND_ENTRIES_MAX, FIND_FILES_MAX, FIND_SKIP_DIRS, FIND_SKIP_PATHS, MemoryState,
+};
 use nullradix_domain::{
     FolderRules, Id, MemorySource, MemorySourceKind, MemorySourceRecord, SOURCE_FILE_BYTES_MAX,
     SOURCE_FILES_MAX, Timestamp, Version,
 };
-use nullradix_os::{ReadText, WalkError, WalkRules, Walked};
+use nullradix_os::{FindRules, ReadText, WalkError, WalkRules, Walked};
 use uuid::Uuid;
 
 use crate::error::{database, missed_guard, unique_violation};
@@ -234,6 +239,33 @@ impl MemorySourceRepository for Store {
         Ok(Some(change))
     }
 
+    async fn counts(&self) -> Result<HashMap<Id<MemorySource>, SourceCounts>, AppError> {
+        let active = MemoryState::Active.as_str();
+        let archived = MemoryState::Archived.as_str();
+        let rows = sqlx::query!(
+            r#"SELECT source_id AS "source_id!: Uuid", state, COUNT(*) AS "count!: i64"
+               FROM memory_entries
+               WHERE source_id IS NOT NULL AND state IN (?, ?)
+               GROUP BY source_id, state"#,
+            active,
+            archived,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        let mut counts: HashMap<Id<MemorySource>, SourceCounts> = HashMap::new();
+        for row in rows {
+            let entry = counts.entry(Id::from_uuid(row.source_id)).or_default();
+            let count = u64::try_from(row.count).unwrap_or_default();
+            if row.state == active {
+                entry.active = count;
+            } else {
+                entry.archived = count;
+            }
+        }
+        Ok(counts)
+    }
+
     async fn record_sync(
         &self,
         id: Id<MemorySource>,
@@ -385,5 +417,212 @@ impl SourceFiles for Store {
             Ok(ReadText::Skipped | ReadText::TooLarge) | Err(_) => FileText::Skipped,
             Ok(ReadText::Gone) => FileText::Gone,
         })
+    }
+}
+
+async fn stored_discovery(
+    connection: &mut sqlx::SqliteConnection,
+) -> Result<Option<String>, StoreError> {
+    Ok(
+        sqlx::query_scalar!("SELECT value FROM settings WHERE key = ?", DISCOVERY_KEY)
+            .fetch_optional(connection)
+            .await?,
+    )
+}
+
+#[async_trait]
+impl DiscoveryRepository for Store {
+    async fn read(&self) -> Result<Option<String>, AppError> {
+        let mut read = self.reader.acquire().await.map_err(database)?;
+        Ok(stored_discovery(&mut read).await?)
+    }
+
+    async fn edit(
+        &self,
+        edit: &DiscoveryEdit<'_>,
+        at: Timestamp,
+    ) -> Result<(String, Option<Change>), AppError> {
+        let mut write = self.begin().await?;
+        let before = stored_discovery(&mut write).await?;
+        let edited = edit(before.as_deref())?;
+        if before.as_deref() == Some(edited.as_str()) {
+            return Ok((edited, None));
+        }
+        let millis = at.as_millis();
+        sqlx::query!(
+            "INSERT INTO settings (key, value, version, updated_at) VALUES (?, ?, 1, ?)
+             ON CONFLICT (key) DO UPDATE
+                 SET value = excluded.value, version = version + 1,
+                     updated_at = excluded.updated_at",
+            DISCOVERY_KEY,
+            edited,
+            millis,
+        )
+        .execute(&mut *write)
+        .await
+        .map_err(database)?;
+        let change = change_feed::record(
+            &mut write,
+            Entity::MemorySource,
+            DISCOVERY_FEED_ID,
+            ChangeOp::Update,
+            at,
+        )
+        .await?;
+        write.commit().await.map_err(database)?;
+        Ok((edited, Some(change)))
+    }
+
+    async fn reset(&self, at: Timestamp) -> Result<Option<Change>, AppError> {
+        let mut write = self.begin().await?;
+        let gone = sqlx::query!("DELETE FROM settings WHERE key = ?", DISCOVERY_KEY)
+            .execute(&mut *write)
+            .await
+            .map_err(database)?
+            .rows_affected();
+        if gone == 0 {
+            return Ok(None);
+        }
+        let change = change_feed::record(
+            &mut write,
+            Entity::MemorySource,
+            DISCOVERY_FEED_ID,
+            ChangeOp::Update,
+            at,
+        )
+        .await?;
+        write.commit().await.map_err(database)?;
+        Ok(Some(change))
+    }
+}
+
+/// Files discovery looks at, below the same rules as a sync: no link is followed.
+#[async_trait]
+impl DiscoveryFiles for Store {
+    async fn claude_md_files(&self, root: &str) -> Result<FoundFiles, SourceProblem> {
+        let root = root.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let rules = FindRules {
+                names: &["CLAUDE.md"],
+                skip_dirs: FIND_SKIP_DIRS,
+                skip_paths: FIND_SKIP_PATHS,
+                max_depth: FIND_DEPTH_MAX,
+                max_files: FIND_FILES_MAX,
+                max_entries: FIND_ENTRIES_MAX,
+            };
+            match nullradix_os::find_named(Path::new(&root), &rules) {
+                Ok(found) => Ok(FoundFiles {
+                    files: found
+                        .files
+                        .iter()
+                        .map(|relative| {
+                            format!("{}/{relative}", root.trim_end_matches(['/', '\\']))
+                        })
+                        .collect(),
+                    complete: !found.truncated && found.problems == 0,
+                }),
+                Err(WalkError::Missing) => Err(SourceProblem::Missing),
+                Err(WalkError::NotFolder) => Err(SourceProblem::NotAFolder),
+                Err(WalkError::Link) => Err(SourceProblem::Link),
+                Err(WalkError::Io(error)) => Err(SourceProblem::Unreadable(io_text(&error))),
+            }
+        })
+        .await
+        .map_err(|error| SourceProblem::Unreadable(error.to_string()))?
+    }
+
+    async fn read_text(&self, path: &str) -> FileText {
+        let path = path.to_owned();
+        let read = tokio::task::spawn_blocking(move || {
+            nullradix_os::read_file(Path::new(&path), SOURCE_FILE_BYTES_MAX as u64)
+        })
+        .await;
+        match read {
+            Ok(Ok(ReadText::Text(text))) => FileText::Text(text),
+            Ok(Ok(ReadText::Gone)) => FileText::Gone,
+            // too large, not text or not readable now: the file is there, its text is of no use
+            Ok(Ok(ReadText::Skipped | ReadText::TooLarge) | Err(_)) | Err(_) => FileText::Skipped,
+        }
+    }
+
+    async fn has_markdown(&self, path: &str, rules: FolderRules) -> Result<bool, SourceProblem> {
+        let path = path.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let walk = WalkRules {
+                max_files: 1,
+                ..rules_of(&rules)
+            };
+            markdown_found(nullradix_os::walk_markdown(Path::new(&path), &walk))
+        })
+        .await
+        .map_err(|error| SourceProblem::Unreadable(error.to_string()))?
+    }
+
+    async fn is_link(&self, path: &str) -> bool {
+        let path = path.to_owned();
+        tokio::task::spawn_blocking(move || nullradix_os::is_link(Path::new(&path)))
+            .await
+            .unwrap_or(false)
+    }
+
+    async fn folder_named(
+        &self,
+        parent: &str,
+        name: &str,
+    ) -> Result<Option<String>, SourceProblem> {
+        let (parent, name) = (parent.to_owned(), name.to_owned());
+        tokio::task::spawn_blocking(move || {
+            nullradix_os::folder_named(Path::new(&parent), &name, FIND_ENTRIES_MAX)
+                .map_err(|error| SourceProblem::Unreadable(io_text(&error)))
+        })
+        .await
+        .map_err(|error| SourceProblem::Unreadable(error.to_string()))?
+    }
+}
+
+/// Whether a walk of a memory folder found Markdown; an unread part with none found is an error.
+fn markdown_found(walk: Result<Walked, WalkError>) -> Result<bool, SourceProblem> {
+    match walk {
+        // a folder that could not be read in full might hold what the unread part holds
+        Ok(walked)
+            if walked.files.is_empty() && walked.skipped.is_empty() && walked.problems > 0 =>
+        {
+            Err(SourceProblem::Unreadable(String::from(
+                "parts of the folder could not be read",
+            )))
+        }
+        Ok(walked) => Ok(!walked.files.is_empty() || !walked.skipped.is_empty()),
+        Err(WalkError::Missing | WalkError::NotFolder | WalkError::Link) => Ok(false),
+        Err(WalkError::Io(error)) => Err(SourceProblem::Unreadable(io_text(&error))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_walk_with_unread_parts_and_no_file_is_no_answer() {
+        let unread = Walked {
+            problems: 1,
+            ..Walked::default()
+        };
+        assert!(matches!(
+            markdown_found(Ok(unread)),
+            Err(SourceProblem::Unreadable(_))
+        ));
+        let some = Walked {
+            files: vec![String::from("a.md")],
+            problems: 1,
+            ..Walked::default()
+        };
+        assert!(matches!(markdown_found(Ok(some)), Ok(true)));
+        let big = Walked {
+            skipped: vec![String::from("big.md")],
+            ..Walked::default()
+        };
+        assert!(matches!(markdown_found(Ok(big)), Ok(true)));
+        assert!(matches!(markdown_found(Ok(Walked::default())), Ok(false)));
+        assert!(matches!(markdown_found(Err(WalkError::Link)), Ok(false)));
     }
 }

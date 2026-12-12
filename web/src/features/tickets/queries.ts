@@ -41,6 +41,8 @@ export const ticketsLive: ChangeRegistry = {
 export function cardsQuery(boardId: string) {
   return queryOptions({
     queryKey: ticketKeys.list(boardId),
+    // a board that failed to load tries again when the window comes back
+    refetchOnWindowFocus: (query) => query.state.status === 'error',
     queryFn: async () =>
       unwrap(await api.GET('/api/v1/cards', { params: { query: { boardId } } })).items,
   });

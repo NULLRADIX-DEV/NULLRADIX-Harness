@@ -247,8 +247,9 @@ pub use memory::{
     MemoryScopeDto, MemoryStateDto, MemorySummaryDto, MemoryVersion, UpdateMemory, ValidityDto,
 };
 pub use memory_sources::{
-    CreateMemorySource, MemoryImportDto, MemorySourceDto, MemorySourceKindDto, MemorySourceList,
-    MemorySyncDto, UpdateMemorySource,
+    CreateMemorySource, MemoryDiscoveryDto, MemoryDiscoveryOriginDto, MemoryDiscoveryReportDto,
+    MemoryDiscoverySkippedDto, MemoryImportDto, MemorySourceDto, MemorySourceEntriesDto,
+    MemorySourceKindDto, MemorySourceList, MemorySyncDto, SwitchMemorySource, UpdateMemorySource,
 };
 pub use merge::{
     MergeJobDto, MergeJobList, MergeOutcomeDto, MergePhaseDto, MergeRetryDto, RetryMerge,
@@ -578,6 +579,9 @@ fn memory_source_routes() -> OpenApiRouter<ApiState> {
             memory_sources::delete_memory_source
         ))
         .routes(routes!(memory_sources::sync_memory_source))
+        .routes(routes!(memory_sources::switch_memory_source))
+        .routes(routes!(memory_sources::discover_memory_sources))
+        .routes(routes!(memory_sources::reset_memory_discovery))
         .routes(routes!(memory_sources::export_memory))
         .routes(routes!(memory_sources::import_memory))
 }

@@ -43,7 +43,7 @@ pub use files::{
     write_private,
 };
 pub use local_time::{LocalZone, local_utc_offset_minutes};
-pub use paths::{Paths, PathsError, claude_config_dirs, home_dir};
+pub use paths::{Paths, PathsError, claude_config_dir, claude_config_dirs, home_dir, user_home};
 pub use process::{
     ProcessTree, REAPER_COMMAND, process_alive, run_reaper, spawn_detached, use_own_reaper,
 };
@@ -52,8 +52,9 @@ pub use project_settings::{
 };
 pub use secrets::{FileSecrets, SecretBackend, SecretError, system_secrets};
 pub use source_walk::{
-    FolderFile, FolderFiles, ReadText, WalkError, WalkRules, Walked, plain_file, plain_files,
-    read_file, read_markdown, read_markdown_head, replace_markdown, walk_markdown,
+    FindRules, FolderFile, FolderFiles, Found, ReadText, WalkError, WalkRules, Walked, find_named,
+    folder_named, is_link, plain_file, plain_files, read_file, read_markdown, read_markdown_head,
+    replace_markdown, walk_markdown,
 };
 #[cfg(windows)]
 pub use toast::register_toast_app;

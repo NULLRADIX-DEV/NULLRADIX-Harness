@@ -10,6 +10,7 @@ import { IconButton } from '../../../shared/ui/IconButton';
 import { Panel } from '../../../shared/ui/Panel';
 import { Select, type SelectItem } from '../../../shared/ui/Select';
 import { Skeleton, SkeletonGroup } from '../../../shared/ui/Skeleton';
+import { Switch } from '../../../shared/ui/Switch';
 import { useToast } from '../../../shared/ui/Toast';
 import { boardsQuery } from '../../boards/queries';
 import { projectsQuery } from '../../projects/queries';
@@ -22,10 +23,16 @@ import {
   memorySourcesQuery,
   useCreateMemorySource,
   useDeleteMemorySource,
+  useDiscoverMemorySources,
   useImportMemory,
   useRefreshMemory,
+  useResetMemoryDiscovery,
+  useSwitchMemorySource,
   useSyncMemorySource,
   type ImportTarget,
+  type MemoryDiscovery,
+  type MemoryDiscoveryOrigin,
+  type MemoryDiscoveryReport,
   type MemoryImport,
   type MemorySource,
   type MemorySourceKind,
@@ -48,11 +55,23 @@ const KIND_HINT: Record<MemorySourceKind, string> = {
     'Path of a ~/.claude/projects folder or of one memory folder. MEMORY.md indexes are skipped.',
 };
 
+const ORIGIN_TEXT: Record<MemoryDiscoveryOrigin, string> = {
+  'user-claude-md': 'Your CLAUDE.md',
+  'repository-claude-md': 'CLAUDE.md in a repository',
+  import: 'Imported by another file',
+  'claude-memory': 'Claude Code memory folder',
+  remember: '.remember folder',
+};
+
 const KINDS = Object.keys(KIND_TEXT) as MemorySourceKind[];
 
 const MESSAGES = {
   'memory-source-exists': 'There is already a source for this path.',
   'memory-source-not-found': 'This source no longer exists.',
+  'memory-source-discovered': 'This source was found on its own: switch it off instead.',
+  'memory-source-not-discovered': 'This source was added by hand: delete it instead.',
+  'memory-discovery-running': 'A search for sources is running right now.',
+  'memory-discovery-damaged': 'The saved switches are damaged. Reset them to go on.',
   'memory-sync-running': 'This source is being synced right now.',
   'version-conflict': 'This source changed in the meantime. The list is up to date now.',
   'decision-needs-person': 'Only the person in the app can do this.',
@@ -85,6 +104,29 @@ function scopeText(source: MemorySource): string {
   if (source.scope === 'global') return 'Everywhere';
   if (source.scope === 'project') return `Project ${source.projectKey ?? ''}`.trim();
   return `Board of ${source.projectKey ?? 'a project'}`;
+}
+
+function originText(source: MemorySource): string {
+  const found = source.discovery;
+  if (found === null || found === undefined) return KIND_TEXT[source.kind];
+  const name = found.from?.split(/[\\/]/).pop();
+  return found.origin === 'import' && name !== undefined && name !== ''
+    ? `Imported by ${name}`
+    : ORIGIN_TEXT[found.origin];
+}
+
+function countsText(source: MemorySource): string {
+  const { active, archived } = source.entries;
+  return archived > 0
+    ? `${String(active)} active, ${String(archived)} archived`
+    : `${String(active)} active`;
+}
+
+function discoveryText(found: MemoryDiscoveryReport): string {
+  const parts = [`${String(found.found)} found`, `${String(found.added)} new`];
+  if (found.missing > 0) parts.push(`${String(found.missing)} gone`);
+  if (found.skipped.length > 0) parts.push(`${String(found.skipped.length)} skipped: link`);
+  return `Search done: ${parts.join(', ')}.`;
 }
 
 function syncText(sync: MemorySync): string {
@@ -270,6 +312,28 @@ function AddDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+function ResetDialog({ onClose }: { onClose: () => void }) {
+  const reset = useResetMemoryDiscovery();
+  return (
+    <FormDialog
+      title="Reset the saved switches"
+      hint="Found sources are removed and found again; your switches are lost, so sources you switched off come back on. If the saved switches cannot be read, found sources stay as they are, like ones you added by hand."
+      submitLabel="Reset"
+      danger
+      ready
+      pending={reset.isPending}
+      onSubmit={() => {
+        reset.mutate(undefined, { onSuccess: onClose });
+      }}
+      onClose={onClose}
+    >
+      <FormError
+        message={problemMessage(reset.error, MESSAGES, 'Could not reset the saved switches.')}
+      />
+    </FormDialog>
+  );
+}
+
 function DeleteDialog({ source, onClose }: { source: MemorySource; onClose: () => void }) {
   const remove = useDeleteMemorySource();
   return (
@@ -290,17 +354,33 @@ function DeleteDialog({ source, onClose }: { source: MemorySource; onClose: () =
   );
 }
 
+function pendingNote(found: MemoryDiscovery): string {
+  const projects = found.pendingProjects.join(', ');
+  if (!found.enabled) {
+    return `Imported from outside the repository of ${projects}; switch on to use.`;
+  }
+  return found.counted
+    ? `Also imported from outside the repository of ${projects}; not used there until you approve.`
+    : `Not used: only imported from outside the repository of ${projects}; approve to use it there.`;
+}
+
 function Row({ source }: { source: MemorySource }) {
   const [deleting, setDeleting] = useState(false);
   const sync = useSyncMemorySource();
+  const toggle = useSwitchMemorySource();
   const toast = useToast();
+  const switchId = useId();
+  const found = source.discovery;
+  const discovered = found !== null && found !== undefined;
+  const on = !discovered || found.enabled;
   return (
     <li className="memory-source-row record-row">
       <div className="memory-source-line record-line">
         <strong className="record-title mono">{source.path}</strong>
         <span className="record-meta">
-          <span>{KIND_TEXT[source.kind]}</span>
+          <span>{originText(source)}</span>
           <span>{scopeText(source)}</span>
+          <span>{countsText(source)}</span>
           <span>
             {source.lastSyncedAt === null || source.lastSyncedAt === undefined
               ? 'Not synced yet'
@@ -308,10 +388,33 @@ function Row({ source }: { source: MemorySource }) {
           </span>
         </span>
         <span className="record-actions">
+          {discovered && (
+            <span className="memory-source-switch">
+              <label htmlFor={switchId}>{MEMORY_SOURCE_LABEL.enabled}</label>
+              <Switch
+                id={switchId}
+                aria-label={`${MEMORY_SOURCE_LABEL.enabled} ${source.path}`}
+                checked={on}
+                disabled={toggle.isPending}
+                onChange={(enabled) => {
+                  toggle.mutate({
+                    id: source.id,
+                    enabled,
+                    approve: enabled ? found.pendingProjects : undefined,
+                  });
+                }}
+              />
+              {toggle.isPending && (
+                <span role="status" className="memory-source-pending">
+                  Updating...
+                </span>
+              )}
+            </span>
+          )}
           <Button
             variant="ghost"
             className="small"
-            disabled={sync.isPending}
+            disabled={sync.isPending || !on}
             aria-label={`${MEMORY_SOURCE_LABEL.syncNow} ${source.path}`}
             onClick={() => {
               sync.mutate(source.id, {
@@ -323,21 +426,49 @@ function Row({ source }: { source: MemorySource }) {
           >
             {MEMORY_SOURCE_LABEL.syncNow}
           </Button>
-          <IconButton
-            icon="remove"
-            variant="ghost"
-            aria-haspopup="dialog"
-            label={`${MEMORY_SOURCE_LABEL.remove} ${source.path}`}
-            onClick={() => {
-              setDeleting(true);
-            }}
-          />
+          {(!discovered || !found.found) && (
+            <IconButton
+              icon="remove"
+              variant="ghost"
+              aria-haspopup="dialog"
+              label={`${MEMORY_SOURCE_LABEL.remove} ${source.path}`}
+              onClick={() => {
+                setDeleting(true);
+              }}
+            />
+          )}
         </span>
       </div>
+      {discovered && !found.found && (
+        <p className="muted memory-source-note">
+          Not found any more. Its entries are archived, except ones you restored, and come back if
+          the file returns.
+        </p>
+      )}
+      {discovered && found.found && found.pendingProjects.length > 0 && (
+        <p className="muted memory-source-note">
+          {pendingNote(found)}
+          {found.enabled && (
+            <Button
+              onClick={() => {
+                toggle.mutate({ id: source.id, enabled: true, approve: found.pendingProjects });
+              }}
+            >
+              {MEMORY_SOURCE_LABEL.approve}
+            </Button>
+          )}
+        </p>
+      )}
+      {discovered && found.found && !found.enabled && found.pendingProjects.length === 0 && (
+        <p className="muted memory-source-note">
+          Switched off: its entries are archived, except ones you restored, until you switch it on.
+        </p>
+      )}
       {source.lastError !== null && source.lastError !== undefined && (
         <p className="form-error memory-source-error">Last sync: {source.lastError}</p>
       )}
       <FormError message={problemMessage(sync.error, MESSAGES, 'Could not sync the source.')} />
+      <FormError message={problemMessage(toggle.error, MESSAGES, 'Could not switch the source.')} />
       {deleting && (
         <DeleteDialog
           source={source}
@@ -615,27 +746,63 @@ function Transfer() {
 
 export function MemorySourcesSection() {
   const sources = useQuery(memorySourcesQuery());
-  const items = sources.data ?? [];
+  const items = sources.data?.items ?? [];
+  const damaged = sources.data?.discoveryDamaged === true;
   const label = useSectionLabel('Memory sources');
   const [adding, setAdding] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const discover = useDiscoverMemorySources();
+  const toast = useToast();
   return (
     <Panel as="section" className="panel page-section settings-card" {...label}>
       <div className="settings-card-head">
         <p className="muted">
-          Files and folders whose Markdown becomes memory entries: a CLAUDE.md, a folder of docs or
-          the memory folders of Claude Code. They sync at start, every 10 minutes and on demand; a
-          changed file replaces the title and text of its entry but keeps your tags, scope and kind.
+          Files and folders whose Markdown becomes memory entries. Your CLAUDE.md, the CLAUDE.md
+          files of each project repository with the files they import, and the Claude Code memory
+          and .remember folders of a project are found on their own at start and every 10 minutes;
+          switch any of them off. You can add more by hand. They sync at the same times and on
+          demand; a changed file replaces the title and text of its entry but keeps your tags, scope
+          and kind.
         </p>
-        <IconButton
-          icon="add"
-          label={MEMORY_SOURCE_LABEL.add}
-          variant="primary"
-          aria-haspopup="dialog"
-          onClick={() => {
-            setAdding(true);
-          }}
-        />
+        <span className="memory-source-head-actions">
+          <Button
+            disabled={discover.isPending || damaged}
+            onClick={() => {
+              discover.mutate(undefined, {
+                onSuccess: (done) => {
+                  toast({ message: discoveryText(done), tone: 'success' });
+                },
+              });
+            }}
+          >
+            {MEMORY_SOURCE_LABEL.discover}
+          </Button>
+          <IconButton
+            icon="add"
+            label={MEMORY_SOURCE_LABEL.add}
+            variant="primary"
+            aria-haspopup="dialog"
+            onClick={() => {
+              setAdding(true);
+            }}
+          />
+        </span>
       </div>
+      <FormError
+        message={problemMessage(discover.error, MESSAGES, 'Could not search for sources.')}
+      />
+      {damaged && (
+        <div className="memory-source-damaged" role="alert">
+          <span>Saved switches are damaged; Find sources is off.</span>
+          <Button
+            onClick={() => {
+              setResetting(true);
+            }}
+          >
+            {MEMORY_SOURCE_LABEL.reset}
+          </Button>
+        </div>
+      )}
       {sources.isPending && (
         <SkeletonGroup label="memory sources" className="skeleton-stack">
           <Skeleton variant="block" height="56px" />
@@ -669,6 +836,13 @@ export function MemorySourcesSection() {
         <AddDialog
           onClose={() => {
             setAdding(false);
+          }}
+        />
+      )}
+      {resetting && (
+        <ResetDialog
+          onClose={() => {
+            setResetting(false);
           }}
         />
       )}
