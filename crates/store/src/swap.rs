@@ -50,8 +50,13 @@ fn marker_of(database: &Path) -> PathBuf {
     beside(database, MARKER)
 }
 
+/// Renames with a few retries; a pool just closed may still hold the file for a moment.
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    nullradix_os::retry_transient(|| fs::rename(from, to))
+}
+
 pub(crate) fn remove_if_present(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
+    match nullradix_os::retry_transient(|| fs::remove_file(path)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
@@ -87,9 +92,9 @@ pub(crate) const fn sync_folder(_path: &Path) -> io::Result<()> {
 fn move_with_log(from: &Path, to: &Path) -> io::Result<()> {
     remove_if_present(&shm_of(from))?;
     if present(&wal_of(from))? {
-        fs::rename(wal_of(from), wal_of(to))?;
+        rename(&wal_of(from), &wal_of(to))?;
     }
-    fs::rename(from, to)?;
+    rename(from, to)?;
     sync_folder(to)
 }
 
@@ -110,7 +115,7 @@ fn put_back(database: &Path) -> io::Result<()> {
         return move_with_log(&aside, database);
     }
     if present(&wal_of(&aside))? {
-        fs::rename(wal_of(&aside), wal_of(database))?;
+        rename(&wal_of(&aside), &wal_of(database))?;
         sync_folder(database)?;
     }
     Ok(())
@@ -155,7 +160,7 @@ pub fn swap_in(database: &Path, staged: &Path, note: &str, keep_old: bool) -> io
         remove_with_sidecars(database)
     };
     let swapped = moved.and_then(|()| {
-        fs::rename(staged, database)?;
+        rename(staged, database)?;
         sync_folder(database)
     });
     if let Err(error) = swapped {
@@ -222,7 +227,7 @@ fn keep_at(database: &Path, kept: &Path) -> io::Result<PathBuf> {
     if present(&aside)? {
         move_with_log(&aside, kept)?;
     } else if present(&wal_of(&aside))? {
-        fs::rename(wal_of(&aside), wal_of(kept))?;
+        rename(&wal_of(&aside), &wal_of(kept))?;
         sync_folder(kept)?;
     }
     remove_if_present(&marker_of(database))?;
@@ -402,6 +407,32 @@ mod tests {
         assert_eq!(read(&database), "old");
         assert_eq!(read(&wal_of(&database)), "old log");
         assert_eq!(files(dir.path()), ["nullradix.db", "nullradix.db-wal"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn swapping_back_waits_for_a_handle_that_closes_a_moment_later() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("nullradix.db");
+        let staged = dir.path().join("restore.db");
+        write(&database, "old");
+        write(&staged, "new");
+        swap_in(&database, &staged, "note", false).unwrap();
+        // read and write sharing without delete sharing: the file cannot be removed meanwhile
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&database)
+            .unwrap();
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            drop(held);
+        });
+        swap_back(&database).unwrap();
+        closer.join().unwrap();
+        assert_eq!(read(&database), "old");
+        assert_eq!(files(dir.path()), ["nullradix.db"]);
     }
 
     #[test]
