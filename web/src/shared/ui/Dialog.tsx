@@ -8,6 +8,7 @@ import {
   type SubmitEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { focusTransient } from '../lib/focus';
 import { PlainButton } from './Button';
 import { useSlotted } from './useSlotted';
 import './dialog.css';
@@ -27,6 +28,28 @@ function focusables(node: HTMLElement): HTMLElement[] {
 
 // Every form of this component carries the attribute, so a closing one finds the dialog below it.
 const MODALS = '[data-modal]';
+
+// The part of the page around an opener; it takes the focus when the opener cannot.
+const REGION = 'section, [role="region"]';
+
+// Hidden and inert controls cannot take the focus.
+function usable(node: HTMLElement): boolean {
+  if (node.closest('[inert]')) return false;
+  return typeof node.checkVisibility !== 'function' || node.checkVisibility();
+}
+
+// The first enabled control after the opener, else the region itself.
+function focusAround(opener: HTMLElement, region: HTMLElement | null) {
+  if (!region?.isConnected) return;
+  const after = opener.isConnected
+    ? focusables(region).find(
+        (item) =>
+          opener.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING && usable(item),
+      )
+    : undefined;
+  if (after) after.focus();
+  else focusTransient(region);
+}
 
 // Whether a dialog of this component holds the page right now.
 export function isModalOpen(): boolean {
@@ -68,6 +91,9 @@ export function Dialog({
   const ref = useRef<HTMLFormElement>(null);
   // read while rendering: a field with autofocus inside takes the focus before any effect runs
   const [opener] = useState(() => document.activeElement);
+  const [region] = useState(() =>
+    opener instanceof HTMLElement ? opener.closest<HTMLElement>(REGION) : null,
+  );
   const pressedOnBackdrop = useRef(false);
   const [confirming, setConfirming] = useState(false);
   const confirmTitle = useId();
@@ -91,9 +117,18 @@ export function Dialog({
       const below = Array.from(document.querySelectorAll<HTMLElement>(MODALS))
         .filter((other) => other !== node)
         .at(-1);
-      below?.focus();
+      if (below) {
+        below.focus();
+        return;
+      }
+      // a parent that restores the focus itself, or a control that took it, goes first
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (active && active !== document.body) return;
+        if (opener instanceof HTMLElement && opener !== document.body) focusAround(opener, region);
+      });
     };
-  }, [opener]);
+  }, [opener, region]);
 
   useEffect(() => {
     const node = ref.current;

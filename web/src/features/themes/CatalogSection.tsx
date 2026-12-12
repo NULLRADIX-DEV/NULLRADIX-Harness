@@ -13,6 +13,7 @@ import {
   useAddCatalogSource,
   useInstallFromCatalog,
   useRemoveCatalogSource,
+  type CatalogSource,
   type CatalogSourceStatus,
   type CatalogTheme,
 } from '../../shared/query/themeCatalog';
@@ -266,12 +267,47 @@ function AddSourceDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+function RemoveSourceDialog({
+  source,
+  version,
+  onClose,
+}: {
+  source: CatalogSource;
+  version: number;
+  onClose: () => void;
+}) {
+  const remove = useRemoveCatalogSource();
+  return (
+    <FormDialog
+      title="Remove source"
+      hint={
+        <>
+          <strong>{source.url}</strong> is no longer asked for themes. Installed themes stay.
+        </>
+      }
+      submitLabel="Remove"
+      danger
+      plain
+      ready
+      pending={remove.isPending}
+      onSubmit={() => {
+        remove.mutate({ id: source.id, version }, { onSuccess: onClose });
+      }}
+      onClose={onClose}
+    >
+      <FormError
+        message={problemMessage(remove.error, REMOVE_MESSAGES, 'Could not remove the source.')}
+      />
+    </FormDialog>
+  );
+}
+
 export function CatalogSection() {
   const sources = useQuery(catalogSourcesQuery());
   const items = sources.data?.items ?? [];
   const themes = useQuery(catalogThemesQuery(items.length > 0));
-  const remove = useRemoveCatalogSource();
   const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState<CatalogSource | null>(null);
   const liveSources = new Set(items.map((source) => source.id));
   const offeredThemes = (themes.data?.items ?? []).filter((theme) =>
     liveSources.has(theme.sourceId),
@@ -325,11 +361,11 @@ export function CatalogSection() {
             <button
               type="button"
               className="btn action-icon"
-              disabled={remove.isPending}
+              aria-haspopup="dialog"
               aria-label={`Remove source ${source.url}`}
               title={`Remove source ${source.url}`}
               onClick={() => {
-                remove.mutate({ id: source.id, version: sources.data?.version ?? 0 });
+                setRemoving(source);
               }}
             >
               <RemoveIcon />
@@ -337,9 +373,15 @@ export function CatalogSection() {
           </li>
         ))}
       </ul>
-      <FormError
-        message={problemMessage(remove.error, REMOVE_MESSAGES, 'Could not remove the source.')}
-      />
+      {removing && items.some((item) => item.id === removing.id) && (
+        <RemoveSourceDialog
+          source={removing}
+          version={sources.data?.version ?? 0}
+          onClose={() => {
+            setRemoving(null);
+          }}
+        />
+      )}
       {adding && (
         <AddSourceDialog
           onClose={() => {

@@ -18,6 +18,7 @@ import {
   type DragEvent,
   type FocusEvent,
 } from 'react';
+import { focusTransient } from '../../shared/lib/focus';
 import type { Board } from '../boards/queries';
 import type { HostAttributes } from '../../shared/ui/SlotHost';
 import { COLUMN_LABELS, byColumn } from '../tickets/labels';
@@ -661,6 +662,16 @@ export function BoardColumns({
       }),
     [],
   );
+  // Try again swaps the alert for the skeleton; the focus follows to what the retry brings
+  const retried = useRef(false);
+  const landing = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (!retried.current || status === 'pending') return;
+    retried.current = false;
+    const button = landing.current?.querySelector('button');
+    if (button) button.focus();
+    else if (container.current) focusTransient(container.current);
+  }, [status]);
   const move = useCardMove(board.id, onOpen);
   const bulk = useBulk(board.id);
   const edit = useCardEdit(board.id);
@@ -872,28 +883,35 @@ export function BoardColumns({
   }
   if (status === 'error') {
     return (
-      <Alert
-        tone="danger"
-        title="Could not load the tickets."
-        onRetry={() => {
-          void refetch();
-        }}
-      />
+      <div ref={landing} className="db-landing">
+        <Alert
+          tone="danger"
+          title="Could not load the tickets."
+          onRetry={() => {
+            retried.current = true;
+            void refetch();
+          }}
+        />
+      </div>
     );
   }
   const empty = filtering && data.length > 0 && columns.every((c) => !shown?.get(c)?.length);
   if (empty) {
     return (
-      <EmptyState
-        className="db-filter-empty"
-        title="No tickets match these filters"
-        action={<PlainButton onClick={onClearFilter}>Clear filters</PlainButton>}
-      />
+      <div ref={landing} className="db-landing">
+        <EmptyState
+          className="db-filter-empty"
+          title="No tickets match these filters"
+          action={<PlainButton onClick={onClearFilter}>Clear filters</PlainButton>}
+        />
+      </div>
     );
   }
   return (
     <div
       ref={mountBoard}
+      role="group"
+      aria-label="Tickets"
       className="columns db-columns"
       style={template}
       data-density={density}

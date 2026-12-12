@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type {
@@ -6,6 +6,7 @@ import type {
   CatalogSourceStatus,
   CatalogTheme,
 } from '../../shared/query/themeCatalog';
+import { catalogSourcesQuery } from '../../shared/query/themeCatalog';
 import { confirmation, fakeApi, json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 
@@ -287,9 +288,48 @@ describe('CatalogSection', () => {
     const api = catalogServer({ sources: [source('aaaaaaaaaaaa', URL_A)], themes: [] });
     renderApp('/settings#themes');
     await userEvent.click(await screen.findByRole('button', { name: `Remove source ${URL_A}` }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Remove source' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
     await screen.findByText(/No source yet/);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     const [request] = api.requests('DELETE /api/v1/theme-catalog/sources/aaaaaaaaaaaa');
     expect(new URL(request?.url ?? '').searchParams.get('version')).toBe('1');
+    // the remove button went with the source: the section takes the focus, not the page
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Theme catalog' })).toHaveFocus();
+    });
+  });
+
+  it('closes the confirm when the source is gone meanwhile', async () => {
+    const api = catalogServer({ sources: [source('aaaaaaaaaaaa', URL_A)], themes: [] });
+    const { queryClient } = renderApp('/settings#themes');
+    await userEvent.click(await screen.findByRole('button', { name: `Remove source ${URL_A}` }));
+    await screen.findByRole('alertdialog', { name: 'Remove source' });
+    // another window removed it
+    api.set('GET /api/v1/theme-catalog/sources', () => json(200, { items: [], version: 2 }));
+    await act(() => queryClient.invalidateQueries({ queryKey: catalogSourcesQuery().queryKey }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    });
+    expect(api.requests('DELETE /api/v1/theme-catalog/sources/aaaaaaaaaaaa')).toHaveLength(0);
+  });
+
+  it('asks before removing a source and keeps it when cancelled', async () => {
+    const api = catalogServer({ sources: [source('aaaaaaaaaaaa', URL_A)], themes: [] });
+    renderApp('/settings#themes');
+    const opener = await screen.findByRole('button', { name: `Remove source ${URL_A}` });
+    await userEvent.click(opener);
+    const dialog = await screen.findByRole('alertdialog', { name: 'Remove source' });
+    expect(within(dialog).getByText(URL_A)).toBeInTheDocument();
+    expect(api.requests('DELETE /api/v1/theme-catalog/sources/aaaaaaaaaaaa')).toHaveLength(0);
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    });
+    expect(api.requests('DELETE /api/v1/theme-catalog/sources/aaaaaaaaaaaa')).toHaveLength(0);
+    expect(screen.getByRole('list', { name: 'Catalog sources' })).toHaveTextContent(URL_A);
+    expect(opener).toHaveFocus();
   });
 
   it('fetches the catalog again only on request', async () => {
