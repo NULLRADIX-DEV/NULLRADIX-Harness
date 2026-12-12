@@ -92,7 +92,10 @@ async fn fixture() -> Fixture {
         Arc::new(UuidV7Generator),
         signal.clone(),
     ));
-    let context = Arc::new(SessionContext::new(memory.clone(), boards.clone()));
+    // a loaded machine must not make the build give up
+    let context = Arc::new(
+        SessionContext::new(memory.clone(), boards.clone()).with_wait(Duration::from_secs(30)),
+    );
     let sessions = Arc::new(SessionService::new(
         store.clone(),
         runners,
@@ -271,8 +274,8 @@ async fn run_prompts_keep_their_32_kib() {
 #[tokio::test]
 async fn the_whole_context_fits_the_hook_limit_and_lists_what_did_not_fit() {
     let f = fixture().await;
-    // two bytes to the character, so counting bytes would halve what fits
-    let body = "\u{e9}".repeat(1500);
+    // four bytes and two UTF-16 units to the character, as the hook reader counts them
+    let body = "\u{1F600}".repeat(750);
     for n in 0..10 {
         f.write(None, "rule", &format!("Big rule {n}"), &body, true)
             .await;
@@ -293,10 +296,10 @@ async fn the_whole_context_fits_the_hook_limit_and_lists_what_did_not_fit() {
         .await
         .unwrap();
     let text = reply.additional_context.unwrap();
-    let chars = text.chars().count();
-    assert!(chars <= CONTEXT_MAX, "{chars} characters");
-    // the room is used: a byte count would stop far earlier
-    assert!(chars > 6_000, "{chars} characters");
+    let units = text.encode_utf16().count();
+    assert!(units <= CONTEXT_MAX, "{units} UTF-16 units");
+    // the room is used: counting bytes would stop far earlier
+    assert!(units > 6_000, "{units} UTF-16 units");
     assert!(
         text.starts_with(&format!("{}\n{long}\n\n## Memory", lines())),
         "{text}"
@@ -396,7 +399,7 @@ async fn a_run_keeps_the_memory_of_its_prompt_and_is_not_told_twice() {
     );
 }
 
-/// A hook service whose memory build gives up after a millisecond.
+/// A hook service whose memory build gives up at once, for builds that never finish anyway.
 fn hasty(f: &Fixture, hint: Told) -> HookService {
     let context =
         SessionContext::new(f.memory.clone(), f.boards.clone()).with_wait(Duration::from_millis(1));
@@ -452,9 +455,9 @@ async fn a_failing_memory_build_leaves_the_code_map_hint_in_place() {
         .await
         .unwrap();
     f.sessions.settled().await;
-    // the build gives up after a millisecond, which a database call cannot meet
+    // the folder of this start is never located, so the build cannot finish
     let reply = hooks
-        .receive(&start(2, "second", "/work/arches", None))
+        .receive(&start(2, "first", "/work/pending", None))
         .await
         .unwrap();
     assert_eq!(
@@ -467,8 +470,8 @@ async fn a_failing_memory_build_leaves_the_code_map_hint_in_place() {
 async fn the_code_map_hint_and_the_memory_are_looked_up_at_once() {
     let f = fixture().await;
     f.filled().await;
-    // each takes 400 ms, one after the other they would take 800 ms
-    let pause = Duration::from_millis(400);
+    // each takes 1.5 s, one after the other they would take 3 s
+    let pause = Duration::from_millis(1500);
     let context = SessionContext::new(f.memory.clone(), f.boards.clone()).with_wait(pause);
     let hooks = HookService::new(f.store.clone(), Arc::new(SystemClock))
         .with_sessions(f.sessions.clone())
@@ -479,7 +482,7 @@ async fn the_code_map_hint_and_the_memory_are_looked_up_at_once() {
         .await
         .unwrap();
     f.sessions.settled().await;
-    // the folder of the second start is never located, so its memory waits out its 400 ms
+    // the folder of the second start is never located, so its memory waits out its 1.5 s
     let began = std::time::Instant::now();
     let reply = hooks
         .receive(&start(2, "first", "/work/pending", None))
@@ -490,7 +493,7 @@ async fn the_code_map_hint_and_the_memory_are_looked_up_at_once() {
         reply.additional_context,
         Some(format!("{}\nthe code is mapped", lines()))
     );
-    assert!(took < Duration::from_millis(780), "took {took:?}");
+    assert!(took < pause.mul_f32(1.5), "took {took:?}");
 }
 
 #[tokio::test]
@@ -505,4 +508,24 @@ async fn a_replayed_start_is_recorded_without_building_anything() {
     assert!(f.sessions.get("kept").await.is_ok());
     let again = f.hooks.receive(&event).await.unwrap();
     assert!(again.additional_context.is_some());
+}
+
+#[tokio::test]
+async fn a_run_gets_the_code_map_hint_alone_under_its_own_name() {
+    let f = fixture().await;
+    f.filled().await;
+    f.hooks
+        .receive(&start(1, "run-session", "/work/arches", None))
+        .await
+        .unwrap();
+    f.sessions.settled().await;
+    let reply = f
+        .hooks
+        .receive(&start(2, "run-session", "/work/arches", Some("run-1")))
+        .await
+        .unwrap();
+    assert_eq!(
+        reply.additional_context.as_deref(),
+        Some("NULLRADIX code map: the code is mapped")
+    );
 }

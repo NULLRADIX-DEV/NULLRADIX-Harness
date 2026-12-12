@@ -277,7 +277,7 @@ async fn a_session_is_told_once_it_is_placed_in_its_repository() {
         .unwrap();
     assert_eq!(
         second.additional_context.as_deref(),
-        Some("the code is mapped")
+        Some("NULLRADIX code map: the code is mapped")
     );
     assert_eq!(
         second.env.get(SESSION_VAR).map(String::as_str),

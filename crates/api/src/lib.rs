@@ -1557,7 +1557,9 @@ pub(crate) mod tests {
                     nullradix_app::session_context::SessionContext::new(
                         memory.clone(),
                         boards.clone(),
-                    ),
+                    )
+                    // a loaded machine must not make a session start give up on its memory
+                    .with_wait(std::time::Duration::from_secs(30)),
                 )),
         );
         let logins = test_logins(&accounts);

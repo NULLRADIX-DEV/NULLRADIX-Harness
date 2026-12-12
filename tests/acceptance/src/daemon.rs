@@ -34,6 +34,7 @@ const SCRUBBED: &[&str] = &[
     "NULLRADIX_RUN",
     "NULLRADIX_SESSION",
     "NULLRADIX_HOOK_DEADLINE_MS",
+    "NULLRADIX_SESSION_CONTEXT_WAIT_MS",
     "CLAUDE_CODE_ENTRYPOINT",
     "CLAUDE_ENV_FILE",
     "ANTHROPIC_API_KEY",
@@ -334,6 +335,8 @@ fn command(program: &Path, home: &Path, env: &BTreeMap<String, String>) -> Comma
         .env("NULLRADIX_PROFILE", "dev")
         .env("NULLRADIX_PERSON", "tester")
         .env("NULLRADIX_NO_DEFAULT_THEME_CATALOG", "true")
+        // a loaded machine must not make a session start give up on its memory
+        .env("NULLRADIX_SESSION_CONTEXT_WAIT_MS", "30000")
         // transcripts are read below `projects` of this folder only
         .env("CLAUDE_CONFIG_DIR", home.join("work").join("claude-config"))
         .envs(env);

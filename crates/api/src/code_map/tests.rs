@@ -1037,6 +1037,7 @@ async fn placed_session(m: &Mapped, session: &str, cwd: &str) {
 fn map_hint(reply: &Value) -> Option<String> {
     let text = reply["additionalContext"].as_str()?;
     text.lines()
+        .map(|line| line.strip_prefix("NULLRADIX code map: ").unwrap_or(line))
         .find(|line| line.starts_with("The code of"))
         .map(str::to_owned)
 }

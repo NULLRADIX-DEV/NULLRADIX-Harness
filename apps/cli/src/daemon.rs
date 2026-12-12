@@ -391,7 +391,7 @@ async fn serve(
         sessions: sessions.clone(),
     }));
     let memory = memory_service(&store, &signal);
-    let session_context = Arc::new(SessionContext::new(memory.clone(), board.boards.clone()));
+    let session_context = Arc::new(session_context(memory.clone(), board.boards.clone()));
     let hooks = start_hooks(
         config,
         &store,
@@ -861,6 +861,21 @@ fn dispatcher_config_service(store: &Store, signal: &ChangeSignal) -> Arc<Dispat
         Arc::new(UuidV7Generator),
         signal.clone(),
     ))
+}
+
+/// The memory of session starts; debug builds let the tests lengthen its wait.
+fn session_context(memory: Arc<MemoryService>, boards: Arc<BoardService>) -> SessionContext {
+    let context = SessionContext::new(memory, boards);
+    if !cfg!(debug_assertions) {
+        return context;
+    }
+    match std::env::var("NULLRADIX_SESSION_CONTEXT_WAIT_MS")
+        .ok()
+        .and_then(|millis| millis.parse::<u64>().ok())
+    {
+        Some(millis) => context.with_wait(Duration::from_millis(millis)),
+        None => context,
+    }
 }
 
 fn memory_service(store: &Store, signal: &ChangeSignal) -> Arc<MemoryService> {

@@ -11,10 +11,11 @@ use crate::memory::MemoryService;
 
 const MEMORY_LINE: &str = "NULLRADIX memory: write notes worth keeping with the memory_propose \
     tool of the NULLRADIX memory server instead of local memory files.";
+const CODE_HINT_PREFIX: &str = "NULLRADIX code map: ";
 const CODE_LINE: &str = "NULLRADIX code map: ask the code_* tools of the NULLRADIX memory server \
     about code structure before you read code.";
 
-/// Claude Code keeps 10,000 characters of a hook's context and files the rest away.
+/// Claude Code keeps 10,000 characters (UTF-16 units) of a hook context and files the rest away.
 pub const CONTEXT_MAX: usize = 9_500;
 /// What the code map hint may take; its longest form is a little over 600 characters.
 const CODE_HINT_ROOM: usize = 700;
@@ -39,11 +40,21 @@ fn hint_lines() -> String {
     format!("{MEMORY_LINE}\n{CODE_LINE}")
 }
 
+fn utf16(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// The code map hint of a start that gets no memory text, such as a run; it names itself.
+#[must_use]
+pub fn alone(code_hint: &str) -> String {
+    format!("{CODE_HINT_PREFIX}{code_hint}")
+}
+
 /// The hint lines, the code map hint if it fits its room, then the Memory section.
 #[must_use]
 pub fn assemble(code_hint: Option<&str>, section: Option<&str>) -> String {
     let mut text = hint_lines();
-    if let Some(hint) = code_hint.filter(|hint| hint.chars().count() <= CODE_HINT_ROOM) {
+    if let Some(hint) = code_hint.filter(|hint| utf16(hint) <= CODE_HINT_ROOM) {
         text.push('\n');
         text.push_str(hint.trim());
     }
@@ -86,8 +97,8 @@ impl SessionContext {
     async fn build(&self, cwd: &str) -> Result<Option<String>, AppError> {
         let project = self.boards.local_project_at(cwd).await?;
         // two newlines before and after the section leave the rest of the text its room
-        let used = hint_lines().chars().count() + CODE_HINT_ROOM + 4;
-        let limit = SectionLimit::chars(CONTEXT_MAX.saturating_sub(used));
+        let used = utf16(&hint_lines()) + CODE_HINT_ROOM + 4;
+        let limit = SectionLimit::utf16(CONTEXT_MAX.saturating_sub(used));
         self.memory.section_within(project, None, limit).await
     }
 }

@@ -818,29 +818,29 @@ fn entry_block(record: &MemoryRecord, scope: &str) -> String {
     )
 }
 
-/// How large a Memory section may be, in bytes for prompts or in characters for hook output.
+/// How large a Memory section may be: in bytes for prompts, in UTF-16 units for hook output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SectionLimit {
     max: usize,
-    chars: bool,
+    utf16: bool,
 }
 
 impl SectionLimit {
     /// What a run prompt takes: 32 KiB.
     pub const PROMPT: Self = Self {
         max: MEMORY_SECTION_MAX,
-        chars: false,
+        utf16: false,
     };
 
-    /// At most `max` characters, for text whose reader counts characters.
+    /// At most `max` UTF-16 units, as JavaScript counts the length of a string.
     #[must_use]
-    pub const fn chars(max: usize) -> Self {
-        Self { max, chars: true }
+    pub const fn utf16(max: usize) -> Self {
+        Self { max, utf16: true }
     }
 
     fn size(self, text: &str) -> usize {
-        if self.chars {
-            text.chars().count()
+        if self.utf16 {
+            text.encode_utf16().count()
         } else {
             text.len()
         }
@@ -1376,6 +1376,32 @@ mod tests {
         assert!(text.contains("memory_search"));
     }
 
+    #[test]
+    fn a_hook_section_counts_utf16_units_as_a_script_counts_its_length() {
+        // an emoji is one character, two UTF-16 units and four bytes
+        let entries: Vec<MemoryEntry> = (1..=6)
+            .map(|n| {
+                let mut item = draft(MemoryKind::Rule, &format!("Rule {n}"), true);
+                item.body = "\u{1F600}".repeat(400);
+                MemoryEntry::by_person(id(n), item, at(1))
+            })
+            .collect();
+        let items: Vec<SectionEntry<'_>> = entries
+            .iter()
+            .map(|entry| SectionEntry {
+                entry,
+                scope: "global",
+            })
+            .collect();
+        let text = memory_section_within(&items, at(2), SectionLimit::utf16(4_000)).unwrap();
+        assert!(text.encode_utf16().count() <= 4_000, "{text}");
+        // counting characters would let in twice as much
+        assert!(text.chars().count() < 2_500, "{text}");
+        assert!(text.contains("Not shown for lack of room"), "{text}");
+        // the prompt limit counts bytes and holds all six
+        let all = memory_section(&items, at(2)).unwrap();
+        assert!(!all.contains("Not shown for lack of room"), "{all}");
+    }
     #[test]
     fn a_body_cannot_break_out_of_its_entry() {
         let mut tricky = draft(MemoryKind::Rule, "Tricky", true);

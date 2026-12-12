@@ -7,7 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use nullradix_domain::{HookError, HookEvent, HookKind, Id, Repository, Timestamp};
 
-use crate::session_context::{SessionContext, assemble};
+use crate::session_context::{SessionContext, alone, assemble};
 use crate::sessions::SessionService;
 use crate::{AppError, Clock};
 
@@ -135,7 +135,7 @@ impl HookService {
             reply.env = env;
             reply.additional_context = match memory {
                 Some(section) => Some(assemble(hint.as_deref(), section.as_deref())),
-                None => hint,
+                None => hint.as_deref().map(alone),
             };
         }
         Ok(reply)

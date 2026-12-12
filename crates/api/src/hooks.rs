@@ -504,9 +504,9 @@ mod tests {
         }
         let cwd = if cfg!(windows) { "C:\\repo" } else { "/repo" };
         let text = context(&start(&api, cwd, None).await);
-        let chars = text.chars().count();
+        let chars = text.encode_utf16().count();
         // Claude Code files away hook context beyond 10,000 characters
-        assert!(chars <= 9_500, "{chars} characters");
+        assert!(chars <= 9_500, "{chars} UTF-16 units");
         assert!(text.contains("Not shown for lack of room"), "{text}");
         assert!(
             text.ends_with("write new ones with memory_propose."),
