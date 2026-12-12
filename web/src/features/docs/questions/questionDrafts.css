@@ -1,0 +1,23 @@
+/* Open questions of a document: the questions made so far and what a tile says about its refusal */
+.qdraft-made ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.qdraft-made li {
+  overflow-wrap: anywhere;
+}
+
+.qdraft-made-problem {
+  display: block;
+  font-size: var(--text-sm);
+}
+
+.qdraft-tile-problem {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}

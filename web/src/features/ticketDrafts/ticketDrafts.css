@@ -118,6 +118,11 @@
   border: 0;
 }
 
+/* the text fields of both dialogs read in the prose font */
+.draft-fields textarea {
+  font-family: inherit;
+}
+
 .draft-detail-head {
   display: flex;
   gap: var(--space-3);
