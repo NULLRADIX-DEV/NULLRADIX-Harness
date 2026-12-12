@@ -25,6 +25,7 @@ export const KIND_LABELS: Readonly<Record<MemoryKind, string>> = {
   knowledge: 'Knowledge',
   doc: 'Doc',
   experience: 'Experience',
+  journal: 'Journal',
 };
 
 // What the page filters on; all of it lives in the address.

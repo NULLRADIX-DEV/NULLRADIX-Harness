@@ -197,11 +197,11 @@
     "response": {
       "json": {
         "code": "memory-kind-invalid",
-        "detail": "kind idea is invalid; allowed: rule, constraint, decision, knowledge, doc, experience",
+        "detail": "kind idea is invalid; allowed: rule, constraint, decision, knowledge, doc, experience, journal",
         "errors": [
           {
             "field": "kind",
-            "message": "kind idea is invalid; allowed: rule, constraint, decision, knowledge, doc, experience"
+            "message": "kind idea is invalid; allowed: rule, constraint, decision, knowledge, doc, experience, journal"
           }
         ],
         "status": 422,

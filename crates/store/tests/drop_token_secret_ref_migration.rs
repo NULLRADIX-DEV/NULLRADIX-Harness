@@ -43,6 +43,21 @@ fn before_migration() -> Migrator {
     }
 }
 
+/// The migrations up to and including the one under test, so later ones change nothing it checks.
+fn through_migration() -> Migrator {
+    let all = sqlx::migrate!("./migrations");
+    let kept = all
+        .migrations
+        .iter()
+        .filter(|migration| migration.version <= MIGRATION)
+        .cloned()
+        .collect::<Vec<_>>();
+    Migrator {
+        migrations: Cow::Owned(kept),
+        ..Migrator::DEFAULT
+    }
+}
+
 async fn columns(pool: &SqlitePool) -> Vec<String> {
     sqlx::query(
         "SELECT name || ':' || type || ':' || \"notnull\" || ':' || ifnull(dflt_value, '-') || ':' || pk \
@@ -180,7 +195,7 @@ async fn the_column_is_gone_and_every_other_column_stays_as_it_was() {
             .any(|key| key.starts_with("account_secrets:"))
     );
 
-    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    through_migration().run(&pool).await.unwrap();
 
     let after = columns(&pool).await;
     let expected: Vec<String> = before
@@ -206,7 +221,7 @@ async fn the_column_is_gone_and_every_other_column_stays_as_it_was() {
 #[tokio::test]
 async fn accounts_vault_and_secrets_survive_with_kinds_versions_and_ciphertext() {
     let pool = old_database().await;
-    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    through_migration().run(&pool).await.unwrap();
 
     let accounts = sqlx::query(
         "SELECT id, slug, kind, name, config_dir, enabled, is_fallback, position, \
@@ -271,7 +286,7 @@ async fn accounts_vault_and_secrets_survive_with_kinds_versions_and_ciphertext()
 #[tokio::test]
 async fn the_default_account_survives_and_the_constraints_still_hold() {
     let pool = old_database().await;
-    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    through_migration().run(&pool).await.unwrap();
 
     let default = sqlx::query(
         "SELECT slug, name, config_dir, enabled, is_fallback, position, kind, version \
@@ -318,7 +333,7 @@ async fn the_default_account_survives_and_the_constraints_still_hold() {
 #[tokio::test]
 async fn deleting_an_account_still_cascades_its_secrets_and_the_key_still_binds() {
     let pool = old_database().await;
-    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    through_migration().run(&pool).await.unwrap();
     assert_eq!(secret_rows(&pool).await, 3);
 
     sqlx::query("DELETE FROM claude_accounts WHERE id = ?")

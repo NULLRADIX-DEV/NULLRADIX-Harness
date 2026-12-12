@@ -8,9 +8,9 @@ use nullradix_app::memory::{
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
-    Board, BodyReferences, EntrySource, GraphEntry, GraphSource, Id, MemoryEntry, MemoryKind,
-    MemoryOrigin, MemoryRecord, MemoryScope, MemorySource, MemoryState, Project, SOURCE_KEPT_NOTE,
-    SourceFrontMatter, Timestamp, Validity, Version, memory_summary,
+    Board, BodyReferences, EntrySource, GraphEntry, GraphSource, Id, MemoryDetails, MemoryEntry,
+    MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope, MemorySource, MemoryState, OriginRef,
+    Project, SOURCE_KEPT_NOTE, SourceFrontMatter, Timestamp, Validity, Version, memory_summary,
 };
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection, Transaction};
 use uuid::Uuid;
@@ -92,6 +92,11 @@ struct Row {
     created_at: i64,
     updated_at: i64,
     version: i64,
+    why: Option<String>,
+    how_to_apply: Option<String>,
+    description: Option<String>,
+    review_at: Option<i64>,
+    origin_ref: Option<String>,
     project_key: Option<String>,
 }
 
@@ -117,6 +122,16 @@ impl Row {
                 _ => None,
             },
             validity: validity_of(self.valid_from, self.valid_until),
+            details: MemoryDetails {
+                why: self.why,
+                how_to_apply: self.how_to_apply,
+                description: self.description,
+                review_at: self.review_at.map(Timestamp::from_millis),
+                origin_ref: self
+                    .origin_ref
+                    .map(|text| OriginRef::parse(&text).map_err(|_| corrupt("origin reference")))
+                    .transpose()?,
+            },
             decided_at: self.decided_at.map(Timestamp::from_millis),
             decision_note: self.decision_note,
             created_at: Timestamp::from_millis(self.created_at),
@@ -142,8 +157,8 @@ async fn views(
                m.board_id AS "board_id: Uuid", m.kind, m.state, m.title, m.body, m.tags,
                m.always, m.origin, m.proposed_by, m.source_id AS "source_id: Uuid", m.source_path,
                m.source_hash, m.valid_from, m.valid_until, m.decided_at,
-               m.decision_note, m.created_at, m.updated_at, m.version,
-               p.key AS "project_key?"
+               m.decision_note, m.created_at, m.updated_at, m.version, m.why, m.how_to_apply,
+               m.description, m.review_at, m.origin_ref, p.key AS "project_key?"
            FROM json_each(?1) j
            JOIN memory_entries m ON m.seq = j.value
            LEFT JOIN projects p ON p.id = m.project_id
@@ -560,6 +575,8 @@ struct Columns {
     valid_from: Option<i64>,
     valid_until: Option<i64>,
     decided_at: Option<i64>,
+    review_at: Option<i64>,
+    origin_ref: Option<String>,
 }
 
 fn columns(record: &MemoryRecord) -> Columns {
@@ -574,6 +591,8 @@ fn columns(record: &MemoryRecord) -> Columns {
         valid_from: record.validity.from.map(Timestamp::as_millis),
         valid_until: record.validity.until.map(Timestamp::as_millis),
         decided_at: record.decided_at.map(Timestamp::as_millis),
+        review_at: record.details.review_at.map(Timestamp::as_millis),
+        origin_ref: record.details.origin_ref.as_ref().map(ToString::to_string),
     }
 }
 
@@ -623,8 +642,9 @@ impl MemoryWrite for Write {
             "INSERT INTO memory_entries (id, scope, project_id, board_id, kind, state, title,
                  body, tags, always, origin, proposed_by, source_id, source_path, source_hash,
                  valid_from, valid_until, decided_at, decision_note, created_at, updated_at,
-                 version)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 version, why, how_to_apply, description, review_at, origin_ref)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                 ?)",
             id,
             values.scope,
             values.project,
@@ -647,6 +667,11 @@ impl MemoryWrite for Write {
             created_at,
             updated_at,
             version,
+            record.details.why,
+            record.details.how_to_apply,
+            record.details.description,
+            values.review_at,
+            values.origin_ref,
         )
         .execute(&mut *self.0)
         .await
@@ -674,7 +699,8 @@ impl MemoryWrite for Write {
              SET scope = ?, project_id = ?, board_id = ?, kind = ?, state = ?, title = ?,
                  body = ?, tags = ?, always = ?, source_hash = COALESCE(?, source_hash),
                  valid_from = ?, valid_until = ?, decided_at = ?, decision_note = ?,
-                 updated_at = ?, version = ?
+                 updated_at = ?, version = ?, why = ?, how_to_apply = ?, description = ?,
+                 review_at = ?, origin_ref = ?
              WHERE id = ? AND version = ?",
             values.scope,
             values.project,
@@ -692,6 +718,11 @@ impl MemoryWrite for Write {
             record.decision_note,
             updated_at,
             version,
+            record.details.why,
+            record.details.how_to_apply,
+            record.details.description,
+            values.review_at,
+            values.origin_ref,
             id,
             previous,
         )
@@ -1065,7 +1096,7 @@ impl MemoryRepository for Store {
                     MemoryScope::Project(own) => project == Some(own),
                     MemoryScope::Board { board: own, .. } => board == Some(own),
                 };
-                place && record.always && view.entry.in_force(now)
+                place && record.always && record.kind.in_prompts() && view.entry.in_force(now)
             })
             .collect())
     }

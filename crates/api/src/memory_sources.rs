@@ -32,6 +32,8 @@ pub enum MemorySourceKindDto {
     DocRepo,
     /// The `memory` folders of Claude Code.
     ClaudeMemory,
+    /// Skill folders; each skill is a doc entry.
+    Skills,
 }
 
 impl From<MemorySourceKind> for MemorySourceKindDto {
@@ -40,6 +42,7 @@ impl From<MemorySourceKind> for MemorySourceKindDto {
             MemorySourceKind::ClaudeMd => Self::ClaudeMd,
             MemorySourceKind::DocRepo => Self::DocRepo,
             MemorySourceKind::ClaudeMemory => Self::ClaudeMemory,
+            MemorySourceKind::Skills => Self::Skills,
         }
     }
 }

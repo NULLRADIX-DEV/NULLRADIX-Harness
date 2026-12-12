@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE memory_entries\n             SET scope = ?, project_id = ?, board_id = ?, kind = ?, state = ?, title = ?,\n                 body = ?, tags = ?, always = ?, source_hash = COALESCE(?, source_hash),\n                 valid_from = ?, valid_until = ?, decided_at = ?, decision_note = ?,\n                 updated_at = ?, version = ?, why = ?, how_to_apply = ?, description = ?,\n                 review_at = ?, origin_ref = ?\n             WHERE id = ? AND version = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 23
+    },
+    "nullable": []
+  },
+  "hash": "5bc29344b5e4a0efcfaec379affd8664cc5372ad9f69710fa756d77d749b9ace"
+}
