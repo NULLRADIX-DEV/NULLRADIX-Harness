@@ -95,12 +95,12 @@ pub enum SourceError {
     InvalidKind(String),
 }
 
-fn is_separator(letter: char) -> bool {
+pub(crate) fn is_separator(letter: char) -> bool {
     letter == '/' || letter == '\\'
 }
 
 /// Whether the text starts like an absolute path: `/dir`, `C:\dir` or `C:/dir`.
-fn is_absolute(text: &str) -> bool {
+pub(crate) fn is_absolute(text: &str) -> bool {
     let mut letters = text.chars();
     match (letters.next(), letters.next(), letters.next()) {
         (Some('/' | '\\'), _, _) => true,
