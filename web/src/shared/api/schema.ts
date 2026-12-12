@@ -6431,6 +6431,8 @@ export interface components {
             id: string;
             key: string;
             name: string;
+            /** @description Normalized git remote of the project's checkout, such as `github.com/acme/arches`. */
+            remoteUrl?: string | null;
             /** Format: int64 */
             updatedAt: number;
             /** Format: int64 */

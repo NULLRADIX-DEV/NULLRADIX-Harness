@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id: Uuid\", key, name, created_at, updated_at, version\n               FROM projects WHERE id = ?",
+  "query": "SELECT id AS \"id: Uuid\", key, name, created_at, updated_at, version, remote_url\n               FROM projects ORDER BY key",
   "describe": {
     "columns": [
       {
@@ -68,10 +68,21 @@
             "name": "version"
           }
         }
+      },
+      {
+        "name": "remote_url",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "remote_url"
+          }
+        }
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 0
     },
     "nullable": [
       false,
@@ -79,8 +90,9 @@
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "fc0ca38c76410032b07bd892bf1666211a5c593ffdf0f75836129f44354309e7"
+  "hash": "3a8a2972623e67c40205ffbf7ac87a1bf9aedd55a87846ac4410be529d88cf94"
 }

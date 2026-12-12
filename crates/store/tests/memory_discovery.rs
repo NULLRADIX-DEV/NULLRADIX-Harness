@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, reason = "integration tests fail loudly")]
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -30,12 +31,21 @@ const AGENT: MemoryActor = MemoryActor::Agent { writer: None };
 
 /// Projects and their folders as a test names them.
 #[derive(Default)]
-struct Targets(Mutex<Vec<ProjectRoots>>);
+struct Targets(
+    Mutex<Vec<ProjectRoots>>,
+    Mutex<HashMap<String, String>>,
+    std::sync::atomic::AtomicUsize,
+);
 
 #[async_trait]
 impl DiscoveryTargets for Targets {
     async fn projects(&self) -> Result<Vec<ProjectRoots>, AppError> {
         Ok(self.0.lock().unwrap().clone())
+    }
+
+    async fn remote_of(&self, path: &str) -> Option<String> {
+        self.2.fetch_add(1, Ordering::SeqCst);
+        self.1.lock().unwrap().get(path).cloned()
     }
 }
 
@@ -77,8 +87,39 @@ impl World {
             .map(|(key, folders)| ProjectRoots {
                 key: (*key).to_owned(),
                 roots: folders.iter().map(|path| text(path)).collect(),
+                remote: None,
             })
             .collect();
+    }
+
+    /// The normalized remote a project's repository has.
+    fn set_remote(&self, key: &str, remote: &str) {
+        for project in self.targets.0.lock().unwrap().iter_mut() {
+            if project.key == key {
+                project.remote = Some(remote.to_owned());
+            }
+        }
+    }
+
+    /// The remote git reports for a folder.
+    fn set_folder_remote(&self, folder: &Path, remote: &str) {
+        let mut remotes = self.targets.1.lock().unwrap();
+        remotes.insert(text(folder), remote.to_owned());
+    }
+
+    /// A Claude Code folder for `cwd`: a session naming it, and a memory folder with one note.
+    fn claude_folder(&self, name: &str, cwd: Option<&Path>, note: Option<&str>) -> PathBuf {
+        let folder = self.config().join("projects").join(name);
+        if let Some(cwd) = cwd {
+            // the working folder is still there, as git is asked only about folders that are
+            fs::create_dir_all(cwd).unwrap();
+            let line = serde_json::json!({ "type": "user", "cwd": text(cwd) });
+            write(&folder, "session.jsonl", &format!("{line}\n"));
+        }
+        if let Some(note) = note {
+            write(&folder, "memory/note.md", note);
+        }
+        folder.join("memory")
     }
 
     fn other_repo(&self) -> PathBuf {
@@ -619,6 +660,176 @@ async fn temporary_repositories_and_empty_memory_folders_are_skipped() {
     write(&memory, "note.md", "# Now there is one\n");
     world.sources.discover().await.unwrap();
     assert_eq!(world.state_of(&memory).await.counts.active, 1);
+}
+
+const REMOTE: &str = "github.com/acme/arches";
+
+#[tokio::test]
+async fn a_folder_of_another_path_with_the_same_remote_lands_in_the_project() {
+    let world = world().await;
+    let repo = world.repo();
+    write(&repo, "CLAUDE.md", "# Real\n");
+    world.set_projects(&[&repo]);
+    world.set_remote("ARC", REMOTE);
+    // a worktree and a clone of another computer's layout, both of the same repository
+    let worktree = world.dir.path().join("work").join("arches-wt");
+    let clone = world.dir.path().join("elsewhere").join("Arches");
+    world.set_folder_remote(&worktree, REMOTE);
+    world.set_folder_remote(&clone, REMOTE);
+    let wt_memory = world.claude_folder(
+        &claude_folder_name(&text(&worktree)),
+        Some(&worktree),
+        Some("# Worktree note\n"),
+    );
+    let clone_memory = world.claude_folder(
+        &claude_folder_name(&text(&clone)),
+        Some(&clone),
+        Some("# Clone note\n"),
+    );
+    let report = world.sources.discover().await.unwrap();
+    assert_eq!(report.found, 3);
+    for memory in [&wt_memory, &clone_memory] {
+        let found = world.state_of(memory).await;
+        assert_eq!(found.view.project_key.as_deref(), Some("ARC"));
+        assert_eq!(found.counts.active, 1);
+    }
+    let again = world.sources.discover().await.unwrap();
+    assert_eq!((again.added, again.missing), (0, 0));
+}
+
+#[tokio::test]
+async fn a_fork_with_another_remote_stays_apart() {
+    let world = world().await;
+    let repo = world.repo();
+    write(&repo, "CLAUDE.md", "# Real\n");
+    world.set_projects(&[&repo]);
+    world.set_remote("ARC", REMOTE);
+    let fork = world.dir.path().join("work").join("fork");
+    world.set_folder_remote(&fork, "github.com/someone/arches");
+    let memory = world.claude_folder(
+        &claude_folder_name(&text(&fork)),
+        Some(&fork),
+        Some("# Fork note\n"),
+    );
+    world.sources.discover().await.unwrap();
+    assert!(!world.has_source(&memory).await);
+}
+
+#[tokio::test]
+async fn a_folder_without_a_known_remote_or_path_is_left_alone() {
+    let world = world().await;
+    let repo = world.repo();
+    write(&repo, "CLAUDE.md", "# Real\n");
+    world.set_projects(&[&repo]);
+    world.set_remote("ARC", REMOTE);
+    let strange = world.dir.path().join("work").join("strange");
+    let lost = world.claude_folder("C--gone-somewhere", None, Some("# No session\n"));
+    let unknown = world.claude_folder(
+        &claude_folder_name(&text(&strange)),
+        Some(&strange),
+        Some("# No remote\n"),
+    );
+    world.sources.discover().await.unwrap();
+    assert!(!world.has_source(&lost).await);
+    assert!(!world.has_source(&unknown).await);
+}
+
+#[tokio::test]
+async fn folders_matching_two_projects_are_general_and_a_remote_beats_a_path() {
+    let world = world().await;
+    let (arches, bravo) = (world.repo(), world.other_repo());
+    world.set_areas(&[("ARC", &[&arches]), ("BRA", &[&bravo])]);
+    world.set_remote("ARC", REMOTE);
+    world.set_remote("BRA", REMOTE);
+    let wt = world.dir.path().join("work").join("shared-wt");
+    world.set_folder_remote(&wt, REMOTE);
+    let shared = world.claude_folder(&claude_folder_name(&text(&wt)), Some(&wt), Some("# N\n"));
+    // below a root of BRA with no remote of its own, so the folder it lies in decides
+    let inner = bravo.join("inner");
+    let inside = world.claude_folder(
+        &claude_folder_name(&text(&inner)),
+        Some(&inner),
+        Some("# Inner\n"),
+    );
+    world.sources.discover().await.unwrap();
+    assert_eq!(world.state_of(&shared).await.view.project_key, None);
+    assert_eq!(
+        world.state_of(&inside).await.view.project_key.as_deref(),
+        Some("BRA")
+    );
+}
+
+#[tokio::test]
+#[cfg(windows)]
+async fn a_folder_matches_a_project_by_path_without_letter_case() {
+    let world = world().await;
+    let repo = world.repo();
+    write(&repo, "CLAUDE.md", "# Real\n");
+    world.set_projects(&[&repo]);
+    let shouted = PathBuf::from(text(&repo).to_uppercase()).join("web");
+    // a worktree-like folder below the root, spelled in other letters, with another name
+    let below = world.claude_folder("elsewhere-1", Some(&shouted), Some("# Below\n"));
+    world.sources.discover().await.unwrap();
+    let found = world.state_of(&below).await;
+    assert_eq!(found.view.project_key.as_deref(), Some("ARC"));
+}
+
+#[tokio::test]
+async fn temp_folders_and_empty_memory_folders_are_reported_as_skipped() {
+    let world = world().await;
+    let repo = world.repo();
+    write(&repo, "CLAUDE.md", "# Real\n");
+    world.set_projects(&[&repo]);
+    world.set_remote("ARC", REMOTE);
+    let scratch = world.temp_area().join("remember-abc");
+    world.set_folder_remote(&scratch, REMOTE);
+    // named for a temp folder, and naming one in its session
+    let by_name = world.claude_folder(
+        &claude_folder_name(&text(&scratch)),
+        None,
+        Some("# Temp note\n"),
+    );
+    let by_cwd = world.claude_folder("odd-name", Some(&scratch), Some("# Temp note\n"));
+    // a lookalike that only starts with the same letters is no temp folder
+    let lookalike = world.dir.path().join("tmp-area-not");
+    world.set_folder_remote(&lookalike, REMOTE);
+    let kept = world.claude_folder(
+        &claude_folder_name(&text(&lookalike)),
+        Some(&lookalike),
+        Some("# Kept\n"),
+    );
+    // an empty memory folder of a matching project, and one that holds only an index
+    let empty = world.claude_folder("empty-1", Some(&repo), None);
+    fs::create_dir_all(&empty).unwrap();
+    let index = world.claude_folder("index-1", Some(&repo), None);
+    write(&index, "MEMORY.md", "- nothing\n");
+    let report = world.sources.discover().await.unwrap();
+    let skipped = |memory: &Path, reason: &str| {
+        report
+            .skipped
+            .iter()
+            .any(|left| path_key(&left.path) == path_key(&canon(memory)) && left.reason == reason)
+    };
+    for memory in [&by_name, &by_cwd] {
+        assert!(!world.has_source(memory).await);
+        assert!(skipped(memory, "temp"), "{:?}", report.skipped);
+    }
+    assert!(world.has_source(&kept).await);
+    for memory in [&empty, &index] {
+        assert!(!world.has_source(memory).await);
+        assert!(skipped(memory, "empty"), "{:?}", report.skipped);
+    }
+    // a repository below a temp folder is reported too, and each place only once
+    let again = world.sources.discover().await.unwrap();
+    assert_eq!(again.skipped.len(), report.skipped.len());
+    let mut places: Vec<_> = again
+        .skipped
+        .iter()
+        .map(|left| (&left.path, left.reason))
+        .collect();
+    places.sort();
+    places.dedup();
+    assert_eq!(places.len(), again.skipped.len());
 }
 
 #[tokio::test]
@@ -2114,4 +2325,59 @@ async fn an_approval_made_while_a_search_runs_restores_the_entries_when_that_sea
     let after = world.state_of(&doc).await;
     assert!(after.discovered.as_ref().unwrap().pending.is_empty());
     assert_eq!((after.counts.active, after.counts.archived), (1, 0));
+}
+
+#[tokio::test]
+async fn folders_without_notes_or_a_working_folder_cost_no_git_call() {
+    let world = world().await;
+    let repo = world.repo();
+    write(&repo, "CLAUDE.md", "# Real\n");
+    world.set_projects(&[&repo]);
+    world.set_remote("ARC", REMOTE);
+    // run worktrees without a memory folder, and notes of a working folder that is gone
+    for at in 0..400 {
+        let cwd = world.dir.path().join("runs").join(format!("w{at}"));
+        world.claude_folder(&format!("run-{at}"), Some(&cwd), None);
+    }
+    let gone = world.dir.path().join("deleted");
+    world.set_folder_remote(&gone, REMOTE);
+    let notes = world.claude_folder("deleted-1", Some(&gone), Some("# Gone\n"));
+    fs::remove_dir_all(&gone).unwrap();
+    world.sources.discover().await.unwrap();
+    assert_eq!(world.targets.2.load(Ordering::SeqCst), 0);
+    assert!(!world.has_source(&notes).await);
+}
+
+#[tokio::test]
+async fn a_remote_asked_once_is_not_asked_again_on_the_next_pass() {
+    let world = world().await;
+    let repo = world.repo();
+    write(&repo, "CLAUDE.md", "# Real\n");
+    world.set_projects(&[&repo]);
+    world.set_remote("ARC", REMOTE);
+    let clone = world.dir.path().join("elsewhere").join("arches");
+    world.set_folder_remote(&clone, REMOTE);
+    let memory = world.claude_folder("clone-1", Some(&clone), Some("# Note\n"));
+    world.sources.discover().await.unwrap();
+    world.sources.discover().await.unwrap();
+    assert_eq!(world.targets.2.load(Ordering::SeqCst), 1);
+    assert!(world.has_source(&memory).await);
+}
+
+#[tokio::test]
+async fn a_clone_inside_a_project_folder_with_another_remote_is_not_its_own() {
+    let world = world().await;
+    let repo = world.repo();
+    write(&repo, "CLAUDE.md", "# Real\n");
+    world.set_projects(&[&repo]);
+    world.set_remote("ARC", REMOTE);
+    let nested = repo.join("vendor").join("lib");
+    world.set_folder_remote(&nested, "github.com/other/lib");
+    let foreign = world.claude_folder("nested-1", Some(&nested), Some("# Foreign\n"));
+    // a nested folder whose remote is unknown still goes with the folder it lies in
+    let plain = repo.join("web");
+    let kept = world.claude_folder("nested-2", Some(&plain), Some("# Plain\n"));
+    world.sources.discover().await.unwrap();
+    assert!(!world.has_source(&foreign).await);
+    assert!(world.has_source(&kept).await);
 }

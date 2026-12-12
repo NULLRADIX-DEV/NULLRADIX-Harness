@@ -15,6 +15,7 @@ struct Row {
     created_at: i64,
     updated_at: i64,
     version: i64,
+    remote_url: Option<String>,
 }
 
 impl Row {
@@ -30,7 +31,8 @@ impl Row {
             Timestamp::from_millis(self.created_at),
             Timestamp::from_millis(self.updated_at),
             Version::from_stored(self.version),
-        ))
+        )
+        .with_remote_url(self.remote_url))
     }
 }
 
@@ -89,7 +91,7 @@ impl ProjectRepository for Store {
     async fn list(&self) -> Result<Vec<Project>, AppError> {
         let rows = sqlx::query_as!(
             Row,
-            r#"SELECT id AS "id: Uuid", key, name, created_at, updated_at, version
+            r#"SELECT id AS "id: Uuid", key, name, created_at, updated_at, version, remote_url
                FROM projects ORDER BY key"#
         )
         .fetch_all(&self.reader)
@@ -105,7 +107,7 @@ impl ProjectRepository for Store {
         let uuid = id.as_uuid();
         let row = sqlx::query_as!(
             Row,
-            r#"SELECT id AS "id: Uuid", key, name, created_at, updated_at, version
+            r#"SELECT id AS "id: Uuid", key, name, created_at, updated_at, version, remote_url
                FROM projects WHERE id = ?"#,
             uuid,
         )
@@ -147,6 +149,33 @@ impl ProjectRepository for Store {
         .await?;
         tx.commit().await.map_err(database)?;
         Ok(change)
+    }
+
+    async fn set_remote_url(
+        &self,
+        id: Id<Project>,
+        remote_url: &str,
+        at: Timestamp,
+    ) -> Result<Option<Change>, AppError> {
+        let uuid = id.as_uuid();
+        let mut tx = self.begin().await?;
+        // no version bump: a rename the person is typing must not lose to a background fill
+        let updated = sqlx::query!(
+            "UPDATE projects SET remote_url = ? WHERE id = ? AND remote_url IS NOT ?",
+            remote_url,
+            uuid,
+            remote_url,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
+        if updated.rows_affected() == 0 {
+            return Ok(None);
+        }
+        let change =
+            change_feed::record(&mut tx, Entity::Project, uuid, ChangeOp::Update, at).await?;
+        tx.commit().await.map_err(database)?;
+        Ok(Some(change))
     }
 
     async fn delete(

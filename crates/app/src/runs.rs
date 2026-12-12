@@ -197,6 +197,10 @@ pub trait RunnerPort: Send + Sync {
     async fn branches(&self, root: &str) -> Result<Vec<String>, AppError>;
     /// Makes the local branch `name` in the checkout at `root`; never fetches, pushes or switches.
     async fn create_branch(&self, root: &str, name: &str) -> Result<BranchCreation, AppError>;
+    /// The `origin` URL of the checkout at `root` as git has it; none without one or when slow.
+    async fn remote_url(&self, _root: &str) -> Result<Option<String>, AppError> {
+        Ok(None)
+    }
 }
 
 /// A file a run left on its runner.

@@ -23,9 +23,9 @@ use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 mod discovery;
 
 pub use discovery::{
-    BoardTargets, DISCOVERY_FEED_ID, DISCOVERY_KEY, Discovery, DiscoveryEdit, DiscoveryEnvironment,
-    DiscoveryFiles, DiscoveryReport, DiscoveryRepository, DiscoveryTargets, FoundFiles,
-    ProjectRoots, SkippedSource, source_discovered, source_not_discovered,
+    BoardTargets, ClaudeFolder, DISCOVERY_FEED_ID, DISCOVERY_KEY, Discovery, DiscoveryEdit,
+    DiscoveryEnvironment, DiscoveryFiles, DiscoveryReport, DiscoveryRepository, DiscoveryTargets,
+    FoundFiles, ProjectRoots, SkippedSource, source_discovered, source_not_discovered,
 };
 
 /// Rounds a sync repeats when the person flipped the switch of its source meanwhile.

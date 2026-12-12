@@ -15,6 +15,13 @@ pub trait ProjectRepository: Send + Sync {
     async fn get(&self, id: Id<Project>) -> Result<Option<Project>, AppError>;
     /// Stores `project` if the stored row still has version `expected`.
     async fn update(&self, project: &Project, expected: Version) -> Result<Change, AppError>;
+    /// Keeps the normalized git remote without a new version; none when the row has it already.
+    async fn set_remote_url(
+        &self,
+        id: Id<Project>,
+        remote_url: &str,
+        at: Timestamp,
+    ) -> Result<Option<Change>, AppError>;
     async fn delete(
         &self,
         id: Id<Project>,
@@ -115,6 +122,18 @@ impl ProjectService {
         let change = self.repository.update(&renamed, expected).await?;
         self.signal.notify(&change);
         Ok(renamed)
+    }
+
+    /// Keeps the git remote of the project's checkout; a gone project is left alone.
+    pub async fn record_remote(&self, id: Id<Project>, remote_url: &str) -> Result<(), AppError> {
+        let stored = self
+            .repository
+            .set_remote_url(id, remote_url, self.clock.now())
+            .await?;
+        if let Some(change) = stored {
+            self.signal.notify(&change);
+        }
+        Ok(())
     }
 
     pub async fn delete(&self, id: Id<Project>, expected: Version) -> Result<(), AppError> {
