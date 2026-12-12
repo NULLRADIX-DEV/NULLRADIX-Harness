@@ -121,12 +121,18 @@ export function Dialog({
         below.focus();
         return;
       }
-      // a parent that restores the focus itself, or a control that took it, goes first
-      requestAnimationFrame(() => {
-        const active = document.activeElement;
-        if (active && active !== document.body) return;
-        if (opener instanceof HTMLElement && opener !== document.body) focusAround(opener, region);
-      });
+      // a parent's timer that restores the focus, or a control that took it, goes first
+      setTimeout(() => {
+        requestAnimationFrame(() => {
+          const active = document.activeElement;
+          if (active && active !== document.body) return;
+          // a dialog opened since then keeps the page
+          if (isModalOpen()) return;
+          if (opener instanceof HTMLElement && opener !== document.body) {
+            focusAround(opener, region);
+          }
+        });
+      }, 0);
     };
   }, [opener, region]);
 
