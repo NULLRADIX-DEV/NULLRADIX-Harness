@@ -407,6 +407,8 @@ mod tests {
                 return text.parse().unwrap();
             }
             if let Some(status) = exited {
+                // A grandchild started before the parent died holds its stderr open; end it first.
+                let _ = tree.kill();
                 let stderr = stderr_of(tree);
                 panic!("the parent ended with {status} before the grandchild reported: {stderr}");
             }
