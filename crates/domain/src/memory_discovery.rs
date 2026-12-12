@@ -600,6 +600,12 @@ mod tests {
         assert_eq!(known.approved, areas(&["ARC"]));
         assert_eq!(known.pending, areas(&["BRA"]));
         assert!(!known.off);
+        // a project that waits for nothing, or that is approved already, changes nothing
+        assert!(state.switch("/doc/R.md", true, Some(&areas(&["ZZZ"]))));
+        assert!(state.switch("/doc/R.md", true, Some(&areas(&["ARC"]))));
+        let known = state.get("/doc/R.md").unwrap();
+        assert_eq!(known.approved, areas(&["ARC"]));
+        assert_eq!(known.pending, areas(&["BRA"]));
         // a switch off approves nothing
         assert!(state.switch("/doc/R.md", false, Some(&areas(&["BRA"]))));
         assert_eq!(state.get("/doc/R.md").unwrap().pending, areas(&["BRA"]));

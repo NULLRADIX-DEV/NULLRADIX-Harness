@@ -1,8 +1,8 @@
 //! Sources that find themselves, each of which the person can switch off.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -392,8 +392,6 @@ struct Found {
     from: Option<String>,
     inside: BTreeSet<String>,
     outside: BTreeSet<String>,
-    /// The areas that count it now: inside, or approved before.
-    counted: BTreeSet<String>,
     /// The areas a new source is scoped by: the ones that want it from inside, else all.
     birth: BTreeSet<String>,
 }
@@ -827,8 +825,11 @@ impl MemorySourceService {
             }
         }
         let (finds, moves) = self.compare(&plan, &ours, &by_key, &before).await;
+        // the sources whose counting this write changes, read from the row it writes over
+        let turned: Mutex<Vec<String>> = Mutex::new(Vec::new());
         let edit = |text: Option<&str>| -> Result<String, AppError> {
             let mut state = parse_state(text)?;
+            let was = state.clone();
             for find in &finds {
                 state.found(DiscoveryFinding {
                     path: &find.path,
@@ -847,12 +848,26 @@ impl MemorySourceService {
                     state.forget(key);
                 }
             }
+            let changed = state
+                .sources()
+                .iter()
+                .filter(|(key, now)| {
+                    now.active()
+                        != was
+                            .sources()
+                            .get(*key)
+                            .is_some_and(DiscoveredSource::active)
+                })
+                .map(|(key, _)| key.clone())
+                .collect();
+            *turned.lock().unwrap_or_else(PoisonError::into_inner) = changed;
             Ok(render_state(&state))
         };
         let (_, change) = discovery.records.edit(&edit, self.clock.now()).await?;
         if let Some(change) = change {
             self.signal.notify(&change);
         }
+        let turned = turned.into_inner().unwrap_or_else(PoisonError::into_inner);
         let mut report = DiscoveryReport {
             found: ours.len() as u64,
             added: 0,
@@ -862,6 +877,12 @@ impl MemorySourceService {
         let mut sync = self
             .apply_found(&ours, &finds, &by_key, &before, &moves, &mut report)
             .await;
+        // a source the write turned on or off follows at once, whatever the search read first
+        sync.extend(
+            turned
+                .iter()
+                .filter_map(|key| by_key.get(key).map(|view| view.source.id())),
+        );
         for path in &lost {
             if let Some(view) = by_key.get(&path_key(path)) {
                 sync.push(view.source.id());
@@ -915,7 +936,6 @@ impl MemorySourceService {
                 },
                 inside,
                 outside,
-                counted: areas,
             });
         }
         (finds, moves)
@@ -935,12 +955,8 @@ impl MemorySourceService {
         for (wanted, find) in ours.iter().zip(finds) {
             let key = path_key(&wanted.path);
             if let Some(view) = by_key.get(&key) {
-                // a source that came back or whose counting changed is synced at once
-                let counts = |known: &DiscoveredSource| !known.off && !find.counted.is_empty();
-                if before
-                    .get(&wanted.path)
-                    .is_some_and(|known| !known.found || known.active() != counts(known))
-                {
+                // a source that came back is synced at once, so its entries return with it
+                if before.get(&wanted.path).is_some_and(|known| !known.found) {
                     sync.push(view.source.id());
                 }
             } else {
@@ -993,8 +1009,12 @@ impl MemorySourceService {
         tracing::warn!("the saved switches of discovered memory sources are deleted");
         for view in &found {
             let id = view.source.id();
+            // the row may have changed since it was listed: read it again under its lock
+            let Some(current) = self.sources.get(id).await? else {
+                continue;
+            };
             // no file counts, so the entries leave like gone ones; the kept ones go as well
-            match self.run(&view.source, false).await {
+            match self.run(&current.source, false).await {
                 Ok(Ok(_)) => {}
                 Ok(Err(problem)) => {
                     tracing::warn!(%problem, source = %id, "cannot archive the entries of a source");
@@ -1006,9 +1026,14 @@ impl MemorySourceService {
             if let Err(error) = self.archive_active(id).await {
                 tracing::warn!(%error, source = %id, "cannot archive the kept entries of a source");
             }
-            let version = view.source.record().version;
-            if let Some(change) = self.sources.delete(id, version, self.clock.now()).await? {
-                self.signal.notify(&change);
+            let version = current.source.record().version;
+            match self.sources.delete(id, version, self.clock.now()).await {
+                Ok(Some(change)) => self.signal.notify(&change),
+                Ok(None) => {}
+                Err(error) if error.code() == "version-conflict" => {
+                    tracing::warn!(source = %id, "the source changed while it was reset; it stays");
+                }
+                Err(error) => return Err(error),
             }
         }
         drop(marks);
@@ -1019,7 +1044,9 @@ impl MemorySourceService {
     }
 
     /// Syncs the sources one after the other; one that fails or is busy is left for the next time.
-    async fn sync_each(&self, ids: Vec<Id<MemorySource>>) {
+    async fn sync_each(&self, mut ids: Vec<Id<MemorySource>>) {
+        let mut seen = HashSet::new();
+        ids.retain(|id| seen.insert(*id));
         for id in ids {
             match self.sync_source(id).await {
                 Ok(_) => {}

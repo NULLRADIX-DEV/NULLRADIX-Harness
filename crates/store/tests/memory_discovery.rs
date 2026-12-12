@@ -1728,6 +1728,8 @@ async fn a_switch_waits_once_for_a_sync_that_runs_and_then_applies() {
 struct FailsOnce {
     inner: Arc<Store>,
     armed: AtomicBool,
+    /// The first delete finds the row at another version.
+    conflicts_on_delete: AtomicBool,
 }
 
 #[async_trait]
@@ -1767,6 +1769,9 @@ impl MemorySourceRepository for FailsOnce {
         expected: nullradix_domain::Version,
         at: Timestamp,
     ) -> Result<Option<Change>, AppError> {
+        if self.conflicts_on_delete.swap(false, Ordering::SeqCst) {
+            return Err(AppError::version_conflict("memory source", id));
+        }
         MemorySourceRepository::delete(self.inner.as_ref(), id, expected, at).await
     }
 
@@ -1813,6 +1818,7 @@ async fn a_scope_move_that_fails_midway_is_finished_by_the_next_search() {
     let failing = world.service_over_sources(Arc::new(FailsOnce {
         inner: world.store.clone(),
         armed: AtomicBool::new(true),
+        conflicts_on_delete: AtomicBool::new(false),
     }));
     failing.discover().await.unwrap();
     // the entries moved first; the row still says project
@@ -1979,4 +1985,93 @@ async fn a_reset_with_a_busy_source_deletes_nothing() {
     // once nothing is busy the reset goes through
     service.reset_discovery(&PERSON).await.unwrap();
     assert_eq!(world.states().await.len(), 0);
+}
+
+#[tokio::test]
+async fn a_reset_skips_a_source_that_changed_and_goes_on() {
+    let world = world().await;
+    lay_out(&world);
+    world.sources.discover().await.unwrap();
+    let before = world.states().await.len();
+    let service = world.service_over_sources(Arc::new(FailsOnce {
+        inner: world.store.clone(),
+        armed: AtomicBool::new(false),
+        conflicts_on_delete: AtomicBool::new(true),
+    }));
+    service.reset_discovery(&PERSON).await.unwrap();
+    // one source stays, the others went, and the switches are gone
+    assert_eq!(world.states().await.len(), 1);
+    assert!(before > 1);
+    let rows: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM settings WHERE key = 'memory-discovery'")
+            .fetch_one(&world.raw)
+            .await
+            .unwrap();
+    assert_eq!(rows, 0);
+}
+
+/// Lets the person approve a project after a search read the row and before it writes.
+struct ApprovesBeforeWriting {
+    inner: Arc<Store>,
+    path: String,
+    project: String,
+    armed: AtomicBool,
+}
+
+#[async_trait]
+impl DiscoveryRepository for ApprovesBeforeWriting {
+    async fn read(&self) -> Result<Option<String>, AppError> {
+        DiscoveryRepository::read(self.inner.as_ref()).await
+    }
+
+    async fn edit(
+        &self,
+        edit: &DiscoveryEdit<'_>,
+        at: Timestamp,
+    ) -> Result<(String, Option<Change>), AppError> {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            let (path, project) = (self.path.clone(), self.project.clone());
+            let approve = move |text: Option<&str>| -> Result<String, AppError> {
+                let mut value: serde_json::Value = serde_json::from_str(text.unwrap()).unwrap();
+                value["sources"][&path]["approved"] = serde_json::json!([project]);
+                value["sources"][&path]["pending"] = serde_json::json!([]);
+                Ok(value.to_string())
+            };
+            DiscoveryRepository::edit(self.inner.as_ref(), &approve, at).await?;
+        }
+        DiscoveryRepository::edit(self.inner.as_ref(), edit, at).await
+    }
+
+    async fn reset(&self, at: Timestamp) -> Result<Option<Change>, AppError> {
+        DiscoveryRepository::reset(self.inner.as_ref(), at).await
+    }
+}
+
+#[tokio::test]
+async fn an_approval_made_while_a_search_runs_restores_the_entries_when_that_search_writes() {
+    let world = world().await;
+    let (arches, bravo) = (world.repo(), world.other_repo());
+    let doc = arches.join("docs/x.md");
+    write(&arches, "CLAUDE.md", "# Arches\n@docs/x.md\n");
+    write(&arches, "docs/x.md", "# X\nOnly here.\n");
+    write(&bravo, "CLAUDE.md", "# Bravo\n@../arches/docs/x.md\n");
+    world.set_areas(&[("ARC", &[&arches]), ("BRA", &[&bravo])]);
+    world.sources.discover().await.unwrap();
+    // the project that counted it drops the import: its entry is archived, BRA still waits
+    write(&arches, "CLAUDE.md", "# Arches\nNo import any more.\n");
+    world.sources.discover().await.unwrap();
+    let idle = world.state_of(&doc).await;
+    assert_eq!((idle.counts.active, idle.counts.archived), (0, 1));
+    // the person approves BRA after the next search read the row; its write turns the source on
+    let hooked = Arc::new(ApprovesBeforeWriting {
+        inner: world.store.clone(),
+        path: path_key(&canon(&doc)),
+        project: String::from("BRA"),
+        armed: AtomicBool::new(true),
+    });
+    let service = world.service(world.store.clone(), hooked, world.store.clone());
+    service.discover().await.unwrap();
+    let after = world.state_of(&doc).await;
+    assert!(after.discovered.as_ref().unwrap().pending.is_empty());
+    assert_eq!((after.counts.active, after.counts.archived), (1, 0));
 }
