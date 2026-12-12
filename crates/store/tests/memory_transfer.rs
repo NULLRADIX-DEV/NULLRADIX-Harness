@@ -1177,3 +1177,191 @@ async fn a_plain_file_with_a_secret_is_skipped_and_counted() {
     let stored = summaries(&fx).await;
     assert_eq!(stored.len(), 0, "{stored:?}");
 }
+
+async fn details_of(fx: &Fixture, id: &str) -> nullradix_domain::MemoryDetails {
+    fx.memory
+        .get(&PERSON, id)
+        .await
+        .unwrap()
+        .entry
+        .record()
+        .details
+        .clone()
+}
+
+fn detailed(title: &str) -> MemoryInput {
+    MemoryInput {
+        why: Some(String::from("Readers block writers.")),
+        how_to_apply: Some(String::from("On every new store.\n- also tests")),
+        description: Some(String::from("WAL for every store")),
+        ..entry("global", "rule", title, "Always WAL mode.")
+    }
+}
+
+#[tokio::test]
+async fn why_how_to_apply_description_and_origin_survive_an_export_and_an_import() {
+    let fx = fixture().await;
+    let by_person = create(&fx, &detailed("Person")).await;
+    let agent = MemoryActor::Agent {
+        writer: Some(String::from("run:r7")),
+    };
+    let by_agent = fx
+        .memory
+        .create(&agent, &detailed("Agent"))
+        .await
+        .unwrap()
+        .entry
+        .id()
+        .to_string();
+    let before = [
+        details_of(&fx, &by_person).await,
+        details_of(&fx, &by_agent).await,
+    ];
+    assert_eq!(before[1].origin_ref.as_ref().unwrap().to_string(), "run:r7");
+    let text = fx.memory.export(&PERSON, ScopeFilter::Any).await.unwrap();
+    assert!(
+        text.contains("\"why\":\"Readers block writers.\""),
+        "{text}"
+    );
+    assert!(!text.contains("**Why:**"), "{text}");
+    for id in [&by_person, &by_agent] {
+        let version = fx
+            .memory
+            .get(&PERSON, id)
+            .await
+            .unwrap()
+            .entry
+            .record()
+            .version;
+        fx.memory.delete(&PERSON, id, version).await.unwrap();
+    }
+    let report = fx
+        .memory
+        .import(&PERSON, text.clone().into_bytes())
+        .await
+        .unwrap();
+    assert_eq!((report.added, report.skipped), (2, 0));
+    assert_eq!(details_of(&fx, &by_person).await, before[0]);
+    assert_eq!(details_of(&fx, &by_agent).await, before[1]);
+    let again = fx
+        .memory
+        .import(&PERSON, text.clone().into_bytes())
+        .await
+        .unwrap();
+    assert_eq!((again.unchanged, again.updated, again.added), (2, 0, 0));
+    // an export made before the fields existed leaves them as the person set them
+    let old = text
+        .lines()
+        .map(|line| {
+            if line.starts_with("<!-- memory ") {
+                let mut head: serde_json::Value = serde_json::from_str(
+                    line.trim_start_matches("<!-- memory ")
+                        .trim_end_matches(" -->"),
+                )
+                .unwrap();
+                for key in ["why", "howToApply", "description", "originRef"] {
+                    head.as_object_mut().unwrap().remove(key);
+                }
+                format!("<!-- memory {head} -->")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let kept = fx.memory.import(&PERSON, old.into_bytes()).await.unwrap();
+    assert_eq!((kept.unchanged, kept.updated), (2, 0));
+    assert_eq!(details_of(&fx, &by_agent).await, before[1]);
+}
+
+#[tokio::test]
+async fn a_block_with_why_and_how_lines_in_its_text_gets_them_as_fields() {
+    let fx = fixture().await;
+    let id = "0198e5a0-0000-7000-8000-000000000001";
+    let text = format!(
+        "<!-- memory {{\"id\":\"{id}\",\"scope\":\"global\",\"kind\":\"rule\",\"title\":\"T\",\
+         \"why\":\"From the line\"}} -->\nRule text.\n\n**Why:** from the text\n\n\
+         **How to apply:** in the text\n<!-- /memory -->\n"
+    );
+    assert_eq!(
+        fx.memory
+            .import(&PERSON, text.clone().into_bytes())
+            .await
+            .unwrap()
+            .added,
+        1
+    );
+    let details = details_of(&fx, id).await;
+    // the opening line wins and its field keeps the text's paragraph in the body
+    assert_eq!(details.why.as_deref(), Some("From the line"));
+    assert_eq!(details.how_to_apply.as_deref(), Some("in the text"));
+    assert_eq!(
+        body_of(&fx, id).await,
+        "Rule text.\n\n**Why:** from the text"
+    );
+    let again = fx.memory.import(&PERSON, text.into_bytes()).await.unwrap();
+    assert_eq!((again.unchanged, again.updated, again.added), (1, 0, 0));
+    // exporting and importing that entry changes nothing
+    let export = fx.memory.export(&PERSON, ScopeFilter::Any).await.unwrap();
+    let back = fx
+        .memory
+        .import(&PERSON, export.into_bytes())
+        .await
+        .unwrap();
+    assert_eq!((back.unchanged, back.updated, back.added), (1, 0, 0));
+}
+
+#[tokio::test]
+async fn a_plain_claude_memory_file_brings_why_how_description_and_origin() {
+    let fx = fixture().await;
+    let text = "---\nname: Heredocs\ndescription: Escapes go through files\ntype: feedback\n\
+                originSessionId: 7f3e-aa\n---\nUse Edit for backslashes.\n\n**Why:** shells \
+                unescape them.\n\n**How to apply:** any edit with a backslash.\n";
+    let report = plain(&fx, text, &file("memory/heredocs.md")).await;
+    assert_eq!(report.added, 1);
+    let id = only(&fx).await.id.to_string();
+    let details = details_of(&fx, &id).await;
+    assert_eq!(details.why.as_deref(), Some("shells unescape them."));
+    assert_eq!(
+        details.how_to_apply.as_deref(),
+        Some("any edit with a backslash.")
+    );
+    assert_eq!(
+        details.description.as_deref(),
+        Some("Escapes go through files")
+    );
+    assert_eq!(
+        details
+            .origin_ref
+            .as_ref()
+            .map(ToString::to_string)
+            .as_deref(),
+        Some("claude-session:7f3e-aa")
+    );
+    assert!(!body_of(&fx, &id).await.contains("**Why:**"));
+    let again = plain(&fx, text, &file("memory/heredocs.md")).await;
+    assert_eq!((again.unchanged, again.updated, again.added), (1, 0, 0));
+}
+
+#[tokio::test]
+async fn an_unchanged_export_imports_unchanged_although_a_body_holds_a_why_line() {
+    let fx = fixture().await;
+    let body = "Always WAL mode.\n\n**Why:** readers block writers.\n";
+    let id = create(&fx, &entry("global", "rule", "Old style", body)).await;
+    let version = fx
+        .memory
+        .get(&PERSON, &id)
+        .await
+        .unwrap()
+        .entry
+        .record()
+        .version;
+    let text = fx.memory.export(&PERSON, ScopeFilter::Any).await.unwrap();
+    assert!(text.contains("\"details\":1"), "{text}");
+    let report = fx.memory.import(&PERSON, text.into_bytes()).await.unwrap();
+    assert_eq!((report.unchanged, report.updated, report.added), (1, 0, 0));
+    let kept = fx.memory.get(&PERSON, &id).await.unwrap();
+    assert_eq!(kept.entry.record().version, version);
+    assert_eq!(kept.entry.record().body, body);
+    assert_eq!(kept.entry.record().details.why, None);
+}

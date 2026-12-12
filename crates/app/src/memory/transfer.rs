@@ -4,9 +4,9 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use nullradix_domain::{
-    Id, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind, MemoryScope,
-    MemorySourceKind, MemoryState, Revision, Timestamp, Validity, VersionActor, Via, content_hash,
-    parse_source_file,
+    Id, MemoryChanges, MemoryDetails, MemoryDraft, MemoryEntry, MemoryError, MemoryKind,
+    MemoryScope, MemorySourceKind, MemoryState, OriginRef, Revision, Timestamp, Validity,
+    VersionActor, Via, content_hash, parse_source_file, split_why_how,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -66,6 +66,16 @@ struct Header<'a> {
     valid_from: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     valid_until: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    why: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    how_to_apply: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin_ref: Option<String>,
+    /// Format mark: the fields above are complete, the text holds no Why or How lines to move.
+    details: u8,
 }
 
 /// The fields an import reads; anything else on the line is ignored.
@@ -84,6 +94,11 @@ struct Fields {
     always: bool,
     valid_from: Option<i64>,
     valid_until: Option<i64>,
+    why: Option<String>,
+    how_to_apply: Option<String>,
+    description: Option<String>,
+    origin_ref: Option<String>,
+    details: Option<u8>,
 }
 
 fn is_marker(line: &str) -> bool {
@@ -136,6 +151,11 @@ pub(super) fn render(views: &[MemoryView], limit: usize) -> Result<String, Rende
             always: record.always,
             valid_from: record.validity.from.map(Timestamp::as_millis),
             valid_until: record.validity.until.map(Timestamp::as_millis),
+            why: record.details.why.as_deref(),
+            how_to_apply: record.details.how_to_apply.as_deref(),
+            description: record.details.description.as_deref(),
+            origin_ref: record.details.origin_ref.as_ref().map(ToString::to_string),
+            details: 1,
         };
         text.push_str(OPEN);
         text.push(' ');
@@ -368,7 +388,8 @@ fn plain_entry(
         &[],
         parsed.always,
         Validity::default(),
-    )?;
+    )?
+    .with_details(parsed.details);
     // only a path names a file for good; a bare name is told apart by its content
     let key = match name {
         Some(path) if path.contains(['/', '\\']) => format!("path:{path}"),
@@ -383,12 +404,32 @@ fn plain_entry(
     }))
 }
 
-/// What an import sets on an entry that exists: a plain file brings its title and text only.
-fn changes_of(draft: MemoryDraft, text_only: bool, keep_scope: bool) -> MemoryChanges {
+/// The details after an import: what it names wins; it cannot clear one; originRef is as given.
+fn merged_details(current: &MemoryDetails, incoming: MemoryDetails) -> MemoryDetails {
+    MemoryDetails {
+        why: incoming.why.or_else(|| current.why.clone()),
+        how_to_apply: incoming
+            .how_to_apply
+            .or_else(|| current.how_to_apply.clone()),
+        description: incoming.description.or_else(|| current.description.clone()),
+        review_at: current.review_at,
+        origin_ref: incoming.origin_ref.or_else(|| current.origin_ref.clone()),
+    }
+}
+
+/// What an import sets on an entry that exists: a plain file brings its title, text and details.
+fn changes_of(
+    draft: MemoryDraft,
+    text_only: bool,
+    keep_scope: bool,
+    current: &MemoryDetails,
+) -> MemoryChanges {
+    let details = Some(merged_details(current, draft.details));
     if text_only {
         return MemoryChanges {
             title: Some(draft.title),
             body: Some(draft.body),
+            details,
             ..MemoryChanges::default()
         };
     }
@@ -401,7 +442,7 @@ fn changes_of(draft: MemoryDraft, text_only: bool, keep_scope: bool) -> MemoryCh
         tags: Some(draft.tags),
         always: Some(draft.always),
         validity: Some(draft.validity),
-        details: None,
+        details,
     }
 }
 
@@ -573,18 +614,39 @@ impl MemoryService {
         ) else {
             return Ok(None);
         };
+        // a header field wins; only a block without the details mark may hold them in its text
+        let split = split_why_how(
+            &body,
+            fields.details.is_none() && fields.why.is_none(),
+            fields.details.is_none() && fields.how_to_apply.is_none(),
+        );
+        let Ok(details) = MemoryDetails::new(
+            fields.why.as_deref().or(split.why.as_deref()),
+            fields
+                .how_to_apply
+                .as_deref()
+                .or(split.how_to_apply.as_deref()),
+            fields.description.as_deref(),
+            None,
+            fields
+                .origin_ref
+                .as_deref()
+                .and_then(|text| OriginRef::parse(text).ok()),
+        ) else {
+            return Ok(None);
+        };
         let draft = MemoryDraft::new(
             scope,
             kind,
             title,
-            &body,
+            &split.body,
             &fields.tags,
             fields.always,
             validity,
         );
         Ok(draft.ok().map(|draft| Prepared {
             id,
-            draft,
+            draft: draft.with_details(details),
             text_only: false,
             copy,
         }))
@@ -683,7 +745,7 @@ impl MemoryService {
                     None
                 }
                 Some(current) => {
-                    let changes = changes_of(draft, text_only, !direct);
+                    let changes = changes_of(draft, text_only, !direct, &current.record().details);
                     let next = current
                         .edited(changes, now)
                         .map_err(|error| super::memory_invalid(&error))?;

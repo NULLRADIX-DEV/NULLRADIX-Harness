@@ -1753,3 +1753,63 @@ async fn a_file_with_a_secret_is_skipped_counted_and_its_entry_stays_as_it_was()
         "# Alpha\nRewritten\n"
     );
 }
+
+#[tokio::test]
+async fn a_sync_reads_why_how_description_and_origin_and_a_changed_file_replaces_them() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    let first = "---\nname: Heredocs\ndescription: Escapes go through files\ntype: feedback\n\
+                 originSessionId: 7f3e-aa\n---\nUse Edit for backslashes.\n\n**Why:** shells \
+                 unescape them.\n\n**How to apply:** any edit with a backslash.\n";
+    write(dir.path(), "memory/h.md", first);
+    let source = add(&fx, "claude-memory", dir.path()).await;
+    sync(&fx, &source).await;
+    let stored = entry(&fx, &source, "memory/h.md").await;
+    let details = &stored.details;
+    assert_eq!(details.why.as_deref(), Some("shells unescape them."));
+    assert_eq!(
+        details.how_to_apply.as_deref(),
+        Some("any edit with a backslash.")
+    );
+    assert_eq!(
+        details.description.as_deref(),
+        Some("Escapes go through files")
+    );
+    assert_eq!(
+        details.origin_ref.as_ref().map(ToString::to_string),
+        Some(String::from("claude-session:7f3e-aa"))
+    );
+    assert!(!stored.body.contains("**Why:**"), "{}", stored.body);
+    // the same file again changes nothing
+    let again = sync(&fx, &source).await;
+    assert_eq!((again.report.unchanged, again.report.updated), (1, 0));
+    // a changed file without the lines clears what it no longer says
+    write(
+        dir.path(),
+        "memory/h.md",
+        "---\nname: Heredocs\ntype: feedback\n---\nUse Edit.\n\n**Why:** new reason.\n",
+    );
+    assert_eq!(sync(&fx, &source).await.report.updated, 1);
+    let after = entry(&fx, &source, "memory/h.md").await.details;
+    assert_eq!(after.why.as_deref(), Some("new reason."));
+    assert_eq!(after.how_to_apply, None);
+    assert_eq!(after.description, None);
+    assert_eq!(after.origin_ref, None);
+}
+
+#[tokio::test]
+async fn a_file_with_a_secret_in_its_why_is_skipped_and_counted() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    let secret = ["ghp", "_", "R7kP2mXq9LzV4nB8tWc1YdF6hJsA3eGu0oIx"].concat();
+    write(
+        dir.path(),
+        "a.md",
+        &format!("# A\nFine text.\n\n**Why:** use {secret} for it\n"),
+    );
+    write(dir.path(), "b.md", "# B\nFine.\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    let outcome = sync(&fx, &source).await;
+    assert_eq!(outcome.report.added, 1);
+    assert_eq!(outcome.report.skipped_secrets, 1);
+}

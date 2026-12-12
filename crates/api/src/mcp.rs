@@ -140,7 +140,10 @@ fn tools(caller: &Caller<'_>) -> Value {
                     "board": string_schema("Board id, for a board scope"),
                     "always": { "type": "boolean", "description": "Put it into every run prompt of its scope" },
                     "validFrom": { "type": "integer", "description": "Unix milliseconds" },
-                    "validUntil": { "type": "integer", "description": "Unix milliseconds" }
+                    "validUntil": { "type": "integer", "description": "Unix milliseconds" },
+                    "why": string_schema("Markdown, at most 4 KiB: why this holds; leave out the Why line in the body"),
+                    "howToApply": string_schema("Markdown, at most 4 KiB: when and how to apply it; leave out the How to apply line in the body"),
+                    "description": string_schema("One line, at most 300 characters, that says what the entry is for")
                 },
                 "required": ["kind", "title", "body"],
                 "additionalProperties": false
@@ -345,22 +348,43 @@ async fn get(
     let id = text_argument(arguments, "id")?.ok_or_else(|| arguments_problem("id is required"))?;
     let view = state.memory.get(actor, &id).await?;
     let record = view.entry.record();
-    let data = entry_data(&view)?;
+    let mut data = entry_data(&view)?;
+    let details = &record.details;
+    for (name, value) in [
+        ("description", details.description.clone()),
+        ("why", details.why.clone()),
+        ("howToApply", details.how_to_apply.clone()),
+        (
+            "originRef",
+            details.origin_ref.as_ref().map(ToString::to_string),
+        ),
+    ] {
+        if let Some(value) = value {
+            data[name] = json!(value);
+        }
+    }
     let tags = if record.tags.is_empty() {
         String::from("none")
     } else {
         record.tags.join(", ")
     };
+    let mut text = format!(
+        "# {}\n\nKind: {}. Scope: {}. State: {}. Tags: {}.\n\n{}",
+        record.title,
+        record.kind.as_str(),
+        scope_label(record.id, record.scope, view.project_key.as_deref())?,
+        record.state.as_str(),
+        tags,
+        record.body
+    );
+    if let Some(why) = &details.why {
+        let _ = write!(text, "\n\n**Why:**\n{why}");
+    }
+    if let Some(how) = &details.how_to_apply {
+        let _ = write!(text, "\n\n**How to apply:**\n{how}");
+    }
     Ok(Outcome {
-        text: format!(
-            "# {}\n\nKind: {}. Scope: {}. State: {}. Tags: {}.\n\n{}",
-            record.title,
-            record.kind.as_str(),
-            scope_label(record.id, record.scope, view.project_key.as_deref())?,
-            record.state.as_str(),
-            tags,
-            record.body
-        ),
+        text,
         data,
         failed: false,
     })
@@ -408,6 +432,9 @@ async fn write_entry(
         always,
         valid_from: number_argument(arguments, "validFrom")?,
         valid_until: number_argument(arguments, "validUntil")?,
+        why: text_argument(arguments, "why")?,
+        how_to_apply: text_argument(arguments, "howToApply")?,
+        description: text_argument(arguments, "description")?,
     };
     // a Claude Code session is named by the project of its folder only when it writes
     let actor = writing_agent(state, caller.headers).await?;
@@ -1151,6 +1178,113 @@ mod tests {
             all["structuredContent"]["items"].as_array().unwrap().len(),
             3
         );
+    }
+
+    fn details_message(extra: &Value) -> Value {
+        let mut arguments = json!({ "kind": "rule", "title": "Why", "body": "Always." });
+        arguments
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": { "name": "memory_propose", "arguments": arguments } })
+    }
+
+    #[tokio::test]
+    async fn memory_propose_takes_why_how_to_apply_and_description_and_the_origin_is_kept() {
+        let api = mcp_api().await;
+        let extra = json!({
+            "why": "Hooks stay quiet.", "howToApply": "On every hook.", "description": "Quiet hooks"
+        });
+        let session = [(SESSION_HEADER, "s-1")];
+        let answer = call_with(&api, &session, details_message(&extra)).await;
+        assert_eq!(answer["result"]["isError"], false, "{answer}");
+        let id = answer["result"]["structuredContent"]["id"]
+            .as_str()
+            .unwrap();
+        let (status, stored) =
+            http(&api, "GET", &format!("/api/v1/memory/{id}"), Value::Null).await;
+        assert_eq!(status, 200);
+        assert_eq!(stored["why"], "Hooks stay quiet.");
+        assert_eq!(stored["howToApply"], "On every hook.");
+        assert_eq!(stored["description"], "Quiet hooks");
+        assert_eq!(stored["originRef"], "session:s-1");
+        let work = [(RUN_HEADER, api.run.as_str())];
+        let answer = call_with(&api, &work, details_message(&extra)).await;
+        let id = answer["result"]["structuredContent"]["id"]
+            .as_str()
+            .unwrap();
+        let (_, stored) = http(&api, "GET", &format!("/api/v1/memory/{id}"), Value::Null).await;
+        assert_eq!(stored["originRef"], format!("run:{}", api.run));
+        // memory_get shows them in its text and data
+        let got = tool(&api, "memory_get", json!({ "id": id })).await;
+        assert!(
+            text(&got).contains("Always.\n\n**Why:**\nHooks stay quiet."),
+            "{got}"
+        );
+        assert!(
+            text(&got).contains("**How to apply:**\nOn every hook."),
+            "{got}"
+        );
+        assert_eq!(got["structuredContent"]["description"], "Quiet hooks");
+        assert_eq!(
+            got["structuredContent"]["originRef"],
+            format!("run:{}", api.run)
+        );
+        // an entry without them shows no such keys
+        let plain = tool(
+            &api,
+            "memory_propose",
+            json!({ "kind": "rule", "title": "P", "body": "x" }),
+        )
+        .await;
+        let got = tool(
+            &api,
+            "memory_get",
+            json!({ "id": plain["structuredContent"]["id"] }),
+        )
+        .await;
+        assert!(got["structuredContent"].get("why").is_none(), "{got}");
+        assert!(!text(&got).contains("**Why:**"), "{got}");
+        // the tool lists the three fields
+        let list = rpc(&api, "tools/list", json!({})).await;
+        let propose = list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "memory_propose")
+            .unwrap();
+        for name in ["why", "howToApply", "description"] {
+            assert!(
+                propose["inputSchema"]["properties"].get(name).is_some(),
+                "{name}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bad_or_secret_why_is_a_tool_error_naming_the_field() {
+        let api = mcp_api().await;
+        let secret = ["ghp", "_", "R7kP2mXq9LzV4nB8tWc1YdF6hJsA3eGu0oIx"].concat();
+        for (arguments, code) in [
+            (json!({ "why": "x".repeat(4097) }), "memory-why-invalid"),
+            (json!({ "howToApply": 5 }), "mcp-arguments-invalid"),
+            (
+                json!({ "description": "a\nb" }),
+                "memory-description-invalid",
+            ),
+            (json!({ "why": format!("use {secret}") }), "memory-secret"),
+            (json!({ "description": secret }), "memory-secret"),
+        ] {
+            let mut full = json!({ "kind": "rule", "title": "T", "body": "x" });
+            full.as_object_mut()
+                .unwrap()
+                .extend(arguments.as_object().unwrap().clone());
+            let result = tool(&api, "memory_propose", full).await;
+            assert_eq!(result["isError"], true, "{arguments}");
+            assert_eq!(result["structuredContent"]["code"], code, "{arguments}");
+            assert!(!result.to_string().contains("R7kP2mXq9"), "{result}");
+        }
     }
 
     #[tokio::test]
