@@ -47,11 +47,7 @@
         "body": {
           "label": "git",
           "program": "git",
-          "args": [
-            "init",
-            "-q",
-            "arches"
-          ],
+          "args": ["init", "-q", "arches"],
           "cwd": "{{WORK}}",
           "timeoutSeconds": 30
         }
@@ -76,11 +72,7 @@
         "body": {
           "label": "git",
           "program": "git",
-          "args": [
-            "init",
-            "-q",
-            "clones/arches"
-          ],
+          "args": ["init", "-q", "clones/arches"],
           "cwd": "{{WORK}}",
           "timeoutSeconds": 30
         }
@@ -105,11 +97,7 @@
         "body": {
           "label": "git",
           "program": "git",
-          "args": [
-            "init",
-            "-q",
-            "fork"
-          ],
+          "args": ["init", "-q", "fork"],
           "cwd": "{{WORK}}",
           "timeoutSeconds": 30
         }
@@ -143,9 +131,7 @@
           "path": "{{WORK}}/arches",
           "version": 1
         },
-        "keep": [
-          "id"
-        ]
+        "keep": ["id"]
       }
     },
     {
@@ -153,10 +139,7 @@
       "http": {
         "method": "GET",
         "path": "/api/v1/projects/{{project}}",
-        "keep": [
-          "key",
-          "remoteUrl"
-        ]
+        "keep": ["key", "remoteUrl"]
       }
     },
     {
@@ -167,14 +150,7 @@
         "body": {
           "label": "git",
           "program": "git",
-          "args": [
-            "-C",
-            "arches",
-            "remote",
-            "add",
-            "origin",
-            "https://github.com/Acme/Arches.git"
-          ],
+          "args": ["-C", "arches", "remote", "add", "origin", "https://github.com/Acme/Arches.git"],
           "cwd": "{{WORK}}",
           "timeoutSeconds": 30
         }
@@ -369,10 +345,7 @@
       "http": {
         "method": "GET",
         "path": "/api/v1/projects/{{project}}",
-        "keep": [
-          "key",
-          "remoteUrl"
-        ]
+        "keep": ["key", "remoteUrl"]
       }
     },
     {
@@ -433,11 +406,7 @@
       "http": {
         "method": "GET",
         "path": "/api/v1/projects/{{project}}",
-        "keep": [
-          "key",
-          "remoteUrl",
-          "version"
-        ]
+        "keep": ["key", "remoteUrl", "version"]
       }
     }
   ]
