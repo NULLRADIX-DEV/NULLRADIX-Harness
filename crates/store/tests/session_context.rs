@@ -399,10 +399,9 @@ async fn a_run_keeps_the_memory_of_its_prompt_and_is_not_told_twice() {
     );
 }
 
-/// A hook service whose memory build gives up at once, for builds that never finish anyway.
+/// A hook service whose memory build gives up at once, for builds that never finish in no time.
 fn hasty(f: &Fixture, hint: Told) -> HookService {
-    let context =
-        SessionContext::new(f.memory.clone(), f.boards.clone()).with_wait(Duration::from_millis(1));
+    let context = SessionContext::new(f.memory.clone(), f.boards.clone()).with_wait(Duration::ZERO);
     HookService::new(f.store.clone(), Arc::new(SystemClock))
         .with_sessions(f.sessions.clone())
         .with_hints(Arc::new(hint))
@@ -417,7 +416,7 @@ async fn a_slow_memory_build_still_returns_the_lines_the_environment_and_the_tit
     // the folder is never located, so the build cannot finish
     let hooks = hasty(&f, none);
     let error = SessionContext::new(f.memory.clone(), f.boards.clone())
-        .with_wait(Duration::from_millis(1))
+        .with_wait(Duration::ZERO)
         .section("/work/pending")
         .await
         .unwrap_err();
@@ -443,6 +442,38 @@ async fn a_slow_memory_build_still_returns_the_lines_the_environment_and_the_tit
     assert_eq!(reply.additional_context, Some(lines()));
     assert_eq!(reply.env.get(SESSION_VAR).map(String::as_str), Some("slow"));
     assert!(reply.session_title.is_some(), "{reply:?}");
+}
+
+/// Polls the memory build of `cwd` `polls` times yielding in between, then drops it.
+async fn abandon_after(context: &SessionContext, cwd: &str, polls: usize) {
+    let mut build = std::pin::pin!(context.section(cwd));
+    for _ in 0..polls {
+        let ready =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(build.as_mut().poll(cx).is_ready()))
+                .await;
+        if ready {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test]
+async fn a_build_that_gives_up_early_leaves_the_store_as_it_was() {
+    let f = fixture().await;
+    f.filled().await;
+    // every poll count ends one build a step further on, some of them in the middle of a query
+    for polls in 1..120 {
+        let context = SessionContext::new(f.memory.clone(), f.boards.clone());
+        abandon_after(&context, "/work/arches", polls).await;
+    }
+    // the store is one private in-memory database: a cancelled query would have emptied it
+    let text = session_text(&f, "/work/arches").await;
+    assert!(text.contains("Stay on WAL."), "{text}");
+    f.hooks
+        .receive(&start(1, "after", "/work/arches", None))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

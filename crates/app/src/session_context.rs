@@ -7,6 +7,7 @@ use nullradix_domain::SectionLimit;
 
 use crate::AppError;
 use crate::boards::BoardService;
+use crate::late_work::LateWork;
 use crate::memory::MemoryService;
 
 const MEMORY_LINE: &str = "NULLRADIX memory: write notes worth keeping with the memory_propose \
@@ -22,12 +23,15 @@ const CODE_HINT_ROOM: usize = 700;
 
 /// The CLI waits 2 s for the whole answer; this leaves the rest of the start its share.
 const WAIT: Duration = Duration::from_millis(800);
+/// Builds that may run at once, late ones included; a start finding all busy goes without.
+const BUILDS: usize = 8;
 
 /// Builds the text a session start adds, with the section a run prompt carries.
 pub struct SessionContext {
     memory: Arc<MemoryService>,
     boards: Arc<BoardService>,
     wait: Duration,
+    builds: LateWork,
 }
 
 impl std::fmt::Debug for SessionContext {
@@ -72,6 +76,7 @@ impl SessionContext {
             memory,
             boards,
             wait: WAIT,
+            builds: LateWork::new(BUILDS),
         }
     }
 
@@ -84,21 +89,38 @@ impl SessionContext {
 
     /// The Memory section of General and the project holding `cwd`, sized to leave the hints room.
     pub async fn section(&self, cwd: &str) -> Result<Option<String>, AppError> {
-        tokio::time::timeout(self.wait, self.build(cwd))
+        let memory = self.memory.clone();
+        let boards = self.boards.clone();
+        let cwd = cwd.to_owned();
+        // a late build ends in the background: dropping it mid-query would drop the connection
+        match self
+            .builds
+            .within(
+                self.wait,
+                async move { build(&memory, &boards, &cwd).await },
+            )
             .await
-            .unwrap_or_else(|_| {
+        {
+            Ok(section) => section,
+            Err(late) => {
+                tracing::debug!(?late, "the memory of the session was not ready in time");
                 Err(AppError::unavailable(
                     "session-context-slow",
                     "the memory of the session took too long",
                 ))
-            })
+            }
+        }
     }
+}
 
-    async fn build(&self, cwd: &str) -> Result<Option<String>, AppError> {
-        let project = self.boards.local_project_at(cwd).await?;
-        // two newlines before and after the section leave the rest of the text its room
-        let used = utf16(&hint_lines()) + CODE_HINT_ROOM + 4;
-        let limit = SectionLimit::utf16(CONTEXT_MAX.saturating_sub(used));
-        self.memory.section_within(project, None, limit).await
-    }
+async fn build(
+    memory: &MemoryService,
+    boards: &BoardService,
+    cwd: &str,
+) -> Result<Option<String>, AppError> {
+    let project = boards.local_project_at(cwd).await?;
+    // two newlines before and after the section leave the rest of the text its room
+    let used = utf16(&hint_lines()) + CODE_HINT_ROOM + 4;
+    let limit = SectionLimit::utf16(CONTEXT_MAX.saturating_sub(used));
+    memory.section_within(project, None, limit).await
 }
