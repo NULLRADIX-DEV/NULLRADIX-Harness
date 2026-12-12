@@ -293,10 +293,27 @@ impl Drop for ProcessTree {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::io::Read;
+    use std::path::PathBuf;
+    use std::process::Stdio;
     use std::thread;
     use std::time::{Duration, Instant};
 
     use super::*;
+
+    // The helper test below runs as the parent or the grandchild, so no scripting host starts.
+    const ROLE: &str = "NULLRADIX_PROCESS_TEST_ROLE";
+    const PID_FILE: &str = "NULLRADIX_PROCESS_TEST_PID_FILE";
+    const WAIT: &str = "NULLRADIX_PROCESS_TEST_WAIT";
+    const HELPER_ARGS: [&str; 5] = [
+        "--exact",
+        "process::tests::tree_helper",
+        "--ignored",
+        "--nocapture",
+        "--test-threads=1",
+    ];
+    // Only a failing run waits this long.
+    const REPORT_DEADLINE: Duration = Duration::from_secs(90);
 
     fn quick_exit() -> Command {
         if cfg!(windows) {
@@ -308,42 +325,99 @@ mod tests {
         }
     }
 
-    /// Generous: a cold PowerShell on a busy Windows runner can take more than 20 s to start.
     fn wait_for_file(path: &std::path::Path) -> String {
-        let deadline = Instant::now() + Duration::from_secs(90);
+        let deadline = Instant::now() + REPORT_DEADLINE;
         loop {
-            if let Ok(text) = fs::read_to_string(path)
-                && !text.trim().is_empty()
-            {
-                return text.trim().to_owned();
+            if let Some(text) = reported(path) {
+                return text;
             }
-            assert!(Instant::now() < deadline, "grandchild did not report");
+            assert!(
+                Instant::now() < deadline,
+                "{} did not appear",
+                path.display()
+            );
             thread::sleep(Duration::from_millis(50));
         }
     }
 
+    fn reported(path: &std::path::Path) -> Option<String> {
+        let text = fs::read_to_string(path).ok()?;
+        (!text.trim().is_empty()).then(|| text.trim().to_owned())
+    }
+
+    /// The helper test as a child of this test binary, so no other program has to start.
+    fn helper(role: &str) -> Command {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(HELPER_ARGS)
+            .env(ROLE, role)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null());
+        command
+    }
+
     /// A child starting a long-running grandchild, writing its pid and maybe waiting for it.
     fn parent_of_grandchild(pid_file: &std::path::Path, wait: bool) -> Command {
-        if cfg!(windows) {
-            let mut script = format!(
-                "$p = Start-Process ping -ArgumentList '-n','60','127.0.0.1' -PassThru -WindowStyle Hidden; \
-                 Set-Content -Path '{}' -Value $p.Id",
-                pid_file.display()
-            );
-            if wait {
-                script.push_str("; Wait-Process -Id $p.Id");
-            }
-            let mut command = Command::new("powershell");
-            command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
-            command
+        let mut command = helper("parent");
+        command.env(PID_FILE, pid_file).stderr(Stdio::piped());
+        if wait {
+            command.env(WAIT, "1");
+        }
+        command
+    }
+
+    #[test]
+    #[ignore = "runs as the parent or the grandchild of the tree tests"]
+    fn tree_helper() {
+        let Some(role) = std::env::var_os(ROLE) else {
+            return;
+        };
+        if role == "grandchild" {
+            thread::sleep(Duration::from_secs(60));
+            return;
+        }
+        let pid_file = PathBuf::from(std::env::var_os(PID_FILE).unwrap());
+        let mut grandchild = helper("grandchild").stderr(Stdio::null()).spawn().unwrap();
+        // renamed into place, so the test never reads half a pid
+        let staging = pid_file.with_extension("part");
+        fs::write(&staging, grandchild.id().to_string()).unwrap();
+        fs::rename(&staging, &pid_file).unwrap();
+        if std::env::var_os(WAIT).is_some() {
+            grandchild.wait().unwrap();
         } else {
-            let mut script = format!("sleep 60 & echo $! > '{}'", pid_file.display());
-            if wait {
-                script.push_str("; wait");
+            // the grandchild outlives this parent on purpose
+            drop(grandchild);
+        }
+    }
+
+    fn stderr_of(tree: &mut ProcessTree) -> String {
+        let mut text = String::new();
+        if let Some(mut stderr) = tree.take_stderr() {
+            let _ = stderr.read_to_string(&mut text);
+        }
+        text
+    }
+
+    /// The pid the grandchild reported; ends the test with the parent's stderr if it cannot.
+    fn grandchild_of(tree: &mut ProcessTree, pid_file: &std::path::Path) -> u32 {
+        let deadline = Instant::now() + REPORT_DEADLINE;
+        loop {
+            let exited = tree.try_wait().unwrap();
+            if let Some(text) = reported(pid_file) {
+                return text.parse().unwrap();
             }
-            let mut command = Command::new("sh");
-            command.args(["-c", &script]);
-            command
+            if let Some(status) = exited {
+                // A grandchild started before the parent died holds its stderr open; end it first.
+                let _ = tree.kill();
+                let stderr = stderr_of(tree);
+                panic!("the parent ended with {status} before the grandchild reported: {stderr}");
+            }
+            if Instant::now() >= deadline {
+                tree.kill().unwrap();
+                let stderr = stderr_of(tree);
+                panic!("the parent ran {REPORT_DEADLINE:?} without a report: {stderr}");
+            }
+            thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -392,7 +466,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pid_file = dir.path().join("grandchild.pid");
         let mut tree = ProcessTree::spawn(&mut parent_of_grandchild(&pid_file, true)).unwrap();
-        let grandchild: u32 = wait_for_file(&pid_file).parse().unwrap();
+        let grandchild = grandchild_of(&mut tree, &pid_file);
         assert!(process_alive(grandchild));
         tree.kill().unwrap();
         tree.wait().unwrap();
@@ -404,7 +478,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pid_file = dir.path().join("grandchild.pid");
         let mut tree = ProcessTree::spawn(&mut parent_of_grandchild(&pid_file, false)).unwrap();
-        assert!(tree.wait().unwrap().success());
+        let status = tree.wait().unwrap();
+        assert!(
+            status.success(),
+            "the parent ended with {status}: {}",
+            stderr_of(&mut tree)
+        );
         assert_dies(wait_for_file(&pid_file).parse().unwrap());
         tree.kill().unwrap();
     }
@@ -413,8 +492,8 @@ mod tests {
     fn dropping_a_running_tree_kills_it() {
         let dir = tempfile::tempdir().unwrap();
         let pid_file = dir.path().join("grandchild.pid");
-        let tree = ProcessTree::spawn(&mut parent_of_grandchild(&pid_file, true)).unwrap();
-        let grandchild: u32 = wait_for_file(&pid_file).parse().unwrap();
+        let mut tree = ProcessTree::spawn(&mut parent_of_grandchild(&pid_file, true)).unwrap();
+        let grandchild = grandchild_of(&mut tree, &pid_file);
         let parent = tree.id();
         drop(tree);
         assert_dies(grandchild);
