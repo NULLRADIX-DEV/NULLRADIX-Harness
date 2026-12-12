@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO memory_versions (entry_id, version, state_json, by_kind, by_id, created_at)\n         VALUES (?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "62bd08ce2f380b3cf40aa887631bf0574b4e9b8423aa107f1a1f6093cf09bcac"
+}

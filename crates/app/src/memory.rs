@@ -5,9 +5,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nullradix_domain::{
     Board, Id, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind, MemoryOrigin,
-    MemoryQuery, MemoryScope, MemorySource, MemoryState, Project, SectionEntry, SectionLimit,
-    Timestamp, Validity, Version, memory_body, memory_note, memory_section_within, memory_tags,
-    memory_title,
+    MemoryQuery, MemoryScope, MemorySource, MemoryState, Project, Revision, SectionEntry,
+    SectionLimit, Timestamp, Validity, Version, memory_body, memory_note, memory_section_within,
+    memory_tags, memory_title,
 };
 use uuid::Uuid;
 
@@ -18,9 +18,14 @@ use crate::projects::ProjectRepository;
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
 mod graph;
+mod history;
 mod transfer;
 
 pub use graph::{GraphFilter, GraphLookup, GraphNode, GraphRows, MemoryGraph};
+pub use history::{
+    StoredVersion, SyncAndPrune, VERSION_PAGE_DEFAULT, VERSION_PAGE_MAX, VersionDetail,
+    VersionPage, VersionSummary,
+};
 pub use transfer::{
     IMPORT_MAX, IMPORT_NAME_MAX, ImportOptions, ImportReport, export_too_large, import_too_large,
 };
@@ -50,7 +55,7 @@ pub trait MemoryWrite: Send {
     async fn written_by(&mut self, writer: &str, since: Timestamp)
     -> Result<WriteTotals, AppError>;
     async fn insert(&mut self, entry: &MemoryEntry) -> Result<Change, AppError>;
-    /// Fails with a version conflict when the stored entry is not at `previous`.
+    /// Version conflict unless the stored entry is at `previous`; keeps the old state too.
     async fn update(&mut self, entry: &MemoryEntry, previous: Version) -> Result<Change, AppError>;
     /// Removes the entry; `None` when there was none.
     async fn delete(
@@ -235,7 +240,8 @@ pub struct SourceFileState {
 
 #[async_trait]
 pub trait MemoryRepository: Send + Sync {
-    async fn begin(&self) -> Result<Box<dyn MemoryWrite>, AppError>;
+    /// Starts a write whose updates keep the old state of the entry under `revision`.
+    async fn begin(&self, revision: &Revision) -> Result<Box<dyn MemoryWrite>, AppError>;
     async fn get(&self, id: Id<MemoryEntry>) -> Result<Option<MemoryView>, AppError>;
     /// Best hits first for a search, else the newest change first.
     async fn list(&self, filter: &MemoryFilter) -> Result<MemoryPage, AppError>;
@@ -268,6 +274,21 @@ pub trait MemoryRepository: Send + Sync {
         &self,
         ids: &[Id<MemoryEntry>],
     ) -> Result<Vec<(Id<MemoryEntry>, String)>, AppError>;
+    /// The history of an entry, newest change first, older than `before` when given.
+    async fn versions(
+        &self,
+        id: Id<MemoryEntry>,
+        before: Option<Version>,
+        limit: u32,
+    ) -> Result<VersionPage, AppError>;
+    /// One version with the state its change produced; none when it is gone.
+    async fn version(
+        &self,
+        id: Id<MemoryEntry>,
+        version: Version,
+    ) -> Result<Option<VersionDetail>, AppError>;
+    /// Drops the versions the keep rules no longer hold, for every entry; counts them.
+    async fn prune_history(&self, now: Timestamp) -> Result<u64, AppError>;
 }
 
 /// Who writes: the person, or an agent whose writes count at once but who decides nothing.
@@ -686,7 +707,7 @@ impl MemoryService {
         refuse_secrets(draft_fields(&draft)).await?;
         let now = self.clock.now();
         let id = self.ids.next();
-        let mut write = self.repository.begin().await?;
+        let mut write = self.repository.begin(&actor.revision()).await?;
         let entry = match actor {
             MemoryActor::Person => MemoryEntry::by_person(id, draft, now),
             MemoryActor::Agent { writer } => {
@@ -710,12 +731,13 @@ impl MemoryService {
     /// Applies `next` to the stored entry at `expected`; callers check the person first.
     async fn change(
         &self,
+        actor: &MemoryActor,
         id: &str,
         expected: Version,
         next: impl FnOnce(&MemoryEntry, Timestamp) -> Result<MemoryEntry, AppError> + Send,
     ) -> Result<MemoryView, AppError> {
         let id = parse_id(id)?;
-        let mut write = self.repository.begin().await?;
+        let mut write = self.repository.begin(&actor.revision()).await?;
         let current = write.entry(id).await?.ok_or_else(|| missing(id))?;
         if current.record().version != expected {
             return Err(AppError::version_conflict("memory entry", id));
@@ -774,7 +796,7 @@ impl MemoryService {
         };
         let fields = self.fields_to_scan(id, &changes).await?;
         refuse_secrets(fields).await?;
-        self.change(id, expected, |entry, now| {
+        self.change(actor, id, expected, |entry, now| {
             invalid(entry.edited(changes, now))
         })
         .await
@@ -807,7 +829,7 @@ impl MemoryService {
         let note = invalid(memory_note(note))?;
         actor.require_person("confirming a memory entry")?;
         refuse_note_secrets(note.as_deref()).await?;
-        self.change(id, expected, |entry, now| {
+        self.change(actor, id, expected, |entry, now| {
             invalid(entry.confirmed(note, now))
         })
         .await
@@ -823,7 +845,7 @@ impl MemoryService {
         let note = invalid(memory_note(note))?;
         actor.require_person("rejecting a memory entry")?;
         refuse_note_secrets(note.as_deref()).await?;
-        self.change(id, expected, |entry, now| {
+        self.change(actor, id, expected, |entry, now| {
             invalid(entry.rejected(note, now))
         })
         .await
@@ -836,8 +858,10 @@ impl MemoryService {
         expected: Version,
     ) -> Result<MemoryView, AppError> {
         actor.require_person("archiving a memory entry")?;
-        self.change(id, expected, |entry, now| invalid(entry.archived(now)))
-            .await
+        self.change(actor, id, expected, |entry, now| {
+            invalid(entry.archived(now))
+        })
+        .await
     }
 
     pub async fn restore(
@@ -847,8 +871,10 @@ impl MemoryService {
         expected: Version,
     ) -> Result<MemoryView, AppError> {
         actor.require_person("restoring a memory entry")?;
-        self.change(id, expected, |entry, now| invalid(entry.restored(now)))
-            .await
+        self.change(actor, id, expected, |entry, now| {
+            invalid(entry.restored(now))
+        })
+        .await
     }
 
     pub async fn delete(
@@ -859,7 +885,7 @@ impl MemoryService {
     ) -> Result<(), AppError> {
         actor.require_person("deleting a memory entry")?;
         let id = parse_id(id)?;
-        let mut write = self.repository.begin().await?;
+        let mut write = self.repository.begin(&Revision::person()).await?;
         let change = write
             .delete(id, expected, self.clock.now())
             .await?
@@ -1085,7 +1111,7 @@ mod tests {
 
     #[async_trait]
     impl MemoryRepository for Repo {
-        async fn begin(&self) -> Result<Box<dyn MemoryWrite>, AppError> {
+        async fn begin(&self, _revision: &Revision) -> Result<Box<dyn MemoryWrite>, AppError> {
             Ok(Box::new(Write(self.0.clone(), Vec::new(), Vec::new())))
         }
 
@@ -1214,6 +1240,27 @@ mod tests {
             &self,
             _ids: &[Id<MemoryEntry>],
         ) -> Result<Vec<(Id<MemoryEntry>, String)>, AppError> {
+            unreachable!()
+        }
+
+        async fn versions(
+            &self,
+            _id: Id<MemoryEntry>,
+            _before: Option<Version>,
+            _limit: u32,
+        ) -> Result<VersionPage, AppError> {
+            unreachable!()
+        }
+
+        async fn version(
+            &self,
+            _id: Id<MemoryEntry>,
+            _version: Version,
+        ) -> Result<Option<VersionDetail>, AppError> {
+            unreachable!()
+        }
+
+        async fn prune_history(&self, _now: Timestamp) -> Result<u64, AppError> {
             unreachable!()
         }
     }

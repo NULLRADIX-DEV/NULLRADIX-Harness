@@ -1179,6 +1179,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/memory/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_memory_versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/{id}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_memory_version"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/{id}/versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restore_memory_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/notes/{noteNumber}": {
         parameters: {
             query?: never;
@@ -5445,6 +5493,14 @@ export interface components {
             elevatedUntil?: number | null;
             kind: components["schemas"]["PrincipalKind"];
         };
+        /** @description Who made a change. */
+        MemoryActorDto: {
+            /** @description `run:<id>`, `session:<id>`, `claude-code:<key or none>` or `sync:<id>`; none for a person. */
+            id?: string | null;
+            kind: components["schemas"]["MemoryActorKindDto"];
+        };
+        /** @enum {string} */
+        MemoryActorKindDto: "person" | "agent" | "session";
         /** @description The entries of one area: General, or a project with its boards. */
         MemoryAreaCount: {
             /** Format: int64 */
@@ -5452,6 +5508,11 @@ export interface components {
             /** @description Key of the project; none for General. */
             projectKey?: string | null;
         };
+        /**
+         * @description What a change did to the entry.
+         * @enum {string}
+         */
+        MemoryChangeKindDto: "edit" | "confirm" | "reject" | "archive" | "restore" | "rollback" | "sync" | "import";
         MemoryCounts: {
             /** @description General first, then the projects by key; areas without entries are left out. */
             items: components["schemas"]["MemoryAreaCount"][];
@@ -5611,6 +5672,33 @@ export interface components {
         MemoryOriginDto: "person" | "agent" | "file" | "import";
         /** @enum {string} */
         MemoryScopeDto: "global" | "project" | "board";
+        /** @description The fields of an entry at one moment. */
+        MemorySnapshotDto: {
+            always: boolean;
+            /** Format: uuid */
+            boardId?: string | null;
+            /** @description Markdown. */
+            body: string;
+            /** Format: int64 */
+            decidedAt?: number | null;
+            decisionNote?: string | null;
+            description?: string | null;
+            howToApply?: string | null;
+            kind: components["schemas"]["MemoryKindDto"];
+            /** Format: uuid */
+            projectId?: string | null;
+            /** Format: int64 */
+            reviewAt?: number | null;
+            scope: components["schemas"]["MemoryScopeDto"];
+            state: components["schemas"]["MemoryStateDto"];
+            tags: string[];
+            title: string;
+            /** Format: int64 */
+            validFrom?: number | null;
+            /** Format: int64 */
+            validUntil?: number | null;
+            why?: string | null;
+        };
         /** @description A file or folder whose Markdown files become entries; timestamps are Unix milliseconds. */
         MemorySourceDto: {
             /** Format: uuid */
@@ -5722,6 +5810,37 @@ export interface components {
         /** @description A state change without further input. */
         MemoryVersion: {
             /** Format: int64 */
+            version: number;
+        };
+        /** @description A version with the entry before and after its change. */
+        MemoryVersionDto: components["schemas"]["MemoryVersionSummaryDto"] & {
+            after?: components["schemas"]["MemorySnapshotDto"] | null;
+            /** @description The entry as it was before the change. */
+            before: components["schemas"]["MemorySnapshotDto"];
+        };
+        MemoryVersionList: {
+            /** @description Newest change first. */
+            items: components["schemas"]["MemoryVersionSummaryDto"][];
+            /** @description Whether another page follows. */
+            more: boolean;
+            /** @description Pass as `before` for the next page; none on the last page. */
+            next?: string | null;
+        };
+        /** @description One row of the history; timestamps are Unix milliseconds. */
+        MemoryVersionSummaryDto: {
+            /**
+             * Format: int64
+             * @description When the change was made.
+             */
+            at: number;
+            by: components["schemas"]["MemoryActorDto"];
+            change: components["schemas"]["MemoryChangeKindDto"];
+            /** @description The title the entry had before the change. */
+            title: string;
+            /**
+             * Format: int64
+             * @description The version the entry had before the change.
+             */
             version: number;
         };
         /** @description The merge of a worktree's branch into its target. */
@@ -6582,6 +6701,14 @@ export interface components {
             confirm: string;
             /** @description A backup name; a token outside runs may give an absolute path to a local file. */
             file: string;
+        };
+        /** @description Brings the content of a version back. */
+        RestoreMemoryVersion: {
+            /**
+             * Format: int64
+             * @description The version the entry has now, as for every edit.
+             */
+            version: number;
         };
         /** @enum {string} */
         RestoreOutcomeDto: "restored" | "refused" | "failed";
@@ -13020,6 +13147,198 @@ export interface operations {
                 };
             };
             /** @description Stale version, or `memory-state-conflict` when it is not archived */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_memory_versions: {
+        parameters: {
+            query?: {
+                /** @description 1 to 100, 50 when left out. */
+                limit?: number;
+                /** @description The `next` of the page before. */
+                before?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Id of the entry. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The old states of the entry, newest change first; only the person reads them */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryVersionList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Bad cursor */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_memory_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the entry. */
+                id: string;
+                /** @description The version the entry had before the change; the `version` of a row of the history. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryVersionDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such entry, or `memory-version-not-found` for one that never existed or was pruned */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    restore_memory_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the entry. */
+                id: string;
+                /** @description The version the entry had before the change; the `version` of a row of the history. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreMemoryVersion"];
+            };
+        };
+        responses: {
+            /** @description The entry with the content of that version, as a new change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such entry, or `memory-version-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version, `memory-state-conflict` for a rejected entry, or `memory-version-scope-gone` when the project or board of that version is deleted */
             409: {
                 headers: {
                     [name: string]: unknown;

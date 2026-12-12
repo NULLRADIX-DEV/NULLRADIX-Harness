@@ -119,7 +119,10 @@ async fn leave_a_proposal(fx: &Fixture, title: &str) -> Id<MemoryEntry> {
         .record()
         .clone();
     record.state = MemoryState::Proposed;
-    let mut write = MemoryRepository::begin(fx.store.as_ref()).await.unwrap();
+    let mut write =
+        MemoryRepository::begin(fx.store.as_ref(), &nullradix_domain::Revision::person())
+            .await
+            .unwrap();
     write.insert(&MemoryEntry::restore(record)).await.unwrap();
     write.commit().await.unwrap();
     id
@@ -1091,7 +1094,10 @@ async fn store_written(fx: &Fixture, writer: &str, created_at: i64, state: Memor
     .record()
     .clone();
     record.state = state;
-    let mut write = MemoryRepository::begin(fx.store.as_ref()).await.unwrap();
+    let mut write =
+        MemoryRepository::begin(fx.store.as_ref(), &nullradix_domain::Revision::person())
+            .await
+            .unwrap();
     write.insert(&MemoryEntry::restore(record)).await.unwrap();
     write.commit().await.unwrap();
 }
@@ -1109,7 +1115,10 @@ async fn the_written_totals_count_one_writer_after_the_window_start_whatever_bec
         .create(&MemoryActor::Person, &input("global", "By the person", "x"))
         .await
         .unwrap();
-    let mut write = MemoryRepository::begin(fx.store.as_ref()).await.unwrap();
+    let mut write =
+        MemoryRepository::begin(fx.store.as_ref(), &nullradix_domain::Revision::person())
+            .await
+            .unwrap();
     let since = |millis| Timestamp::from_millis(millis);
     let all = write.written_by("run:a", since(99)).await.unwrap();
     assert_eq!((all.count, all.bytes), (4, 4 * 12));

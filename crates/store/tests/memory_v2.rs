@@ -34,13 +34,17 @@ fn details() -> MemoryDetails {
 }
 
 async fn insert(store: &Store, entry: &MemoryEntry) {
-    let mut write = MemoryRepository::begin(store).await.unwrap();
+    let mut write = MemoryRepository::begin(store, &nullradix_domain::Revision::person())
+        .await
+        .unwrap();
     write.insert(entry).await.unwrap();
     write.commit().await.unwrap();
 }
 
 async fn read(store: &Store, id: Id<MemoryEntry>) -> MemoryEntry {
-    let mut write = MemoryRepository::begin(store).await.unwrap();
+    let mut write = MemoryRepository::begin(store, &nullradix_domain::Revision::person())
+        .await
+        .unwrap();
     write.entry(id).await.unwrap().unwrap()
 }
 
@@ -76,7 +80,9 @@ async fn the_new_optional_fields_round_trip_through_insert_and_update() {
             Timestamp::from_millis(2_000),
         )
         .unwrap();
-    let mut write = MemoryRepository::begin(&store).await.unwrap();
+    let mut write = MemoryRepository::begin(&store, &nullradix_domain::Revision::person())
+        .await
+        .unwrap();
     write.update(&edited, Version::INITIAL).await.unwrap();
     write.commit().await.unwrap();
     let after = read(&store, id).await;
