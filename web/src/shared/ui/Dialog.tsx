@@ -126,6 +126,8 @@ export function Dialog({
         requestAnimationFrame(() => {
           const active = document.activeElement;
           if (active && active !== document.body) return;
+          // a dialog opened since then keeps the page
+          if (isModalOpen()) return;
           if (opener instanceof HTMLElement && opener !== document.body) {
             focusAround(opener, region);
           }

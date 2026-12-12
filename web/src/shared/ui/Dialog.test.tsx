@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { useEffect, useState, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -325,6 +325,78 @@ describe('Dialog focus', () => {
       expect(region).not.toHaveAttribute('tabindex');
     });
 
+    it('leaves the page alone when another dialog opened before the fallback', async () => {
+      const frames: FrameRequestCallback[] = [];
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+        frames.push(callback);
+        return frames.length;
+      });
+      function Host() {
+        const [first, setFirst] = useState(false);
+        const [second, setSecond] = useState(false);
+        const [used, setUsed] = useState(false);
+        return (
+          <>
+            <section aria-label="Things">
+              <button
+                type="button"
+                disabled={used}
+                onClick={() => {
+                  setFirst(true);
+                  setUsed(true);
+                }}
+              >
+                Open
+              </button>
+              <button type="button">Next</button>
+            </section>
+            <button
+              type="button"
+              onClick={() => {
+                setSecond(true);
+              }}
+            >
+              Other
+            </button>
+            {first && (
+              <Dialog labelledBy="first" onEscape={vi.fn()} onSubmit={vi.fn()} plain>
+                <h2 id="first">First</h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFirst(false);
+                  }}
+                >
+                  Done
+                </button>
+              </Dialog>
+            )}
+            {second && (
+              <Dialog labelledBy="second" onEscape={vi.fn()} onSubmit={vi.fn()} plain>
+                <h2 id="second">Second</h2>
+                <button type="button">Stay</button>
+              </Dialog>
+            )}
+          </>
+        );
+      }
+      render(<Host />);
+      await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Done' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: 'First' })).not.toBeInTheDocument();
+      });
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Other' }));
+      await screen.findByRole('dialog', { name: 'Second' });
+      // the focus drops to the page while the second dialog is open
+      (document.activeElement as HTMLElement | null)?.blur();
+      for (const frame of frames.splice(0)) frame(performance.now());
+      expect(screen.getByRole('button', { name: 'Next' })).not.toHaveFocus();
+    });
+
     it('leaves the focus to a parent that restores it while the dialog closes', async () => {
       // a frame can come before a timer set at the same time; make it come at once
       vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
@@ -392,7 +464,10 @@ describe('Dialog focus', () => {
       await waitFor(() => {
         expect(screen.getByRole('button', { name: 'Card' })).toHaveFocus();
       });
-      // a frame later the fallback has had its turn
+      // a timer turn and a frame later the fallback has had its turn
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
       await new Promise<void>((resolve) => {
         requestAnimationFrame(() => {
           resolve();
