@@ -7,7 +7,7 @@
     "exitCode": 0,
     "name": "session start",
     "stderr": "",
-    "stdout": ""
+    "stdout": "{\"hookSpecificOutput\":{\"additionalContext\":\"NULLRADIX memory: write notes worth keeping with the memory_propose tool of the NULLRADIX memory server instead of local memory files.\\nNULLRADIX code map: ask the code_* tools of the NULLRADIX memory server about code structure before you read code.\",\"hookEventName\":\"SessionStart\"}}\n"
   },
   {
     "cli": [

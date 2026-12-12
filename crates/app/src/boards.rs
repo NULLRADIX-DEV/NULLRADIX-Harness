@@ -381,6 +381,26 @@ impl BoardService {
         runner: Id<Runner>,
         path: &str,
     ) -> Result<Option<String>, AppError> {
+        Ok(self
+            .sole_project_at(runner, path)
+            .await?
+            .map(|(_, key)| key))
+    }
+
+    /// Like `project_key_at` on the daemon's own runner, naming the project by id.
+    pub async fn local_project_at(&self, path: &str) -> Result<Option<Id<Project>>, AppError> {
+        let runner = self.runners.local().id();
+        Ok(self
+            .sole_project_at(runner, path)
+            .await?
+            .map(|(project, _)| project))
+    }
+
+    async fn sole_project_at(
+        &self,
+        runner: Id<Runner>,
+        path: &str,
+    ) -> Result<Option<(Id<Project>, String)>, AppError> {
         // a folder that cannot be located names none: a lookup for a label never fails a write
         let checkout = match self.runners.key(runner, path).await {
             Ok(Some(checkout)) => checkout,
@@ -391,11 +411,15 @@ impl BoardService {
             }
         };
         let boards = self.repository.list_by_checkout(runner, &checkout).await?;
-        let mut keys = boards.into_iter().map(|summary| summary.project_key);
-        let Some(first) = keys.next() else {
+        let mut projects = boards
+            .into_iter()
+            .map(|summary| (summary.board.project(), summary.project_key));
+        let Some(first) = projects.next() else {
             return Ok(None);
         };
-        Ok(keys.all(|key| key == first).then_some(first))
+        Ok(projects
+            .all(|(project, _)| project == first.0)
+            .then_some(first))
     }
 
     /// Deletes the board with its tickets; open ones only with `delete_open`, as in legacy.

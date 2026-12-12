@@ -5,8 +5,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nullradix_domain::{
     Board, Id, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind, MemoryOrigin,
-    MemoryQuery, MemoryScope, MemorySource, MemoryState, Project, SectionEntry, Timestamp,
-    Validity, Version, memory_body, memory_note, memory_section, memory_tags, memory_title,
+    MemoryQuery, MemoryScope, MemorySource, MemoryState, Project, SectionEntry, SectionLimit,
+    Timestamp, Validity, Version, memory_body, memory_note, memory_section_within, memory_tags,
+    memory_title,
 };
 use uuid::Uuid;
 
@@ -816,6 +817,17 @@ impl MemoryService {
         project: Option<Id<Project>>,
         board: Option<Id<Board>>,
     ) -> Result<Option<String>, AppError> {
+        self.section_within(project, board, SectionLimit::PROMPT)
+            .await
+    }
+
+    /// Like `prompt_section`, for a reader with another size limit, such as a hook.
+    pub async fn section_within(
+        &self,
+        project: Option<Id<Project>>,
+        board: Option<Id<Board>>,
+        limit: SectionLimit,
+    ) -> Result<Option<String>, AppError> {
         let now = self.clock.now();
         let views = self.repository.always_for(project, board, now).await?;
         let labels = views
@@ -833,7 +845,7 @@ impl MemoryService {
                 scope,
             })
             .collect();
-        Ok(memory_section(&entries, now))
+        Ok(memory_section_within(&entries, now, limit))
     }
 }
 

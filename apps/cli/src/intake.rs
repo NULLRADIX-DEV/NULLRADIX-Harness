@@ -91,7 +91,7 @@ async fn drain(spool: Spool, hooks: &HookService) -> anyhow::Result<usize> {
             }
         };
         let received = match hook.event.into_event(hook.kind) {
-            Ok(event) => hooks.receive(&event).await,
+            Ok(event) => hooks.replay(&event).await,
             Err(error) => Err(error),
         };
         match received {
