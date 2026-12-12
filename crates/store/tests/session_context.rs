@@ -477,6 +477,27 @@ async fn a_build_that_gives_up_early_leaves_the_store_as_it_was() {
 }
 
 #[tokio::test]
+async fn a_hung_folder_lookup_holds_no_slot_of_the_service() {
+    let f = fixture().await;
+    f.filled().await;
+    let context = Arc::new(
+        SessionContext::new(f.memory.clone(), f.boards.clone()).with_wait(Duration::from_secs(1)),
+    );
+    // more lookups than the service has slots; the wait drops each one, as it kills git
+    let mut hung = tokio::task::JoinSet::new();
+    for _ in 0..12 {
+        let context = context.clone();
+        hung.spawn(async move { context.section("/work/pending").await });
+    }
+    while let Some(result) = hung.join_next().await {
+        let error = result.unwrap().unwrap_err();
+        assert_eq!(error.code(), "session-context-slow");
+    }
+    let section = context.section("/work/arches").await.unwrap().unwrap();
+    assert!(section.contains("Stay on WAL."), "{section}");
+}
+
+#[tokio::test]
 async fn a_failing_memory_build_leaves_the_code_map_hint_in_place() {
     let f = fixture().await;
     f.filled().await;

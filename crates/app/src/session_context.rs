@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use nullradix_domain::SectionLimit;
+use nullradix_domain::{CheckoutPath, SectionLimit};
 
 use crate::AppError;
 use crate::boards::BoardService;
@@ -23,7 +23,7 @@ const CODE_HINT_ROOM: usize = 700;
 
 /// The CLI waits 2 s for the whole answer; this leaves the rest of the start its share.
 const WAIT: Duration = Duration::from_millis(800);
-/// Builds that may run at once, late ones included; a start finding all busy goes without.
+/// Store reads running at once in this service, not per user; more go without the memory.
 const BUILDS: usize = 8;
 
 /// Builds the text a session start adds, with the section a run prompt carries.
@@ -89,36 +89,48 @@ impl SessionContext {
 
     /// The Memory section of General and the project holding `cwd`, sized to leave the hints room.
     pub async fn section(&self, cwd: &str) -> Result<Option<String>, AppError> {
+        let began = tokio::time::Instant::now();
+        // the folder is read with git; a plain timeout drops that and kills the process
+        let Ok(checkout) =
+            tokio::time::timeout(self.wait, self.boards.local_checkout_at(cwd)).await
+        else {
+            return Err(too_slow());
+        };
         let memory = self.memory.clone();
         let boards = self.boards.clone();
-        let cwd = cwd.to_owned();
-        // a late build ends in the background: dropping it mid-query would drop the connection
+        let left = self.wait.saturating_sub(began.elapsed());
+        // a late read ends in the background: dropping it mid-query would drop the connection
         match self
             .builds
-            .within(
-                self.wait,
-                async move { build(&memory, &boards, &cwd).await },
-            )
+            .within(left, async move { read(&memory, &boards, checkout).await })
             .await
         {
             Ok(section) => section,
             Err(late) => {
                 tracing::debug!(?late, "the memory of the session was not ready in time");
-                Err(AppError::unavailable(
-                    "session-context-slow",
-                    "the memory of the session took too long",
-                ))
+                Err(too_slow())
             }
         }
     }
 }
 
-async fn build(
+fn too_slow() -> AppError {
+    AppError::unavailable(
+        "session-context-slow",
+        "the memory of the session took too long",
+    )
+}
+
+/// The store part: the project of the checkout and its Memory section.
+async fn read(
     memory: &MemoryService,
     boards: &BoardService,
-    cwd: &str,
+    checkout: Option<CheckoutPath>,
 ) -> Result<Option<String>, AppError> {
-    let project = boards.local_project_at(cwd).await?;
+    let project = match checkout {
+        Some(checkout) => boards.local_project_of(&checkout).await?,
+        None => None,
+    };
     // two newlines before and after the section leave the rest of the text its room
     let used = utf16(&hint_lines()) + CODE_HINT_ROOM + 4;
     let limit = SectionLimit::utf16(CONTEXT_MAX.saturating_sub(used));

@@ -30,7 +30,7 @@ pub const OUTLINE_SYMBOLS_MAX: u32 = 500;
 pub const CANDIDATES_MAX: u32 = 10;
 /// How long the hint to a starting session may take before it is left out.
 const HINT_WAIT: Duration = Duration::from_millis(150);
-/// Lookups of the hint that may run at once, late ones included.
+/// Store lookups of the hint running at once in this service, not per user.
 const HINT_LOOKUPS: usize = 8;
 
 /// What the views of the map read; none of it writes.

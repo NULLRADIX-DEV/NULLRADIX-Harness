@@ -1,10 +1,13 @@
-//! Waits a limited time for work that is allowed to finish late instead of cancelling it.
+//! Waits a limited time for store work that may finish late; never for git or a hung share.
 
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::Semaphore;
+
+/// How long late work may run before it is dropped and its slot freed.
+const HARD_LIMIT: Duration = Duration::from_secs(30);
 
 /// Why a piece of work gave no answer in time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,14 +16,18 @@ pub(crate) enum Late {
     Busy,
     /// The work is still running; it finishes on its own and its answer is dropped.
     Slow,
+    /// The work ran into the hard limit and was dropped.
+    Aborted,
     /// The work panicked.
     Failed,
 }
 
-/// Runs work on its own task: dropped mid-query, a store future takes its connection with it.
+/// Runs store work on its own task, so a late wait never drops a query and its connection.
 #[derive(Debug, Clone)]
 pub(crate) struct LateWork {
     slots: Arc<Semaphore>,
+    size: usize,
+    limit: Duration,
 }
 
 impl LateWork {
@@ -28,7 +35,15 @@ impl LateWork {
     pub(crate) fn new(slots: usize) -> Self {
         Self {
             slots: Arc::new(Semaphore::new(slots)),
+            size: slots,
+            limit: HARD_LIMIT,
         }
+    }
+
+    #[cfg(test)]
+    fn with_limit(mut self, limit: Duration) -> Self {
+        self.limit = limit;
+        self
     }
 
     /// The answer of `work`, or why there is none within `wait`.
@@ -37,18 +52,25 @@ impl LateWork {
         T: Send + 'static,
         F: Future<Output = T> + Send + 'static,
     {
-        let slot = self
-            .slots
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| Late::Busy)?;
+        let slot = self.slots.clone().try_acquire_owned().map_err(|_| {
+            tracing::warn!(
+                slots = self.size,
+                "all slots hold late work, so this is left out"
+            );
+            Late::Busy
+        })?;
+        let limit = self.limit;
         let task = tokio::spawn(async move {
-            let answer = work.await;
+            let answer = tokio::time::timeout(limit, work).await;
             drop(slot);
+            if answer.is_err() {
+                tracing::warn!(?limit, "late work hit its hard limit and was dropped");
+            }
             answer
         });
         match tokio::time::timeout(wait, task).await {
-            Ok(Ok(answer)) => Ok(answer),
+            Ok(Ok(Ok(answer))) => Ok(answer),
+            Ok(Ok(Err(_))) => Err(Late::Aborted),
             Ok(Err(_)) => Err(Late::Failed),
             Err(_) => Err(Late::Slow),
         }
@@ -117,6 +139,46 @@ mod tests {
             tokio::task::yield_now().await;
         }
         assert_eq!(answer, Ok(1));
+    }
+
+    /// Tells when it is dropped.
+    struct Dropped(Option<oneshot::Sender<()>>);
+
+    impl Drop for Dropped {
+        fn drop(&mut self) {
+            if let Some(sender) = self.0.take() {
+                let _ = sender.send(());
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_hard_limit_drops_work_that_never_ends_and_frees_its_slot() {
+        let late = LateWork::new(1).with_limit(Duration::from_secs(30));
+        let (dropped, gone) = oneshot::channel();
+        let hung = late.within(Duration::ZERO, async move {
+            let _guard = Dropped(Some(dropped));
+            std::future::pending::<()>().await;
+        });
+        assert_eq!(hung.await, Err(Late::Slow));
+        // the paused clock jumps to the limit once nothing else can run
+        gone.await.unwrap();
+        let mut answer = Err(Late::Busy);
+        for _ in 0..1000 {
+            answer = late.within(NEVER, async { 1 }).await;
+            if answer.is_ok() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(answer, Ok(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_hard_limit_also_ends_the_wait_of_a_caller_that_waits_longer() {
+        let late = LateWork::new(1).with_limit(Duration::from_secs(30));
+        let hung = late.within(NEVER, std::future::pending::<()>()).await;
+        assert_eq!(hung, Err(Late::Aborted));
     }
 
     #[tokio::test]
