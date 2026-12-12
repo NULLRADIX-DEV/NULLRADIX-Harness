@@ -10,7 +10,7 @@ use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::hooks::{HookService, SESSION_VAR, SessionHints};
 use nullradix_app::memory::{MemoryActor, MemoryInput, MemoryService, ScopeInput};
 use nullradix_app::projects::ProjectService;
-use nullradix_app::session_context::SessionContext;
+use nullradix_app::session_context::{CONTEXT_MAX, SessionContext, assemble};
 use nullradix_app::sessions::SessionService;
 use nullradix_app::{ChangeSignal, SystemClock, UuidV7Generator};
 use nullradix_domain::{HookDetails, HookEvent, HookKind, Id, Project, Repository, SessionRef};
@@ -23,13 +23,14 @@ const CODE_LINE: &str = "NULLRADIX code map: ask the code_* tools of the NULLRAD
     about code structure before you read code.";
 const SECTION_CAP: usize = 32 * 1024;
 
-/// Tells every repository the same.
-struct Told;
+/// Tells every repository the same, after a pause if it has one.
+struct Told(String, Duration);
 
 #[async_trait]
 impl SessionHints for Told {
     async fn hint(&self, _repository: Id<Repository>) -> Option<String> {
-        Some(String::from("the code is mapped"))
+        tokio::time::sleep(self.1).await;
+        Some(self.0.clone())
     }
 }
 
@@ -101,7 +102,10 @@ async fn fixture() -> Fixture {
     ));
     let hooks = HookService::new(store.clone(), Arc::new(SystemClock))
         .with_sessions(sessions.clone())
-        .with_hints(Arc::new(Told))
+        .with_hints(Arc::new(Told(
+            String::from("the code is mapped"),
+            Duration::ZERO,
+        )))
         .with_context(context.clone());
     Fixture {
         memory,
@@ -190,11 +194,16 @@ fn lines() -> String {
     format!("{MEMORY_LINE}\n{CODE_LINE}")
 }
 
+/// What a session in `cwd` is told when the code map has nothing to say.
+async fn session_text(f: &Fixture, cwd: &str) -> String {
+    assemble(None, f.context.section(cwd).await.unwrap().as_deref())
+}
+
 #[tokio::test]
 async fn a_folder_of_a_project_gets_general_plus_that_project() {
     let f = fixture().await;
     f.filled().await;
-    let text = f.context.text("/work/arches/src").await.unwrap();
+    let text = session_text(&f, "/work/arches/src").await;
     let run_prompt = f
         .memory
         .prompt_section(Some(f.arches), None)
@@ -217,7 +226,7 @@ async fn an_unknown_folder_gets_general_only() {
     let general = f.memory.prompt_section(None, None).await.unwrap().unwrap();
     // outside a repository, in a repository no board claims, and at a path git cannot read
     for folder in ["/elsewhere", "/work/unclaimed", "/work/unreachable"] {
-        let text = f.context.text(folder).await.unwrap();
+        let text = session_text(&f, folder).await;
         assert_eq!(
             text,
             format!("{}\n\n{}", lines(), general.trim_end()),
@@ -232,7 +241,7 @@ async fn an_unknown_folder_gets_general_only() {
 #[tokio::test]
 async fn the_hint_lines_come_alone_when_nothing_is_always() {
     let f = fixture().await;
-    assert_eq!(f.context.text("/work/arches").await.unwrap(), lines());
+    assert_eq!(session_text(&f, "/work/arches").await, lines());
     f.write(
         None,
         "knowledge",
@@ -241,45 +250,88 @@ async fn the_hint_lines_come_alone_when_nothing_is_always() {
         false,
     )
     .await;
-    assert_eq!(f.context.text("/work/arches").await.unwrap(), lines());
+    assert_eq!(session_text(&f, "/work/arches").await, lines());
 }
 
 #[tokio::test]
-async fn the_section_keeps_the_cap_of_run_prompts() {
+async fn run_prompts_keep_their_32_kib() {
     let f = fixture().await;
     let body = "x".repeat(12 * 1024);
     for n in 0..6 {
         f.write(None, "rule", &format!("Big rule {n}"), &body, true)
             .await;
     }
-    let text = f.context.text("/work/arches").await.unwrap();
-    let section = text.strip_prefix(&format!("{}\n\n", lines())).unwrap();
+    let section = f.memory.prompt_section(None, None).await.unwrap().unwrap();
     assert!(section.len() <= SECTION_CAP, "{} bytes", section.len());
+    // more than a hook may carry
+    assert!(section.len() > CONTEXT_MAX, "{} bytes", section.len());
+    assert!(section.contains("Not shown for lack of room"), "{section}");
+}
+
+#[tokio::test]
+async fn the_whole_context_fits_the_hook_limit_and_lists_what_did_not_fit() {
+    let f = fixture().await;
+    // two bytes to the character, so counting bytes would halve what fits
+    let body = "\u{e9}".repeat(1500);
+    for n in 0..10 {
+        f.write(None, "rule", &format!("Big rule {n}"), &body, true)
+            .await;
+    }
+    // the longest hint the code map gives, with a repository name of 200 characters
+    let long = "h".repeat(640);
+    let hooks = HookService::new(f.store.clone(), Arc::new(SystemClock))
+        .with_sessions(f.sessions.clone())
+        .with_hints(Arc::new(Told(long.clone(), Duration::ZERO)))
+        .with_context(f.context.clone());
+    hooks
+        .receive(&start(1, "first", "/work/arches", None))
+        .await
+        .unwrap();
+    f.sessions.settled().await;
+    let reply = hooks
+        .receive(&start(2, "second", "/work/arches", None))
+        .await
+        .unwrap();
+    let text = reply.additional_context.unwrap();
+    let chars = text.chars().count();
+    assert!(chars <= CONTEXT_MAX, "{chars} characters");
+    // the room is used: a byte count would stop far earlier
+    assert!(chars > 6_000, "{chars} characters");
+    assert!(
+        text.starts_with(&format!("{}\n{long}\n\n## Memory", lines())),
+        "{text}"
+    );
     assert!(text.contains("Not shown for lack of room"), "{text}");
-    assert!(text.contains("memory_get"), "{text}");
-    assert_eq!(
-        section,
-        f.memory
-            .prompt_section(None, None)
-            .await
-            .unwrap()
-            .unwrap()
-            .trim_end()
+    assert!(
+        text.contains("Big rule 9"),
+        "the overflow names what was left out: {text}"
+    );
+    assert!(
+        text.ends_with("write new ones with memory_propose."),
+        "{text}"
     );
 }
 
 #[tokio::test]
-async fn a_starting_session_is_told_the_memory_then_the_code_map() {
+async fn a_starting_session_is_told_the_lines_the_code_map_and_the_memory_in_that_order() {
     let f = fixture().await;
     f.filled().await;
-    let memory = f.context.text("/work/arches/web").await.unwrap();
+    let section = f
+        .context
+        .section("/work/arches/web")
+        .await
+        .unwrap()
+        .unwrap();
     // the first start finds no repository yet, so it hears the memory only
     let first = f
         .hooks
         .receive(&start(1, "first", "/work/arches/web", None))
         .await
         .unwrap();
-    assert_eq!(first.additional_context.as_deref(), Some(memory.as_str()));
+    assert_eq!(
+        first.additional_context,
+        Some(assemble(None, Some(&section)))
+    );
     f.sessions.settled().await;
     let second = f
         .hooks
@@ -288,7 +340,11 @@ async fn a_starting_session_is_told_the_memory_then_the_code_map() {
         .unwrap();
     assert_eq!(
         second.additional_context,
-        Some(format!("{memory}\n\nthe code is mapped"))
+        Some(format!(
+            "{}\nthe code is mapped\n\n{}",
+            lines(),
+            section.trim_end()
+        ))
     );
     assert_eq!(
         second.env.get(SESSION_VAR).map(String::as_str),
@@ -340,25 +396,113 @@ async fn a_run_keeps_the_memory_of_its_prompt_and_is_not_told_twice() {
     );
 }
 
+/// A hook service whose memory build gives up after a millisecond.
+fn hasty(f: &Fixture, hint: Told) -> HookService {
+    let context =
+        SessionContext::new(f.memory.clone(), f.boards.clone()).with_wait(Duration::from_millis(1));
+    HookService::new(f.store.clone(), Arc::new(SystemClock))
+        .with_sessions(f.sessions.clone())
+        .with_hints(Arc::new(hint))
+        .with_context(Arc::new(context))
+}
+
 #[tokio::test]
-async fn a_build_that_takes_too_long_leaves_the_session_with_its_start() {
+async fn a_slow_memory_build_still_returns_the_lines_the_environment_and_the_title() {
     let f = fixture().await;
     f.filled().await;
-    // a database call cannot finish within no time at all
-    let hasty =
-        Arc::new(SessionContext::new(f.memory.clone(), f.boards.clone()).with_wait(Duration::ZERO));
-    let error = hasty.text("/work/arches").await.unwrap_err();
+    let none = Told(String::new(), Duration::ZERO);
+    // the folder is never located, so the build cannot finish
+    let hooks = hasty(&f, none);
+    let error = SessionContext::new(f.memory.clone(), f.boards.clone())
+        .with_wait(Duration::from_millis(1))
+        .section("/work/pending")
+        .await
+        .unwrap_err();
     assert_eq!(error.code(), "session-context-slow");
-    let hooks = HookService::new(f.store.clone(), Arc::new(SystemClock))
-        .with_sessions(f.sessions.clone())
-        .with_context(hasty);
+    // a prompt gives the session its title
+    let prompt = HookEvent::new(
+        Id::from_uuid(uuid::Uuid::from_u128(1)),
+        HookKind::UserPrompt,
+        SessionRef::parse("slow").unwrap(),
+        "/work/pending",
+        Timestamp::from_millis(1_791_626_400_000),
+        HookDetails {
+            prompt: Some(String::from("fix the login")),
+            ..HookDetails::default()
+        },
+    )
+    .unwrap();
+    hooks.receive(&prompt).await.unwrap();
     let reply = hooks
-        .receive(&start(1, "hasty", "/work/arches", None))
+        .receive(&start(2, "slow", "/work/pending", None))
         .await
         .unwrap();
-    assert_eq!(reply.additional_context, None);
+    assert_eq!(reply.additional_context, Some(lines()));
+    assert_eq!(reply.env.get(SESSION_VAR).map(String::as_str), Some("slow"));
+    assert!(reply.session_title.is_some(), "{reply:?}");
+}
+
+#[tokio::test]
+async fn a_failing_memory_build_leaves_the_code_map_hint_in_place() {
+    let f = fixture().await;
+    f.filled().await;
+    let hooks = hasty(&f, Told(String::from("the code is mapped"), Duration::ZERO));
+    hooks
+        .receive(&start(1, "first", "/work/arches", None))
+        .await
+        .unwrap();
+    f.sessions.settled().await;
+    // the build gives up after a millisecond, which a database call cannot meet
+    let reply = hooks
+        .receive(&start(2, "second", "/work/arches", None))
+        .await
+        .unwrap();
     assert_eq!(
-        reply.env.get(SESSION_VAR).map(String::as_str),
-        Some("hasty")
+        reply.additional_context,
+        Some(format!("{}\nthe code is mapped", lines()))
     );
+}
+
+#[tokio::test]
+async fn the_code_map_hint_and_the_memory_are_looked_up_at_once() {
+    let f = fixture().await;
+    f.filled().await;
+    // each takes 400 ms, one after the other they would take 800 ms
+    let pause = Duration::from_millis(400);
+    let context = SessionContext::new(f.memory.clone(), f.boards.clone()).with_wait(pause);
+    let hooks = HookService::new(f.store.clone(), Arc::new(SystemClock))
+        .with_sessions(f.sessions.clone())
+        .with_hints(Arc::new(Told(String::from("the code is mapped"), pause)))
+        .with_context(Arc::new(context));
+    hooks
+        .receive(&start(1, "first", "/work/arches", None))
+        .await
+        .unwrap();
+    f.sessions.settled().await;
+    // the folder of the second start is never located, so its memory waits out its 400 ms
+    let began = std::time::Instant::now();
+    let reply = hooks
+        .receive(&start(2, "first", "/work/pending", None))
+        .await
+        .unwrap();
+    let took = began.elapsed();
+    assert_eq!(
+        reply.additional_context,
+        Some(format!("{}\nthe code is mapped", lines()))
+    );
+    assert!(took < Duration::from_millis(780), "took {took:?}");
+}
+
+#[tokio::test]
+async fn a_replayed_start_is_recorded_without_building_anything() {
+    let f = fixture().await;
+    f.filled().await;
+    let event = start(1, "kept", "/work/arches", None);
+    let reply = f.hooks.replay(&event).await.unwrap();
+    assert_eq!(reply.additional_context, None);
+    assert!(reply.env.is_empty(), "{reply:?}");
+    // the event is on record all the same, once
+    assert!(f.sessions.get("kept").await.is_ok());
+    let again = f.hooks.receive(&event).await.unwrap();
+    assert!(again.additional_context.is_some());
 }

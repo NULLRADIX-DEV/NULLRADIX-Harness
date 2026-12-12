@@ -1036,8 +1036,8 @@ async fn placed_session(m: &Mapped, session: &str, cwd: &str) {
 /// What the reply says about the code map; the memory hints every session start gets stay out.
 fn map_hint(reply: &Value) -> Option<String> {
     let text = reply["additionalContext"].as_str()?;
-    text.split("\n\n")
-        .find(|part| part.starts_with("NULLRADIX code map: the code of"))
+    text.lines()
+        .find(|line| line.starts_with("The code of"))
         .map(str::to_owned)
 }
 
@@ -1053,7 +1053,7 @@ async fn a_session_starting_in_a_placed_repository_is_told_about_the_tools() {
     let told = map_hint(&reply).unwrap();
     let told = told.as_str();
     assert!(
-        told.contains("the code of Arches is mapped (6 files, 13 symbols)"),
+        told.contains("The code of Arches is mapped (6 files, 13 symbols)"),
         "{told}"
     );
     for tool in ["code_overview", "code_find", "code_outline", "code_deps"] {

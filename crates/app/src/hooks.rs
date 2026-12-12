@@ -7,7 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use nullradix_domain::{HookError, HookEvent, HookKind, Id, Repository, Timestamp};
 
-use crate::session_context::SessionContext;
+use crate::session_context::{SessionContext, assemble};
 use crate::sessions::SessionService;
 use crate::{AppError, Clock};
 
@@ -101,6 +101,15 @@ impl HookService {
 
     /// Records the event; a resend of the same event changes nothing.
     pub async fn receive(&self, event: &HookEvent) -> Result<HookReply, AppError> {
+        self.take(event, true).await
+    }
+
+    /// Records an event kept while the daemon was away; nobody waits for its answer.
+    pub async fn replay(&self, event: &HookEvent) -> Result<HookReply, AppError> {
+        self.take(event, false).await
+    }
+
+    async fn take(&self, event: &HookEvent, answer: bool) -> Result<HookReply, AppError> {
         let (new, session_title) = match &self.sessions {
             Some(sessions) => {
                 let received = sessions.receive(event).await?;
@@ -119,33 +128,45 @@ impl HookService {
             session_title,
             ..HookReply::default()
         };
-        if event.kind() == HookKind::SessionStart {
-            let (env, repository) = self.session_env(event).await;
+        if answer && event.kind() == HookKind::SessionStart {
+            // both lookups run at once, so the start waits for the slower one only
+            let ((env, hint), memory) =
+                tokio::join!(self.session_env_and_hint(event), self.session_memory(event));
             reply.env = env;
-            // no folder lookup here: a session not placed in its repository yet hears nothing
-            let hint = match (&self.hints, repository) {
-                (Some(hints), Some(repository)) => hints.hint(repository).await,
-                _ => None,
+            reply.additional_context = match memory {
+                Some(section) => Some(assemble(hint.as_deref(), section.as_deref())),
+                None => hint,
             };
-            let memory = self.session_memory(event).await;
-            let told: Vec<String> = memory.into_iter().chain(hint).collect();
-            reply.additional_context = (!told.is_empty()).then(|| told.join("\n\n"));
         }
         Ok(reply)
     }
 
-    /// The memory text for an interactive session; none for a run, whose prompt carries it.
-    async fn session_memory(&self, event: &HookEvent) -> Option<String> {
+    /// The environment of the session and the code map hint for the repository it is placed in.
+    async fn session_env_and_hint(
+        &self,
+        event: &HookEvent,
+    ) -> (BTreeMap<String, String>, Option<String>) {
+        let (env, repository) = self.session_env(event).await;
+        // no folder lookup here: a session not placed in its repository yet hears nothing
+        let hint = match (&self.hints, repository) {
+            (Some(hints), Some(repository)) => hints.hint(repository).await,
+            _ => None,
+        };
+        (env, hint)
+    }
+
+    /// The memory section of a session; `Some(None)` for none, no answer for a run.
+    async fn session_memory(&self, event: &HookEvent) -> Option<Option<String>> {
         let context = self.context.as_ref()?;
         if event.details().run.is_some() {
             return None;
         }
         // a slow or failing lookup leaves the session without it, never without its start
-        match context.text(event.cwd()).await {
-            Ok(text) => Some(text),
+        match context.section(event.cwd()).await {
+            Ok(section) => Some(section),
             Err(error) => {
                 tracing::warn!(%error, "cannot build the memory of a session");
-                None
+                Some(None)
             }
         }
     }

@@ -818,9 +818,48 @@ fn entry_block(record: &MemoryRecord, scope: &str) -> String {
     )
 }
 
-/// Always entries in force by kind and title; a cut entry keeps lesser kinds out of its room.
+/// How large a Memory section may be, in bytes for prompts or in characters for hook output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SectionLimit {
+    max: usize,
+    chars: bool,
+}
+
+impl SectionLimit {
+    /// What a run prompt takes: 32 KiB.
+    pub const PROMPT: Self = Self {
+        max: MEMORY_SECTION_MAX,
+        chars: false,
+    };
+
+    /// At most `max` characters, for text whose reader counts characters.
+    #[must_use]
+    pub const fn chars(max: usize) -> Self {
+        Self { max, chars: true }
+    }
+
+    fn size(self, text: &str) -> usize {
+        if self.chars {
+            text.chars().count()
+        } else {
+            text.len()
+        }
+    }
+}
+
+/// The section of a run prompt: always entries in force by kind and title.
 #[must_use]
 pub fn memory_section(entries: &[SectionEntry<'_>], now: Timestamp) -> Option<String> {
+    memory_section_within(entries, now, SectionLimit::PROMPT)
+}
+
+/// Always entries in force by kind and title; a cut entry keeps lesser kinds out of its room.
+#[must_use]
+pub fn memory_section_within(
+    entries: &[SectionEntry<'_>],
+    now: Timestamp,
+    limit: SectionLimit,
+) -> Option<String> {
     let mut shown: Vec<(&MemoryRecord, &str)> = entries
         .iter()
         .filter(|item| item.entry.record().always && item.entry.in_force(now))
@@ -839,19 +878,19 @@ pub fn memory_section(entries: &[SectionEntry<'_>], now: Timestamp) -> Option<St
     let mut text = String::from(head);
     let mut omitted = Vec::new();
     let mut cut_at: Option<MemoryKind> = None;
-    // room for the tail and the list of omitted titles
-    let budget = MEMORY_SECTION_MAX.saturating_sub(tail.len() + 8 * 1024);
+    // room for the tail and the list of omitted titles, a quarter of the section
+    let budget = limit.max.saturating_sub(limit.size(tail) + limit.max / 4);
     for (record, scope) in shown {
         if cut_at.is_some_and(|kind| record.kind > kind) {
             omitted.push(record);
             continue;
         }
         let block = entry_block(record, scope);
-        if text.len() + block.len() <= budget {
+        if limit.size(&text) + limit.size(&block) <= budget {
             text.push_str(&block);
         } else {
             // an entry too big for any section must not keep others out
-            if head.len() + block.len() <= budget {
+            if limit.size(head) + limit.size(&block) <= budget {
                 cut_at.get_or_insert(record.kind);
             }
             omitted.push(record);
@@ -859,7 +898,7 @@ pub fn memory_section(entries: &[SectionEntry<'_>], now: Timestamp) -> Option<St
     }
     if !omitted.is_empty() {
         text.push_str("\nNot shown for lack of room, read them with memory_get:\n");
-        let room = MEMORY_SECTION_MAX - tail.len() - 32;
+        let room = limit.max.saturating_sub(limit.size(tail) + 32);
         let mut named = 0;
         for record in omitted.iter().take(MEMORY_SECTION_OMITTED_MAX) {
             let mut line = format!("- {} ({})", record.title, record.id);
@@ -867,7 +906,7 @@ pub fn memory_section(entries: &[SectionEntry<'_>], now: Timestamp) -> Option<St
                 line = escaped_marker(&line);
             }
             line.push('\n');
-            if text.len() + line.len() > room {
+            if limit.size(&text) + limit.size(&line) > room {
                 break;
             }
             text.push_str(&line);

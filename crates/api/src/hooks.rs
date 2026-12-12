@@ -491,7 +491,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_section_of_a_session_start_keeps_the_32_kib_cap() {
+    async fn a_session_start_fits_the_limit_of_claude_code_hooks() {
         let api = test_api().await;
         let body = "x".repeat(12 * 1024);
         for n in 0..6 {
@@ -504,9 +504,14 @@ mod tests {
         }
         let cwd = if cfg!(windows) { "C:\\repo" } else { "/repo" };
         let text = context(&start(&api, cwd, None).await);
-        let section = &text[text.find("## Memory").unwrap()..];
-        assert!(section.len() <= 32 * 1024, "{} bytes", section.len());
-        assert!(section.contains("Not shown for lack of room"), "{section}");
+        let chars = text.chars().count();
+        // Claude Code files away hook context beyond 10,000 characters
+        assert!(chars <= 9_500, "{chars} characters");
+        assert!(text.contains("Not shown for lack of room"), "{text}");
+        assert!(
+            text.ends_with("write new ones with memory_propose."),
+            "{text}"
+        );
     }
 
     #[tokio::test]

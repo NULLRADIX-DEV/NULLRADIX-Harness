@@ -3,6 +3,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use nullradix_domain::SectionLimit;
+
 use crate::AppError;
 use crate::boards::BoardService;
 use crate::memory::MemoryService;
@@ -12,8 +14,13 @@ const MEMORY_LINE: &str = "NULLRADIX memory: write notes worth keeping with the 
 const CODE_LINE: &str = "NULLRADIX code map: ask the code_* tools of the NULLRADIX memory server \
     about code structure before you read code.";
 
-/// The hook waits 2 s for the daemon; finding the folder runs git, so the build gets less.
-const WAIT: Duration = Duration::from_millis(1500);
+/// Claude Code keeps 10,000 characters of a hook's context and files the rest away.
+pub const CONTEXT_MAX: usize = 9_500;
+/// What the code map hint may take; its longest form is a little over 600 characters.
+const CODE_HINT_ROOM: usize = 700;
+
+/// The CLI waits 2 s for the whole answer; this leaves the rest of the start its share.
+const WAIT: Duration = Duration::from_millis(800);
 
 /// Builds the text a session start adds, with the section a run prompt carries.
 pub struct SessionContext {
@@ -26,6 +33,25 @@ impl std::fmt::Debug for SessionContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SessionContext").finish_non_exhaustive()
     }
+}
+
+fn hint_lines() -> String {
+    format!("{MEMORY_LINE}\n{CODE_LINE}")
+}
+
+/// The hint lines, the code map hint if it fits its room, then the Memory section.
+#[must_use]
+pub fn assemble(code_hint: Option<&str>, section: Option<&str>) -> String {
+    let mut text = hint_lines();
+    if let Some(hint) = code_hint.filter(|hint| hint.chars().count() <= CODE_HINT_ROOM) {
+        text.push('\n');
+        text.push_str(hint.trim());
+    }
+    if let Some(section) = section {
+        text.push_str("\n\n");
+        text.push_str(section);
+    }
+    text.trim_end().to_owned()
 }
 
 impl SessionContext {
@@ -45,8 +71,8 @@ impl SessionContext {
         self
     }
 
-    /// Two hint lines, then the Memory section of General and the project holding `cwd`, if any.
-    pub async fn text(&self, cwd: &str) -> Result<String, AppError> {
+    /// The Memory section of General and the project holding `cwd`, sized to leave the hints room.
+    pub async fn section(&self, cwd: &str) -> Result<Option<String>, AppError> {
         tokio::time::timeout(self.wait, self.build(cwd))
             .await
             .unwrap_or_else(|_| {
@@ -57,14 +83,11 @@ impl SessionContext {
             })
     }
 
-    async fn build(&self, cwd: &str) -> Result<String, AppError> {
+    async fn build(&self, cwd: &str) -> Result<Option<String>, AppError> {
         let project = self.boards.local_project_at(cwd).await?;
-        let section = self.memory.prompt_section(project, None).await?;
-        let mut text = format!("{MEMORY_LINE}\n{CODE_LINE}\n");
-        if let Some(section) = section {
-            text.push('\n');
-            text.push_str(&section);
-        }
-        Ok(text.trim_end().to_owned())
+        // two newlines before and after the section leave the rest of the text its room
+        let used = hint_lines().chars().count() + CODE_HINT_ROOM + 4;
+        let limit = SectionLimit::chars(CONTEXT_MAX.saturating_sub(used));
+        self.memory.section_within(project, None, limit).await
     }
 }

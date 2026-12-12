@@ -29,7 +29,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
 /// Hooks whose answer reaches the conversation may wait longer than mere notices.
 const ANSWER_TIMEOUT: Duration = Duration::from_millis(1000);
 const NOTICE_TIMEOUT: Duration = Duration::from_millis(300);
-/// A session start carries the memory of its folder, so the daemon gets a little longer.
+/// A start waits for the memory of its folder, which the daemon gives up on after 800 ms.
 const START_TIMEOUT: Duration = Duration::from_millis(2000);
 /// Time kept back from the daemon call so the spool is written before the deadline.
 const SPOOL_RESERVE: Duration = Duration::from_millis(800);
@@ -448,6 +448,9 @@ mod tests {
         let ms = Duration::from_millis;
         assert_eq!(ask_timeout(START_TIMEOUT, ms(2500)), Some(ms(1700)));
         assert_eq!(ask_timeout(START_TIMEOUT, DEADLINE), Some(START_TIMEOUT));
+        // stdin a second late leaves 2 s of the deadline, more than the daemon takes at most
+        let late = ms(2000);
+        assert!(ask_timeout(START_TIMEOUT, late) > Some(ms(1000)));
     }
 
     #[test]

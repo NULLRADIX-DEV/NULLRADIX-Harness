@@ -1030,7 +1030,7 @@
     },
     "response": {
       "json": {
-        "additionalContext": "NULLRADIX memory: write notes worth keeping with the memory_propose tool of the NULLRADIX memory server instead of local memory files.\nNULLRADIX code map: ask the code_* tools of the NULLRADIX memory server about code structure before you read code.\n\nNULLRADIX code map: the code of arches is mapped (2 files, 6 symbols). For definitions, callers and structure ask the MCP tools code_overview, code_find, code_outline and code_deps of the NULLRADIX memory server before you search or read many files."
+        "additionalContext": "NULLRADIX memory: write notes worth keeping with the memory_propose tool of the NULLRADIX memory server instead of local memory files.\nNULLRADIX code map: ask the code_* tools of the NULLRADIX memory server about code structure before you read code.\nThe code of arches is mapped (2 files, 6 symbols). For definitions, callers and structure ask the MCP tools code_overview, code_find, code_outline and code_deps of the NULLRADIX memory server before you search or read many files."
       },
       "status": 200
     }
