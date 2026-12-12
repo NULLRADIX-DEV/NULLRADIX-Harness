@@ -135,8 +135,13 @@ async fn read(
         Some(checkout) => boards.local_project_of(&checkout).await?,
         None => None,
     };
+    memory.section_within(project, None, section_limit()).await
+}
+
+/// What the Memory section of a session may take: the hints and the code hint keep their room.
+#[must_use]
+pub fn section_limit() -> SectionLimit {
     // two newlines before and after the section leave the rest of the text its room
     let used = utf16(&hint_lines()) + CODE_HINT_ROOM + 4;
-    let limit = SectionLimit::utf16(CONTEXT_MAX.saturating_sub(used));
-    memory.section_within(project, None, limit).await
+    SectionLimit::utf16(CONTEXT_MAX.saturating_sub(used))
 }

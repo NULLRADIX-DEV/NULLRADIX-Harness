@@ -458,9 +458,13 @@ mod tests {
         for wanted in ["General rule", "Arches limit", "Stay on WAL."] {
             assert!(text.contains(wanted), "{wanted}: {text}");
         }
-        for unwanted in ["Other rule", "Quiet note"] {
-            assert!(!text.contains(unwanted), "{unwanted}: {text}");
-        }
+        assert!(!text.contains("Other rule"), "{text}");
+        // a note that is not always shows as one line that names its id
+        assert!(
+            text.contains("[knowledge] Quiet note: Not always."),
+            "{text}"
+        );
+        assert!(!text.contains("Title: Quiet note"), "{text}");
 
         // the folder holds no repository of a project: General only
         let outside = dir.path().to_string_lossy().into_owned();
@@ -507,7 +511,8 @@ mod tests {
         let chars = text.encode_utf16().count();
         // Claude Code files away hook context beyond 10,000 characters
         assert!(chars <= 9_500, "{chars} UTF-16 units");
-        assert!(text.contains("Not shown for lack of room"), "{text}");
+        assert!(text.contains("More entries, one line each"), "{text}");
+        assert!(text.contains("] Big rule 0: xxx"), "{text}");
         assert!(
             text.ends_with("write new ones with memory_propose."),
             "{text}"

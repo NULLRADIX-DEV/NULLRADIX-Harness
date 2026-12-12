@@ -643,7 +643,11 @@ async fn every_run_prompt_ends_with_the_always_entries_of_its_scope() {
         for title in ["Global rule", "Board rule", "Project rule"] {
             assert!(section.contains(&format!("Title: {title}\n")), "{section}");
         }
-        assert!(!section.contains("Searched only"), "{section}");
+        assert!(!section.contains("Title: Searched only"), "{section}");
+        assert!(
+            section.contains("[rule] Searched only: Body of Searched only"),
+            "{section}"
+        );
     }
     let preview = fx
         .prompts

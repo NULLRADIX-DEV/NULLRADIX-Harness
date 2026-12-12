@@ -264,7 +264,7 @@ async fn a_journal_never_reaches_prompts_even_marked_always() {
     );
     let always = fx
         .store
-        .always_for(Some(project), None, Timestamp::from_millis(NOON))
+        .prompt_entries(Some(project), None, Timestamp::from_millis(NOON))
         .await
         .unwrap();
     assert!(

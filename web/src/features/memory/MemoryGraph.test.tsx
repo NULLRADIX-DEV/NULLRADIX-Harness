@@ -88,7 +88,7 @@ async function openGraph(path = '/memory?view=graph') {
 }
 
 describe('the views of the Memory page', () => {
-  it('offers the graph in General and the graph, the journal and the code map in a project', async () => {
+  it('offers the graph in General and more views in a project', async () => {
     serve();
     const general = renderApp('/memory');
     const views = await screen.findByRole('radiogroup', { name: 'Memory view' });
@@ -107,7 +107,7 @@ describe('the views of the Memory page', () => {
       within(inProject)
         .getAllByRole('radio')
         .map((radio) => radio.textContent),
-    ).toEqual(['Entries', 'Graph', 'Journal', 'Code']);
+    ).toEqual(['Entries', 'Graph', 'Journal', 'Code', 'Context']);
   });
 
   it('switches to the graph and back with the address', async () => {

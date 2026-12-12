@@ -2,10 +2,10 @@ import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
 import { CODE_PARAMS, ENTRY_PARAM, readFilter, writeFilter, type MemoryFilter } from './filter';
 
-export type MemoryView = 'entries' | 'graph' | 'code' | 'journal';
+export type MemoryView = 'entries' | 'graph' | 'code' | 'context' | 'journal';
 
 export interface MemoryRoute {
-  // the entries of the area as a list or a graph, or the code map or journal of the project it is
+  // the entries of the area as a list or a graph, or the code map, context or journal of a project
   view: MemoryView;
   setView: (view: MemoryView) => void;
   filter: MemoryFilter;
@@ -22,11 +22,11 @@ export function useMemoryRoute(): MemoryRoute {
   const filter = useMemo(() => readFilter(params), [params]);
   const entryId = params.get(ENTRY_PARAM);
   const asked = params.get('view');
-  // the code map and the journal belong to a project; the graph to every area
+  // the code map, context preview and journal belong to a project; the graph to every area
   const view: MemoryView =
     asked === 'graph'
       ? 'graph'
-      : filter.project !== '' && (asked === 'code' || asked === 'journal')
+      : filter.project !== '' && (asked === 'code' || asked === 'context' || asked === 'journal')
         ? asked
         : 'entries';
   const setView = useCallback(
@@ -58,8 +58,13 @@ export function useMemoryRoute(): MemoryRoute {
         // another project is another code map, and General has none
         if (withFilter !== undefined && withFilter.project !== readFilter(prev).project) {
           for (const name of CODE_PARAMS) if (name !== 'view') next.delete(name);
-          if (withFilter.project === '' && ['code', 'journal'].includes(next.get('view') ?? ''))
+          const asked = next.get('view');
+          if (
+            withFilter.project === '' &&
+            (asked === 'code' || asked === 'context' || asked === 'journal')
+          ) {
             next.delete('view');
+          }
         }
         if (id === null) next.delete(ENTRY_PARAM);
         else next.set(ENTRY_PARAM, id);

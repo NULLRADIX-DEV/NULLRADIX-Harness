@@ -5,6 +5,7 @@ import { Badge } from '../../shared/ui/Badge';
 import { IconButton } from '../../shared/ui/IconButton';
 import { Tabs, type TabItem } from '../../shared/ui/Tabs';
 import { CodePanel } from '../codemap/CodePanel';
+import { ContextPanel } from './context/ContextPanel';
 import { Segmented, type SegmentedOption } from '../../shared/ui/Segmented';
 import { projectsQuery } from '../projects/queries';
 import { CreateMemoryDialog } from './CreateMemoryDialog';
@@ -32,11 +33,12 @@ const VIEWS: readonly SegmentedOption<MemoryView>[] = [
   { value: 'entries', label: 'Entries' },
   { value: 'graph', label: 'Graph' },
 ];
-// only a project has a code map and a journal
+// only a project has a code map, a journal and a context
 const VIEWS_OF_PROJECT: readonly SegmentedOption<MemoryView>[] = [
   ...VIEWS,
   { value: 'journal', label: 'Journal' },
   { value: 'code', label: 'Code' },
+  { value: 'context', label: 'Context' },
 ];
 
 const ARROW_STEPS: Readonly<Record<string, number>> = { ArrowUp: -1, ArrowDown: 1 };
@@ -165,7 +167,7 @@ export function MemoryPage() {
           label="New entry"
           type="button"
           variant="primary"
-          disabled={!canCreate || view === 'code' || view === 'journal'}
+          disabled={!canCreate || ['code', 'journal', 'context'].includes(view)}
           onClick={() => {
             setCreating(true);
           }}
@@ -181,6 +183,8 @@ export function MemoryPage() {
         <div className="mem-main">
           {view === 'code' && project !== undefined ? (
             <CodePanel key={project.id} project={project} />
+          ) : view === 'context' && project !== undefined ? (
+            <ContextPanel key={project.id} project={project} />
           ) : (
             <>
               {view !== 'journal' && (

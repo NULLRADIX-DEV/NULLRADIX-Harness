@@ -1,0 +1,162 @@
+{
+  "title": "The context preview shows what a session and a run get, with a budget that moves entries to one line",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      },
+      "save": { "project": "json.id" }
+    },
+    {
+      "name": "an empty project has only the hint lines",
+      "http": { "method": "GET", "path": "/api/v1/memory/context/{{project}}" }
+    },
+    {
+      "name": "an always rule of the project with a why",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "project",
+          "project": "ARC",
+          "kind": "rule",
+          "title": "Arches stays on WAL",
+          "body": "The database runs in WAL mode.",
+          "why": "Readers must not block the writer.",
+          "howToApply": "Open every connection with the pragma.",
+          "always": true
+        },
+        "keep": ["title"]
+      }
+    },
+    {
+      "name": "an always doc that is large",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "project",
+          "project": "ARC",
+          "kind": "doc",
+          "title": "Release checklist",
+          "body": "Run the gates, then tag.\n\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.",
+          "always": true
+        },
+        "keep": ["title"]
+      }
+    },
+    {
+      "name": "a note with a description",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "knowledge",
+          "title": "Release steps",
+          "body": "Long text that the index line does not show.",
+          "description": "How a release is cut and tagged",
+          "tags": ["release"]
+        },
+        "keep": ["title"]
+      }
+    },
+    {
+      "name": "a note without one shows the start of its body",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "project",
+          "project": "ARC",
+          "kind": "decision",
+          "title": "Squash merges",
+          "body": "# Decision\n\nEvery pull request is squashed.\nThe second line stays out."
+        },
+        "keep": ["title"]
+      }
+    },
+    {
+      "name": "a journal entry never reaches a prompt",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "project",
+          "project": "ARC",
+          "kind": "journal",
+          "title": "Day log",
+          "body": "Worked on the index.",
+          "always": true
+        },
+        "keep": ["title"]
+      }
+    },
+    {
+      "name": "a session and a run get the always entries in full and the rest as lines",
+      "http": { "method": "GET", "path": "/api/v1/memory/context/{{project}}" }
+    },
+    {
+      "name": "a small budget moves the entries past it to lines",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/memory/context/{{project}}/budget",
+        "body": { "budget": 200 }
+      }
+    },
+    {
+      "name": "the preview follows the budget",
+      "http": { "method": "GET", "path": "/api/v1/memory/context/{{project}}" }
+    },
+    {
+      "name": "a budget outside the range is refused",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/memory/context/{{project}}/budget",
+        "body": { "budget": 10 }
+      }
+    },
+    {
+      "name": "a body without the budget key is refused",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/memory/context/{{project}}/budget",
+        "body": {}
+      }
+    },
+    {
+      "name": "null goes back to the default",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/memory/context/{{project}}/budget",
+        "body": { "budget": null }
+      }
+    },
+    {
+      "name": "an unknown project has no preview",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/context/00000000-0000-4000-8000-000000000000"
+      }
+    },
+    {
+      "name": "an agent cannot read the preview or set the budget",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/context/{{project}}",
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "an agent cannot set the budget",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/memory/context/{{project}}/budget",
+        "body": { "budget": 300 },
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    }
+  ]
+}

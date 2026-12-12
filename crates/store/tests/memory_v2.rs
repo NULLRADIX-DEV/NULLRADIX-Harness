@@ -132,7 +132,7 @@ async fn a_journal_entry_that_is_always_stays_out_of_the_prompt_entries() {
         &MemoryEntry::by_person(rule, draft(MemoryKind::Rule, "Kept", true), NOW),
     )
     .await;
-    let always: Vec<Id<MemoryEntry>> = MemoryRepository::always_for(&store, None, None, NOW)
+    let always: Vec<Id<MemoryEntry>> = MemoryRepository::prompt_entries(&store, None, None, NOW)
         .await
         .unwrap()
         .into_iter()
