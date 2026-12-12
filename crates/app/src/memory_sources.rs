@@ -156,6 +156,29 @@ pub trait SourceFiles: Send + Sync {
     ) -> Result<FileText, AppError>;
 }
 
+/// The note for files left out for a secret: how many, and the first few by path, never by text.
+fn secret_files_note(paths: &[String]) -> String {
+    let shown: Vec<&str> = paths
+        .iter()
+        .take(SECRET_FILES_LISTED)
+        .map(String::as_str)
+        .collect();
+    let more = paths.len() - shown.len();
+    let tail = if more > 0 {
+        format!(" and {more} more")
+    } else {
+        String::new()
+    };
+    format!(
+        "{} files skipped, they look like they hold a secret: {}{tail}.",
+        paths.len(),
+        shown.join(", ")
+    )
+}
+
+/// Paths of files with a secret a sync names in its note.
+const SECRET_FILES_LISTED: usize = 5;
+
 /// What a sync did, file by file.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SyncReport {
@@ -707,6 +730,7 @@ impl MemorySourceService {
         }
         // listed files that were gone when they were read
         let mut vanished = 0u64;
+        let mut secret_files: Vec<String> = Vec::new();
         for relative in &listing.files {
             match self.files.read(&record.path, rules, relative).await? {
                 FileText::Gone => vanished += 1,
@@ -718,8 +742,12 @@ impl MemorySourceService {
                 }
                 FileText::Text(text) => {
                     seen.insert(relative.as_str());
-                    self.apply_file(source, relative, &text, known.get(relative), &mut report)
+                    let held_secret = self
+                        .apply_file(source, relative, &text, known.get(relative), &mut report)
                         .await?;
+                    if held_secret {
+                        secret_files.push(relative.clone());
+                    }
                 }
             }
         }
@@ -755,16 +783,13 @@ impl MemorySourceService {
             ));
         }
         if report.skipped_secrets > 0 {
-            notes.push(format!(
-                "{} files skipped: they look like they hold a secret.",
-                report.skipped_secrets
-            ));
+            notes.push(secret_files_note(&secret_files));
         }
         let warning = (!notes.is_empty()).then(|| notes.join(" "));
         Ok(Ok((report, warning)))
     }
 
-    /// Writes one file; the entry is read again inside the write so the person's edits stay.
+    /// Writes one file and says whether a secret kept it out; the person's edits stay.
     async fn apply_file(
         &self,
         source: &MemorySource,
@@ -772,19 +797,20 @@ impl MemorySourceService {
         text: &str,
         known: Option<&SourceFileState>,
         report: &mut SyncReport,
-    ) -> Result<(), AppError> {
+    ) -> Result<bool, AppError> {
         let hash = content_hash(text);
         let unchanged = |state: &SourceFileState| {
             state.hash == hash && state.state == MemoryState::Active && !state.kept
         };
         if known.is_some_and(unchanged) {
             report.unchanged += 1;
-            return Ok(());
+            return Ok(false);
         }
         let record = source.record();
         let Ok(file) = parse_source_file(record.kind, relative, text) else {
             report.skipped += 1;
-            return self.follow_again(record.id, relative, known).await;
+            self.follow_again(record.id, relative, known).await?;
+            return Ok(false);
         };
         let fields = vec![("title", file.title.clone()), ("body", file.body.clone())];
         if let Some(hit) = scan_blocking(fields).await? {
@@ -796,7 +822,8 @@ impl MemorySourceService {
                 "sync skips a file with a secret"
             );
             report.skipped_secrets += 1;
-            return self.follow_again(record.id, relative, known).await;
+            self.follow_again(record.id, relative, known).await?;
+            return Ok(true);
         }
         let now = self.clock.now();
         let mut write = self.entries.begin().await?;
@@ -807,7 +834,7 @@ impl MemorySourceService {
             None => {
                 let Ok(draft) = draft_of(record.scope, &file) else {
                     report.skipped += 1;
-                    return Ok(());
+                    return Ok(false);
                 };
                 let from = nullradix_domain::EntrySource {
                     source: record.id,
@@ -822,7 +849,7 @@ impl MemorySourceService {
                 let next = current.synced(&file, &hash, now);
                 if next == current {
                     report.unchanged += 1;
-                    return Ok(());
+                    return Ok(false);
                 }
                 if current.is_gone() {
                     report.restored += 1;
@@ -834,7 +861,7 @@ impl MemorySourceService {
         };
         write.commit().await?;
         self.signal.notify(&change);
-        Ok(())
+        Ok(false)
     }
 
     /// A kept entry whose file is back but not taken follows the file again.

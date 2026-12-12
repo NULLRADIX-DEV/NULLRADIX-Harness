@@ -1698,7 +1698,7 @@ async fn a_file_with_a_secret_is_skipped_counted_and_its_entry_stays_as_it_was()
     assert_eq!(files(&fx).await, 2);
     let warning = outcome.source.source.record().last_error.clone().unwrap();
     assert!(
-        warning.contains("2 files skipped: they look like they hold a secret"),
+        warning.contains("2 files skipped, they look like they hold a secret: a.md, c.md."),
         "{warning}"
     );
     assert!(

@@ -312,6 +312,7 @@ async fn without_secrets(entries: Vec<Prepared>) -> Result<(Vec<Prepared>, u64),
                 let hit = scan_fields(fields.iter().map(|(field, text)| (*field, text.as_str())));
                 if let Some(hit) = hit {
                     tracing::info!(
+                        entry = %entry.id,
                         field = hit.field,
                         kind = hit.kind.as_str(),
                         "import skips a secret"
