@@ -49,15 +49,9 @@ export function madeSummary(made: readonly MadeQuestion[]): string | null {
 
 function Made({ made, ref }: { made: readonly MadeQuestion[]; ref: Ref<HTMLElement> }) {
   if (made.length === 0) return null;
-  const summary = madeSummary(made);
   return (
     <section ref={ref} tabIndex={-1} className="qdraft-made" aria-label="Created questions">
       <p className="muted draft-hint">Created so far</p>
-      {summary !== null && (
-        <p role="status" className="form-error">
-          {summary}
-        </p>
-      )}
       <ul>
         {made.map((one) => (
           <li key={one.key}>
@@ -343,6 +337,7 @@ export function QuestionReview({
   const at = rows.findIndex((row) => row.id === selectedId);
   const selected = at < 0 ? 0 : at;
   const current = rows[selected];
+  const summary = madeSummary(made);
   const untitled = rows.filter((row) => !hasTitle(row)).length;
 
   // the first refused draft shows with its messages
@@ -411,6 +406,10 @@ export function QuestionReview({
     <>
       <StepHeading>Review the questions</StepHeading>
       <LeftOut dropped={dropped} />
+      {/* the region stays mounted, so a screen reader announces the text set after Create */}
+      <p role="status" className={summary === null ? 'visually-hidden' : 'form-error'}>
+        {summary}
+      </p>
       <Made made={made} ref={madeList} />
       {rows.length === 0 ? (
         <div ref={empty} tabIndex={-1}>

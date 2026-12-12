@@ -6,6 +6,7 @@ import { Input } from '../../shared/ui/Input';
 import { Elapsed } from '../runs/RunningRow';
 import { TEXT_MAX, trimText } from './draftModel';
 import type { DraftDocument } from './draftStore';
+import './ticketDrafts.css';
 
 // The heading of a step takes the focus when the step shows, so the keyboard follows the dialog.
 export function StepHeading({ children }: { children: ReactNode }) {

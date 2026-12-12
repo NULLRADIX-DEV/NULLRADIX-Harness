@@ -532,10 +532,15 @@ describe('Create the questions', () => {
     const { q, box } = await review(server(), { drafts: THREE });
     await userEvent.type(box.getByRole('textbox', { name: 'Answer (optional)' }), 'SQLite');
     q.answerRefusals.set('ARC-Q0001', problem(409, 'version-conflict', 'changed'));
+    // the region is there before it has anything to say, so the text set later is announced
+    const summary = box.getByRole('status');
+    expect(summary).toBeEmptyDOMElement();
     await userEvent.click(box.getByRole('button', { name: 'Create 3 questions' }));
 
-    const summary = await box.findByRole('status');
-    expect(summary).toHaveTextContent('3 created, 1 answer not saved');
+    await waitFor(() => {
+      expect(summary).toHaveTextContent('3 created, 1 answer not saved');
+    });
+    expect(box.getByRole('status')).toBe(summary);
     expect(box.getByRole('region', { name: 'Created questions' })).toHaveFocus();
   });
 
