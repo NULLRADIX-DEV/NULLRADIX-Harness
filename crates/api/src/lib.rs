@@ -1535,16 +1535,20 @@ pub(crate) mod tests {
         ));
         let (sessions, favorites) = session_services(&store, &runners, &signal);
         let index_requests = Arc::new(IndexRequestLog::default());
-        let code_query = Arc::new(CodeQueryService::new(CodeQueryParts {
-            indexes: store.clone(),
-            views: store.clone(),
-            requests: index_requests.clone(),
-            projects: projects.clone(),
-            boards: boards.clone(),
-            runners: runners.clone(),
-            runs: runs.clone(),
-            sessions: sessions.clone(),
-        }));
+        // a loaded machine must not make a session start give up on its code map hint
+        let code_query = Arc::new(
+            CodeQueryService::new(CodeQueryParts {
+                indexes: store.clone(),
+                views: store.clone(),
+                requests: index_requests.clone(),
+                projects: projects.clone(),
+                boards: boards.clone(),
+                runners: runners.clone(),
+                runs: runs.clone(),
+                sessions: sessions.clone(),
+            })
+            .with_hint_wait(std::time::Duration::from_secs(30)),
+        );
         let memory = Arc::new(nullradix_app::memory::MemoryService::new(
             store.clone(),
             store.clone(),

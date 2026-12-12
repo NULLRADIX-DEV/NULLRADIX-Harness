@@ -389,11 +389,38 @@ impl BoardService {
 
     /// Like `project_key_at` on the daemon's own runner, naming the project by id.
     pub async fn local_project_at(&self, path: &str) -> Result<Option<Id<Project>>, AppError> {
+        match self.local_checkout_at(path).await {
+            Some(checkout) => self.local_project_of(&checkout).await,
+            None => Ok(None),
+        }
+    }
+
+    /// The checkout of the daemon's own runner holding `path`; this reads the folder and runs git.
+    pub async fn local_checkout_at(&self, path: &str) -> Option<CheckoutPath> {
+        self.checkout_at(self.runners.local().id(), path).await
+    }
+
+    /// The project all boards of `checkout` on the daemon's own runner belong to; reads the store.
+    pub async fn local_project_of(
+        &self,
+        checkout: &CheckoutPath,
+    ) -> Result<Option<Id<Project>>, AppError> {
         let runner = self.runners.local().id();
         Ok(self
-            .sole_project_at(runner, path)
+            .sole_project_of(runner, checkout)
             .await?
             .map(|(project, _)| project))
+    }
+
+    async fn checkout_at(&self, runner: Id<Runner>, path: &str) -> Option<CheckoutPath> {
+        // a folder that cannot be located names none: a lookup for a label never fails a write
+        match self.runners.key(runner, path).await {
+            Ok(checkout) => checkout,
+            Err(error) => {
+                tracing::warn!(code = error.code(), "cannot locate the folder of a writer");
+                None
+            }
+        }
     }
 
     async fn sole_project_at(
@@ -401,16 +428,18 @@ impl BoardService {
         runner: Id<Runner>,
         path: &str,
     ) -> Result<Option<(Id<Project>, String)>, AppError> {
-        // a folder that cannot be located names none: a lookup for a label never fails a write
-        let checkout = match self.runners.key(runner, path).await {
-            Ok(Some(checkout)) => checkout,
-            Ok(None) => return Ok(None),
-            Err(error) => {
-                tracing::warn!(code = error.code(), "cannot locate the folder of a writer");
-                return Ok(None);
-            }
-        };
-        let boards = self.repository.list_by_checkout(runner, &checkout).await?;
+        match self.checkout_at(runner, path).await {
+            Some(checkout) => self.sole_project_of(runner, &checkout).await,
+            None => Ok(None),
+        }
+    }
+
+    async fn sole_project_of(
+        &self,
+        runner: Id<Runner>,
+        checkout: &CheckoutPath,
+    ) -> Result<Option<(Id<Project>, String)>, AppError> {
+        let boards = self.repository.list_by_checkout(runner, checkout).await?;
         let mut projects = boards
             .into_iter()
             .map(|summary| (summary.board.project(), summary.project_key));
