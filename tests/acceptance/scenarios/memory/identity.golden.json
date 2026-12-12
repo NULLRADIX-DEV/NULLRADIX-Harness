@@ -1,0 +1,642 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "field": "items.0.local",
+    "name": "the local runner",
+    "reached": true,
+    "wait": "/api/v1/runners"
+  },
+  {
+    "name": "init the repository",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "git",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-4>",
+        "label": "git",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "init the repository finished",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-4>"
+  },
+  {
+    "name": "init a clone in another place",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "clones/arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "git",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-5>",
+        "label": "git",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "init a clone in another place finished",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-5>"
+  },
+  {
+    "name": "init a fork",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "fork"
+        ],
+        "cwd": "<WORK>",
+        "label": "git",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-6>",
+        "label": "git",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-6>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "init a fork finished",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-6>"
+  },
+  {
+    "file": "<WORK>/arches/CLAUDE.md",
+    "lines": 0,
+    "name": "the CLAUDE.md of the repository"
+  },
+  {
+    "name": "the board points to a repository without a remote",
+    "request": {
+      "body": {
+        "path": "<WORK>/arches",
+        "runnerId": "<ID-7>",
+        "version": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/repository"
+    },
+    "response": {
+      "json": {
+        "id": "<ID-2>"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the project has no identity yet",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>"
+    },
+    "response": {
+      "json": {
+        "key": "ARC"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the repository gets an https origin",
+    "request": {
+      "body": {
+        "args": [
+          "-C",
+          "arches",
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/Acme/Arches.git"
+        ],
+        "cwd": "<WORK>",
+        "label": "git",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-8>",
+        "label": "git",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-8>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "the repository gets an https origin finished",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-8>"
+  },
+  {
+    "name": "the clone gets an ssh origin of the same repository",
+    "request": {
+      "body": {
+        "args": [
+          "-C",
+          "clones/arches",
+          "remote",
+          "add",
+          "origin",
+          "git@github.com:acme/arches.git"
+        ],
+        "cwd": "<WORK>",
+        "label": "git",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-9>",
+        "label": "git",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-9>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "the clone gets an ssh origin of the same repository finished",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-9>"
+  },
+  {
+    "name": "the fork gets another origin",
+    "request": {
+      "body": {
+        "args": [
+          "-C",
+          "fork",
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/someone/arches.git"
+        ],
+        "cwd": "<WORK>",
+        "label": "git",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-10>",
+        "label": "git",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-10>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "the fork gets another origin finished",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-10>"
+  },
+  {
+    "file": "<WORK>/claude-config/projects/<ARCHES_CLAUDE>/memory/note.md",
+    "lines": 0,
+    "name": "a note in the memory folder named for the repository"
+  },
+  {
+    "file": "<WORK>/claude-config/projects/clone-1/session.jsonl",
+    "lines": 2,
+    "name": "a session of the clone"
+  },
+  {
+    "file": "<WORK>/claude-config/projects/clone-1/memory/note.md",
+    "lines": 0,
+    "name": "a note of the clone"
+  },
+  {
+    "file": "<WORK>/claude-config/projects/fork-1/session.jsonl",
+    "lines": 2,
+    "name": "a session of the fork"
+  },
+  {
+    "file": "<WORK>/claude-config/projects/fork-1/memory/note.md",
+    "lines": 0,
+    "name": "a note of the fork"
+  },
+  {
+    "file": "<WORK>/claude-config/projects/summarizer-1/session.jsonl",
+    "lines": 2,
+    "name": "a session of a summarizer in a temp folder"
+  },
+  {
+    "file": "<WORK>/claude-config/projects/summarizer-1/memory/note.md",
+    "lines": 0,
+    "name": "a note of a summarizer in a temp folder"
+  },
+  {
+    "file": "<WORK>/claude-config/projects/stranger-1/memory/note.md",
+    "lines": 0,
+    "name": "a note of a folder nobody knows"
+  },
+  {
+    "file": "<WORK>/claude-config/projects/clone-2/session.jsonl",
+    "lines": 2,
+    "name": "a session of the clone with an empty memory folder"
+  },
+  {
+    "file": "<WORK>/claude-config/projects/clone-2/memory/.keep",
+    "lines": 0,
+    "name": "its memory folder holds no Markdown"
+  },
+  {
+    "name": "the person searches",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/discover"
+    },
+    "response": {
+      "json": {
+        "added": 3,
+        "found": 3,
+        "missing": 0,
+        "skipped": [
+          {
+            "path": "<WORK>/claude-config/projects/clone-2/memory",
+            "reason": "empty"
+          },
+          {
+            "path": "<WORK>/claude-config/projects/summarizer-1/memory",
+            "reason": "temp"
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the project learned its remote on the search",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>"
+    },
+    "response": {
+      "json": {
+        "key": "ARC",
+        "remoteUrl": "github.com/acme/arches"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the sources: the clone joined the project, the fork and the rest stayed out",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "discoveryDamaged": false,
+        "items": [
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "repository-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-11>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/CLAUDE.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "claude-memory",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-12>",
+            "kind": "claude-memory",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/projects/<ARCHES_CLAUDE>/memory",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "counted": true,
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "claude-memory",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-13>",
+            "kind": "claude-memory",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/projects/clone-1/memory",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a second search finds the same and adds nothing",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/discover"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "found": 3,
+        "missing": 0,
+        "skipped": [
+          {
+            "path": "<WORK>/claude-config/projects/clone-2/memory",
+            "reason": "empty"
+          },
+          {
+            "path": "<WORK>/claude-config/projects/summarizer-1/memory",
+            "reason": "temp"
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the origin moves to another host spelling",
+    "request": {
+      "body": {
+        "args": [
+          "-C",
+          "arches",
+          "remote",
+          "set-url",
+          "origin",
+          "ssh://git@github.com:22/ACME/arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "git",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-14>",
+        "label": "git",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-14>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "the origin moves to another host spelling finished",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-14>"
+  },
+  {
+    "name": "a search keeps the identity of the same repository",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/discover"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "found": 3,
+        "missing": 0,
+        "skipped": [
+          {
+            "path": "<WORK>/claude-config/projects/clone-2/memory",
+            "reason": "empty"
+          },
+          {
+            "path": "<WORK>/claude-config/projects/summarizer-1/memory",
+            "reason": "temp"
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the identity is unchanged by spelling",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/projects/<ID-1>"
+    },
+    "response": {
+      "json": {
+        "key": "ARC",
+        "remoteUrl": "github.com/acme/arches",
+        "version": 1
+      },
+      "status": 200
+    }
+  }
+]

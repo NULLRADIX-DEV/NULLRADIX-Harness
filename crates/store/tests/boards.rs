@@ -367,6 +367,46 @@ async fn board_at(fx: &Fixture, project: Id<Project>, name: &str, folder: &str) 
 }
 
 #[tokio::test]
+async fn pointing_a_board_at_a_checkout_gives_the_project_its_git_remote_once() {
+    let mut fx = fixture().await;
+    let arc = project(&fx, "ARC").await;
+    assert_eq!(arc.remote_url(), None);
+    // no origin: nothing to keep
+    board_at(&fx, arc.id(), "Bare", "/work/norigin").await;
+    assert_eq!(fx.projects.get(arc.id()).await.unwrap().remote_url(), None);
+    fx.signalled();
+    // a folder inside the checkout will do; the stored text is the normalized one
+    board_at(&fx, arc.id(), "Main", "/work/Arches/web").await;
+    let kept = fx.projects.get(arc.id()).await.unwrap();
+    assert_eq!(kept.remote_url(), Some("github.com/acme/arches"));
+    assert!(fx.signalled().is_some(), "the web learns of the new remote");
+    // a rename the person had open is not outdated by it
+    assert_eq!(kept.version(), arc.version());
+    // a second repository does not replace the identity
+    board_at(&fx, arc.id(), "Other", "/work/Bravo").await;
+    let still = fx.projects.get(arc.id()).await.unwrap();
+    assert_eq!(still.remote_url(), Some("github.com/acme/arches"));
+    // the API-facing service writes a changed remote and ignores one that is equal
+    fx.projects
+        .record_remote(arc.id(), "github.com/acme/renamed")
+        .await
+        .unwrap();
+    fx.signalled();
+    fx.projects
+        .record_remote(arc.id(), "github.com/acme/renamed")
+        .await
+        .unwrap();
+    assert_eq!(fx.signalled(), None);
+    let after = fx.projects.get(arc.id()).await.unwrap();
+    assert_eq!(after.remote_url(), Some("github.com/acme/renamed"));
+    // a rename with the old version still works
+    fx.projects
+        .rename(arc.id(), "Arches", arc.version())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn creating_a_branch_needs_a_valid_name_and_a_checkout_and_maps_every_outcome() {
     let mut fx = fixture().await;
     let arc = project(&fx, "ARC").await.id();

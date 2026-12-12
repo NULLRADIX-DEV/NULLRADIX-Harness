@@ -8,8 +8,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use nullradix_domain::{
     DISCOVERED_PER_AREA_MAX, DiscoveredSource, DiscoveryFinding, DiscoveryOrigin, DiscoveryState,
-    FolderRules, IMPORT_DEPTH_MAX, Id, MemoryScope, MemorySource, MemorySourceKind, Revision,
-    Timestamp, claude_folder_name, import_targets, judge_areas, parent_folder, path_key,
+    FolderRules, IMPORT_DEPTH_MAX, Id, MemoryScope, MemorySource, MemorySourceKind, Project,
+    Revision, Timestamp, claude_folder_name, import_targets, judge_areas, parent_folder, path_key,
     resolve_import, source_path,
 };
 use serde_json::{Map, Value, json};
@@ -19,6 +19,9 @@ use super::{
     FileText, MemorySourceService, Running, SourceInput, SourceProblem, SourceState, SourceView,
     parse_id, running,
 };
+
+/// Folders whose git remote one search asks for; more are matched by their names only.
+const REMOTE_PROBES_MAX: usize = 300;
 
 /// How long a switch waits for a sync of its source that runs, before it tries once more.
 const SWITCH_SYNC_WAIT: Duration = Duration::from_millis(500);
@@ -72,6 +75,19 @@ pub trait DiscoveryFiles: Send + Sync {
     -> Result<Option<String>, SourceProblem>;
     /// Whether `path` is a link, which discovery never follows.
     async fn is_link(&self, path: &str) -> bool;
+    /// The folders in Claude Code's `projects` folder, each with the folder its sessions ran in.
+    async fn claude_folders(&self, _projects: &str) -> Result<Vec<ClaudeFolder>, SourceProblem> {
+        Ok(Vec::new())
+    }
+}
+
+/// A folder of Claude Code's `projects` folder, one for each working folder it ran in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaudeFolder {
+    /// The folder's own name, the working folder with its separators replaced.
+    pub name: String,
+    /// The working folder the newest session names; none when no session says.
+    pub cwd: Option<String>,
 }
 
 /// A project with the folders of its repositories on this computer.
@@ -79,11 +95,17 @@ pub trait DiscoveryFiles: Send + Sync {
 pub struct ProjectRoots {
     pub key: String,
     pub roots: Vec<String>,
+    /// The normalized git remote of the project's repository; none when it has none.
+    pub remote: Option<String>,
 }
 
 #[async_trait]
 pub trait DiscoveryTargets: Send + Sync {
     async fn projects(&self) -> Result<Vec<ProjectRoots>, AppError>;
+    /// The normalized git remote of the folder on this computer; none when it has none or is gone.
+    async fn remote_of(&self, _path: &str) -> Option<String> {
+        None
+    }
 }
 
 /// The projects whose boards point to a repository checked out on the local runner.
@@ -106,9 +128,12 @@ impl DiscoveryTargets for BoardTargets {
                 .collect();
             folders.insert(summary.repository.id(), paths);
         }
-        let mut projects: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut projects: BTreeMap<String, (Id<Project>, Vec<String>)> = BTreeMap::new();
         for summary in self.boards.list(None).await? {
-            let roots = projects.entry(summary.project_key).or_default();
+            let project = summary.board.project();
+            let (_, roots) = projects
+                .entry(summary.project_key)
+                .or_insert_with(|| (project, Vec::new()));
             if let Some(repository) = summary.board.repository() {
                 for path in folders.get(&repository).into_iter().flatten() {
                     if !roots.contains(path) {
@@ -117,10 +142,39 @@ impl DiscoveryTargets for BoardTargets {
                 }
             }
         }
-        Ok(projects
-            .into_iter()
-            .map(|(key, roots)| ProjectRoots { key, roots })
-            .collect())
+        let mut found = Vec::with_capacity(projects.len());
+        for (key, (id, roots)) in projects {
+            let remote = self.identity(id, &roots).await;
+            found.push(ProjectRoots { key, roots, remote });
+        }
+        Ok(found)
+    }
+
+    async fn remote_of(&self, path: &str) -> Option<String> {
+        self.runners
+            .remote_of(self.runners.local().id(), path)
+            .await
+    }
+}
+
+impl BoardTargets {
+    /// The remote of the project's first checkout that has one, kept on the project as it changes.
+    async fn identity(&self, project: Id<Project>, roots: &[String]) -> Option<String> {
+        let local = self.runners.local().id();
+        let mut live = None;
+        for root in roots {
+            live = self.runners.remote_of(local, root).await;
+            if live.is_some() {
+                break;
+            }
+        }
+        match live {
+            Some(remote) => {
+                self.boards.keep_remote(project, &remote).await;
+                Some(remote)
+            }
+            None => self.boards.project_remote(project).await.ok().flatten(),
+        }
     }
 }
 
@@ -198,7 +252,7 @@ pub struct DiscoveryReport {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkippedSource {
     pub path: String,
-    /// `link` for a path that is a link, which is never followed.
+    /// `link` (never followed), `temp` (below a temp folder) or `empty` (no Markdown file).
     pub reason: &'static str,
 }
 
@@ -417,6 +471,8 @@ struct Plan {
     /// The folders of each project's repositories.
     roots: HashMap<String, Vec<String>>,
     skipped: Vec<SkippedSource>,
+    /// Names of the Claude Code folders a project's own folder already led to, in lower case.
+    claimed: HashSet<String>,
 }
 
 /// The area of General in a plan; a project is named by its key.
@@ -568,6 +624,36 @@ impl Discovery {
         self.env.temp_dirs.iter().any(|dir| inside(root, dir))
     }
 
+    /// Whether the name of a Claude Code folder says its working folder is below a temp folder.
+    fn named_in_temp(&self, name: &str) -> bool {
+        let name = name.to_lowercase();
+        self.env.temp_dirs.iter().any(|dir| {
+            let prefix = claude_folder_name(dir.trim_end_matches(['/', '\\'])).to_lowercase();
+            name == prefix || name.starts_with(&format!("{prefix}-"))
+        })
+    }
+
+    /// Notes a place that was left out for `reason`.
+    fn leave_out(plan: &mut Plan, path: &str, reason: &'static str) {
+        plan.skipped.push(SkippedSource {
+            path: path.to_owned(),
+            reason,
+        });
+    }
+
+    /// Whether `folder` is a real folder; a link is none.
+    async fn is_folder(&self, folder: &str) -> bool {
+        let leaf = folder
+            .trim_end_matches(['/', '\\'])
+            .rsplit(['/', '\\'])
+            .next();
+        let Some(leaf) = leaf.filter(|leaf| !leaf.is_empty()) else {
+            return false;
+        };
+        let found = self.files.folder_named(&parent_folder(folder), leaf).await;
+        matches!(found, Ok(Some(_)))
+    }
+
     /// Notes a path that was left out because it is a link.
     async fn note_link(&self, plan: &mut Plan, path: &str) {
         if self.files.is_link(path).await {
@@ -663,7 +749,11 @@ impl Discovery {
                 plan.incomplete.insert(area.to_owned());
                 continue;
             };
-            if !done.insert(path_key(&root)) || self.in_temp(&root) {
+            if !done.insert(path_key(&root)) {
+                continue;
+            }
+            if self.in_temp(&root) {
+                Self::leave_out(plan, &root, "temp");
                 continue;
             }
             roots.push(root.clone());
@@ -734,7 +824,14 @@ impl Discovery {
                 };
                 plan.add(area, Wanted::new(path, kind, origin, None));
             }
-            Ok(false) => self.note_link(plan, folder).await,
+            Ok(false) if self.files.is_link(folder).await => {
+                Self::leave_out(plan, folder, "link");
+            }
+            Ok(false) => {
+                if self.is_folder(folder).await {
+                    Self::leave_out(plan, folder, "empty");
+                }
+            }
             Err(_) => {
                 plan.incomplete.insert(area.to_owned());
             }
@@ -749,6 +846,7 @@ impl Discovery {
         let name = claude_folder_name(root);
         match self.files.folder_named(&projects, &name).await {
             Ok(Some(name)) => {
+                plan.claimed.insert(name.to_lowercase());
                 let memory = join(&join(&projects, &name), "memory");
                 self.plan_folder(
                     plan,
@@ -774,8 +872,99 @@ impl Discovery {
         for project in &projects {
             self.plan_project(project, &mut plan).await;
         }
+        self.plan_found_folders(&projects, &mut plan).await;
+        let mut seen = HashSet::new();
+        plan.skipped
+            .retain(|skipped| seen.insert((path_key(&skipped.path), skipped.reason)));
         Ok(plan)
     }
+
+    /// Claude Code folders no project folder led to, matched to a project by what they ran in.
+    async fn plan_found_folders(&self, projects: &[ProjectRoots], plan: &mut Plan) {
+        let Some(config) = &self.env.config_dir else {
+            return;
+        };
+        let parent = join(config, "projects");
+        let Ok(folders) = self.files.claude_folders(&parent).await else {
+            plan.incomplete
+                .extend(projects.iter().map(|project| project.key.clone()));
+            return;
+        };
+        let mut remotes: HashMap<String, Option<String>> = HashMap::new();
+        for folder in folders {
+            if plan.claimed.contains(&folder.name.to_lowercase()) {
+                continue;
+            }
+            let memory = join(&join(&parent, &folder.name), "memory");
+            let cwd = folder.cwd.as_deref();
+            // the name cannot tell `tmp/x` from `tmp-x`, so a session that names its folder decides
+            let temporary =
+                cwd.map_or_else(|| self.named_in_temp(&folder.name), |cwd| self.in_temp(cwd));
+            if temporary {
+                if self.is_folder(&memory).await {
+                    Self::leave_out(plan, &memory, "temp");
+                }
+                continue;
+            }
+            let owners = match cwd {
+                Some(cwd) => {
+                    let remote = match remotes.get(&cwd.to_lowercase()) {
+                        Some(known) => known.clone(),
+                        None if remotes.len() >= REMOTE_PROBES_MAX => {
+                            plan.incomplete
+                                .extend(projects.iter().map(|project| project.key.clone()));
+                            None
+                        }
+                        None => {
+                            let asked = self.targets.remote_of(cwd).await;
+                            remotes.insert(cwd.to_lowercase(), asked.clone());
+                            asked
+                        }
+                    };
+                    owners_of(projects, &folder.name, remote.as_deref(), Some(cwd))
+                }
+                None => owners_of(projects, &folder.name, None, None),
+            };
+            for owner in owners {
+                self.plan_folder(
+                    plan,
+                    owner,
+                    &memory,
+                    MemorySourceKind::ClaudeMemory,
+                    DiscoveryOrigin::ClaudeMemory,
+                )
+                .await;
+            }
+        }
+    }
+}
+
+/// The projects with the folder's remote, else those it ran in, letter case aside; no forks.
+fn owners_of<'a>(
+    projects: &'a [ProjectRoots],
+    name: &str,
+    remote: Option<&str>,
+    cwd: Option<&str>,
+) -> Vec<&'a str> {
+    let by_remote: Vec<&str> = projects
+        .iter()
+        .filter(|project| remote.is_some() && project.remote.as_deref() == remote)
+        .map(|project| project.key.as_str())
+        .collect();
+    if !by_remote.is_empty() {
+        return by_remote;
+    }
+    let name = name.to_lowercase();
+    projects
+        .iter()
+        .filter(|project| {
+            project.roots.iter().any(|root| {
+                claude_folder_name(root).to_lowercase() == name
+                    || cwd.is_some_and(|cwd| inside(&cwd.to_lowercase(), &root.to_lowercase()))
+            })
+        })
+        .map(|project| project.key.as_str())
+        .collect()
 }
 
 impl MemorySourceService {

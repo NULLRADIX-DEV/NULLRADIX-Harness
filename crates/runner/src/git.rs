@@ -48,6 +48,20 @@ pub(crate) async fn locate(path: &str, shares: &NetworkShares) -> Result<Located
     Ok(Located { root, key, name })
 }
 
+/// How long `git remote get-url` may take; it reads one config file.
+const REMOTE_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The `origin` URL of the checkout at `root`; none when it has none, is gone or git is slow.
+pub(crate) async fn remote_url(root: &str) -> Option<String> {
+    let asked = crate::worktree::attempt(Path::new(root), &["remote", "get-url", "origin"]);
+    // a dropped call kills git (`kill_on_drop`), so a stuck one cannot pile up
+    let text = tokio::time::timeout(REMOTE_LIMIT, asked)
+        .await
+        .ok()?
+        .ok()??;
+    (!text.is_empty()).then_some(text)
+}
+
 /// Turns away the first of `paths` reaching an unlisted machine, before any file call.
 pub(crate) fn refuse_networks(shares: &NetworkShares, paths: &[&str]) -> Result<(), AppError> {
     match paths.iter().find(|path| shares.refuses(path)) {
@@ -269,6 +283,28 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success(), "git {args:?}");
+    }
+
+    #[test]
+    fn the_origin_url_is_read_as_git_stores_it() {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q"]);
+        assert_eq!(run(remote_url(&text(dir.path()))), None);
+        git(
+            dir.path(),
+            &["remote", "add", "origin", "git@github.com:Acme/Arches.git"],
+        );
+        git(
+            dir.path(),
+            &["remote", "add", "other", "https://x.test/o/r"],
+        );
+        let url = run(remote_url(&text(dir.path())));
+        assert_eq!(url.as_deref(), Some("git@github.com:Acme/Arches.git"));
+        // a folder inside the checkout asks the same repository
+        let inner = dir.path().join("src");
+        fs::create_dir(&inner).unwrap();
+        assert_eq!(run(remote_url(&text(&inner))), url);
+        assert_eq!(run(remote_url(&text(&dir.path().join("gone")))), None);
     }
 
     fn run<T>(work: impl Future<Output = T>) -> T {

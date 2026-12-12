@@ -28,6 +28,7 @@ pub mod doc_comment;
 pub mod doc_draft;
 pub mod doc_revision;
 mod favorite;
+mod git_remote;
 mod hook;
 mod id;
 mod image;
@@ -187,6 +188,7 @@ pub use favorite::{
     FAVORITE_NOTE_MAX, Favorite, FavoriteRecord, Resumption, favorite_note, resume_command,
     resumed_favorite,
 };
+pub use git_remote::{REMOTE_URL_MAX, normalize_remote};
 pub use hook::{HookDetails, HookError, HookEvent, HookKind, SessionRef};
 pub use id::{Id, ParseIdError};
 pub use image::{

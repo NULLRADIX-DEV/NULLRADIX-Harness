@@ -1,0 +1,444 @@
+{
+  "title": "Memory folders of one repository land in one project by its git remote",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": {
+          "key": "ARC",
+          "name": "Arches"
+        }
+      },
+      "save": {
+        "project": "json.id"
+      }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Main"
+        }
+      },
+      "save": {
+        "board": "json.id"
+      }
+    },
+    {
+      "name": "the local runner",
+      "wait": {
+        "path": "/api/v1/runners",
+        "field": "items.0.local",
+        "equals": true
+      },
+      "save": {
+        "runner": "json.items.0.id"
+      }
+    },
+    {
+      "name": "init the repository",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git",
+          "program": "git",
+          "args": [
+            "init",
+            "-q",
+            "arches"
+          ],
+          "cwd": "{{WORK}}",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "g1": "json.id"
+      }
+    },
+    {
+      "name": "init the repository finished",
+      "wait": {
+        "path": "/api/v1/runs/{{g1}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "init a clone in another place",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git",
+          "program": "git",
+          "args": [
+            "init",
+            "-q",
+            "clones/arches"
+          ],
+          "cwd": "{{WORK}}",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "g2": "json.id"
+      }
+    },
+    {
+      "name": "init a clone in another place finished",
+      "wait": {
+        "path": "/api/v1/runs/{{g2}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "init a fork",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git",
+          "program": "git",
+          "args": [
+            "init",
+            "-q",
+            "fork"
+          ],
+          "cwd": "{{WORK}}",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "g3": "json.id"
+      }
+    },
+    {
+      "name": "init a fork finished",
+      "wait": {
+        "path": "/api/v1/runs/{{g3}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "the CLAUDE.md of the repository",
+      "file": {
+        "path": "{{WORK}}/arches/CLAUDE.md",
+        "text": "# Arches\nBe brief.\n"
+      }
+    },
+    {
+      "name": "the board points to a repository without a remote",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/repository",
+        "body": {
+          "runnerId": "{{runner}}",
+          "path": "{{WORK}}/arches",
+          "version": 1
+        },
+        "keep": [
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "the project has no identity yet",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}",
+        "keep": [
+          "key",
+          "remoteUrl"
+        ]
+      }
+    },
+    {
+      "name": "the repository gets an https origin",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git",
+          "program": "git",
+          "args": [
+            "-C",
+            "arches",
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/Acme/Arches.git"
+          ],
+          "cwd": "{{WORK}}",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "g4": "json.id"
+      }
+    },
+    {
+      "name": "the repository gets an https origin finished",
+      "wait": {
+        "path": "/api/v1/runs/{{g4}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "the clone gets an ssh origin of the same repository",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git",
+          "program": "git",
+          "args": [
+            "-C",
+            "clones/arches",
+            "remote",
+            "add",
+            "origin",
+            "git@github.com:acme/arches.git"
+          ],
+          "cwd": "{{WORK}}",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "g5": "json.id"
+      }
+    },
+    {
+      "name": "the clone gets an ssh origin of the same repository finished",
+      "wait": {
+        "path": "/api/v1/runs/{{g5}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "the fork gets another origin",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git",
+          "program": "git",
+          "args": [
+            "-C",
+            "fork",
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/someone/arches.git"
+          ],
+          "cwd": "{{WORK}}",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "g6": "json.id"
+      }
+    },
+    {
+      "name": "the fork gets another origin finished",
+      "wait": {
+        "path": "/api/v1/runs/{{g6}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "a note in the memory folder named for the repository",
+      "file": {
+        "path": "{{WORK}}/claude-config/projects/{{ARCHES_CLAUDE}}/memory/note.md",
+        "text": "# Main note\nFound by its name.\n"
+      }
+    },
+    {
+      "name": "a session of the clone",
+      "file": {
+        "path": "{{WORK}}/claude-config/projects/clone-1/session.jsonl",
+        "lines": [
+          {
+            "type": "summary"
+          },
+          {
+            "type": "user",
+            "cwd": "{{WORK}}/clones/arches"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a note of the clone",
+      "file": {
+        "path": "{{WORK}}/claude-config/projects/clone-1/memory/note.md",
+        "text": "# the clone\nWritten there.\n"
+      }
+    },
+    {
+      "name": "a session of the fork",
+      "file": {
+        "path": "{{WORK}}/claude-config/projects/fork-1/session.jsonl",
+        "lines": [
+          {
+            "type": "summary"
+          },
+          {
+            "type": "user",
+            "cwd": "{{WORK}}/fork"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a note of the fork",
+      "file": {
+        "path": "{{WORK}}/claude-config/projects/fork-1/memory/note.md",
+        "text": "# the fork\nWritten there.\n"
+      }
+    },
+    {
+      "name": "a session of a summarizer in a temp folder",
+      "file": {
+        "path": "{{WORK}}/claude-config/projects/summarizer-1/session.jsonl",
+        "lines": [
+          {
+            "type": "summary"
+          },
+          {
+            "type": "user",
+            "cwd": "{{WORK}}/tmp-area/remember-abc"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a note of a summarizer in a temp folder",
+      "file": {
+        "path": "{{WORK}}/claude-config/projects/summarizer-1/memory/note.md",
+        "text": "# a summarizer in a temp folder\nWritten there.\n"
+      }
+    },
+    {
+      "name": "a note of a folder nobody knows",
+      "file": {
+        "path": "{{WORK}}/claude-config/projects/stranger-1/memory/note.md",
+        "text": "# a folder nobody knows\nWritten there.\n"
+      }
+    },
+    {
+      "name": "a session of the clone with an empty memory folder",
+      "file": {
+        "path": "{{WORK}}/claude-config/projects/clone-2/session.jsonl",
+        "lines": [
+          {
+            "type": "summary"
+          },
+          {
+            "type": "user",
+            "cwd": "{{WORK}}/clones/arches"
+          }
+        ]
+      }
+    },
+    {
+      "name": "its memory folder holds no Markdown",
+      "file": {
+        "path": "{{WORK}}/claude-config/projects/clone-2/memory/.keep",
+        "text": ""
+      }
+    },
+    {
+      "name": "the person searches",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources/discover"
+      }
+    },
+    {
+      "name": "the project learned its remote on the search",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}",
+        "keep": [
+          "key",
+          "remoteUrl"
+        ]
+      }
+    },
+    {
+      "name": "the sources: the clone joined the project, the fork and the rest stayed out",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/sources"
+      }
+    },
+    {
+      "name": "a second search finds the same and adds nothing",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources/discover"
+      }
+    },
+    {
+      "name": "the origin moves to another host spelling",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git",
+          "program": "git",
+          "args": [
+            "-C",
+            "arches",
+            "remote",
+            "set-url",
+            "origin",
+            "ssh://git@github.com:22/ACME/arches"
+          ],
+          "cwd": "{{WORK}}",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "g7": "json.id"
+      }
+    },
+    {
+      "name": "the origin moves to another host spelling finished",
+      "wait": {
+        "path": "/api/v1/runs/{{g7}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "a search keeps the identity of the same repository",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources/discover"
+      }
+    },
+    {
+      "name": "the identity is unchanged by spelling",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/projects/{{project}}",
+        "keep": [
+          "key",
+          "remoteUrl",
+          "version"
+        ]
+      }
+    }
+  ]
+}

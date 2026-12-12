@@ -28207,6 +28207,13 @@
           "name": {
             "type": "string"
           },
+          "remoteUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Normalized git remote of the project's checkout, such as `github.com/acme/arches`."
+          },
           "updatedAt": {
             "type": "integer",
             "format": "int64"

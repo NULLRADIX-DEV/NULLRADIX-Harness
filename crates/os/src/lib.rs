@@ -4,6 +4,7 @@ mod archive;
 mod autostart;
 mod browser;
 mod cache;
+mod claude_folders;
 #[cfg(target_os = "macos")]
 mod claude_keychain;
 mod claude_slot;
@@ -31,6 +32,7 @@ pub use autostart::{
 };
 pub use browser::{open_folder, open_url, reveal_file};
 pub use cache::{CacheBudget, FILE_COST, cache_clear, cache_read, cache_write};
+pub use claude_folders::{ClaudeProjectFolder, claude_project_folders};
 #[cfg(target_os = "macos")]
 pub use claude_keychain::claude_keychain_password;
 pub use claude_slot::{

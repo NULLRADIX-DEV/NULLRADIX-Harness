@@ -376,6 +376,13 @@ impl RunnerService {
         }
     }
 
+    /// The normalized git remote of the checkout at `path`; a label, so no failure is raised.
+    pub async fn remote_of(&self, runner: Id<Runner>, path: &str) -> Option<String> {
+        let port = self.port(runner).await.ok()?;
+        let url = port.remote_url(path).await.ok()??;
+        nullradix_domain::normalize_remote(&url)
+    }
+
     pub(crate) async fn branches(
         &self,
         runner: Id<Runner>,

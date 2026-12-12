@@ -285,6 +285,11 @@ impl RunnerPort for LocalRunner {
         self.refuse_networks(&[root])?;
         crate::branches::create(root, name).await
     }
+
+    async fn remote_url(&self, root: &str) -> Result<Option<String>, AppError> {
+        self.refuse_networks(&[root])?;
+        Ok(crate::git::remote_url(root).await)
+    }
 }
 
 /// A screenshot file name is one plain segment; it cannot leave the run folder.

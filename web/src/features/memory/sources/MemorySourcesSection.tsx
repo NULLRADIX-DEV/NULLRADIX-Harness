@@ -125,10 +125,18 @@ function countsText(source: MemorySource): string {
     : `${String(active)} active`;
 }
 
+/** The skipped places counted by reason, such as `3 skipped: 2 temp, 1 empty`. */
+function skippedText(skipped: MemoryDiscoveryReport['skipped']): string {
+  const counts = new Map<string, number>();
+  for (const { reason } of skipped) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  const reasons = [...counts].map(([reason, count]) => `${String(count)} ${reason}`);
+  return `${String(skipped.length)} skipped: ${reasons.join(', ')}`;
+}
+
 function discoveryText(found: MemoryDiscoveryReport): string {
   const parts = [`${String(found.found)} found`, `${String(found.added)} new`];
   if (found.missing > 0) parts.push(`${String(found.missing)} gone`);
-  if (found.skipped.length > 0) parts.push(`${String(found.skipped.length)} skipped: link`);
+  if (found.skipped.length > 0) parts.push(skippedText(found.skipped));
   return `Search done: ${parts.join(', ')}.`;
 }
 

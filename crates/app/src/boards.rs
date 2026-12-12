@@ -321,8 +321,44 @@ impl BoardService {
             .await
             .map_err(|error| refusal_on(error, "path"))?;
         let name = repository.name().as_str().to_owned();
-        self.point(current, Some(repository.id()), Some(name), expected)
+        let pointed = self
+            .point(current, Some(repository.id()), Some(name), expected)
+            .await?;
+        self.record_remote(project, runner, path).await;
+        Ok(pointed)
+    }
+
+    /// Gives `project` the git remote of the checkout at `path` unless it has one; best effort.
+    pub async fn record_remote(&self, project: Id<Project>, runner: Id<Runner>, path: &str) {
+        if matches!(self.project_remote(project).await, Ok(None))
+            && let Some(remote) = self.runners.remote_of(runner, path).await
+        {
+            self.keep_remote(project, &remote).await;
+        }
+    }
+
+    /// Keeps a normalized remote for `project`; a failure is logged, never raised.
+    pub async fn keep_remote(&self, project: Id<Project>, remote: &str) {
+        match self
+            .projects
+            .set_remote_url(project, remote, self.clock.now())
             .await
+        {
+            Ok(Some(change)) => self.signal.notify(&change),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(code = error.code(), "cannot keep the remote of a project");
+            }
+        }
+    }
+
+    /// The git remote kept for `project`; none until a checkout of it was seen.
+    pub async fn project_remote(&self, project: Id<Project>) -> Result<Option<String>, AppError> {
+        Ok(self
+            .projects
+            .get(project)
+            .await?
+            .and_then(|found| found.remote_url().map(str::to_owned)))
     }
 
     /// The board without a repository; one without returns unchanged.

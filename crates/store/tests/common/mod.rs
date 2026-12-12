@@ -76,6 +76,17 @@ impl RunnerPort for FolderRunner {
         Err(AppError::unavailable("runner-failed", "runs nothing"))
     }
 
+    async fn remote_url(&self, root: &str) -> Result<Option<String>, AppError> {
+        // `/work/<name>` has an origin on GitHub, except the checkout called `norigin`
+        let mut parts = root.trim_start_matches('/').split('/');
+        Ok(match (parts.next(), parts.next()) {
+            (Some("work"), Some(name)) if !name.is_empty() && name != "norigin" => {
+                Some(format!("git@github.com:Acme/{name}.git"))
+            }
+            _ => None,
+        })
+    }
+
     async fn folders_exist(&self, paths: &[String]) -> Result<Vec<bool>, AppError> {
         Ok(vec![false; paths.len()])
     }
