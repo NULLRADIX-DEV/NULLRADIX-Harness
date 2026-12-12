@@ -98,11 +98,12 @@ export function GapsPanel() {
     );
   }
   return (
-    <section className="mem-gaps" aria-label="Searches without a hit">
+    <section className="mem-gaps" aria-label="Memory search gaps">
       <div className="mem-gaps-head">
         <p className="mem-gaps-intro">
           Searches by agents that found no entry, newest first. Write down what they looked for,
-          then dismiss the search. Kept for 90 days, at most 500.
+          then dismiss the search. Kept for 90 days, at most 500. Counts are approximate and refresh
+          when you reload or return to this tab.
         </p>
         <Button
           type="button"
@@ -137,7 +138,7 @@ export function GapsPanel() {
               <Button
                 type="button"
                 variant="ghost"
-                aria-label={`Dismiss the search ${gap.query}`}
+                aria-label={`Dismiss the search ${gap.query} in ${gapScopeLabel(gap.scope, names)}`}
                 disabled={dismiss.isPending}
                 onClick={() => {
                   dismissGap(gap);

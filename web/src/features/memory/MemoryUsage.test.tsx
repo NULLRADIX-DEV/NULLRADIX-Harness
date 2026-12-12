@@ -71,6 +71,40 @@ describe('the use of entries on the memory page', () => {
     expect(titles()).toEqual(['Busy', 'Idle', 'Fresh']);
   });
 
+  it('puts the use into the accessible name of a row, not only its tooltip', async () => {
+    memoryServer({
+      [`GET ${LIST}`]: () => page(ITEMS),
+      [`GET ${USAGE}`]: () =>
+        json(200, { items: [{ entryId: ENTRY_ID, count: 7, lastUsedAt: DAY }] }),
+    });
+    renderApp('/memory');
+    expect(await screen.findByRole('button', { name: /Busy.*7 uses, last / })).toBeInTheDocument();
+  });
+
+  it('waits for the last page before it sorts by use', async () => {
+    let release: () => void = () => undefined;
+    const second = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    memoryServer({
+      [`GET ${LIST}`]: async (request) => {
+        const cursor = new URL(request.url).searchParams.get('before');
+        if (cursor === null) return page(ITEMS.slice(0, 2), 'next');
+        await second;
+        return page(ITEMS.slice(2));
+      },
+      [`GET ${USAGE}`]: () =>
+        json(200, { items: [{ entryId: ENTRY_ID, count: 7, lastUsedAt: DAY }] }),
+    });
+    renderApp('/memory?sort=unused');
+    expect(await screen.findByText('Loading all entries to sort them by use.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Busy/ })).not.toBeInTheDocument();
+    release();
+    await screen.findByRole('button', { name: /Fresh/ });
+    expect(screen.queryByText('Loading all entries to sort them by use.')).not.toBeInTheDocument();
+    expect(titles()).toEqual(['Idle', 'Fresh', 'Busy']);
+  });
+
   it('shows the use in the open entry', async () => {
     memoryServer({
       [`GET ${LIST}`]: () => page(ITEMS),
@@ -81,7 +115,8 @@ describe('the use of entries on the memory page', () => {
     const user = userEvent.setup();
     renderApp('/memory');
     await user.click(await screen.findByRole('button', { name: /Busy/ }));
-    expect(await screen.findByText(/^1 use, last /)).toBeInTheDocument();
+    const note = await screen.findByText('Approximate; refreshed on reload or focus.');
+    expect(note.parentElement).toHaveTextContent(/^1 use, last /);
   });
 
   it('keeps the list readable when the counts cannot be loaded', async () => {

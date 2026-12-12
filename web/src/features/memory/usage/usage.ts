@@ -17,15 +17,31 @@ export function usageBadge(usage: MemoryUsage | undefined): string {
   return `${String(usage.count)}\u00d7 \u00b7 ${SHORT_DAY.format(usage.lastUsedAt)}`;
 }
 
-// What a gap looked in: General, a project by key, a board by name, or anywhere.
+// What a gap looked in: General, a project by key, a board by name, or anywhere, or what applies.
 export function gapScopeLabel(
   scope: string,
   names: { project: (id: string) => string; board: (id: string) => string },
 ): string {
+  if (scope.startsWith('applies:')) return appliesLabel(scope.slice('applies:'.length), names);
   if (scope === 'global') return 'General';
   if (scope.startsWith('project:')) return names.project(scope.slice('project:'.length));
   if (scope.startsWith('board:')) return `Board ${names.board(scope.slice('board:'.length))}`;
   return 'All areas';
+}
+
+function appliesLabel(
+  rest: string,
+  names: { project: (id: string) => string; board: (id: string) => string },
+): string {
+  if (rest === 'global') return 'General only';
+  const [project, board] = rest.split('/');
+  const places = [
+    project?.startsWith('project:') ? names.project(project.slice('project:'.length)) : null,
+    (board ?? project)?.startsWith('board:')
+      ? `board ${names.board((board ?? project ?? '').slice('board:'.length))}`
+      : null,
+  ].filter((place): place is string => place !== null);
+  return `General, ${places.join(' and ')}`;
 }
 
 // Never used first, then the longest unused; `least` goes by count first. Ties: oldest change.

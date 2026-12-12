@@ -5,19 +5,19 @@ use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, StatusCode};
 use nullradix_app::memory::{GapRow, UsageRow};
 use serde::{Deserialize, Serialize};
-use utoipa::{IntoParams, ToSchema};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::AgentContext;
 use crate::memory::actor;
-use crate::{ApiError, ApiQuery, ApiState, Problem};
+use crate::{ApiError, ApiJson, ApiState, Problem};
 
 /// What an entry was used for since use is counted; timestamps are Unix milliseconds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryUsageDto {
     pub entry_id: Uuid,
-    /// Reads, search hits and inclusions in a prompt or session start, added up.
+    /// Reads, hits and full inclusions in a prompt, approximate: a retried start counts again.
     pub count: u64,
     pub last_used_at: i64,
 }
@@ -45,9 +45,9 @@ pub struct MemoryUsageList {
 pub struct MemoryGapDto {
     /// The words of the search, lowercase.
     pub query: String,
-    /// Where it looked: `any`, `global`, `project:<id>` or `board:<id>`.
+    /// Where it looked: `any`, `global`, `project:<id>`, `board:<id>` or `applies:...`.
     pub scope: String,
-    /// How often this search found nothing.
+    /// How often this search found nothing; approximate, a retried start may count twice.
     pub count: u64,
     pub last_seen_at: i64,
 }
@@ -77,13 +77,14 @@ pub struct MemoryGapsCleared {
     pub cleared: u64,
 }
 
-#[derive(Debug, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub(crate) struct GapQuery {
+/// The gap to dismiss, as listed; in a body, so agent words stay out of URLs and logs.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DismissMemoryGap {
     /// The words of the gap, as listed.
-    query: String,
+    pub query: String,
     /// The scope of the gap, as listed.
-    scope: String,
+    pub scope: String,
 }
 
 #[utoipa::path(
@@ -131,10 +132,10 @@ pub(crate) async fn list_memory_gaps(
 }
 
 #[utoipa::path(
-    delete,
-    path = "/memory/gaps",
+    post,
+    path = "/memory/gaps/dismiss",
     tag = "memory",
-    params(GapQuery),
+    request_body = DismissMemoryGap,
     responses(
         (status = 204, description = "Dismissed"),
         (status = 401, body = Problem),
@@ -146,12 +147,12 @@ pub(crate) async fn dismiss_memory_gap(
     State(state): State<ApiState>,
     Extension(context): Extension<AgentContext>,
     headers: HeaderMap,
-    ApiQuery(query): ApiQuery<GapQuery>,
+    ApiJson(gap): ApiJson<DismissMemoryGap>,
 ) -> Result<StatusCode, ApiError> {
     let person = actor(&state, context, &headers).await?;
     state
         .memory
-        .dismiss_gap(&person, &query.query, &query.scope)
+        .dismiss_gap(&person, &gap.query, &gap.scope)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -123,8 +123,17 @@ export function MemoryList({
   const searching = filter.q.trim() !== '';
   const everywhere = searchesAllAreas(filter);
   // a search keeps its ranking; the sort by use needs the counts and goes over all rows at once
+  const sortingByUse = filter.sort !== '' && !searching;
+  if (sortingByUse && hasNextPage && !moreFailed) {
+    // sorting a part of the entries would show a wrong order, so it waits for the last page
+    return (
+      <p className="mem-sort-wait" role="status">
+        Loading all entries to sort them by use.
+      </p>
+    );
+  }
   const byUse =
-    filter.sort !== '' && !searching && usage.data !== undefined
+    filter.sort !== '' && !searching && !hasNextPage && usage.data !== undefined
       ? sortByUse(items, usage.data, filter.sort)
       : null;
   const sections = sectionsOf(byUse ?? items, {

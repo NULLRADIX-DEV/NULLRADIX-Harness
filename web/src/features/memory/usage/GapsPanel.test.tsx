@@ -60,30 +60,55 @@ describe('the searches without a hit', () => {
 
   it('dismisses one search by its words and scope and lists the rest', async () => {
     let items = [gap(), gap({ query: 'terraform', scope: 'global' })];
-    const api = memoryServer({
+    let sent: { query: string; scope: string } | null = null;
+    let sentUrl = '';
+    memoryServer({
       [`GET ${GAPS}`]: () => json(200, { items }),
-      [`DELETE ${GAPS}`]: (request) => {
-        const sent = new URL(request.url).searchParams;
-        items = items.filter(
-          (item) => item.query !== sent.get('query') || item.scope !== sent.get('scope'),
-        );
+      [`POST ${GAPS}/dismiss`]: async (request) => {
+        sentUrl = request.url;
+        const body = (await request.json()) as { query: string; scope: string };
+        sent = body;
+        items = items.filter((item) => item.query !== body.query || item.scope !== body.scope);
         return new Response(null, { status: 204 });
       },
     });
     const user = userEvent.setup();
     renderApp('/memory?view=gaps');
-    await user.click(await screen.findByRole('button', { name: 'Dismiss the search terraform' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Dismiss the search terraform in General' }),
+    );
     await screen.findByText('docker compose');
     expect(screen.queryByText('terraform')).not.toBeInTheDocument();
-    const sent = new URL(api.requests(`DELETE ${GAPS}`)[0]?.url ?? 'http://localhost/');
-    expect(sent.searchParams.get('query')).toBe('terraform');
-    expect(sent.searchParams.get('scope')).toBe('global');
+    expect(sentUrl).not.toContain('terraform');
+    expect(sent).toEqual({ query: 'terraform', scope: 'global' });
+  });
+
+  it('names the places an applies scope looked at and keeps the region and list apart', async () => {
+    memoryServer({
+      [`GET ${GAPS}`]: () =>
+        json(200, {
+          items: [
+            gap({ query: 'one', scope: `applies:project:${PROJECT_ID}` }),
+            gap({ query: 'two', scope: `applies:project:${PROJECT_ID}/board:b-9` }),
+            gap({ query: 'three', scope: 'applies:global' }),
+          ],
+        }),
+    });
+    renderApp('/memory?view=gaps');
+    await screen.findByRole('list', { name: 'Searches without a hit' });
+    expect(screen.getByRole('region', { name: 'Memory search gaps' })).toBeInTheDocument();
+    expect(screen.getByText('General, ARC')).toBeInTheDocument();
+    expect(screen.getByText(/^General, ARC and board /)).toBeInTheDocument();
+    expect(screen.getByText('General only')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Dismiss the search three in General only' }),
+    ).toBeInTheDocument();
   });
 
   it('shows the refusal of a dismissal', async () => {
     memoryServer({
       [`GET ${GAPS}`]: () => json(200, { items: [gap()] }),
-      [`DELETE ${GAPS}`]: () => problem(404, 'memory-gap-not-found', 'gone'),
+      [`POST ${GAPS}/dismiss`]: () => problem(404, 'memory-gap-not-found', 'gone'),
     });
     const user = userEvent.setup();
     renderApp('/memory?view=gaps');

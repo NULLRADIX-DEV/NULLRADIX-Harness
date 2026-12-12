@@ -212,23 +212,26 @@
     {
       "name": "an agent cannot dismiss a gap",
       "http": {
-        "method": "DELETE",
-        "path": "/api/v1/memory/gaps?query=ingress%20kubernetes&scope=any",
+        "method": "POST",
+        "path": "/api/v1/memory/gaps/dismiss",
+        "body": { "query": "ingress kubernetes", "scope": "any" },
         "headers": { "X-Nullradix-Session": "s-1" }
       }
     },
     {
       "name": "the person dismisses the gap",
       "http": {
-        "method": "DELETE",
-        "path": "/api/v1/memory/gaps?query=ingress%20kubernetes&scope=any"
+        "method": "POST",
+        "path": "/api/v1/memory/gaps/dismiss",
+        "body": { "query": "ingress kubernetes", "scope": "any" }
       }
     },
     {
       "name": "dismissing it again finds nothing",
       "http": {
-        "method": "DELETE",
-        "path": "/api/v1/memory/gaps?query=ingress%20kubernetes&scope=any"
+        "method": "POST",
+        "path": "/api/v1/memory/gaps/dismiss",
+        "body": { "query": "ingress kubernetes", "scope": "any" }
       }
     },
     {

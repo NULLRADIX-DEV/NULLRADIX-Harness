@@ -65,5 +65,9 @@ describe('the words about use', () => {
     expect(gapScopeLabel('global', names)).toBe('General');
     expect(gapScopeLabel('project:7', names)).toBe('P-7');
     expect(gapScopeLabel('board:3', names)).toBe('Board B-3');
+    expect(gapScopeLabel('applies:global', names)).toBe('General only');
+    expect(gapScopeLabel('applies:project:7', names)).toBe('General, P-7');
+    expect(gapScopeLabel('applies:board:3', names)).toBe('General, board B-3');
+    expect(gapScopeLabel('applies:project:7/board:3', names)).toBe('General, P-7 and board B-3');
   });
 });

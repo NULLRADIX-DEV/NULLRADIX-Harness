@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use nullradix_domain::{Id, MemoryContext, MemoryEntry, Timestamp};
+use nullradix_domain::{Id, MemoryContext, MemoryEntry, MemoryQuery, PartForm, Timestamp};
 use tokio_util::sync::CancellationToken;
 
 use super::{MemoryActor, MemoryService, ScopeFilter};
@@ -35,7 +35,7 @@ pub struct UsageRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GapRow {
     pub query: String,
-    /// `any`, `global`, `project:<id>` or `board:<id>`.
+    /// `any`, `global`, `project:<id>`, `board:<id>` or `applies:...`.
     pub scope: String,
     pub count: u64,
     pub last_seen_at: Timestamp,
@@ -81,19 +81,19 @@ impl UsageTracker {
     }
 }
 
-/// Where a search looked: `any`, `global`, `project:<id>` or `board:<id>`.
+/// Where a search looked: `any`, `global`, `project:<id>`, `board:<id>` or `applies:...`.
 fn scope_name(scope: ScopeFilter) -> String {
-    let (project, board) = match scope {
-        ScopeFilter::Any => (None, None),
-        ScopeFilter::Global => return String::from("global"),
-        ScopeFilter::Project(project) => (Some(project), None),
-        ScopeFilter::Board(board) => (None, Some(board)),
-        ScopeFilter::AppliesTo { project, board } => (project, board),
-    };
-    match (board, project) {
-        (Some(board), _) => format!("board:{board}"),
-        (None, Some(project)) => format!("project:{project}"),
-        (None, None) => String::from("any"),
+    match scope {
+        ScopeFilter::Any => String::from("any"),
+        ScopeFilter::Global => String::from("global"),
+        ScopeFilter::Project(project) => format!("project:{project}"),
+        ScopeFilter::Board(board) => format!("board:{board}"),
+        ScopeFilter::AppliesTo { project, board } => match (project, board) {
+            (None, None) => String::from("applies:global"),
+            (Some(project), None) => format!("applies:project:{project}"),
+            (None, Some(board)) => format!("applies:board:{board}"),
+            (Some(project), Some(board)) => format!("applies:project:{project}/board:{board}"),
+        },
     }
 }
 
@@ -107,19 +107,29 @@ impl MemoryService {
         }
     }
 
-    /// Counts the entries a built section shows, full or as an index line.
+    /// Counts the entries a section shows in full; an index line is no use.
     pub(super) fn note_included(&self, context: &MemoryContext) {
-        self.note_uses(context.parts.iter().map(|part| part.id));
+        let full = context
+            .parts
+            .iter()
+            .filter(|part| part.form == PartForm::Full);
+        self.note_uses(full.map(|part| part.id));
     }
 
-    /// Keeps a search that found nothing, words sorted, unless they look like a secret.
-    pub(super) fn note_gap(&self, terms: &[String], scope: ScopeFilter) {
-        let mut words: Vec<&str> = terms.iter().map(String::as_str).collect();
+    /// Keeps a search that found nothing, unless raw text, a word or the normalized words leak.
+    pub(super) fn note_gap(&self, query: &MemoryQuery, scope: ScopeFilter) {
+        let mut words: Vec<&str> = query.terms().iter().map(String::as_str).collect();
         words.sort_unstable();
-        let query = words.join(" ");
-        if query.is_empty() || query.chars().count() > GAP_QUERY_MAX || scan(&query).is_some() {
+        let text = words.join(" ");
+        let raw = query.raw();
+        let typed_secret = scan(raw).is_some() || raw.split_whitespace().any(|w| scan(w).is_some());
+        if text.is_empty() || text.chars().count() > GAP_QUERY_MAX || typed_secret {
             return;
         }
+        if scan(&text).is_some() {
+            return;
+        }
+        let query = text;
         let key = (query, scope_name(scope));
         let now = self.clock.now();
         self.usage.pending().add_gap(key, 1, now);

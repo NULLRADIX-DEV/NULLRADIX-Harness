@@ -40,7 +40,7 @@ export function useDismissGap() {
   const changed = useInvalidate(usageKeys.gaps());
   return useMutation({
     mutationFn: async ({ query, scope }: GapVars) => {
-      unwrapEmpty(await api.DELETE('/api/v1/memory/gaps', { params: { query: { query, scope } } }));
+      unwrapEmpty(await api.POST('/api/v1/memory/gaps/dismiss', { body: { query, scope } }));
     },
     onSettled: changed,
   });

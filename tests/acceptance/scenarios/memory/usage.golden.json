@@ -348,18 +348,13 @@
       "json": {
         "items": [
           {
-            "count": 4,
+            "count": 3,
             "entryId": "<ID-2>",
             "lastUsedAt": "<TIME>"
           },
           {
             "count": 1,
             "entryId": "<ID-3>",
-            "lastUsedAt": "<TIME>"
-          },
-          {
-            "count": 1,
-            "entryId": "<ID-4>",
             "lastUsedAt": "<TIME>"
           }
         ]
@@ -393,18 +388,13 @@
       "json": {
         "items": [
           {
-            "count": 4,
+            "count": 3,
             "entryId": "<ID-2>",
             "lastUsedAt": "<TIME>"
           },
           {
             "count": 1,
             "entryId": "<ID-3>",
-            "lastUsedAt": "<TIME>"
-          },
-          {
-            "count": 1,
-            "entryId": "<ID-4>",
             "lastUsedAt": "<TIME>"
           }
         ]
@@ -475,11 +465,15 @@
   {
     "name": "an agent cannot dismiss a gap",
     "request": {
+      "body": {
+        "query": "ingress kubernetes",
+        "scope": "any"
+      },
       "headers": {
         "X-Nullradix-Session": "s-1"
       },
-      "method": "DELETE",
-      "path": "/api/v1/memory/gaps?query=ingress%20kubernetes&scope=any"
+      "method": "POST",
+      "path": "/api/v1/memory/gaps/dismiss"
     },
     "response": {
       "json": {
@@ -495,8 +489,12 @@
   {
     "name": "the person dismisses the gap",
     "request": {
-      "method": "DELETE",
-      "path": "/api/v1/memory/gaps?query=ingress%20kubernetes&scope=any"
+      "body": {
+        "query": "ingress kubernetes",
+        "scope": "any"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/gaps/dismiss"
     },
     "response": {
       "status": 204
@@ -505,8 +503,12 @@
   {
     "name": "dismissing it again finds nothing",
     "request": {
-      "method": "DELETE",
-      "path": "/api/v1/memory/gaps?query=ingress%20kubernetes&scope=any"
+      "body": {
+        "query": "ingress kubernetes",
+        "scope": "any"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/gaps/dismiss"
     },
     "response": {
       "json": {
@@ -559,7 +561,7 @@
             "count": 1,
             "lastSeenAt": "<TIME>",
             "query": "terraform",
-            "scope": "project:<ID-1>"
+            "scope": "applies:project:<ID-1>"
           }
         ]
       },
@@ -634,11 +636,6 @@
           {
             "count": 1,
             "entryId": "<ID-3>",
-            "lastUsedAt": "<TIME>"
-          },
-          {
-            "count": 1,
-            "entryId": "<ID-4>",
             "lastUsedAt": "<TIME>"
           }
         ]

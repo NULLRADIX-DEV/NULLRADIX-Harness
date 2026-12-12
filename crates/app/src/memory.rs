@@ -704,7 +704,7 @@ impl MemoryService {
         if matches!(actor, MemoryActor::Agent { .. }) && !filter.query.is_empty() {
             self.note_uses(page.items.iter().map(|item| item.id));
             if page.items.is_empty() && filter.before.is_none() {
-                self.note_gap(filter.query.terms(), filter.scope);
+                self.note_gap(&filter.query, filter.scope);
             }
         }
         Ok(page)

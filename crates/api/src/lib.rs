@@ -263,7 +263,8 @@ pub use memory_sources::{
     MemorySourceKindDto, MemorySourceList, MemorySyncDto, SwitchMemorySource, UpdateMemorySource,
 };
 pub use memory_usage::{
-    MemoryGapDto, MemoryGapList, MemoryGapsCleared, MemoryUsageDto, MemoryUsageList,
+    DismissMemoryGap, MemoryGapDto, MemoryGapList, MemoryGapsCleared, MemoryUsageDto,
+    MemoryUsageList,
 };
 pub use merge::{
     MergeJobDto, MergeJobList, MergeOutcomeDto, MergePhaseDto, MergeRetryDto, RetryMerge,
@@ -590,10 +591,8 @@ fn memory_context_routes() -> OpenApiRouter<ApiState> {
 fn memory_usage_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(memory_usage::list_memory_usage))
-        .routes(routes!(
-            memory_usage::list_memory_gaps,
-            memory_usage::dismiss_memory_gap
-        ))
+        .routes(routes!(memory_usage::list_memory_gaps))
+        .routes(routes!(memory_usage::dismiss_memory_gap))
         .routes(routes!(memory_usage::clear_memory_gaps))
 }
 

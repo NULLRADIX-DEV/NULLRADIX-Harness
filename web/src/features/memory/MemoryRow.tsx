@@ -66,7 +66,14 @@ export function MemoryRow({
           {showArea && <span className="mem-row-area">{entry.projectKey ?? 'General'}</span>}
           {usage !== undefined && (
             <span className="mem-row-use" title={usageText(usage ?? undefined)}>
-              {usageBadge(usage ?? undefined)}
+              {usage === null ? (
+                usageBadge(undefined)
+              ) : (
+                <>
+                  <span aria-hidden="true">{usageBadge(usage)}</span>
+                  <span className="visually-hidden">{usageText(usage)}</span>
+                </>
+              )}
             </span>
           )}
           <Badge size="sm">{KIND_LABELS[entry.kind]}</Badge>

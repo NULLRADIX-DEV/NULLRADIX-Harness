@@ -95,7 +95,10 @@ function Facts({ memory }: { memory: Memory }) {
       {usage.data !== undefined && (
         <>
           <dt>Use</dt>
-          <dd>{usageText(usage.data.get(memory.id))}</dd>
+          <dd>
+            {usageText(usage.data.get(memory.id))}{' '}
+            <span className="mem-use-note">Approximate; refreshed on reload or focus.</span>
+          </dd>
         </>
       )}
       <dt>Scope</dt>

@@ -219,6 +219,48 @@ async fn a_search_without_a_hit_is_kept_once_per_normalized_query_and_scope() {
 }
 
 #[tokio::test]
+async fn a_search_that_applies_to_a_place_is_its_own_gap_scope() {
+    let fx = fixture().await;
+    let project: Id<Project> = Id::from_uuid(uuid::Uuid::from_u128(1));
+    let board: Id<Board> = Id::from_uuid(uuid::Uuid::from_u128(2));
+    let scopes = [
+        ScopeFilter::Board(board),
+        ScopeFilter::Project(project),
+        ScopeFilter::AppliesTo {
+            project: None,
+            board: None,
+        },
+        ScopeFilter::AppliesTo {
+            project: Some(project),
+            board: None,
+        },
+        ScopeFilter::AppliesTo {
+            project: None,
+            board: Some(board),
+        },
+        ScopeFilter::AppliesTo {
+            project: Some(project),
+            board: Some(board),
+        },
+        ScopeFilter::Any,
+    ];
+    for scope in scopes {
+        let mut filter = search("lonely words");
+        filter.scope = scope;
+        fx.memory.list(&agent(), &filter).await.unwrap();
+    }
+    let gaps = fx.memory.gaps(&MemoryActor::Person).await.unwrap();
+    let mut names: Vec<&str> = gaps.iter().map(|gap| gap.scope.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names.len(), scopes.len(), "{names:?}");
+    assert!(names.contains(&"applies:global"));
+    assert!(names.contains(&"any"));
+    let both = format!("applies:project:{project}/board:{board}");
+    assert!(names.contains(&both.as_str()));
+    assert!(gaps.iter().all(|gap| gap.count == 1));
+}
+
+#[tokio::test]
 async fn the_second_page_of_a_search_is_no_gap() {
     let fx = fixture().await;
     create(&fx, "Naming", "Use snake case", false).await;
@@ -248,7 +290,38 @@ async fn a_query_that_looks_like_a_secret_is_not_kept_as_a_gap() {
 }
 
 #[tokio::test]
-async fn prompt_and_session_text_count_full_entries_and_index_lines_but_a_preview_does_not() {
+async fn raw_secrets_are_not_kept_as_gaps_in_any_case_or_order() {
+    let fx = fixture().await;
+    let aws = ["AKIA", "Q3XK7MZP2VR9T4WB"].concat();
+    let jwt = [
+        "eyJhbGciOiJIUzI1NiJ9",
+        "eyJzdWIiOiJ1c2VyMTIzNDU2In0",
+        "k9Xq2LmZpR7vT4wBn8Yc",
+    ]
+    .join(".");
+    let assignment = ["password: ", "Zq7!mK2vXp9Lw"].concat();
+    for text in [&aws, &jwt, &assignment] {
+        fx.memory.list(&agent(), &search(text)).await.unwrap();
+        fx.memory
+            .list(&agent(), &search(&format!("deploy {text} notes")))
+            .await
+            .unwrap();
+    }
+    fx.memory
+        .list(&agent(), &search("deploy notes"))
+        .await
+        .unwrap();
+    let gaps = fx.memory.gaps(&MemoryActor::Person).await.unwrap();
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert_eq!(gaps[0].query, "deploy notes");
+    let kept = format!("{gaps:?}").to_lowercase();
+    for secret in [&aws, &jwt, &assignment] {
+        assert!(!kept.contains(&secret.to_lowercase()));
+    }
+}
+
+#[tokio::test]
+async fn prompt_and_session_text_count_full_entries_but_not_index_lines_or_a_preview() {
     let fx = fixture().await;
     let full = create(&fx, "Always rule", "Applies everywhere", true).await;
     let line = create(&fx, "Deploy steps", "Run the pipeline", false).await;
@@ -262,12 +335,14 @@ async fn prompt_and_session_text_count_full_entries_and_index_lines_but_a_previe
     fx.memory.prompt_section(None, None).await.unwrap().unwrap();
     let counted = counts(&fx).await;
     assert_eq!(counted[&full], (1, START + 3));
-    assert_eq!(counted[&line], (1, START + 3));
+    assert!(!counted.contains_key(&line), "an index line is no use");
     fx.memory
         .section_within(None, None, SectionLimit::PROMPT)
         .await
         .unwrap();
-    assert_eq!(counts(&fx).await[&full].0, 2);
+    let again = counts(&fx).await;
+    assert_eq!(again[&full].0, 2);
+    assert!(!again.contains_key(&line));
 }
 
 #[tokio::test]
