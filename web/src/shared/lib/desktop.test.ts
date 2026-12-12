@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  UpdateOfferChangedError,
   UpdateShellError,
   UpdateUnavailableError,
   canAnnounceUpdates,
@@ -168,7 +169,7 @@ describe('update calls of the desktop shell', () => {
   it('are no-ops and a missing notice in a plain browser', async () => {
     expect(canAnnounceUpdates()).toBe(false);
     await expect(updateNotice()).resolves.toBeNull();
-    await expect(installUpdate()).resolves.toBeUndefined();
+    await expect(installUpdate('0.9.0')).resolves.toBeUndefined();
     await expect(dismissUpdate('0.9.0')).resolves.toBeUndefined();
     await expect(dismissWhatsNew()).resolves.toBeUndefined();
   });
@@ -206,14 +207,14 @@ describe('update calls of the desktop shell', () => {
     }
   });
 
-  it('name only the version for Later and nothing for the other commands', async () => {
+  it('name only the version for the install and Later, nothing for the other commands', async () => {
     const invoke = vi.fn(() => Promise.resolve(null));
     shellReplies(invoke);
-    await installUpdate();
+    await installUpdate('0.9.0');
     await dismissUpdate('0.9.0');
     await dismissWhatsNew();
     expect(invoke.mock.calls).toEqual([
-      ['install_update', undefined],
+      ['install_update', { version: '0.9.0' }],
       ['dismiss_update', { version: '0.9.0' }],
       ['dismiss_whats_new', undefined],
     ]);
@@ -221,17 +222,31 @@ describe('update calls of the desktop shell', () => {
 
   it('pass on the message the shell gives with its code', async () => {
     shellReplies(vi.fn().mockRejectedValue({ code: 'nothing-found', message: 'No update.' }));
-    const failure = await installUpdate().catch((error: unknown) => error);
+    const failure = await installUpdate('0.9.0').catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(UpdateShellError);
     expect(failure).not.toBeInstanceOf(UpdateUnavailableError);
     expect(failure).toHaveProperty('message', 'No update.');
     await expect(updateNotice()).rejects.toThrow('No update.');
   });
 
+  it('tell an install of another version than on offer from other refusals', async () => {
+    shellReplies(
+      vi.fn().mockRejectedValue({ code: 'newer-offer', message: 'A newer update came in.' }),
+    );
+    const failure = await installUpdate('0.9.0').catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(UpdateOfferChangedError);
+    expect(failure).toBeInstanceOf(UpdateShellError);
+    expect(failure).toHaveProperty('message', 'A newer update came in.');
+    shellReplies(vi.fn().mockRejectedValue({ code: 'nothing-found', message: 'No update.' }));
+    expect(await installUpdate('0.9.0').catch((error: unknown) => error)).not.toBeInstanceOf(
+      UpdateOfferChangedError,
+    );
+  });
+
   it('read a refusal without a code as a shell that has no updates', async () => {
     shellReplies(vi.fn().mockRejectedValue('update_notice not allowed on window main'));
     await expect(updateNotice()).resolves.toBeNull();
-    await expect(installUpdate()).rejects.toThrow(UpdateUnavailableError);
+    await expect(installUpdate('0.9.0')).rejects.toThrow(UpdateUnavailableError);
     await expect(dismissUpdate('0.9.0')).rejects.toThrow(UpdateUnavailableError);
     await expect(dismissWhatsNew()).rejects.toThrow(UpdateUnavailableError);
   });
