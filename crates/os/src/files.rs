@@ -203,23 +203,26 @@ fn replace_via(path: &Path, staging: &Path, bytes: &[u8], private: bool) -> io::
         let _ = fs::remove_file(staging);
         return Err(error);
     }
+    retry_transient(|| fs::rename(staging, path)).inspect_err(|_| {
+        let _ = fs::remove_file(staging);
+    })
+}
+
+/// Runs a file operation again while a scanner or a closing handle briefly blocks it.
+pub fn retry_transient<T>(mut work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let mut attempt = 1;
     loop {
-        match fs::rename(staging, path) {
-            Ok(()) => return Ok(()),
+        match work() {
             Err(error) if attempt < RENAME_ATTEMPTS && transient(&error) => {
                 attempt += 1;
                 thread::sleep(RENAME_PAUSE);
             }
-            Err(error) => {
-                let _ = fs::remove_file(staging);
-                return Err(error);
-            }
+            done => return done,
         }
     }
 }
 
-/// Virus scanners and indexers briefly lock fresh files on Windows.
+/// Virus scanners, indexers and handles still closing briefly lock files on Windows.
 fn transient(error: &io::Error) -> bool {
     matches!(
         error.kind(),
