@@ -122,9 +122,24 @@ pub(crate) fn after_check(checked: Checked, asked: bool) -> UpdateState {
     }
 }
 
-/// The update on offer is not the one the page shows.
+/// Why an install for the page did not start a job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct OfferChanged;
+enum Shown {
+    /// The update on offer is not the one the page shows.
+    OfferChanged,
+    /// The install of the shown version already runs.
+    AlreadyInstalling,
+}
+
+/// How an install for the page ended up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Install {
+    Started,
+    AlreadyInstalling,
+    OfferChanged,
+    /// Nothing is on offer to install.
+    Nothing,
+}
 
 fn press_in(inner: &mut Inner, only: Option<Action>) -> Option<(Action, Option<Update>)> {
     let (action, next) = inner.state.press()?;
@@ -196,16 +211,22 @@ impl Updates {
         press_in(&mut self.lock(), only)
     }
 
-    /// An install for the page; another offer than the version its dialog shows is refused.
-    fn press_shown(&self, shown: &str) -> Result<Option<(Action, Option<Update>)>, OfferChanged> {
+    /// An install for the page; `shown` is the version of its dialog, if the page names one.
+    fn press_shown(&self, shown: Option<&str>) -> Result<Option<(Action, Option<Update>)>, Shown> {
         let mut inner = self.lock();
-        let changed = matches!(
-            &inner.state,
-            UpdateState::Found(offered) | UpdateState::Waiting { version: offered }
-                if offered != shown
-        );
-        if changed {
-            return Err(OfferChanged);
+        if let Some(shown) = shown {
+            match &inner.state {
+                UpdateState::Found(offered) | UpdateState::Waiting { version: offered }
+                    if offered != shown =>
+                {
+                    return Err(Shown::OfferChanged);
+                }
+                // the tray started the same install first; the page only has to watch it
+                UpdateState::Installing(running) if running == shown => {
+                    return Err(Shown::AlreadyInstalling);
+                }
+                _ => {}
+            }
         }
         Ok(press_in(&mut inner, Some(Action::Install)))
     }
@@ -353,15 +374,20 @@ pub(crate) fn click(app: &AppHandle, item: &MenuItem<Wry>) {
     run(app, item, None, true);
 }
 
-/// The page's click on the item for the version it shows; false if nothing started.
-pub(crate) fn install_found(
-    app: &AppHandle,
-    item: &MenuItem<Wry>,
-    shown: &str,
-) -> Result<bool, OfferChanged> {
+/// The page's click on the item for the version it shows, if it names one.
+pub(crate) fn install_found(app: &AppHandle, item: &MenuItem<Wry>, shown: Option<&str>) -> Install {
     let updates = Arc::clone(app.state::<Arc<Updates>>().inner());
-    let pressed = updates.press_shown(shown)?;
-    Ok(spawn_job(app, item, &updates, pressed, true))
+    match updates.press_shown(shown) {
+        Err(Shown::OfferChanged) => Install::OfferChanged,
+        Err(Shown::AlreadyInstalling) => Install::AlreadyInstalling,
+        Ok(pressed) => {
+            if spawn_job(app, item, &updates, pressed, true) {
+                Install::Started
+            } else {
+                Install::Nothing
+            }
+        }
+    }
 }
 
 /// `only` limits what may start, `asked` tells a click from the clock; false if nothing started.
@@ -716,25 +742,49 @@ mod tests {
         ] {
             let updates = Updates::new(true);
             updates.store(state.clone(), None, String::new());
-            assert!(matches!(updates.press_shown("0.2.0"), Err(OfferChanged)));
+            assert!(matches!(
+                updates.press_shown(Some("0.2.0")),
+                Err(Shown::OfferChanged)
+            ));
             // nothing started and the newer offer stays
             assert_eq!(updates.state(), state);
         }
     }
 
+    // A tauri `Update` has private fields and cannot be built here; the press falls back to idle.
     #[test]
     fn an_install_of_the_version_the_dialog_shows_goes_on() {
         for state in [UpdateState::Found(version()), waiting()] {
             let updates = Updates::new(true);
             updates.store(state, None, String::new());
-            // without an update to install it falls back, as a click on the item does
-            assert!(matches!(updates.press_shown("0.2.0"), Ok(None)));
+            assert!(matches!(updates.press_shown(Some("0.2.0")), Ok(None)));
             assert_eq!(updates.state(), UpdateState::Idle);
         }
-        // an install under way or nothing on offer is not a changed offer
+    }
+
+    #[test]
+    fn an_older_page_that_names_no_version_installs_what_is_on_offer() {
+        let updates = Updates::new(true);
+        updates.store(
+            UpdateState::Found(String::from("0.3.0")),
+            None,
+            String::new(),
+        );
+        assert!(matches!(updates.press_shown(None), Ok(None)));
+        assert_eq!(updates.state(), UpdateState::Idle);
+    }
+
+    #[test]
+    fn a_press_after_the_tray_started_the_same_install_only_watches() {
         let updates = Updates::new(true);
         updates.store(UpdateState::Installing(version()), None, String::new());
-        assert!(matches!(updates.press_shown("0.1.0"), Ok(None)));
+        assert!(matches!(
+            updates.press_shown(Some("0.2.0")),
+            Err(Shown::AlreadyInstalling)
+        ));
+        // another version than the one running is nothing to watch
+        assert!(matches!(updates.press_shown(Some("0.1.0")), Ok(None)));
+        assert!(matches!(updates.press_shown(None), Ok(None)));
         assert_eq!(updates.state(), UpdateState::Installing(version()));
     }
 

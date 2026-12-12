@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
@@ -17,9 +17,10 @@ const INSTALLED: UpdateNote = { version: '0.8.0', notes: 'Edit cards inline' };
 
 // A desktop shell that keeps what the page asked, like the real one.
 function fakeShell(start: Partial<Notice> = {}) {
-  const state: { notice: Notice; refuse: string | null } = {
+  const state: { notice: Notice; refuse: string | null; hold: Promise<void> | null } = {
     notice: { available: null, installed: null, installing: false, ...start },
     refuse: null,
+    hold: null,
   };
   const invoke = vi.fn((command: string, args?: Record<string, unknown>) => {
     if (state.refuse !== null && command !== 'update_notice') {
@@ -27,12 +28,13 @@ function fakeShell(start: Partial<Notice> = {}) {
     }
     switch (command) {
       case 'update_notice':
-        return Promise.resolve(structuredClone(state.notice));
+        // an answer that waits for the test to let it go
+        return (state.hold ?? Promise.resolve()).then(() => structuredClone(state.notice));
       case 'install_update':
         // like the shell: only the version it offers installs
         if (state.notice.available?.version !== args?.['version']) {
           return Promise.reject(
-            Object.assign(new Error('A newer update came in; check again.'), {
+            Object.assign(new Error('A newer update came in. Install it or choose Later.'), {
               code: 'newer-offer',
             }),
           );
@@ -175,13 +177,17 @@ describe('UpdateNotice', () => {
     Reflect.set(window, '__TAURI_INTERNALS__', { invoke });
     try {
       mount();
-      const problem = await screen.findByRole('status');
-      expect(problem).toHaveTextContent('Updates could not be checked');
-      expect(problem).toHaveTextContent('Updates work only in a signed-in window.');
+      // the region is there before it has text, so a screen reader announces what comes
+      const region = screen.getByRole('status');
+      await waitFor(() => {
+        expect(region).toHaveTextContent('Updates could not be checked');
+      });
+      expect(region).toHaveTextContent('Updates work only in a signed-in window.');
+      expect(screen.getByRole('status')).toBe(region);
       answer = () => Promise.resolve({ available: null, installed: null, installing: false });
       await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
       await waitFor(() => {
-        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        expect(region).toBeEmptyDOMElement();
       });
       expect(invoke).toHaveBeenCalledTimes(2);
     } finally {
@@ -193,38 +199,59 @@ describe('UpdateNotice', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     fakeShell({ available: AVAILABLE });
     mount();
-    await screen.findByRole('dialog', { name: 'NULLRADIX 0.9.0 is available' });
+    const dialog = await screen.findByRole('dialog', { name: 'NULLRADIX 0.9.0 is available' });
+    const region = within(dialog).getByRole('status');
+    expect(region).toBeEmptyDOMElement();
     const busy = Object.assign(new Error('The shell is busy.'), { code: 'busy' });
     Reflect.set(window, '__TAURI_INTERNALS__', { invoke: () => Promise.reject(busy) });
     try {
       fireEvent.focus(window);
-      const problem = await screen.findByRole('status');
-      expect(problem).toHaveTextContent('The shell is busy.');
-      expect(screen.getByRole('dialog')).toContainElement(problem);
+      await waitFor(() => {
+        expect(region).toHaveTextContent('The shell is busy.');
+      });
+      expect(within(dialog).getByRole('status')).toBe(region);
     } finally {
       logged.mockRestore();
     }
   });
 
-  it('shows the refusal of an install that names an older version and asks again', async () => {
+  it('says calmly that a newer update is on offer, under the title of that update', async () => {
     const { state, invoke } = fakeShell({ available: AVAILABLE });
     mount();
     await screen.findByRole('dialog', { name: 'NULLRADIX 0.9.0 is available' });
     // the shell found a newer update while the dialog was open
     state.notice = { ...state.notice, available: NEWER };
     const asked = commandsOf(invoke, 'update_notice').length;
+    let release: () => void = () => undefined;
+    state.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     await userEvent.click(screen.getByRole('button', { name: 'Install now' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'A newer update came in; check again.',
+    await waitFor(() => {
+      expect(commandsOf(invoke, 'install_update')).toHaveLength(1);
+    });
+    // the shell is asked again: the hint waits, so it never sits under the title of the old update
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('A newer update came in. Install it or choose Later.')).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'NULLRADIX 0.9.0 is available' })).toBeVisible();
+    state.hold = null;
+    release();
+    const dialog = await screen.findByRole('dialog', { name: 'NULLRADIX 0.10.0 is available' });
+    const hint = await within(dialog).findByText(
+      'A newer update came in. Install it or choose Later.',
     );
+    // a hint in a status region, not a failure
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(hint.closest('[role="status"]')).not.toBeNull();
+    expect(screen.queryByText('The update did not install')).not.toBeInTheDocument();
     expect(commandsOf(invoke, 'install_update')).toEqual([
       ['install_update', { version: '0.9.0' }],
     ]);
-    // the recheck puts the newer version into the dialog without a focus change
-    expect(
-      await screen.findByRole('dialog', { name: 'NULLRADIX 0.10.0 is available' }),
-    ).toBeVisible();
     expect(commandsOf(invoke, 'update_notice').length).toBeGreaterThan(asked);
+    // the focus moves to the hint, so Escape still reaches the dialog
+    expect(hint.closest('[role="note"]')).toHaveFocus();
     expect(screen.getByRole('button', { name: 'Install now' })).toBeEnabled();
     // installing what it shows now goes through
     await userEvent.click(screen.getByRole('button', { name: 'Install now' }));
@@ -233,6 +260,7 @@ describe('UpdateNotice', () => {
       'install_update',
       { version: '0.10.0' },
     ]);
+    expect(screen.queryByText('A newer update came in. Install it or choose Later.')).toBeNull();
   });
 
   it('moves the focus to the message when the install fails, so Escape still works', async () => {

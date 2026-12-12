@@ -10,5 +10,13 @@
   bottom: 16px;
   z-index: var(--z-toast);
   max-width: min(480px, calc(100vw - 32px));
+}
+
+.update-ask-problem .alert {
   box-shadow: var(--elevation-3);
+}
+
+/* Stays in the page for screen readers; takes no room in the dialog until it has text */
+.update-status:empty {
+  position: absolute;
 }

@@ -27,6 +27,7 @@ function messageOf(error: unknown): string {
 function AskProblem({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   return (
     <Alert
+      role="note"
       tone="warning"
       title="Updates could not be checked"
       children={messageOf(error)}
@@ -76,6 +77,7 @@ function AvailableDialog({
   note,
   installing,
   problem,
+  newer,
   askError,
   onAskAgain,
   onInstall,
@@ -84,6 +86,8 @@ function AvailableDialog({
   note: UpdateNote;
   installing: boolean;
   problem: string | null;
+  // The shell offers another update than the install named; a calm hint, not a failure.
+  newer: string | null;
   askError: unknown;
   onAskAgain: () => void;
   onInstall: () => void;
@@ -93,8 +97,8 @@ function AvailableDialog({
   const problemRef = useRef<HTMLDivElement>(null);
   // the button that started the install was disabled and left the focus on the body
   useEffect(() => {
-    if (problem !== null) problemRef.current?.focus();
-  }, [problem]);
+    if (problem !== null || newer !== null) problemRef.current?.focus();
+  }, [problem, newer]);
   const later = installing ? () => undefined : onLater;
   return (
     <Dialog
@@ -118,7 +122,19 @@ function AvailableDialog({
           children={problem}
         />
       )}
-      {askError !== null && <AskProblem error={askError} onRetry={onAskAgain} />}
+      <div role="status" className="update-status">
+        {newer !== null && (
+          <Alert
+            role="note"
+            ref={problemRef}
+            tabIndex={-1}
+            tone="warning"
+            title="A newer update is on offer"
+            children={newer}
+          />
+        )}
+        {askError !== null && <AskProblem error={askError} onRetry={onAskAgain} />}
+      </div>
       <div className="actions">
         <Button type="submit" variant="primary" disabled={installing}>
           {installing ? 'Installing...' : 'Install now'}
@@ -157,7 +173,9 @@ function InstalledDialog({
       <h2 id={titleId}>Updated to {note.version}</h2>
       <ReleaseNotes notes={note.notes} />
       {problem !== null && <Alert tone="danger" title="The note stays" children={problem} />}
-      {askError !== null && <AskProblem error={askError} onRetry={onAskAgain} />}
+      <div role="status" className="update-status">
+        {askError !== null && <AskProblem error={askError} onRetry={onAskAgain} />}
+      </div>
       <div className="actions">
         <Button type="submit" variant="primary" autoFocus>
           Close
@@ -177,6 +195,8 @@ interface Run {
 export function UpdateNotice() {
   const [run, setRun] = useState<Run | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // the message of a refused install and the version its dialog showed then
+  const [refused, setRefused] = useState<{ text: string; shown: string } | null>(null);
   const { data: notice, refetch, error: askError } = useShellNotice(run !== null);
   // the shell took the install and says it does not run: it stopped without a restart
   const stopped = run?.accepted === true && notice?.installing === false;
@@ -185,6 +205,7 @@ export function UpdateNotice() {
 
   async function install(note: UpdateNote) {
     setProblem(null);
+    setRefused(null);
     setRun({ note, accepted: false });
     try {
       await installUpdate(note.version);
@@ -193,9 +214,13 @@ export function UpdateNotice() {
       setRun({ note, accepted: true });
     } catch (error) {
       setRun(null);
-      setProblem(messageOf(error));
-      // the dialog shows the newer update once the shell has been asked again
-      if (error instanceof UpdateOfferChangedError) await refetch();
+      if (error instanceof UpdateOfferChangedError) {
+        // the dialog shows the newer update before anyone reads about it
+        await refetch();
+        setRefused({ text: messageOf(error), shown: note.version });
+      } else {
+        setProblem(messageOf(error));
+      }
     }
   }
 
@@ -203,6 +228,7 @@ export function UpdateNotice() {
     // an update the shell no longer offers has nothing to put off; the dialog only closes
     if (run !== null && notice?.available?.version !== note.version) {
       setProblem(null);
+      setRefused(null);
       setRun(null);
       return;
     }
@@ -211,6 +237,7 @@ export function UpdateNotice() {
 
   async function settle(call: () => Promise<void>) {
     setProblem(null);
+    setRefused(null);
     try {
       await call();
       setRun(null);
@@ -222,12 +249,16 @@ export function UpdateNotice() {
 
   const askAgain = () => void refetch();
   const offered = run?.note ?? notice?.available ?? null;
+  // under the title of the update the install named it would read like the wrong dialog
+  const newer = refused !== null && offered?.version !== refused.shown ? refused.text : null;
+  let dialog = null;
   if (offered !== null) {
-    return (
+    dialog = (
       <AvailableDialog
         note={offered}
         installing={installing}
         problem={failure}
+        newer={newer}
         askError={askError}
         onAskAgain={askAgain}
         onInstall={() => void install(offered)}
@@ -236,9 +267,8 @@ export function UpdateNotice() {
         }}
       />
     );
-  }
-  if (notice?.installed) {
-    return (
+  } else if (notice?.installed) {
+    dialog = (
       <InstalledDialog
         note={notice.installed}
         problem={problem}
@@ -248,12 +278,13 @@ export function UpdateNotice() {
       />
     );
   }
-  if (askError !== null) {
-    return (
-      <div className="update-ask-problem">
-        <AskProblem error={askError} onRetry={askAgain} />
+  if (!canAnnounceUpdates()) return null;
+  return (
+    <>
+      {dialog}
+      <div role="status" className="update-ask-problem">
+        {dialog === null && askError !== null && <AskProblem error={askError} onRetry={askAgain} />}
       </div>
-    );
-  }
-  return null;
+    </>
+  );
 }

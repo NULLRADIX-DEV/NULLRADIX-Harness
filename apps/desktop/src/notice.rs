@@ -8,7 +8,7 @@ use url::Url;
 
 use crate::bridge::Refusal;
 use crate::launch::{LaunchError, Setup};
-use crate::update::{self, NoticeState, OfferChanged, TrayItem, Updates};
+use crate::update::{self, Install, NoticeState, TrayItem, Updates};
 use crate::whatsnew;
 use crate::{ConfirmTarget, Shell, confirm_target};
 
@@ -43,7 +43,7 @@ fn nothing_found() -> NoticeRefusal {
 fn newer_offer() -> NoticeRefusal {
     NoticeRefusal::new(
         NoticeCode::NewerOffer,
-        "A newer update came in; check again.",
+        "A newer update came in. Install it or choose Later.",
     )
 }
 
@@ -63,15 +63,15 @@ pub(crate) async fn update_notice(
 pub(crate) async fn install_update(
     webview: tauri::Webview,
     shell: tauri::State<'_, Arc<Shell>>,
-    version: String,
+    version: Option<String>,
 ) -> Result<(), NoticeRefusal> {
     check_page(webview.url().ok().as_ref(), shell.daemon().as_ref())?;
     let app = webview.app_handle();
     let item = app.try_state::<TrayItem>().ok_or_else(nothing_found)?;
-    match update::install_found(app, &item.0, &version) {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(nothing_found()),
-        Err(OfferChanged) => Err(newer_offer()),
+    match update::install_found(app, &item.0, version.as_deref()) {
+        Install::Started | Install::AlreadyInstalling => Ok(()),
+        Install::OfferChanged => Err(newer_offer()),
+        Install::Nothing => Err(nothing_found()),
     }
 }
 
@@ -159,7 +159,10 @@ mod tests {
     fn a_changed_offer_is_refused_with_words_the_page_can_show() {
         let error = newer_offer();
         assert_eq!(error.code, NoticeCode::NewerOffer);
-        assert_eq!(error.message, "A newer update came in; check again.");
+        assert_eq!(
+            error.message,
+            "A newer update came in. Install it or choose Later."
+        );
     }
 
     #[test]
