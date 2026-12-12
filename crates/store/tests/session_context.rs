@@ -221,7 +221,8 @@ async fn a_folder_of_a_project_gets_general_plus_that_project() {
     assert!(text.contains("Stay on WAL."), "{text}");
     assert!(text.contains("scope=\"project ARC\""), "{text}");
     assert!(!text.contains("Other rule"), "{text}");
-    assert!(!text.contains("Quiet note"), "{text}");
+    assert!(!text.contains("Title: Quiet note"), "{text}");
+    assert!(text.contains("[knowledge] Quiet note: "), "{text}");
 }
 
 #[tokio::test]
@@ -244,7 +245,7 @@ async fn an_unknown_folder_gets_general_only() {
 }
 
 #[tokio::test]
-async fn the_hint_lines_come_alone_when_nothing_is_always() {
+async fn the_hint_lines_come_alone_when_no_entry_reaches_a_prompt() {
     let f = fixture().await;
     assert_eq!(session_text(&f, "/work/arches").await, lines());
     f.write(
@@ -255,7 +256,14 @@ async fn the_hint_lines_come_alone_when_nothing_is_always() {
         false,
     )
     .await;
-    assert_eq!(session_text(&f, "/work/arches").await, lines());
+    // a note that is not always is one index line
+    let text = session_text(&f, "/work/arches").await;
+    assert!(text.starts_with(&lines()), "{text}");
+    assert!(
+        text.contains("[knowledge] Quiet note: Not in every prompt."),
+        "{text}"
+    );
+    assert!(!text.contains("Title: Quiet note"), "{text}");
 }
 
 #[tokio::test]
@@ -270,7 +278,7 @@ async fn run_prompts_keep_their_32_kib() {
     assert!(section.len() <= SECTION_CAP, "{} bytes", section.len());
     // more than a hook may carry
     assert!(section.len() > CONTEXT_MAX, "{} bytes", section.len());
-    assert!(section.contains("Not shown for lack of room"), "{section}");
+    assert!(section.contains("More entries, one line each"), "{section}");
 }
 
 #[tokio::test]
@@ -306,10 +314,10 @@ async fn the_whole_context_fits_the_hook_limit_and_lists_what_did_not_fit() {
         text.starts_with(&format!("{}\n{long}\n\n## Memory", lines())),
         "{text}"
     );
-    assert!(text.contains("Not shown for lack of room"), "{text}");
+    assert!(text.contains("More entries, one line each"), "{text}");
     assert!(
-        text.contains("Big rule 9"),
-        "the overflow names what was left out: {text}"
+        text.contains("] Big rule 0: "),
+        "what did not fit in full is listed as a line: {text}"
     );
     assert!(
         text.ends_with("write new ones with memory_propose."),

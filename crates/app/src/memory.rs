@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    Board, Id, MemoryChanges, MemoryDetails, MemoryDraft, MemoryEntry, MemoryError, MemoryKind,
-    MemoryOrigin, MemoryQuery, MemoryScope, MemorySource, MemoryState, OriginRef, Project,
-    Revision, SectionEntry, SectionLimit, Timestamp, Validity, Version, memory_body,
-    memory_description, memory_how_to_apply, memory_note, memory_section_within, memory_tags,
-    memory_title, memory_why,
+    Board, CONTEXT_BUDGET_DEFAULT, Id, MemoryChanges, MemoryContext, MemoryDetails, MemoryDraft,
+    MemoryEntry, MemoryError, MemoryKind, MemoryOrigin, MemoryQuery, MemoryScope, MemorySource,
+    MemoryState, OriginRef, Project, Revision, SectionEntry, SectionLimit, Timestamp, Validity,
+    Version, memory_body, memory_context, memory_description, memory_how_to_apply, memory_note,
+    memory_tags, memory_title, memory_why,
 };
 use uuid::Uuid;
 
@@ -18,10 +18,15 @@ use crate::memory_secrets::{changes_fields, draft_fields, record_fields, refuse_
 use crate::projects::ProjectRepository;
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
+mod context;
 mod graph;
 mod history;
 mod transfer;
 
+pub use context::{
+    CONTEXT_BUDGET_FEED_ID, ContextBudget, ContextPreview, ContextText, LARGEST_PARTS,
+    context_budget_value,
+};
 pub use graph::{GraphFilter, GraphLookup, GraphNode, GraphRows, MemoryGraph};
 pub use history::{
     StoredVersion, SyncAndPrune, VERSION_PAGE_DEFAULT, VERSION_PAGE_MAX, VersionDetail,
@@ -248,13 +253,22 @@ pub trait MemoryRepository: Send + Sync {
     async fn list(&self, filter: &MemoryFilter) -> Result<MemoryPage, AppError>;
     /// The entries a list of `filter` shows, counted per area: General first, then by project key.
     async fn count_by_area(&self, filter: &MemoryFilter) -> Result<Vec<AreaCount>, AppError>;
-    /// Entries marked always and in force at `now` whose scope covers the project and board.
-    async fn always_for(
+    /// Entries a prompt may carry, always or not, in force at `now` and covering the place.
+    async fn prompt_entries(
         &self,
         project: Option<Id<Project>>,
         board: Option<Id<Board>>,
         now: Timestamp,
     ) -> Result<Vec<MemoryView>, AppError>;
+    /// Tokens the project lets the full entries of its context take; none when it sets none.
+    async fn context_budget(&self, project: Id<Project>) -> Result<Option<usize>, AppError>;
+    /// Sets the budget of the project, or clears it with none; the change when it differs.
+    async fn set_context_budget(
+        &self,
+        project: Id<Project>,
+        budget: Option<usize>,
+        at: Timestamp,
+    ) -> Result<Option<Change>, AppError>;
     /// What the store holds of every file entry of a source.
     async fn source_files(
         &self,
@@ -962,8 +976,28 @@ impl MemoryService {
         board: Option<Id<Board>>,
         limit: SectionLimit,
     ) -> Result<Option<String>, AppError> {
+        Ok(self.context_within(project, board, limit).await?.text)
+    }
+
+    /// The tokens the full entries of the project's context may take.
+    pub async fn budget_of(&self, project: Option<Id<Project>>) -> Result<usize, AppError> {
+        Ok(match project {
+            Some(project) => self.repository.context_budget(project).await?,
+            None => None,
+        }
+        .unwrap_or(CONTEXT_BUDGET_DEFAULT))
+    }
+
+    /// The section with what went into it, built under the budget of the project.
+    pub async fn context_within(
+        &self,
+        project: Option<Id<Project>>,
+        board: Option<Id<Board>>,
+        limit: SectionLimit,
+    ) -> Result<MemoryContext, AppError> {
         let now = self.clock.now();
-        let views = self.repository.always_for(project, board, now).await?;
+        let budget = self.budget_of(project).await?;
+        let views = self.repository.prompt_entries(project, board, now).await?;
         let labels = views
             .iter()
             .map(|view| {
@@ -979,7 +1013,7 @@ impl MemoryService {
                 scope,
             })
             .collect();
-        Ok(memory_section_within(&entries, now, limit))
+        Ok(memory_context(&entries, now, limit, budget))
     }
 }
 
@@ -1236,7 +1270,20 @@ mod tests {
             }])
         }
 
-        async fn always_for(
+        async fn context_budget(&self, _project: Id<Project>) -> Result<Option<usize>, AppError> {
+            Ok(None)
+        }
+
+        async fn set_context_budget(
+            &self,
+            _project: Id<Project>,
+            _budget: Option<usize>,
+            _at: Timestamp,
+        ) -> Result<Option<Change>, AppError> {
+            unreachable!()
+        }
+
+        async fn prompt_entries(
             &self,
             project: Option<Id<Project>>,
             board: Option<Id<Board>>,

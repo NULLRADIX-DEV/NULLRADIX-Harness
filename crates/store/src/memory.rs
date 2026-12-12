@@ -2,16 +2,17 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use nullradix_app::memory::{
-    AreaCount, GraphFilter, GraphLookup, GraphNode, GraphRows, MATCH_END, MATCH_START,
-    MemoryCursor, MemoryFilter, MemoryPage, MemoryRepository, MemorySummary, MemoryView,
-    MemoryWrite, ScopeFilter, SourceFileState, VersionDetail, VersionPage, WriteTotals, missing,
+    AreaCount, CONTEXT_BUDGET_FEED_ID, GraphFilter, GraphLookup, GraphNode, GraphRows, MATCH_END,
+    MATCH_START, MemoryCursor, MemoryFilter, MemoryPage, MemoryRepository, MemorySummary,
+    MemoryView, MemoryWrite, ScopeFilter, SourceFileState, VersionDetail, VersionPage, WriteTotals,
+    missing,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
-    Board, BodyReferences, EntrySource, GraphEntry, GraphSource, Id, MemoryDetails, MemoryEntry,
-    MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope, MemorySource, MemoryState, OriginRef,
-    Project, Revision, SOURCE_KEPT_NOTE, SourceFrontMatter, Timestamp, Validity, Version,
-    memory_summary,
+    Board, BodyReferences, CONTEXT_BUDGET_MAX, CONTEXT_BUDGET_MIN, EntrySource, GraphEntry,
+    GraphSource, Id, MemoryDetails, MemoryEntry, MemoryKind, MemoryOrigin, MemoryRecord,
+    MemoryScope, MemorySource, MemoryState, OriginRef, Project, Revision, SOURCE_KEPT_NOTE,
+    SourceFrontMatter, Timestamp, Validity, Version, memory_summary,
 };
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection, Transaction};
 use uuid::Uuid;
@@ -19,6 +20,38 @@ use uuid::Uuid;
 use crate::error::{database, missed_guard};
 use crate::{Store, StoreError, change_feed, memory_history};
 
+/// Key of the row in the settings table that holds the context budgets of the projects.
+const BUDGET_KEY: &str = "memory-context";
+
+/// The budgets a stored row holds by project id; damaged or out-of-range ones are none.
+fn budgets_in(text: &str) -> std::collections::BTreeMap<String, usize> {
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|value| {
+            value.get("budgets")?.as_object().map(|map| {
+                map.iter()
+                    .filter_map(|(key, value)| {
+                        let tokens = usize::try_from(value.as_u64()?).ok()?;
+                        (CONTEXT_BUDGET_MIN..=CONTEXT_BUDGET_MAX)
+                            .contains(&tokens)
+                            .then(|| (key.clone(), tokens))
+                    })
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
+}
+
+fn budget_of(text: &str, project: Id<Project>) -> Option<usize> {
+    budgets_in(text)
+        .get(&project.as_uuid().to_string())
+        .copied()
+}
+
+/// Entries other than the always ones that one prompt index reads, by kind then recency.
+pub(crate) const PROMPT_LINES_MAX: i64 = 400;
+/// Characters of a body a prompt index line is read from.
+const PROMPT_BODY_HEAD: i64 = 400;
 /// Characters of a body a list shows.
 const EXCERPT_CHARS: i64 = 300;
 /// Characters of a body the summary is read from.
@@ -1064,7 +1097,7 @@ impl MemoryRepository for Store {
             .collect()
     }
 
-    async fn always_for(
+    async fn prompt_entries(
         &self,
         project: Option<Id<Project>>,
         board: Option<Id<Board>>,
@@ -1074,9 +1107,9 @@ impl MemoryRepository for Store {
         let project_id = project.map(|id| id.as_uuid());
         let board_id = board.map(|id| id.as_uuid());
         let at = now.as_millis();
-        let seqs = sqlx::query_scalar!(
+        let always = sqlx::query_scalar!(
             r#"SELECT seq AS "seq!: i64" FROM memory_entries
-               WHERE always = 1 AND state = 'active'
+               WHERE state = 'active' AND always = 1 AND kind <> 'journal'
                  AND (valid_from IS NULL OR valid_from <= ?3)
                  AND (valid_until IS NULL OR valid_until > ?3)
                  AND (scope = 'global'
@@ -1090,7 +1123,42 @@ impl MemoryRepository for Store {
         .fetch_all(&mut *read)
         .await
         .map_err(database)?;
-        let views = views(&mut read, &seqs).await?;
+        let mut views = views(&mut read, &always).await?;
+        // the rest only reaches the index as lines, so a bounded head of each body is enough
+        let rows = sqlx::query_as!(
+            Row,
+            r#"SELECT m.id AS "id: Uuid", m.scope, m.project_id AS "project_id: Uuid",
+                   m.board_id AS "board_id: Uuid", m.kind, m.state, m.title,
+                   substr(m.body, 1, ?5) AS "body!: String", m.tags,
+                   m.always, m.origin, m.proposed_by, m.source_id AS "source_id: Uuid",
+                   m.source_path, m.source_hash, m.valid_from, m.valid_until, m.decided_at,
+                   m.decision_note, m.created_at, m.updated_at, m.version, m.why,
+                   m.how_to_apply, m.description, m.review_at, m.origin_ref,
+                   p.key AS "project_key?"
+               FROM memory_entries m
+               LEFT JOIN projects p ON p.id = m.project_id
+               WHERE m.state = 'active' AND m.always = 0 AND m.kind <> 'journal'
+                 AND (m.valid_from IS NULL OR m.valid_from <= ?3)
+                 AND (m.valid_until IS NULL OR m.valid_until > ?3)
+                 AND (m.scope = 'global'
+                   OR (m.scope = 'project' AND m.project_id = ?1)
+                   OR (m.scope = 'board' AND m.board_id = ?2))
+               ORDER BY CASE m.kind WHEN 'rule' THEN 0 WHEN 'constraint' THEN 1
+                   WHEN 'decision' THEN 2 WHEN 'knowledge' THEN 3 WHEN 'doc' THEN 4
+                   ELSE 5 END, m.updated_at DESC, m.id
+               LIMIT ?4"#,
+            project_id,
+            board_id,
+            at,
+            PROMPT_LINES_MAX,
+            PROMPT_BODY_HEAD,
+        )
+        .fetch_all(&mut *read)
+        .await
+        .map_err(database)?;
+        for row in rows {
+            views.push(row.into_view()?);
+        }
         read.commit().await.map_err(database)?;
         // the same snapshot, checked again against the place the prompt is for
         Ok(views
@@ -1102,9 +1170,64 @@ impl MemoryRepository for Store {
                     MemoryScope::Project(own) => project == Some(own),
                     MemoryScope::Board { board: own, .. } => board == Some(own),
                 };
-                place && record.always && record.kind.in_prompts() && view.entry.in_force(now)
+                place && record.kind.in_prompts() && view.entry.in_force(now)
             })
             .collect())
+    }
+
+    async fn context_budget(&self, project: Id<Project>) -> Result<Option<usize>, AppError> {
+        let mut read = self.reader.acquire().await.map_err(database)?;
+        let text = sqlx::query_scalar!("SELECT value FROM settings WHERE key = ?", BUDGET_KEY)
+            .fetch_optional(&mut *read)
+            .await
+            .map_err(database)?;
+        Ok(text.and_then(|text| budget_of(&text, project)))
+    }
+
+    async fn set_context_budget(
+        &self,
+        project: Id<Project>,
+        budget: Option<usize>,
+        at: Timestamp,
+    ) -> Result<Option<Change>, AppError> {
+        let mut write = self.begin().await?;
+        let before = sqlx::query_scalar!("SELECT value FROM settings WHERE key = ?", BUDGET_KEY)
+            .fetch_optional(&mut *write)
+            .await
+            .map_err(database)?;
+        let mut budgets = before.as_deref().map_or_else(Default::default, budgets_in);
+        let key = project.as_uuid().to_string();
+        if budgets.get(&key).copied() == budget {
+            return Ok(None);
+        }
+        match budget {
+            Some(tokens) => budgets.insert(key, tokens),
+            None => budgets.remove(&key),
+        };
+        let text = serde_json::json!({ "budgets": budgets }).to_string();
+        let millis = at.as_millis();
+        sqlx::query!(
+            "INSERT INTO settings (key, value, version, updated_at) VALUES (?, ?, 1, ?)
+             ON CONFLICT (key) DO UPDATE
+                 SET value = excluded.value, version = version + 1,
+                     updated_at = excluded.updated_at",
+            BUDGET_KEY,
+            text,
+            millis,
+        )
+        .execute(&mut *write)
+        .await
+        .map_err(database)?;
+        let change = change_feed::record(
+            &mut write,
+            Entity::Setting,
+            CONTEXT_BUDGET_FEED_ID,
+            ChangeOp::Update,
+            at,
+        )
+        .await?;
+        write.commit().await.map_err(database)?;
+        Ok(Some(change))
     }
 
     async fn source_files(

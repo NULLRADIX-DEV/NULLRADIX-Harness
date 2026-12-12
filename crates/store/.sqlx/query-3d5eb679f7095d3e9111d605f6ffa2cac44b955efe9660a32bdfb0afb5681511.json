@@ -1,0 +1,345 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT m.id AS \"id: Uuid\", m.scope, m.project_id AS \"project_id: Uuid\",\n                   m.board_id AS \"board_id: Uuid\", m.kind, m.state, m.title,\n                   substr(m.body, 1, ?5) AS \"body!: String\", m.tags,\n                   m.always, m.origin, m.proposed_by, m.source_id AS \"source_id: Uuid\",\n                   m.source_path, m.source_hash, m.valid_from, m.valid_until, m.decided_at,\n                   m.decision_note, m.created_at, m.updated_at, m.version, m.why,\n                   m.how_to_apply, m.description, m.review_at, m.origin_ref,\n                   p.key AS \"project_key?\"\n               FROM memory_entries m\n               LEFT JOIN projects p ON p.id = m.project_id\n               WHERE m.state = 'active' AND m.always = 0 AND m.kind <> 'journal'\n                 AND (m.valid_from IS NULL OR m.valid_from <= ?3)\n                 AND (m.valid_until IS NULL OR m.valid_until > ?3)\n                 AND (m.scope = 'global'\n                   OR (m.scope = 'project' AND m.project_id = ?1)\n                   OR (m.scope = 'board' AND m.board_id = ?2))\n               ORDER BY CASE m.kind WHEN 'rule' THEN 0 WHEN 'constraint' THEN 1\n                   WHEN 'decision' THEN 2 WHEN 'knowledge' THEN 3 WHEN 'doc' THEN 4\n                   ELSE 5 END, m.updated_at DESC, m.id\n               LIMIT ?4",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "scope",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "scope"
+          }
+        }
+      },
+      {
+        "name": "project_id: Uuid",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "board_id: Uuid",
+        "ordinal": 3,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "board_id"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "body!: String",
+        "ordinal": 7,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "tags",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "tags"
+          }
+        }
+      },
+      {
+        "name": "always",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "always"
+          }
+        }
+      },
+      {
+        "name": "origin",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "origin"
+          }
+        }
+      },
+      {
+        "name": "proposed_by",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "proposed_by"
+          }
+        }
+      },
+      {
+        "name": "source_id: Uuid",
+        "ordinal": 12,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "source_id"
+          }
+        }
+      },
+      {
+        "name": "source_path",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "source_path"
+          }
+        }
+      },
+      {
+        "name": "source_hash",
+        "ordinal": 14,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "source_hash"
+          }
+        }
+      },
+      {
+        "name": "valid_from",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "valid_from"
+          }
+        }
+      },
+      {
+        "name": "valid_until",
+        "ordinal": 16,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "valid_until"
+          }
+        }
+      },
+      {
+        "name": "decided_at",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "decided_at"
+          }
+        }
+      },
+      {
+        "name": "decision_note",
+        "ordinal": 18,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "decision_note"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 19,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 20,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "version",
+        "ordinal": 21,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "name": "why",
+        "ordinal": 22,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "why"
+          }
+        }
+      },
+      {
+        "name": "how_to_apply",
+        "ordinal": 23,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "how_to_apply"
+          }
+        }
+      },
+      {
+        "name": "description",
+        "ordinal": 24,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "name": "review_at",
+        "ordinal": 25,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "review_at"
+          }
+        }
+      },
+      {
+        "name": "origin_ref",
+        "ordinal": 26,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "origin_ref"
+          }
+        }
+      },
+      {
+        "name": "project_key?",
+        "ordinal": 27,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "3d5eb679f7095d3e9111d605f6ffa2cac44b955efe9660a32bdfb0afb5681511"
+}
