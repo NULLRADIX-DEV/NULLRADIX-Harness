@@ -248,6 +248,66 @@ describe('Dialog focus', () => {
     });
   });
 
+  describe('without an opener to return to', () => {
+    function Section({ vanishes }: { vanishes: boolean }) {
+      const [open, setOpen] = useState(false);
+      const [pending, setPending] = useState(false);
+      const [gone, setGone] = useState(false);
+      return (
+        <section aria-label="Things">
+          <h2>Things</h2>
+          {!gone && (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => {
+                setOpen(true);
+                setPending(true);
+              }}
+            >
+              Open
+            </button>
+          )}
+          <button type="button">Next</button>
+          {open && (
+            <Dialog labelledBy="inner" onEscape={vi.fn()} onSubmit={vi.fn()} plain>
+              <h2 id="inner">Inner</h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setGone(vanishes);
+                }}
+              >
+                Done
+              </button>
+            </Dialog>
+          )}
+        </section>
+      );
+    }
+
+    async function openAndFinish() {
+      await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Done' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: 'Inner' })).not.toBeInTheDocument();
+      });
+    }
+
+    it('moves the focus to the next enabled control when the opener is disabled', async () => {
+      render(<Section vanishes={false} />);
+      await openAndFinish();
+      expect(screen.getByRole('button', { name: 'Next' })).toHaveFocus();
+    });
+
+    it('moves the focus to the section when the opener is gone', async () => {
+      render(<Section vanishes />);
+      await openAndFinish();
+      expect(screen.getByRole('region', { name: 'Things' })).toHaveFocus();
+    });
+  });
+
   it('does not take the focus while it rests on the page between two controls', async () => {
     const dialog = open(
       <>

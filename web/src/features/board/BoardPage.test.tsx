@@ -1,3 +1,4 @@
+import { focusManager } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -222,6 +223,60 @@ describe('BoardPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Back again')).toBeInTheDocument();
     expect(screen.queryByText('Could not load the tickets.')).toBeNull();
+  });
+
+  it('tries the failed tickets again when the window gets the focus back', async () => {
+    const { api } = boardServer({ entries: [entry(ticket({ title: 'Back again' }))] });
+    let failing = true;
+    api.set('GET /api/v1/cards', () =>
+      failing
+        ? json(500, { title: 'broken' })
+        : json(200, { items: [cardOf(ticket({ title: 'Back again' }))] }),
+    );
+    renderApp('/board');
+    expect(await screen.findByText('Could not load the tickets.')).toBeInTheDocument();
+    failing = false;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(await screen.findByText('Back again')).toBeInTheDocument();
+    expect(screen.queryByText('Could not load the tickets.')).toBeNull();
+  });
+
+  it('keeps the focus on the board after Try again brings the tickets', async () => {
+    const { api } = boardServer({ entries: [entry(ticket({ title: 'Back again' }))] });
+    let failing = true;
+    api.set('GET /api/v1/cards', () =>
+      failing
+        ? json(500, { title: 'broken' })
+        : json(200, { items: [cardOf(ticket({ title: 'Back again' }))] }),
+    );
+    renderApp('/board');
+    await screen.findByText('Could not load the tickets.');
+    failing = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('Back again');
+    expect(document.querySelector('.db-columns')).toHaveFocus();
+  });
+
+  it('keeps the focus on Try again when the retry fails too', async () => {
+    const { api } = boardServer({ entries: [entry(ticket())] });
+    const answer = gate();
+    let held = false;
+    api.set('GET /api/v1/cards', async () => {
+      if (held) await answer.opened;
+      return json(500, { title: 'broken' });
+    });
+    renderApp('/board');
+    await screen.findByText('Could not load the tickets.');
+    held = true;
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Loading tickets')).toBeInTheDocument();
+    answer.open();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Try again' })).toHaveFocus();
+    });
   });
 
   it('remembers the chosen board', async () => {

@@ -28,6 +28,22 @@ function focusables(node: HTMLElement): HTMLElement[] {
 // Every form of this component carries the attribute, so a closing one finds the dialog below it.
 const MODALS = '[data-modal]';
 
+// The part of the page around an opener; it takes the focus when the opener cannot.
+const REGION = 'section, [role="region"], main';
+
+// The first enabled control after the opener, else the region itself.
+function fallbackFocus(opener: HTMLElement, region: HTMLElement | null): HTMLElement | null {
+  if (!region?.isConnected) return null;
+  const after = opener.isConnected
+    ? focusables(region).find(
+        (item) => opener.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING,
+      )
+    : undefined;
+  if (after) return after;
+  if (!region.hasAttribute('tabindex')) region.tabIndex = -1;
+  return region;
+}
+
 // Whether a dialog of this component holds the page right now.
 export function isModalOpen(): boolean {
   return document.querySelector(MODALS) !== null;
@@ -68,6 +84,9 @@ export function Dialog({
   const ref = useRef<HTMLFormElement>(null);
   // read while rendering: a field with autofocus inside takes the focus before any effect runs
   const [opener] = useState(() => document.activeElement);
+  const [region] = useState(() =>
+    opener instanceof HTMLElement ? opener.closest<HTMLElement>(REGION) : null,
+  );
   const pressedOnBackdrop = useRef(false);
   const [confirming, setConfirming] = useState(false);
   const confirmTitle = useId();
@@ -91,9 +110,16 @@ export function Dialog({
       const below = Array.from(document.querySelectorAll<HTMLElement>(MODALS))
         .filter((other) => other !== node)
         .at(-1);
-      below?.focus();
+      if (below) {
+        below.focus();
+        return;
+      }
+      // nothing else holds the page: the part around the opener, not the body
+      if (opener instanceof HTMLElement && opener !== document.body) {
+        fallbackFocus(opener, region)?.focus();
+      }
     };
-  }, [opener]);
+  }, [opener, region]);
 
   useEffect(() => {
     const node = ref.current;

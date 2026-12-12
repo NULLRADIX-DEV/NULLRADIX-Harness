@@ -59,6 +59,11 @@
   padding: 2px 2px var(--space-2);
 }
 
+/* it takes the focus after a retry, not a tab stop */
+.db-columns:focus {
+  outline: none;
+}
+
 .column {
   display: flex;
   flex-direction: column;

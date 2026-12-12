@@ -661,6 +661,16 @@ export function BoardColumns({
       }),
     [],
   );
+  // Try again swaps the alert for the skeleton; the focus follows to what the retry brings
+  const retried = useRef(false);
+  const failure = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (!retried.current || status === 'pending') return;
+    retried.current = false;
+    const target =
+      status === 'error' ? failure.current?.querySelector('button') : container.current;
+    target?.focus();
+  }, [status]);
   const move = useCardMove(board.id, onOpen);
   const bulk = useBulk(board.id);
   const edit = useCardEdit(board.id);
@@ -872,13 +882,16 @@ export function BoardColumns({
   }
   if (status === 'error') {
     return (
-      <Alert
-        tone="danger"
-        title="Could not load the tickets."
-        onRetry={() => {
-          void refetch();
-        }}
-      />
+      <div ref={failure}>
+        <Alert
+          tone="danger"
+          title="Could not load the tickets."
+          onRetry={() => {
+            retried.current = true;
+            void refetch();
+          }}
+        />
+      </div>
     );
   }
   const empty = filtering && data.length > 0 && columns.every((c) => !shown?.get(c)?.length);
@@ -894,6 +907,7 @@ export function BoardColumns({
   return (
     <div
       ref={mountBoard}
+      tabIndex={-1}
       className="columns db-columns"
       style={template}
       data-density={density}

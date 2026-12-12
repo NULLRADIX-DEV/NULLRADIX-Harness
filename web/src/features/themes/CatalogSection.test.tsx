@@ -287,9 +287,30 @@ describe('CatalogSection', () => {
     const api = catalogServer({ sources: [source('aaaaaaaaaaaa', URL_A)], themes: [] });
     renderApp('/settings#themes');
     await userEvent.click(await screen.findByRole('button', { name: `Remove source ${URL_A}` }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Remove source' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
     await screen.findByText(/No source yet/);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     const [request] = api.requests('DELETE /api/v1/theme-catalog/sources/aaaaaaaaaaaa');
     expect(new URL(request?.url ?? '').searchParams.get('version')).toBe('1');
+  });
+
+  it('asks before removing a source and keeps it when cancelled', async () => {
+    const api = catalogServer({ sources: [source('aaaaaaaaaaaa', URL_A)], themes: [] });
+    renderApp('/settings#themes');
+    const opener = await screen.findByRole('button', { name: `Remove source ${URL_A}` });
+    await userEvent.click(opener);
+    const dialog = await screen.findByRole('alertdialog', { name: 'Remove source' });
+    expect(within(dialog).getByText(URL_A)).toBeInTheDocument();
+    expect(api.requests('DELETE /api/v1/theme-catalog/sources/aaaaaaaaaaaa')).toHaveLength(0);
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    });
+    expect(api.requests('DELETE /api/v1/theme-catalog/sources/aaaaaaaaaaaa')).toHaveLength(0);
+    expect(screen.getByRole('list', { name: 'Catalog sources' })).toHaveTextContent(URL_A);
+    expect(opener).toHaveFocus();
   });
 
   it('fetches the catalog again only on request', async () => {
