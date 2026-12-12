@@ -8,7 +8,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::hooks::{HookService, SESSION_VAR, SessionHints};
-use nullradix_app::memory::{MemoryActor, MemoryInput, MemoryService, ScopeInput};
+use nullradix_app::memory::{
+    MemoryActor, MemoryInput, MemoryRepository, MemoryService, ScopeInput,
+};
 use nullradix_app::projects::ProjectService;
 use nullradix_app::session_context::{CONTEXT_MAX, SessionContext, assemble};
 use nullradix_app::sessions::SessionService;
@@ -495,6 +497,28 @@ async fn a_hung_folder_lookup_holds_no_slot_of_the_service() {
     }
     let section = context.section("/work/arches").await.unwrap().unwrap();
     assert!(section.contains("Stay on WAL."), "{section}");
+}
+
+#[tokio::test]
+async fn a_start_with_no_wait_left_starts_no_store_read() {
+    let f = fixture().await;
+    f.filled().await;
+    // a held write keeps every store read waiting for the one connection
+    let held = MemoryRepository::begin(f.store.as_ref()).await.unwrap();
+    let context = SessionContext::new(f.memory.clone(), f.boards.clone()).with_wait(Duration::ZERO);
+    let tasks = || {
+        tokio::runtime::Handle::current()
+            .metrics()
+            .num_alive_tasks()
+    };
+    let before = tasks();
+    // more starts than the service has slots, each with its folder located at once
+    for _ in 0..12 {
+        let error = context.section("/work/arches").await.unwrap_err();
+        assert_eq!(error.code(), "session-context-slow");
+    }
+    assert_eq!(tasks(), before);
+    drop(held);
 }
 
 #[tokio::test]

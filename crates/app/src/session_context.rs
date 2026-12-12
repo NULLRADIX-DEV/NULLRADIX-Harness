@@ -99,6 +99,10 @@ impl SessionContext {
         let memory = self.memory.clone();
         let boards = self.boards.clone();
         let left = self.wait.saturating_sub(began.elapsed());
+        if left.is_zero() {
+            // a read started now would hold a slot for nothing
+            return Err(too_slow());
+        }
         // a late read ends in the background: dropping it mid-query would drop the connection
         match self
             .builds

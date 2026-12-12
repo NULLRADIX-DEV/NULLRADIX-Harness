@@ -264,8 +264,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_in_memory_store_applies_foreign_keys_and_the_busy_timeout() {
+    async fn an_in_memory_store_is_in_memory_with_foreign_keys_and_the_busy_timeout() {
         let store = Store::in_memory().await.unwrap();
+        let file: String =
+            sqlx::query_scalar("SELECT file FROM pragma_database_list WHERE name = 'main'")
+                .fetch_one(&store.reader)
+                .await
+                .unwrap();
+        assert_eq!(file, "");
         let foreign_keys: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
             .fetch_one(&store.reader)
             .await
