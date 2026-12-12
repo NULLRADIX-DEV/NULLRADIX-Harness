@@ -818,9 +818,48 @@ fn entry_block(record: &MemoryRecord, scope: &str) -> String {
     )
 }
 
-/// Always entries in force by kind and title; a cut entry keeps lesser kinds out of its room.
+/// How large a Memory section may be: in bytes for prompts, in UTF-16 units for hook output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SectionLimit {
+    max: usize,
+    utf16: bool,
+}
+
+impl SectionLimit {
+    /// What a run prompt takes: 32 KiB.
+    pub const PROMPT: Self = Self {
+        max: MEMORY_SECTION_MAX,
+        utf16: false,
+    };
+
+    /// At most `max` UTF-16 units, as JavaScript counts the length of a string.
+    #[must_use]
+    pub const fn utf16(max: usize) -> Self {
+        Self { max, utf16: true }
+    }
+
+    fn size(self, text: &str) -> usize {
+        if self.utf16 {
+            text.encode_utf16().count()
+        } else {
+            text.len()
+        }
+    }
+}
+
+/// The section of a run prompt: always entries in force by kind and title.
 #[must_use]
 pub fn memory_section(entries: &[SectionEntry<'_>], now: Timestamp) -> Option<String> {
+    memory_section_within(entries, now, SectionLimit::PROMPT)
+}
+
+/// Always entries in force by kind and title; a cut entry keeps lesser kinds out of its room.
+#[must_use]
+pub fn memory_section_within(
+    entries: &[SectionEntry<'_>],
+    now: Timestamp,
+    limit: SectionLimit,
+) -> Option<String> {
     let mut shown: Vec<(&MemoryRecord, &str)> = entries
         .iter()
         .filter(|item| item.entry.record().always && item.entry.in_force(now))
@@ -839,19 +878,19 @@ pub fn memory_section(entries: &[SectionEntry<'_>], now: Timestamp) -> Option<St
     let mut text = String::from(head);
     let mut omitted = Vec::new();
     let mut cut_at: Option<MemoryKind> = None;
-    // room for the tail and the list of omitted titles
-    let budget = MEMORY_SECTION_MAX.saturating_sub(tail.len() + 8 * 1024);
+    // room for the tail and the list of omitted titles, a quarter of the section
+    let budget = limit.max.saturating_sub(limit.size(tail) + limit.max / 4);
     for (record, scope) in shown {
         if cut_at.is_some_and(|kind| record.kind > kind) {
             omitted.push(record);
             continue;
         }
         let block = entry_block(record, scope);
-        if text.len() + block.len() <= budget {
+        if limit.size(&text) + limit.size(&block) <= budget {
             text.push_str(&block);
         } else {
             // an entry too big for any section must not keep others out
-            if head.len() + block.len() <= budget {
+            if limit.size(head) + limit.size(&block) <= budget {
                 cut_at.get_or_insert(record.kind);
             }
             omitted.push(record);
@@ -859,7 +898,7 @@ pub fn memory_section(entries: &[SectionEntry<'_>], now: Timestamp) -> Option<St
     }
     if !omitted.is_empty() {
         text.push_str("\nNot shown for lack of room, read them with memory_get:\n");
-        let room = MEMORY_SECTION_MAX - tail.len() - 32;
+        let room = limit.max.saturating_sub(limit.size(tail) + 32);
         let mut named = 0;
         for record in omitted.iter().take(MEMORY_SECTION_OMITTED_MAX) {
             let mut line = format!("- {} ({})", record.title, record.id);
@@ -867,7 +906,7 @@ pub fn memory_section(entries: &[SectionEntry<'_>], now: Timestamp) -> Option<St
                 line = escaped_marker(&line);
             }
             line.push('\n');
-            if text.len() + line.len() > room {
+            if limit.size(&text) + limit.size(&line) > room {
                 break;
             }
             text.push_str(&line);
@@ -1337,6 +1376,32 @@ mod tests {
         assert!(text.contains("memory_search"));
     }
 
+    #[test]
+    fn a_hook_section_counts_utf16_units_as_a_script_counts_its_length() {
+        // an emoji is one character, two UTF-16 units and four bytes
+        let entries: Vec<MemoryEntry> = (1..=6)
+            .map(|n| {
+                let mut item = draft(MemoryKind::Rule, &format!("Rule {n}"), true);
+                item.body = "\u{1F600}".repeat(400);
+                MemoryEntry::by_person(id(n), item, at(1))
+            })
+            .collect();
+        let items: Vec<SectionEntry<'_>> = entries
+            .iter()
+            .map(|entry| SectionEntry {
+                entry,
+                scope: "global",
+            })
+            .collect();
+        let text = memory_section_within(&items, at(2), SectionLimit::utf16(4_000)).unwrap();
+        assert!(text.encode_utf16().count() <= 4_000, "{text}");
+        // counting characters would let in twice as much
+        assert!(text.chars().count() < 2_500, "{text}");
+        assert!(text.contains("Not shown for lack of room"), "{text}");
+        // the prompt limit counts bytes and holds all six
+        let all = memory_section(&items, at(2)).unwrap();
+        assert!(!all.contains("Not shown for lack of room"), "{all}");
+    }
     #[test]
     fn a_body_cannot_break_out_of_its_entry() {
         let mut tricky = draft(MemoryKind::Rule, "Tricky", true);

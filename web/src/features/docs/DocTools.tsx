@@ -7,6 +7,7 @@ import { forgetDraft } from '../ticketDrafts/draftStore';
 import { cancelProblem, isOver } from '../ticketDrafts/messages';
 import { useCancelTicketDraft } from '../ticketDrafts/queries';
 import type { DocDraft } from './docDrafts';
+import type { KeptQuestions } from './questions/queries';
 
 export function manyTicketsMessage(count: number | null): string {
   return count === null
@@ -24,7 +25,17 @@ const STATUS: Readonly<Record<string, string>> = {
   failed: 'The last draft failed.',
 };
 
-type Question = 'waiting' | 'more' | 'discard';
+const QUESTION_STATUS: Readonly<Record<string, (title: string) => string>> = {
+  running: (title) => `Claude is looking for open questions in ${title}.`,
+  ready: (title) => `The open questions of ${title} are ready to review.`,
+  failed: () => 'The last search for open questions failed.',
+};
+
+export function foundMessage(title: string): string {
+  return `The open questions of ${title} are not reviewed. Starting a new search drops them.`;
+}
+
+type Question = 'waiting' | 'more' | 'discard' | 'found';
 
 // A question before something is lost or repeated; the first button is the focused one.
 function Ask({
@@ -66,8 +77,11 @@ export function DocTools({
   tooLarge,
   draft,
   waiting,
+  found,
   onCreate,
   onOpen,
+  onFind,
+  onOpenFound,
 }: {
   boardId: string;
   // the tickets that came from the document; undefined while they are read, null if unreadable
@@ -77,14 +91,21 @@ export function DocTools({
   draft: DocDraft | null;
   // the draft of any document of the board that is ready and not reviewed; a new run drops it
   waiting: DocDraft | null;
+  // the run of the board that looks for open questions, if this browser keeps one
+  found: KeptQuestions | null;
   onCreate: () => void;
   onOpen: (draft: DocDraft) => void;
+  // starts a search of this document
+  onFind: () => void;
+  onOpenFound: (kept: KeptQuestions) => void;
 }) {
   const headingId = useId();
   const [asking, setAsking] = useState<Question | null>(null);
   const cancel = useCancelTicketDraft();
   const known = ticketTotal !== undefined;
   const status = draft?.state == null ? undefined : STATUS[draft.state];
+  const foundStatus =
+    found?.state == null ? undefined : QUESTION_STATUS[found.state]?.(found.title);
   const close = () => {
     setAsking(null);
   };
@@ -101,6 +122,13 @@ export function DocTools({
   function create() {
     if (waiting === null) proceed();
     else setAsking('waiting');
+  }
+
+  // a search that runs is followed; one that is ready and not reviewed is not dropped unasked
+  function find() {
+    if (found?.state === 'running') onOpenFound(found);
+    else if (found?.state === 'ready') setAsking('found');
+    else onFind();
   }
 
   function discard() {
@@ -131,6 +159,19 @@ export function DocTools({
         <Button className="small" disabled={!known || tooLarge} onClick={create}>
           Create tickets
         </Button>
+        <Button className="small" disabled={tooLarge} onClick={find}>
+          Find open questions
+        </Button>
+        {found !== null && (
+          <Button
+            className="small"
+            onClick={() => {
+              onOpenFound(found);
+            }}
+          >
+            Open found questions
+          </Button>
+        )}
         {draft !== null && (
           <>
             <Button
@@ -156,6 +197,7 @@ export function DocTools({
       </div>
       {tooLarge && <p className="muted docs-tools-note">This document is too large to read.</p>}
       {status !== undefined && <p className="muted docs-tools-note">{status}</p>}
+      {foundStatus !== undefined && <p className="muted docs-tools-note">{foundStatus}</p>}
       <FormError message={cancelProblem(cancel.error)} />
       {asking === 'waiting' && waiting !== null && (
         <Ask
@@ -176,6 +218,34 @@ export function DocTools({
           </Button>
           <Button type="button" variant="danger" onClick={proceed}>
             Start a new draft
+          </Button>
+          <Button type="button" onClick={close}>
+            Cancel
+          </Button>
+        </Ask>
+      )}
+      {asking === 'found' && found !== null && (
+        <Ask title="Drop the found questions?" message={foundMessage(found.title)} onClose={close}>
+          <Button
+            type="button"
+            variant="primary"
+            autoFocus
+            onClick={() => {
+              setAsking(null);
+              onOpenFound(found);
+            }}
+          >
+            Open found questions
+          </Button>
+          <Button
+            type="button"
+            variant="danger"
+            onClick={() => {
+              setAsking(null);
+              onFind();
+            }}
+          >
+            Start a new search
           </Button>
           <Button type="button" onClick={close}>
             Cancel

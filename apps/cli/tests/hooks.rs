@@ -306,3 +306,117 @@ fn a_hook_whose_input_never_ends_still_ends_in_time() {
         "the watchdog took {took:?}, a plain start {start:?}"
     );
 }
+
+fn start_payload(home: &Path, session: &str) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "session_id": session,
+        "cwd": cwd(home),
+        "source": "startup",
+        "hook_event_name": "SessionStart",
+    }))
+    .unwrap()
+}
+
+/// A daemon as discovery sees it, answering its first request with `status` and a problem body.
+fn failing_daemon(home: &Path, status: u16, code: &str) -> thread::JoinHandle<()> {
+    use std::io::Read;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let discovery = serde_json::json!({
+        "pid": std::process::id(),
+        "address": listener.local_addr().unwrap(),
+        "version": "0.0.0",
+        "apiVersion": 1,
+        "startedAt": 0,
+    });
+    std::fs::create_dir_all(home.join("data")).unwrap();
+    std::fs::write(home.join("data").join("daemon.json"), discovery.to_string()).unwrap();
+    std::fs::create_dir_all(home.join("config")).unwrap();
+    std::fs::write(home.join("config").join("cli-token"), "a".repeat(64)).unwrap();
+    let body = serde_json::json!({
+        "type": "about:blank", "title": "no", "status": status, "detail": "no", "code": code
+    })
+    .to_string();
+    thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut seen = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        // the request is complete once its head and the announced body have arrived
+        while let Ok(read) = stream.read(&mut chunk) {
+            seen.extend_from_slice(&chunk[..read]);
+            let text = String::from_utf8_lossy(&seen).to_lowercase();
+            let Some((head, rest)) = text.split_once("\r\n\r\n") else {
+                continue;
+            };
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:"))
+                .and_then(|value| value.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            if read == 0 || rest.len() >= length {
+                break;
+            }
+        }
+        let answer = format!(
+            "HTTP/1.1 {status} Failed\r\ncontent-type: application/problem+json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.write_all(answer.as_bytes());
+    })
+}
+
+#[test]
+fn a_session_start_without_a_daemon_prints_nothing_and_does_not_fail() {
+    let home = tempfile::tempdir().unwrap();
+    let start = plain_start(home.path());
+    let (output, took) = hook(
+        home.path(),
+        "session-start",
+        &start_payload(home.path(), "s-1"),
+    );
+    assert_silent_success(&output);
+    assert!(
+        took < CEILING + start,
+        "took {took:?}, a plain start {start:?}"
+    );
+}
+
+#[test]
+fn a_session_start_the_daemon_answers_with_an_error_prints_nothing_and_does_not_fail() {
+    // a server error may pass, so the event is kept; a refusal is final
+    for (status, code, kept) in [(500, "internal-error", 1), (422, "hook-cwd-invalid", 0)] {
+        let home = tempfile::tempdir().unwrap();
+        let _daemon = failing_daemon(home.path(), status, code);
+        let start = plain_start(home.path());
+        let (output, took) = hook(
+            home.path(),
+            "session-start",
+            &start_payload(home.path(), "s-1"),
+        );
+        assert_silent_success(&output);
+        assert!(took < CEILING + start, "{status} took {took:?}");
+        assert_eq!(spooled(home.path()).len(), kept, "{status}");
+    }
+}
+
+#[test]
+fn a_session_start_with_a_daemon_hands_claude_code_the_memory_hints() {
+    let home = tempfile::tempdir().unwrap();
+    let _daemon = Daemon::start(home.path());
+    let (output, took) = hook(
+        home.path(),
+        "session-start",
+        &start_payload(home.path(), "s-1"),
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let answer: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let fields = &answer["hookSpecificOutput"];
+    assert_eq!(fields["hookEventName"], "SessionStart");
+    let context = fields["additionalContext"].as_str().unwrap();
+    assert!(context.contains("memory_propose"), "{context}");
+    assert!(context.contains("code_* tools"), "{context}");
+    assert!(took < CEILING + plain_start(home.path()), "took {took:?}");
+    assert_eq!(spooled(home.path()), Vec::<PathBuf>::new());
+}

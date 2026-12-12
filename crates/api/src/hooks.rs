@@ -377,4 +377,153 @@ mod tests {
         let (status, _, _) = send(&api.router, request).await;
         assert_eq!(status, 422);
     }
+
+    async fn write_entry(api: &crate::tests::TestApi, entry: serde_json::Value) {
+        let request = bearer(Request::post("/api/v1/memory"), &api.token)
+            .header("content-type", "application/json")
+            .body(Body::from(entry.to_string()))
+            .unwrap();
+        let (status, _, body) = send(&api.router, request).await;
+        assert_eq!(status, 201, "{body}");
+    }
+
+    async fn start(api: &crate::tests::TestApi, cwd: &str, run: Option<&str>) -> serde_json::Value {
+        let mut event = event(&uuid::Uuid::now_v7().to_string());
+        event["cwd"] = json!(cwd);
+        event["sessionId"] = json!(uuid::Uuid::now_v7().to_string());
+        event["run"] = json!(run);
+        let request = bearer(Request::post("/api/v1/hooks/session-start"), &api.token)
+            .header("content-type", "application/json")
+            .body(Body::from(event.to_string()))
+            .unwrap();
+        let (status, _, reply) = send(&api.router, request).await;
+        assert_eq!(status, 200, "{reply}");
+        reply
+    }
+
+    fn context(reply: &serde_json::Value) -> String {
+        reply["additionalContext"].as_str().unwrap().to_owned()
+    }
+
+    const MEMORY_HINT: &str = "write notes worth keeping with the memory_propose tool";
+    const CODE_HINT: &str = "ask the code_* tools of the NULLRADIX memory server";
+
+    #[tokio::test]
+    async fn a_session_start_gets_general_plus_the_project_of_its_folder() {
+        let api = test_api().await;
+        let project = api.projects.create("ARC", "Arches").await.unwrap();
+        let board = api
+            .boards
+            .create(project.id(), "Main", &api.person)
+            .await
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("Arches");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        let status = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        api.boards
+            .set_repository(
+                project.id(),
+                board.board.id(),
+                api.runners.local().id(),
+                &repo.to_string_lossy(),
+                nullradix_domain::Version::INITIAL,
+            )
+            .await
+            .unwrap();
+        api.projects.create("OTH", "Other").await.unwrap();
+        let entries = [
+            json!({ "kind": "rule", "title": "General rule", "body": "Everywhere.", "always": true }),
+            json!({ "scope": "project", "project": "ARC", "kind": "constraint",
+                    "title": "Arches limit", "body": "Stay on WAL.", "always": true }),
+            json!({ "scope": "project", "project": "OTH", "kind": "rule",
+                    "title": "Other rule", "body": "Only Other.", "always": true }),
+            json!({ "kind": "knowledge", "title": "Quiet note", "body": "Not always." }),
+        ];
+        for entry in entries {
+            write_entry(&api, entry).await;
+        }
+
+        let inside = repo.join("src").to_string_lossy().into_owned();
+        let text = context(&start(&api, &inside, None).await);
+        assert!(
+            text.contains(MEMORY_HINT) && text.contains(CODE_HINT),
+            "{text}"
+        );
+        for wanted in ["General rule", "Arches limit", "Stay on WAL."] {
+            assert!(text.contains(wanted), "{wanted}: {text}");
+        }
+        for unwanted in ["Other rule", "Quiet note"] {
+            assert!(!text.contains(unwanted), "{unwanted}: {text}");
+        }
+
+        // the folder holds no repository of a project: General only
+        let outside = dir.path().to_string_lossy().into_owned();
+        let text = context(&start(&api, &outside, None).await);
+        assert!(text.contains("General rule"), "{text}");
+        assert!(!text.contains("Arches limit"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn the_hint_lines_come_first_and_stand_alone_without_entries() {
+        let api = test_api().await;
+        let cwd = if cfg!(windows) { "C:\\repo" } else { "/repo" };
+        let text = context(&start(&api, cwd, None).await);
+        let mut lines = text.lines();
+        assert!(lines.next().unwrap().contains(MEMORY_HINT), "{text}");
+        assert!(lines.next().unwrap().contains(CODE_HINT), "{text}");
+        assert_eq!(lines.next(), None, "{text}");
+
+        write_entry(
+            &api,
+            json!({ "kind": "rule", "title": "General rule", "body": "x", "always": true }),
+        )
+        .await;
+        let text = context(&start(&api, cwd, None).await);
+        let section = text.find("## Memory").unwrap();
+        assert!(text.find(MEMORY_HINT).unwrap() < section, "{text}");
+        assert!(text.find(CODE_HINT).unwrap() < section, "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_session_start_fits_the_limit_of_claude_code_hooks() {
+        let api = test_api().await;
+        let body = "x".repeat(12 * 1024);
+        for n in 0..6 {
+            let title = format!("Big rule {n}");
+            write_entry(
+                &api,
+                json!({ "kind": "rule", "title": title, "body": body, "always": true }),
+            )
+            .await;
+        }
+        let cwd = if cfg!(windows) { "C:\\repo" } else { "/repo" };
+        let text = context(&start(&api, cwd, None).await);
+        let chars = text.encode_utf16().count();
+        // Claude Code files away hook context beyond 10,000 characters
+        assert!(chars <= 9_500, "{chars} UTF-16 units");
+        assert!(text.contains("Not shown for lack of room"), "{text}");
+        assert!(
+            text.ends_with("write new ones with memory_propose."),
+            "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_run_session_start_is_not_given_the_memory_its_prompt_holds() {
+        let api = test_api().await;
+        write_entry(
+            &api,
+            json!({ "kind": "rule", "title": "General rule", "body": "x", "always": true }),
+        )
+        .await;
+        let cwd = if cfg!(windows) { "C:\\repo" } else { "/repo" };
+        let reply = start(&api, cwd, Some("run-1")).await;
+        assert_eq!(reply["additionalContext"], json!(null));
+    }
 }

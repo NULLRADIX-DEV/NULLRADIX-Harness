@@ -22,7 +22,7 @@ use nullradix_app::{AppError, ChangeSignal, SystemClock, UuidV7Generator};
 use nullradix_domain::{Id, Run};
 use nullradix_store::Store;
 
-/// Runner double running nothing; folders below `/work/<name>` are checkouts of `<name>`.
+/// Runner double running nothing; `/work/<name>` is a checkout of `<name>`, `pending` hangs.
 pub(crate) struct FolderRunner;
 
 #[async_trait]
@@ -58,6 +58,7 @@ impl RunnerPort for FolderRunner {
         }
         let mut parts = path.trim_start_matches('/').split('/');
         match (parts.next(), parts.next()) {
+            (Some("work"), Some("pending")) => std::future::pending().await,
             (Some("work"), Some("unreachable")) => Err(AppError::unavailable(
                 "runner-failed",
                 "the folder cannot be read",
