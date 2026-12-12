@@ -563,6 +563,30 @@ pub(crate) async fn agent(state: &ApiState, headers: &HeaderMap) -> Result<Memor
     })
 }
 
+/// The key of the project a work or merge run belongs to, from the ticket it works on.
+pub(crate) async fn run_project_key(
+    state: &ApiState,
+    headers: &HeaderMap,
+) -> Result<Option<String>, AppError> {
+    let Some(run) =
+        header_value(headers, RUN_HEADER).and_then(|text| text.trim().parse::<Id<Run>>().ok())
+    else {
+        return Ok(None);
+    };
+    let run = match state.runs.get(run).await {
+        Ok(run) => run,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    // subject keys read ARC-0001 or ARC-Q0007: the project key is what comes before the last dash
+    Ok(run
+        .dispatch()
+        .and_then(|dispatch| dispatch.subject_key.as_deref())
+        .and_then(|key| key.rsplit_once('-'))
+        .map(|(project, _)| project.to_owned())
+        .filter(|project| !project.is_empty()))
+}
+
 /// Whether the headers name an interactive Claude Code session: the client, no run or session.
 fn claude_code_session(headers: &HeaderMap) -> bool {
     !headers.contains_key(RUN_HEADER)
@@ -679,6 +703,7 @@ async fn filter(state: &ApiState, query: &MemoryListQuery) -> Result<MemoryFilte
         query: MemoryQuery::parse(query.q.as_deref().unwrap_or_default())
             .map_err(|error| memory_invalid(&error))?,
         kind: parse_kind(query.kind.as_deref())?,
+        kind_not: None,
         state: query
             .state
             .as_deref()

@@ -2,10 +2,10 @@ import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
 import { CODE_PARAMS, ENTRY_PARAM, readFilter, writeFilter, type MemoryFilter } from './filter';
 
-export type MemoryView = 'entries' | 'graph' | 'code' | 'context' | 'gaps';
+export type MemoryView = 'entries' | 'graph' | 'code' | 'context' | 'journal' | 'gaps';
 
 export interface MemoryRoute {
-  // entries as list or graph, searches without a hit, or the code map or context of a project
+  // entries as list or graph, the searches without a hit, or the code map, context or journal
   view: MemoryView;
   setView: (view: MemoryView) => void;
   filter: MemoryFilter;
@@ -22,11 +22,11 @@ export function useMemoryRoute(): MemoryRoute {
   const filter = useMemo(() => readFilter(params), [params]);
   const entryId = params.get(ENTRY_PARAM);
   const asked = params.get('view');
-  // the code map and the context preview belong to a project; the graph to every area
+  // the code map, context preview and journal belong to a project; the graph to every area
   const view: MemoryView =
-    asked === 'graph' || asked === 'gaps'
+    asked === 'graph' || (asked === 'gaps' && filter.project === '')
       ? asked
-      : filter.project !== '' && (asked === 'code' || asked === 'context')
+      : filter.project !== '' && (asked === 'code' || asked === 'context' || asked === 'journal')
         ? asked
         : 'entries';
   const setView = useCallback(
@@ -59,7 +59,10 @@ export function useMemoryRoute(): MemoryRoute {
         if (withFilter !== undefined && withFilter.project !== readFilter(prev).project) {
           for (const name of CODE_PARAMS) if (name !== 'view') next.delete(name);
           const asked = next.get('view');
-          if (withFilter.project === '' && (asked === 'code' || asked === 'context')) {
+          if (
+            withFilter.project === '' &&
+            (asked === 'code' || asked === 'context' || asked === 'journal')
+          ) {
             next.delete('view');
           }
         }
