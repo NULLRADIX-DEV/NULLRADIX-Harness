@@ -1650,3 +1650,64 @@ async fn a_new_source_answers_with_the_counts_of_its_creation_not_of_its_first_s
         assert_eq!(active, 3, "round {round}");
     }
 }
+
+#[tokio::test]
+async fn a_file_with_a_secret_is_skipped_counted_and_its_entry_stays_as_it_was() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    let secret = ["ghp", "_", "R7kP2mXq9LzV4nB8tWc1YdF6hJsA3eGu0oIx"].concat();
+    write(dir.path(), "a.md", "# Alpha\nSafe text\n");
+    write(dir.path(), "b.md", "# Beta\nAlso safe\n");
+    let source = add(&fx, "doc-repo", dir.path()).await;
+    assert_eq!(sync(&fx, &source).await.report.added, 2);
+    let before = entry(&fx, &source, "a.md").await;
+    write(dir.path(), "a.md", &format!("# Alpha\nnow with {secret}\n"));
+    write(
+        dir.path(),
+        "c.md",
+        "# Gamma\ndb_password = \"Tr0ub4dor&3xKq\"\n",
+    );
+    let outcome = sync(&fx, &source).await;
+    let report = outcome.report;
+    assert_eq!(report.skipped_secrets, 2);
+    assert_eq!((report.added, report.updated, report.skipped), (0, 0, 0));
+    assert_eq!(report.unchanged, 1);
+    let kept = entry(&fx, &source, "a.md").await;
+    assert_eq!(
+        (kept.body.as_str(), kept.version),
+        ("# Alpha\nSafe text\n", before.version)
+    );
+    assert_eq!(files(&fx).await, 2);
+    let warning = outcome.source.source.record().last_error.clone().unwrap();
+    assert!(
+        warning.contains("2 files skipped: they look like they hold a secret"),
+        "{warning}"
+    );
+    assert!(
+        !warning.contains("R7kP2mXq9") && !warning.contains("Tr0ub4dor"),
+        "{warning}"
+    );
+    // nothing of the secrets reached the table or the search index
+    for text in ["R7kP2mXq9", "Tr0ub4dor"] {
+        let found: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM memory_entries WHERE body LIKE ?")
+                .bind(format!("%{text}%"))
+                .fetch_one(&fx.raw)
+                .await
+                .unwrap();
+        assert_eq!(found, 0, "{text}");
+    }
+    // the file is looked at again on every sync, and takes over once it is clean
+    assert_eq!(sync(&fx, &source).await.report.skipped_secrets, 2);
+    write(dir.path(), "a.md", "# Alpha\nRewritten\n");
+    write(dir.path(), "c.md", "# Gamma\nclean\n");
+    let fixed = sync(&fx, &source).await.report;
+    assert_eq!(
+        (fixed.updated, fixed.added, fixed.skipped_secrets),
+        (1, 1, 0)
+    );
+    assert_eq!(
+        entry(&fx, &source, "a.md").await.body,
+        "# Alpha\nRewritten\n"
+    );
+}

@@ -138,13 +138,16 @@ function syncText(sync: MemorySync): string {
   if (sync.archived > 0) parts.push(`${String(sync.archived)} archived`);
   if (sync.restored > 0) parts.push(`${String(sync.restored)} restored`);
   if (sync.skipped > 0) parts.push(`${String(sync.skipped)} skipped`);
+  if (sync.skippedSecrets > 0) parts.push(`${String(sync.skippedSecrets)} skipped for secrets`);
   return `Synced: ${parts.join(', ')}.`;
 }
 
 function importText(done: MemoryImport): string {
+  const secrets =
+    done.skippedSecrets > 0 ? `, ${String(done.skippedSecrets)} skipped for secrets` : '';
   return (
     `Imported: ${String(done.added)} added, ${String(done.updated)} updated, ` +
-    `${String(done.unchanged)} unchanged, ${String(done.skipped)} skipped.`
+    `${String(done.unchanged)} unchanged, ${String(done.skipped)} skipped${secrets}.`
   );
 }
 
@@ -164,6 +167,7 @@ function addOutcomes(a: ImportOutcome, b: ImportOutcome): ImportOutcome {
       updated: a.report.updated + b.report.updated,
       unchanged: a.report.unchanged + b.report.unchanged,
       skipped: a.report.skipped + b.report.skipped,
+      skippedSecrets: a.report.skippedSecrets + b.report.skippedSecrets,
     },
     files: a.files + b.files,
     failed: a.failed + b.failed,
@@ -517,7 +521,7 @@ function ImportDialog({
   async function run() {
     const target: ImportTarget | undefined = choice === AS_IN_FILE ? undefined : scopeBody(choice);
     const outcome: ImportOutcome = {
-      report: { added: 0, updated: 0, unchanged: 0, skipped: 0 },
+      report: { added: 0, updated: 0, unchanged: 0, skipped: 0, skippedSecrets: 0 },
       files: picked.length,
       failed: 0,
       firstError: null,
@@ -540,6 +544,7 @@ function ImportDialog({
         outcome.report.updated += done.updated;
         outcome.report.unchanged += done.unchanged;
         outcome.report.skipped += done.skipped;
+        outcome.report.skippedSecrets += done.skippedSecrets;
         succeeded.add(key);
       } catch (error) {
         const refused =
@@ -726,6 +731,12 @@ function Transfer() {
             <p>
               Skipped entries were damaged or invalid blocks, rejected entries, MEMORY.md indexes or
               empty files.
+            </p>
+          )}
+          {done.report.skippedSecrets > 0 && (
+            <p>
+              Entries skipped for secrets seem to hold a key, token, private key or password. Remove
+              it from the text and import again.
             </p>
           )}
         </Alert>

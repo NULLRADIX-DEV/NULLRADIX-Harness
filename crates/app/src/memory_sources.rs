@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use crate::memory::{
     MemoryActor, MemoryRepository, MemoryService, ScopeInput, SourceFileState, memory_invalid,
 };
+use crate::memory_secrets::scan_blocking;
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
 mod discovery;
@@ -167,6 +168,8 @@ pub struct SyncReport {
     pub restored: u64,
     /// Files too large, not text or with a title or body that fails the entry rules.
     pub skipped: u64,
+    /// Files whose title or text seem to hold a secret; their entries stay as they are.
+    pub skipped_secrets: u64,
     /// The walk stopped at a limit; nothing is archived then.
     pub truncated: bool,
 }
@@ -751,6 +754,12 @@ impl MemorySourceService {
                 report.skipped
             ));
         }
+        if report.skipped_secrets > 0 {
+            notes.push(format!(
+                "{} files skipped: they look like they hold a secret.",
+                report.skipped_secrets
+            ));
+        }
         let warning = (!notes.is_empty()).then(|| notes.join(" "));
         Ok(Ok((report, warning)))
     }
@@ -777,6 +786,18 @@ impl MemorySourceService {
             report.skipped += 1;
             return self.follow_again(record.id, relative, known).await;
         };
+        let fields = vec![("title", file.title.clone()), ("body", file.body.clone())];
+        if let Some(hit) = scan_blocking(fields).await? {
+            tracing::info!(
+                source = %record.id,
+                path = relative,
+                field = hit.field,
+                kind = hit.kind.as_str(),
+                "sync skips a file with a secret"
+            );
+            report.skipped_secrets += 1;
+            return self.follow_again(record.id, relative, known).await;
+        }
         let now = self.clock.now();
         let mut write = self.entries.begin().await?;
         if !write.source_exists(record.id).await? {

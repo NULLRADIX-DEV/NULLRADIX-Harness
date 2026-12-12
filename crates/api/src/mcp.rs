@@ -976,6 +976,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_written_secret_is_refused_with_its_field_and_without_its_text() {
+        let api = mcp_api().await;
+        let secret = ["ghp", "_", "R7kP2mXq9LzV4nB8tWc1YdF6hJsA3eGu0oIx"].concat();
+        let refused = tool(
+            &api,
+            "memory_propose",
+            json!({ "kind": "knowledge", "title": "Deploy", "body": format!("token {secret}") }),
+        )
+        .await;
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert_eq!(refused["structuredContent"]["code"], "memory-secret");
+        assert!(
+            text(&refused).contains("\n- body: the body looks like it holds"),
+            "{refused}"
+        );
+        assert!(!refused.to_string().contains("R7kP2mXq9"), "{refused}");
+        let found = tool(&api, "memory_search", json!({ "query": "deploy" })).await;
+        assert_eq!(found["structuredContent"]["items"], json!([]), "{found}");
+    }
+
+    #[tokio::test]
     async fn a_caller_without_a_run_or_session_cannot_write() {
         let api = mcp_api().await;
         let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {

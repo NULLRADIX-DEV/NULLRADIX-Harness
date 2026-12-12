@@ -32,6 +32,7 @@ pub mod interface_settings;
 pub mod known_values;
 pub mod login;
 pub mod memory;
+pub mod memory_secrets;
 pub mod memory_sources;
 pub mod notes;
 mod notification_row;
