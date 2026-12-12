@@ -48,6 +48,7 @@ function sync(overrides: Partial<MemorySync> = {}): MemorySync {
     archived: 0,
     restored: 0,
     skipped: 0,
+    skippedSecrets: 0,
     truncated: false,
     source: source({ lastSyncedAt: 1_764_411_300_123 }),
     ...overrides,
@@ -693,8 +694,52 @@ describe('MemorySourcesSection', () => {
     expect(await panel.findByText('Could not export the entries.')).toBeInTheDocument();
   });
 
+  it('names the files a sync left out for a secret', async () => {
+    fakeApi({
+      [LIST]: () => json(200, { items: [source()] }),
+      [`POST /api/v1/memory/sources/${ID}/sync`]: () => json(200, sync({ skippedSecrets: 2 })),
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: 'Sync now /home/anna/docs' }));
+    expect(
+      await screen.findByText('Synced: 2 added, 1 updated, 3 unchanged, 2 skipped for secrets.'),
+    ).toBeInTheDocument();
+  });
+
+  it('says what an import left out for a secret', async () => {
+    const done: MemoryImport = {
+      added: 1,
+      updated: 0,
+      unchanged: 0,
+      skipped: 0,
+      skippedSecrets: 2,
+    };
+    fakeApi(importApi({ 'POST /api/v1/memory/import': () => json(200, done) }));
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    const dialog = await openImport(panel);
+    await userEvent.upload(
+      dialog.getByLabelText('Markdown files to import'),
+      markdown('memory.md', 'text'),
+    );
+    await userEvent.click(dialog.getByRole('button', { name: 'Import' }));
+    expect(
+      await panel.findByText(
+        'Imported: 1 added, 0 updated, 0 unchanged, 0 skipped, 2 skipped for secrets.',
+      ),
+    ).toBeInTheDocument();
+    expect(panel.getByText(/Entries skipped for secrets seem to hold/)).toBeInTheDocument();
+  });
+
   it('imports a Markdown file with its name and shows the counts of the import', async () => {
-    const done: MemoryImport = { added: 2, updated: 1, unchanged: 4, skipped: 1 };
+    const done: MemoryImport = {
+      added: 2,
+      updated: 1,
+      unchanged: 4,
+      skipped: 1,
+      skippedSecrets: 0,
+    };
     let seen = '';
     let type = '';
     const api = fakeApi(
@@ -730,9 +775,9 @@ describe('MemorySourcesSection', () => {
 
   it('imports several files one after another and sums the reports', async () => {
     const reports: Record<string, MemoryImport> = {
-      'a.md': { added: 1, updated: 0, unchanged: 0, skipped: 0 },
-      'b.md': { added: 0, updated: 2, unchanged: 1, skipped: 0 },
-      'c.md': { added: 0, updated: 0, unchanged: 0, skipped: 1 },
+      'a.md': { added: 1, updated: 0, unchanged: 0, skipped: 0, skippedSecrets: 0 },
+      'b.md': { added: 0, updated: 2, unchanged: 1, skipped: 0, skippedSecrets: 0 },
+      'c.md': { added: 0, updated: 0, unchanged: 0, skipped: 1, skippedSecrets: 0 },
     };
     const api = fakeApi(
       importApi({
@@ -778,7 +823,7 @@ describe('MemorySourcesSection', () => {
         'POST /api/v1/memory/import': async () => {
           calls += 1;
           if (calls === 2) await second;
-          return json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 });
+          return json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0, skippedSecrets: 0 });
         },
       }),
     );
@@ -805,7 +850,7 @@ describe('MemorySourcesSection', () => {
     const api = fakeApi(
       importApi({
         'POST /api/v1/memory/import': () =>
-          json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 }),
+          json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0, skippedSecrets: 0 }),
       }),
     );
     renderApp('/settings#memory-sources');
@@ -834,7 +879,7 @@ describe('MemorySourcesSection', () => {
     const api = fakeApi(
       importApi({
         'POST /api/v1/memory/import': () =>
-          json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 }),
+          json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0, skippedSecrets: 0 }),
       }),
     );
     renderApp('/settings#memory-sources');
@@ -895,7 +940,7 @@ describe('MemorySourcesSection', () => {
         'POST /api/v1/memory/import': (request) =>
           new URL(request.url).searchParams.get('name') === 'bad.md'
             ? problem(422, 'memory-import-invalid', 'the import is not UTF-8 text')
-            : json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 }),
+            : json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0, skippedSecrets: 0 }),
       }),
     );
     renderApp('/settings#memory-sources');
@@ -919,7 +964,7 @@ describe('MemorySourcesSection', () => {
     const api = fakeApi(
       importApi({
         'POST /api/v1/memory/import': () =>
-          json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 }),
+          json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0, skippedSecrets: 0 }),
       }),
     );
     renderApp('/settings#memory-sources');
@@ -975,7 +1020,7 @@ describe('MemorySourcesSection', () => {
         'POST /api/v1/memory/import': () => {
           calls += 1;
           return calls !== 2
-            ? json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 })
+            ? json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0, skippedSecrets: 0 })
             : problem(422, 'memory-scope-invalid', 'scope', [
                 { field: 'board', message: 'there is no board' },
               ]);
@@ -1025,7 +1070,7 @@ describe('MemorySourcesSection', () => {
               { field: 'board', message: 'there is no board' },
             ]);
           }
-          return json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 });
+          return json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0, skippedSecrets: 0 });
         },
       }),
     );
@@ -1074,7 +1119,7 @@ describe('MemorySourcesSection', () => {
     fakeApi(
       importApi({
         'POST /api/v1/memory/import': () =>
-          json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0 }),
+          json(200, { added: 1, updated: 0, unchanged: 0, skipped: 0, skippedSecrets: 0 }),
       }),
     );
     const { queryClient } = renderApp('/settings#memory-sources');

@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{MemoryActor, MemoryService, MemoryView, MemoryWrite, ScopeFilter, ScopeInput, field};
+use crate::memory_secrets::{draft_fields, scan_fields};
 use crate::{AppError, Change};
 
 /// Largest import document in bytes.
@@ -32,6 +33,8 @@ pub struct ImportReport {
     pub unchanged: u64,
     /// Blocks that were damaged, invalid or hit a rejected entry; files that were left out.
     pub skipped: u64,
+    /// Entries left out because their title, text or tags seem to hold a secret.
+    pub skipped_secrets: u64,
 }
 
 /// Where an import puts its entries and what the document is called.
@@ -296,6 +299,33 @@ fn checked_name(name: Option<&str>) -> Result<Option<&str>, AppError> {
         )));
     }
     Ok(Some(name))
+}
+
+/// The entries without a secret in them, and how many had one; the scan runs off the runtime.
+async fn without_secrets(entries: Vec<Prepared>) -> Result<(Vec<Prepared>, u64), AppError> {
+    tokio::task::spawn_blocking(move || {
+        let mut skipped = 0;
+        let kept = entries
+            .into_iter()
+            .filter(|entry| {
+                let fields = draft_fields(&entry.draft);
+                let hit = scan_fields(fields.iter().map(|(field, text)| (*field, text.as_str())));
+                if let Some(hit) = hit {
+                    tracing::info!(
+                        entry = %entry.id,
+                        field = hit.field,
+                        kind = hit.kind.as_str(),
+                        "import skips a secret"
+                    );
+                    skipped += 1;
+                }
+                hit.is_none()
+            })
+            .collect();
+        (kept, skipped)
+    })
+    .await
+    .map_err(AppError::internal)
 }
 
 /// The id of an import in a scope: the same scope and key give the same entry.
@@ -619,6 +649,8 @@ impl MemoryService {
                 }
             }
         }
+        let (entries, secrets) = without_secrets(entries).await?;
+        report.skipped_secrets = secrets;
         let now = self.clock.now();
         let mut write = self.repository.begin().await?;
         let mut last: Option<Change> = None;

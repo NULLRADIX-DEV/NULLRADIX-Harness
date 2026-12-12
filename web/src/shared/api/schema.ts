@@ -5588,6 +5588,11 @@ export interface components {
              * @description Damaged or invalid blocks, blocks naming a rejected entry, and files left out.
              */
             skipped: number;
+            /**
+             * Format: int64
+             * @description Entries left out because their text seems to hold a secret.
+             */
+            skippedSecrets: number;
             /** Format: int64 */
             unchanged: number;
             /** Format: int64 */
@@ -5701,6 +5706,11 @@ export interface components {
              * @description Files too large, not text or not valid entries.
              */
             skipped: number;
+            /**
+             * Format: int64
+             * @description Files left out because their text seems to hold a secret; their entries stay as they are.
+             */
+            skippedSecrets: number;
             source: components["schemas"]["MemorySourceDto"];
             /** @description The walk hit a limit: the rest is ignored and nothing was archived. */
             truncated: boolean;
@@ -11834,7 +11844,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Bad field or scope */
+            /** @description Bad field or scope, or `memory-secret`: the title, body or tags seem to hold a key, token, private key or password */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -12741,6 +12751,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Bad field or scope, or `memory-secret`: the title, body or tags seem to hold a key, token, private key or password */
             422: {
                 headers: {
                     [name: string]: unknown;

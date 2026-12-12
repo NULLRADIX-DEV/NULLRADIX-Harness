@@ -277,6 +277,8 @@ pub struct MemorySyncDto {
     pub restored: u64,
     /// Files too large, not text or not valid entries.
     pub skipped: u64,
+    /// Files left out because their text seems to hold a secret; their entries stay as they are.
+    pub skipped_secrets: u64,
     /// The walk hit a limit: the rest is ignored and nothing was archived.
     pub truncated: bool,
     pub source: MemorySourceDto,
@@ -291,6 +293,7 @@ impl MemorySyncDto {
             archived,
             restored,
             skipped,
+            skipped_secrets,
             truncated,
         } = report;
         Self {
@@ -300,6 +303,7 @@ impl MemorySyncDto {
             archived,
             restored,
             skipped,
+            skipped_secrets,
             truncated,
             source: source.into(),
         }
@@ -315,6 +319,8 @@ pub struct MemoryImportDto {
     pub unchanged: u64,
     /// Damaged or invalid blocks, blocks naming a rejected entry, and files left out.
     pub skipped: u64,
+    /// Entries left out because their text seems to hold a secret.
+    pub skipped_secrets: u64,
 }
 
 impl From<ImportReport> for MemoryImportDto {
@@ -324,6 +330,7 @@ impl From<ImportReport> for MemoryImportDto {
             updated: report.updated,
             unchanged: report.unchanged,
             skipped: report.skipped,
+            skipped_secrets: report.skipped_secrets,
         }
     }
 }
@@ -824,6 +831,42 @@ mod tests {
             (json["added"].as_u64(), json["skipped"].as_u64()),
             (Some(0), Some(1))
         );
+    }
+
+    #[tokio::test]
+    async fn a_secret_is_a_field_problem_on_a_write_and_a_separate_count_on_an_import() {
+        let api = test_api().await;
+        let secret = ["ghp", "_", "R7kP2mXq9LzV4nB8tWc1YdF6hJsA3eGu0oIx"].concat();
+        let create = |body: String| {
+            bearer(Request::post("/api/v1/memory"), &api.token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let body = serde_json::json!({
+            "kind": "rule", "title": "Deploy", "body": format!("the token is {secret}")
+        });
+        let (status, _, json) = send(&api.router, create(body.to_string())).await;
+        assert_eq!(status, 422, "{json}");
+        assert_eq!(json["code"], "memory-secret");
+        assert_eq!(json["errors"][0]["field"], "body");
+        assert!(!json.to_string().contains("R7kP2mXq9"), "{json}");
+        let file = format!("# Notes\nkey {secret}\n");
+        let (status, _, json) = send(
+            &api.router,
+            import_at(&api.token, "?name=notes%2Fa.md", &file),
+        )
+        .await;
+        assert_eq!(status, 200, "{json}");
+        assert_eq!(
+            (
+                json["added"].as_u64(),
+                json["skipped"].as_u64(),
+                json["skippedSecrets"].as_u64()
+            ),
+            (Some(0), Some(0), Some(1))
+        );
+        assert!(!json.to_string().contains("R7kP2mXq9"), "{json}");
     }
 
     #[tokio::test]

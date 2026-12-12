@@ -1129,3 +1129,48 @@ async fn a_copy_the_person_moved_out_of_the_target_stays_where_it_is() {
     assert_eq!(back.entry.record().body, "newer");
     assert_eq!(back.entry.record().scope.project(), None);
 }
+
+#[tokio::test]
+async fn entries_with_a_secret_are_skipped_and_counted_apart_and_the_rest_goes_in() {
+    let fx = fixture().await;
+    let id = |n: u32| format!("00000000-0000-7000-8000-{n:012}");
+    let secret = ["ghp", "_", "R7kP2mXq9LzV4nB8tWc1YdF6hJsA3eGu0oIx"].concat();
+    let block = |n: u32, title: &str, tags: &str, body: &str| {
+        format!(
+            "<!-- memory {{\"id\":\"{}\",\"kind\":\"rule\",\"title\":\"{title}\",\"tags\":[{tags}]}} -->\n{body}\n<!-- /memory -->\n",
+            id(n)
+        )
+    };
+    let doc = [
+        block(1, "Fine", "", "plain text"),
+        block(2, "Body", "", &format!("the token is {secret}")),
+        block(3, "Password", "", "db_password = \"Tr0ub4dor&3xKq\""),
+        block(4, &format!("Title {secret}"), "", "x"),
+        block(5, "Tag", &format!("\"{}\"", secret.to_lowercase()), "x"),
+    ]
+    .concat();
+    let report = fx.memory.import(&PERSON, doc.into_bytes()).await.unwrap();
+    assert_eq!(
+        (report.added, report.skipped, report.skipped_secrets),
+        (1, 0, 4)
+    );
+    assert_eq!(all_ids(&fx).await, [id(1)]);
+    // an entry that exists keeps its text when the document brings a secret for it
+    let again = block(1, "Fine", "", &format!("now {secret}"));
+    let report = fx.memory.import(&PERSON, again.into_bytes()).await.unwrap();
+    assert_eq!((report.updated, report.skipped_secrets), (0, 1));
+    assert_eq!(body_of(&fx, &id(1)).await, "plain text");
+}
+
+#[tokio::test]
+async fn a_plain_file_with_a_secret_is_skipped_and_counted() {
+    let fx = fixture().await;
+    let text = "# Notes\nuse api_key: Zk82mQ91xLpR7vTn4Wc here\n";
+    let report = plain(&fx, text, &file("notes/a.md")).await;
+    assert_eq!(
+        (report.added, report.skipped, report.skipped_secrets),
+        (0, 0, 1)
+    );
+    let stored = summaries(&fx).await;
+    assert_eq!(stored.len(), 0, "{stored:?}");
+}

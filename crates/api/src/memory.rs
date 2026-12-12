@@ -793,7 +793,7 @@ pub(crate) async fn memory_graph(
         (status = 401, body = Problem),
         (status = 403, description = "`memory-writer-unknown`: an agent names no run, session or Claude Code client", body = Problem),
         (status = 409, description = "`memory-write-limit`: the run, session or Claude Code project wrote too much in the last day", body = Problem),
-        (status = 422, description = "Bad field or scope", body = Problem),
+        (status = 422, description = "Bad field or scope, or `memory-secret`: the title, body or tags seem to hold a key, token, private key or password", body = Problem),
     )
 )]
 pub(crate) async fn create_memory(
@@ -864,7 +864,7 @@ pub(crate) async fn get_memory(
         (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent", body = Problem),
         (status = 404, body = Problem),
         (status = 409, description = "Stale version, or `memory-state-conflict` for a rejected entry", body = Problem),
-        (status = 422, body = Problem),
+        (status = 422, description = "Bad field or scope, or `memory-secret`: the title, body or tags seem to hold a key, token, private key or password", body = Problem),
     )
 )]
 pub(crate) async fn update_memory(

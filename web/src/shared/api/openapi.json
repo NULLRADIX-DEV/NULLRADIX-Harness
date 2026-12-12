@@ -4638,7 +4638,7 @@
             }
           },
           "422": {
-            "description": "Bad field or scope",
+            "description": "Bad field or scope, or `memory-secret`: the title, body or tags seem to hold a key, token, private key or password",
             "content": {
               "application/json": {
                 "schema": {
@@ -5793,6 +5793,7 @@
             }
           },
           "422": {
+            "description": "Bad field or scope, or `memory-secret`: the title, body or tags seem to hold a key, token, private key or password",
             "content": {
               "application/json": {
                 "schema": {
@@ -25796,7 +25797,8 @@
           "added",
           "updated",
           "unchanged",
-          "skipped"
+          "skipped",
+          "skippedSecrets"
         ],
         "properties": {
           "added": {
@@ -25808,6 +25810,12 @@
             "type": "integer",
             "format": "int64",
             "description": "Damaged or invalid blocks, blocks naming a rejected entry, and files left out.",
+            "minimum": 0
+          },
+          "skippedSecrets": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries left out because their text seems to hold a secret.",
             "minimum": 0
           },
           "unchanged": {
@@ -26152,6 +26160,7 @@
           "archived",
           "restored",
           "skipped",
+          "skippedSecrets",
           "truncated",
           "source"
         ],
@@ -26177,6 +26186,12 @@
             "type": "integer",
             "format": "int64",
             "description": "Files too large, not text or not valid entries.",
+            "minimum": 0
+          },
+          "skippedSecrets": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files left out because their text seems to hold a secret; their entries stay as they are.",
             "minimum": 0
           },
           "source": {

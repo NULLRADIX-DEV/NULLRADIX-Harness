@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::auth::decision_needs_person;
 use crate::boards::BoardRepository;
+use crate::memory_secrets::{changes_fields, draft_fields, record_fields, refuse_secrets};
 use crate::projects::ProjectRepository;
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
@@ -439,6 +440,18 @@ pub fn scope_label(
     })
 }
 
+/// Tags as a request gives them, scanned before the tag checks echo one back.
+async fn refuse_tags(tags: &[String]) -> Result<(), AppError> {
+    refuse_secrets(vec![("tags", tags.join(" "))]).await
+}
+
+async fn refuse_note_secrets(note: Option<&str>) -> Result<(), AppError> {
+    match note {
+        Some(note) => refuse_secrets(vec![("note", note.to_owned())]).await,
+        None => Ok(()),
+    }
+}
+
 fn invalid<T>(result: Result<T, MemoryError>) -> Result<T, AppError> {
     result.map_err(|error| memory_invalid(&error))
 }
@@ -648,6 +661,8 @@ impl MemoryService {
     }
 
     async fn draft(&self, input: &MemoryInput) -> Result<MemoryDraft, AppError> {
+        // before the checks: a tag they refuse is named in their error
+        refuse_tags(&input.tags).await?;
         let scope = self.scope(&input.scope).await?;
         let kind = invalid(MemoryKind::parse(&input.kind))?;
         invalid(MemoryDraft::new(
@@ -668,6 +683,7 @@ impl MemoryService {
         input: &MemoryInput,
     ) -> Result<MemoryView, AppError> {
         let draft = self.draft(input).await?;
+        refuse_secrets(draft_fields(&draft)).await?;
         let now = self.clock.now();
         let id = self.ids.next();
         let mut write = self.repository.begin().await?;
@@ -721,6 +737,9 @@ impl MemoryService {
         expected: Version,
     ) -> Result<MemoryView, AppError> {
         actor.require_person("editing a memory entry")?;
+        if let Some(tags) = &patch.tags {
+            refuse_tags(tags).await?;
+        }
         let changes = MemoryChanges {
             scope: match &patch.scope {
                 Some(scope) => Some(self.scope(scope).await?),
@@ -753,10 +772,29 @@ impl MemoryService {
                 .transpose()?,
             details: None,
         };
+        let fields = self.fields_to_scan(id, &changes).await?;
+        refuse_secrets(fields).await?;
         self.change(id, expected, |entry, now| {
             invalid(entry.edited(changes, now))
         })
         .await
+    }
+
+    /// The fields an edit scans: its own, or the whole entry when it reaches more readers.
+    async fn fields_to_scan(
+        &self,
+        id: &str,
+        changes: &MemoryChanges,
+    ) -> Result<Vec<(&'static str, String)>, AppError> {
+        let wider = changes.always == Some(true) || changes.scope.is_some();
+        if wider {
+            let current = self.stored(parse_id(id)?).await?;
+            // an edit that fails its rules is reported by the write itself
+            if let Ok(next) = current.entry.edited(changes.clone(), self.clock.now()) {
+                return Ok(record_fields(next.record()));
+            }
+        }
+        Ok(changes_fields(changes))
     }
 
     pub async fn confirm(
@@ -768,6 +806,7 @@ impl MemoryService {
     ) -> Result<MemoryView, AppError> {
         let note = invalid(memory_note(note))?;
         actor.require_person("confirming a memory entry")?;
+        refuse_note_secrets(note.as_deref()).await?;
         self.change(id, expected, |entry, now| {
             invalid(entry.confirmed(note, now))
         })
@@ -783,6 +822,7 @@ impl MemoryService {
     ) -> Result<MemoryView, AppError> {
         let note = invalid(memory_note(note))?;
         actor.require_person("rejecting a memory entry")?;
+        refuse_note_secrets(note.as_deref()).await?;
         self.change(id, expected, |entry, now| {
             invalid(entry.rejected(note, now))
         })
@@ -1774,6 +1814,233 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(short.code(), "memory-write-limit");
+    }
+
+    /// A GitHub token built from parts, so that no source line looks like one.
+    fn token() -> String {
+        ["ghp", "_", "R7kP2mXq9LzV4nB8tWc1YdF6hJsA3eGu0oIx"].concat()
+    }
+
+    fn with_secret(field: &str) -> MemoryInput {
+        let mut write = input("rule", false);
+        match field {
+            "title" => write.title = format!("Use {}", token()),
+            "body" => write.body = format!("The token is {}", token()),
+            _ => write.tags = vec![token()],
+        }
+        write
+    }
+
+    fn mentions_the_token(error: &AppError) -> bool {
+        let shown = format!("{error} {error:?} {:?}", error.fields()).to_ascii_lowercase();
+        shown.contains("r7kp2mxq9")
+    }
+
+    #[tokio::test]
+    async fn a_secret_is_refused_for_the_person_and_for_agents_naming_the_field() {
+        let rows = Arc::new(Rows::default());
+        let memory = service_over(rows.clone(), Arc::new(AtomicI64::new(START)));
+        for actor in [MemoryActor::Person, agent()] {
+            for field in ["title", "body", "tags"] {
+                let error = memory
+                    .create(&actor, &with_secret(field))
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.code(), "memory-secret", "{field}");
+                assert_eq!(error.fields()[0].field, field);
+                assert!(!mentions_the_token(&error), "{field}");
+            }
+        }
+        assert!(rows.entries.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_edit_or_a_note_with_a_secret_is_refused_one_without_is_not() {
+        let rows = Arc::new(Rows::default());
+        let memory = service_over(rows.clone(), Arc::new(AtomicI64::new(START)));
+        let view = memory
+            .create(&MemoryActor::Person, &input("rule", false))
+            .await
+            .unwrap();
+        let id = view.entry.id().to_string();
+        let version = view.entry.record().version;
+        let patch = MemoryPatch {
+            body: Some(format!("see {}", token())),
+            ..MemoryPatch::default()
+        };
+        let error = memory
+            .update(&MemoryActor::Person, &id, &patch, version)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "memory-secret");
+        assert_eq!(error.fields()[0].field, "body");
+        assert!(!mentions_the_token(&error));
+        let stored = memory.get(&MemoryActor::Person, &id).await.unwrap();
+        assert_eq!(stored.entry.record().body, "Always WAL mode.");
+        assert_eq!(stored.entry.record().version, version);
+        // a field the edit leaves alone is not scanned again
+        let kept = MemoryPatch {
+            always: Some(true),
+            ..MemoryPatch::default()
+        };
+        assert!(
+            memory
+                .update(&MemoryActor::Person, &id, &kept, version)
+                .await
+                .is_ok()
+        );
+        let proposal = leave_a_proposal(&rows, "run:r1").to_string();
+        let note = format!("fine, key {}", token());
+        for error in [
+            memory
+                .confirm(
+                    &MemoryActor::Person,
+                    &proposal,
+                    Some(&note),
+                    Version::INITIAL,
+                )
+                .await
+                .unwrap_err(),
+            memory
+                .reject(
+                    &MemoryActor::Person,
+                    &proposal,
+                    Some(&note),
+                    Version::INITIAL,
+                )
+                .await
+                .unwrap_err(),
+        ] {
+            assert_eq!(error.code(), "memory-secret");
+            assert_eq!(error.fields()[0].field, "note");
+            assert!(!mentions_the_token(&error));
+        }
+        // an agent still gets the refusal that it may not decide
+        assert_eq!(
+            memory
+                .confirm(&agent(), &proposal, Some(&note), Version::INITIAL)
+                .await
+                .unwrap_err()
+                .code(),
+            "decision-needs-person"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_tag_the_checks_refuse_is_not_echoed_when_it_holds_a_secret() {
+        let rows = Arc::new(Rows::default());
+        let memory = service_over(rows.clone(), Arc::new(AtomicI64::new(START)));
+        let leaky = vec![String::from("password=Tr0ub4dor&3xKq")];
+        let mut write = input("rule", false);
+        write.tags.clone_from(&leaky);
+        let error = memory
+            .create(&MemoryActor::Person, &write)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "memory-secret");
+        assert_eq!(error.fields()[0].field, "tags");
+        assert!(
+            !format!("{error} {error:?}")
+                .to_ascii_lowercase()
+                .contains("tr0ub4dor")
+        );
+        // a tag that is only invalid is still reported as invalid
+        write.tags = vec![String::from("two words")];
+        let error = memory
+            .create(&MemoryActor::Person, &write)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "memory-tags-invalid");
+        let view = memory
+            .create(&MemoryActor::Person, &input("rule", false))
+            .await
+            .unwrap();
+        let patch = MemoryPatch {
+            tags: Some(leaky),
+            ..MemoryPatch::default()
+        };
+        let error = memory
+            .update(
+                &MemoryActor::Person,
+                &view.entry.id().to_string(),
+                &patch,
+                view.entry.record().version,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "memory-secret");
+        assert!(
+            !format!("{error} {error:?}")
+                .to_ascii_lowercase()
+                .contains("tr0ub4dor")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_shows_an_entry_to_more_readers_scans_the_whole_entry() {
+        let rows = Arc::new(Rows::default());
+        let memory = service_over(rows.clone(), Arc::new(AtomicI64::new(START)));
+        // stored before the scan existed
+        let draft = MemoryDraft::new(
+            MemoryScope::Global,
+            MemoryKind::Rule,
+            "Old entry",
+            &format!("The token is {}", token()),
+            &[] as &[&str],
+            false,
+            Validity::default(),
+        )
+        .unwrap();
+        let id = Id::from_uuid(Uuid::from_u128(0xbeef));
+        let entry = MemoryEntry::by_person(id, draft, Timestamp::from_millis(1));
+        let version = entry.record().version;
+        rows.entries.lock().insert(id, entry);
+        let id = id.to_string();
+        for (label, patch) in [
+            (
+                "always",
+                MemoryPatch {
+                    always: Some(true),
+                    ..MemoryPatch::default()
+                },
+            ),
+            (
+                "scope",
+                MemoryPatch {
+                    scope: Some(ScopeInput {
+                        scope: String::from("global"),
+                        ..ScopeInput::default()
+                    }),
+                    ..MemoryPatch::default()
+                },
+            ),
+        ] {
+            let error = memory
+                .update(&MemoryActor::Person, &id, &patch, version)
+                .await
+                .unwrap_err();
+            assert_eq!(error.code(), "memory-secret", "{label}");
+            assert_eq!(error.fields()[0].field, "body", "{label}");
+            assert!(!mentions_the_token(&error), "{label}");
+        }
+        // edits that do not show it to more readers leave the old text alone
+        for patch in [
+            MemoryPatch {
+                title: Some(String::from("Renamed")),
+                ..MemoryPatch::default()
+            },
+            MemoryPatch {
+                always: Some(false),
+                ..MemoryPatch::default()
+            },
+        ] {
+            let current = memory.get(&MemoryActor::Person, &id).await.unwrap();
+            let version = current.entry.record().version;
+            memory
+                .update(&MemoryActor::Person, &id, &patch, version)
+                .await
+                .unwrap();
+        }
     }
 
     #[tokio::test]
