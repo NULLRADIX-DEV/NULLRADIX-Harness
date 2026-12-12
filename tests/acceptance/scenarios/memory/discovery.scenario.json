@@ -202,7 +202,8 @@
         "method": "PUT",
         "path": "/api/v1/memory/sources/{{rules}}/enabled",
         "body": {
-          "enabled": true
+          "enabled": true,
+          "approve": ["ARC"]
         }
       }
     },

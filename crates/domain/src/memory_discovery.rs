@@ -86,10 +86,10 @@ pub struct DiscoveredSource {
 }
 
 impl DiscoveredSource {
-    /// Whether the source's files count: found and not switched off.
+    /// Whether the source's files count: found, not switched off, and some area counts it.
     #[must_use]
-    pub const fn active(&self) -> bool {
-        self.found && !self.off
+    pub fn active(&self) -> bool {
+        self.found && !self.off && !self.areas.is_empty()
     }
 }
 
@@ -203,14 +203,18 @@ impl DiscoveryState {
         self.sources.remove(&path_key(path)).is_some()
     }
 
-    /// The person's switch, which approves waiting projects on; false for an unknown `path`.
-    pub fn switch(&mut self, path: &str, on: bool) -> bool {
+    /// The person's switch, approving the `approve` projects (all if none) on; false if unknown.
+    pub fn switch(&mut self, path: &str, on: bool, approve: Option<&BTreeSet<String>>) -> bool {
         match self.sources.get_mut(&path_key(path)) {
             Some(entry) => {
                 entry.off = !on;
                 if on {
-                    // switching on approves the projects that wait
-                    entry.approved.append(&mut entry.pending);
+                    let shown = |area: &String| approve.is_none_or(|only| only.contains(area));
+                    let (taken, left) = std::mem::take(&mut entry.pending)
+                        .into_iter()
+                        .partition(shown);
+                    entry.pending = left;
+                    entry.approved.extend::<BTreeSet<String>>(taken);
                 }
                 true
             }
@@ -483,7 +487,7 @@ mod tests {
     #[test]
     fn a_switch_the_person_set_survives_the_next_discovery() {
         let mut state = state_with("/r/CLAUDE.md");
-        assert!(state.switch("/r/CLAUDE.md", false));
+        assert!(state.switch("/r/CLAUDE.md", false, None));
         assert!(!state.active("/r/CLAUDE.md"));
         state.found(finding(
             "/r/CLAUDE.md",
@@ -497,7 +501,7 @@ mod tests {
         assert_eq!(kept.origin, DiscoveryOrigin::Import);
         assert_eq!(kept.from.as_deref(), Some("/r/X.md"));
         assert!(!state.active("/r/CLAUDE.md"));
-        assert!(state.switch("/r/CLAUDE.md", true));
+        assert!(state.switch("/r/CLAUDE.md", true, None));
         assert!(state.active("/r/CLAUDE.md"));
     }
 
@@ -530,7 +534,7 @@ mod tests {
         assert!(first.off && first.areas.is_empty());
         assert_eq!(first.pending, areas(&["ARC"]));
         // switching on approves the waiting project once and for all
-        assert!(state.switch("/doc/R.md", true));
+        assert!(state.switch("/doc/R.md", true, None));
         let on = state.get("/doc/R.md").unwrap();
         assert!(!on.off && on.pending.is_empty());
         assert_eq!(on.approved, areas(&["ARC"]));
@@ -544,6 +548,61 @@ mod tests {
         let kept = state.get("/doc/R.md").unwrap();
         assert!(!kept.off && kept.pending.is_empty());
         assert_eq!(kept.areas, areas(&["ARC"]));
+    }
+
+    #[test]
+    fn a_source_no_area_counts_is_not_active_even_when_it_is_on() {
+        let mut state = state_with("/a/x.md");
+        state.found(finding(
+            "/a/x.md",
+            DiscoveryOrigin::Import,
+            None,
+            &["ARC"],
+            &[],
+        ));
+        assert!(state.active("/a/x.md"));
+        // the area stops wanting it while another project waits for approval
+        state.found(finding(
+            "/a/x.md",
+            DiscoveryOrigin::Import,
+            None,
+            &[],
+            &["BRA"],
+        ));
+        let known = state.get("/a/x.md").unwrap();
+        assert!(!known.off && known.areas.is_empty());
+        assert!(!state.active("/a/x.md"));
+        // the approval brings it back for that project
+        assert!(state.switch("/a/x.md", true, None));
+        state.found(finding(
+            "/a/x.md",
+            DiscoveryOrigin::Import,
+            None,
+            &[],
+            &["BRA"],
+        ));
+        assert!(state.active("/a/x.md"));
+        assert_eq!(state.get("/a/x.md").unwrap().areas, areas(&["BRA"]));
+    }
+
+    #[test]
+    fn a_switch_on_approves_only_the_projects_the_person_saw() {
+        let mut state = state_with("/doc/R.md");
+        state.found(finding(
+            "/doc/R.md",
+            DiscoveryOrigin::Import,
+            None,
+            &[],
+            &["ARC", "BRA"],
+        ));
+        assert!(state.switch("/doc/R.md", true, Some(&areas(&["ARC"]))));
+        let known = state.get("/doc/R.md").unwrap();
+        assert_eq!(known.approved, areas(&["ARC"]));
+        assert_eq!(known.pending, areas(&["BRA"]));
+        assert!(!known.off);
+        // a switch off approves nothing
+        assert!(state.switch("/doc/R.md", false, Some(&areas(&["BRA"]))));
+        assert_eq!(state.get("/doc/R.md").unwrap().pending, areas(&["BRA"]));
     }
 
     #[test]
@@ -561,7 +620,7 @@ mod tests {
         assert_eq!(known.areas, areas(&["ARC"]));
         assert_eq!(known.pending, areas(&["BRA"]));
         // an approval widens it, and the next search keeps both
-        assert!(state.switch("/a/CLAUDE.md", true));
+        assert!(state.switch("/a/CLAUDE.md", true, None));
         state.found(finding(
             "/a/CLAUDE.md",
             DiscoveryOrigin::RepositoryClaudeMd,
@@ -598,7 +657,7 @@ mod tests {
     fn unknown_paths_count_and_cannot_be_switched() {
         let mut state = DiscoveryState::default();
         assert!(state.active("/manual/a.md"));
-        assert!(!state.switch("/manual/a.md", false));
+        assert!(!state.switch("/manual/a.md", false, None));
         assert!(!state.missing("/manual/a.md"));
     }
 

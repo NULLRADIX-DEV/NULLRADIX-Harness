@@ -855,6 +855,26 @@ impl MemorySourceService {
         Ok(())
     }
 
+    /// Archives every entry of the source that is still active, the kept ones too.
+    async fn archive_active(&self, id: Id<MemorySource>) -> Result<(), AppError> {
+        for state in self.entries.source_files(id).await? {
+            if state.state != MemoryState::Active {
+                continue;
+            }
+            let mut write = self.entries.begin().await?;
+            let Some(current) = write.source_entry(id, &state.path).await? else {
+                continue;
+            };
+            let Ok(next) = current.archived(self.clock.now()) else {
+                continue;
+            };
+            let change = write.update(&next, current.record().version).await?;
+            write.commit().await?;
+            self.signal.notify(&change);
+        }
+        Ok(())
+    }
+
     /// Finds sources, then syncs every source; a failing or busy one does not block the others.
     pub async fn sync_all(&self) {
         match self.discover().await {

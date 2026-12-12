@@ -83,6 +83,8 @@ pub struct MemoryDiscoveryDto {
     pub enabled: bool,
     /// False once the file or folder is gone.
     pub found: bool,
+    /// False while no project and not General counts it, so it makes no entries.
+    pub counted: bool,
     /// Projects that import it from outside their folders; switching it on approves them.
     pub pending_projects: Vec<String>,
 }
@@ -94,6 +96,7 @@ impl From<DiscoveredSource> for MemoryDiscoveryDto {
             from: source.from,
             enabled: !source.off,
             found: source.found,
+            counted: !source.areas.is_empty(),
             pending_projects: source.pending.into_iter().collect(),
         }
     }
@@ -167,11 +170,14 @@ impl From<SourceState> for MemorySourceDto {
 }
 
 /// Turns a switch on or off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SwitchMemorySource {
     /// False archives the entries of the source; true brings them back.
     pub enabled: bool,
+    /// With `enabled`: the waiting projects to approve; left out, all that wait are approved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approve: Option<Vec<String>>,
 }
 
 /// What a search for sources found.
@@ -549,7 +555,7 @@ pub(crate) async fn switch_memory_source(
     let person = actor(&state, context, &headers).await?;
     let source = state
         .memory_sources
-        .set_enabled(&person, &path.id, input.enabled)
+        .set_enabled(&person, &path.id, input.enabled, input.approve.as_deref())
         .await?;
     Ok(Json(source.into()))
 }

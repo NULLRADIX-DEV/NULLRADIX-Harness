@@ -34,6 +34,7 @@ function found(overrides: Partial<MemoryDiscovery> = {}): MemoryDiscovery {
     from: null,
     enabled: true,
     found: true,
+    counted: true,
     pendingProjects: [],
     ...overrides,
   };
@@ -257,7 +258,7 @@ describe('MemorySourcesSection', () => {
     const bodies = await Promise.all(
       api.requests(`PUT /api/v1/memory/sources/${ID}/enabled`).map((r) => r.clone().json()),
     );
-    expect(bodies).toEqual([{ enabled: false }, { enabled: true }]);
+    expect(bodies).toEqual([{ enabled: false }, { enabled: true, approve: [] }]);
   });
 
   it('says which projects an import from outside waits for', async () => {
@@ -311,7 +312,62 @@ describe('MemorySourcesSection', () => {
     const bodies = await Promise.all(
       api.requests(`PUT /api/v1/memory/sources/${ID}/enabled`).map((r) => r.clone().json()),
     );
-    expect(bodies).toEqual([{ enabled: true }]);
+    expect(bodies).toEqual([{ enabled: true, approve: ['BRA'] }]);
+  });
+
+  it('says that a source only waiting projects import is not used by anyone', async () => {
+    fakeApi({
+      [LIST]: () =>
+        json(200, {
+          items: [
+            source({
+              kind: 'claude-md',
+              path: '/work/arches/docs/x.md',
+              discovery: found({ origin: 'import', counted: false, pendingProjects: ['BRA'] }),
+            }),
+          ],
+        }),
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    expect(
+      await panel.findByText(
+        'Not used: only imported from outside the repository of BRA; approve to use it there.',
+      ),
+    ).toBeInTheDocument();
+    expect(panel.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+  });
+
+  it('sends the waiting projects it showed when the person switches a source on', async () => {
+    const api = fakeApi({
+      [LIST]: () =>
+        json(200, {
+          items: [
+            source({
+              kind: 'claude-md',
+              path: '/doc/Rules.md',
+              discovery: found({
+                origin: 'import',
+                enabled: false,
+                counted: false,
+                pendingProjects: ['ARC', 'BRA'],
+              }),
+            }),
+          ],
+        }),
+      [`PUT /api/v1/memory/sources/${ID}/enabled`]: () =>
+        json(200, source({ kind: 'claude-md', discovery: found() })),
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('switch', { name: /Use this source/ }));
+    await waitFor(() => {
+      expect(api.requests(`PUT /api/v1/memory/sources/${ID}/enabled`)).toHaveLength(1);
+    });
+    const bodies = await Promise.all(
+      api.requests(`PUT /api/v1/memory/sources/${ID}/enabled`).map((r) => r.clone().json()),
+    );
+    expect(bodies).toEqual([{ enabled: true, approve: ['ARC', 'BRA'] }]);
   });
 
   it('shows that the switch is updating while the request runs', async () => {
@@ -429,8 +485,11 @@ describe('MemorySourcesSection', () => {
     // the dialog says that the switches are lost, and nothing is sent before the person confirms
     const dialog = await screen.findByRole('alertdialog', { name: 'Reset the saved switches' });
     expect(
-      within(dialog).getByText(/Found sources are removed and found again; your switches are lost/),
+      within(dialog).getByText(
+        /Found sources are removed and found again; your switches are lost, so sources you switched off come back on/,
+      ),
     ).toBeVisible();
+    expect(within(dialog).getByText(/found sources stay as they are/)).toBeVisible();
     expect(api.requests('POST /api/v1/memory/sources/discovery/reset')).toHaveLength(0);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Reset' }));
     await waitFor(() => {

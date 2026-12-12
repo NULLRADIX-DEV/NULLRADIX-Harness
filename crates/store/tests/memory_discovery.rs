@@ -20,7 +20,7 @@ use nullradix_app::projects::ProjectService;
 use nullradix_app::{AppError, Change, ChangeSignal, SystemClock, UuidV7Generator};
 use nullradix_domain::{
     DISCOVERED_PER_AREA_MAX, DiscoveryOrigin, FolderRules, IMPORT_DEPTH_MAX, MemorySourceKind,
-    Timestamp, claude_folder_name, path_key, source_path,
+    Timestamp, Version, claude_folder_name, path_key, source_path,
 };
 use nullradix_store::Store;
 use tokio::sync::Notify;
@@ -418,7 +418,7 @@ async fn a_source_the_person_switched_off_stays_off_after_rediscovery() {
     let id = world.state_of(&root).await.view.source.id().to_string();
     let off = world
         .sources
-        .set_enabled(&PERSON, &id, false)
+        .set_enabled(&PERSON, &id, false, None)
         .await
         .unwrap();
     assert!(off.discovered.as_ref().unwrap().off);
@@ -443,7 +443,11 @@ async fn a_source_the_person_switched_off_stays_off_after_rediscovery() {
     world.sources.sync_all().await;
     assert_eq!(world.state_of(&root).await.counts.active, 0);
 
-    let on = world.sources.set_enabled(&PERSON, &id, true).await.unwrap();
+    let on = world
+        .sources
+        .set_enabled(&PERSON, &id, true, None)
+        .await
+        .unwrap();
     assert_eq!((on.counts.active, on.counts.archived), (1, 0));
     assert!(!on.discovered.unwrap().off);
 }
@@ -733,7 +737,7 @@ async fn a_source_added_by_hand_stays_the_persons() {
     let id = own.source.id().to_string();
     let error = world
         .sources
-        .set_enabled(&PERSON, &id, false)
+        .set_enabled(&PERSON, &id, false, None)
         .await
         .unwrap_err();
     assert_eq!(error.code(), "memory-source-not-discovered");
@@ -783,7 +787,7 @@ async fn a_discovered_source_is_switched_not_edited_or_deleted_and_never_by_an_a
     for refused in [
         world
             .sources
-            .set_enabled(&AGENT, &id, false)
+            .set_enabled(&AGENT, &id, false, None)
             .await
             .map(drop),
         world.sources.discover_now(&AGENT).await.map(drop),
@@ -1014,7 +1018,10 @@ async fn a_switch_flipped_while_the_source_syncs_is_applied_when_that_sync_ends(
         tokio::spawn(async move { service.sync(&PERSON, &id).await })
     };
     gate.entered.notified().await;
-    let off = service.set_enabled(&PERSON, &id, false).await.unwrap();
+    let off = service
+        .set_enabled(&PERSON, &id, false, None)
+        .await
+        .unwrap();
     // the running sync still holds the source, so the switch could not sync it itself
     assert_eq!(off.counts.active, 1);
     gate.release.notify_one();
@@ -1110,7 +1117,11 @@ async fn a_project_that_shares_an_import_widens_it_only_once_the_person_approved
     assert!(first.discovered.as_ref().unwrap().off);
     assert_eq!(first.counts.active, 0);
     let id = first.view.source.id().to_string();
-    world.sources.set_enabled(&PERSON, &id, true).await.unwrap();
+    world
+        .sources
+        .set_enabled(&PERSON, &id, true, None)
+        .await
+        .unwrap();
     let on = world.state_of(&shared).await;
     assert_eq!(on.counts.active, 1);
     assert!(on.discovered.as_ref().unwrap().pending.is_empty());
@@ -1133,7 +1144,11 @@ async fn a_project_that_shares_an_import_widens_it_only_once_the_person_approved
     assert_eq!(found.pending.len(), 2);
 
     // switching it on approves the second project: it widens once and the next search keeps it
-    world.sources.set_enabled(&PERSON, &id, true).await.unwrap();
+    world
+        .sources
+        .set_enabled(&PERSON, &id, true, None)
+        .await
+        .unwrap();
     let both = world.state_of(&shared).await;
     assert_eq!(both.view.project_key, None);
     assert!(!both.discovered.as_ref().unwrap().off);
@@ -1236,7 +1251,11 @@ async fn an_import_that_leaves_its_project_starts_off_and_one_inside_or_from_gen
         .state_of(&world.dir.path().join("work/doc/Rules.md"))
         .await;
     let id = rules.view.source.id().to_string();
-    world.sources.set_enabled(&PERSON, &id, true).await.unwrap();
+    world
+        .sources
+        .set_enabled(&PERSON, &id, true, None)
+        .await
+        .unwrap();
     world.sources.discover().await.unwrap();
     let rules = world
         .state_of(&world.dir.path().join("work/doc/Rules.md"))
@@ -1304,12 +1323,29 @@ async fn a_linked_claude_md_of_the_person_is_reported_as_skipped() {
 async fn a_damaged_row_of_choices_is_refused_and_left_as_it_is() {
     let world = world().await;
     lay_out(&world);
+    // the person's own CLAUDE.md was added by hand before any search
+    let mine = world.config().join("CLAUDE.md");
+    let by_hand = world
+        .sources
+        .create(
+            &PERSON,
+            &SourceInput {
+                kind: String::from("claude-md"),
+                path: text(&mine),
+                scope: ScopeInput {
+                    scope: String::from("global"),
+                    ..ScopeInput::default()
+                },
+            },
+        )
+        .await
+        .unwrap();
     world.sources.discover().await.unwrap();
     let root = world.repo().join("CLAUDE.md");
     let id = world.state_of(&root).await.view.source.id().to_string();
     world
         .sources
-        .set_enabled(&PERSON, &id, false)
+        .set_enabled(&PERSON, &id, false, None)
         .await
         .unwrap();
     sqlx::query("UPDATE settings SET value = '[1]' WHERE key = 'memory-discovery'")
@@ -1320,7 +1356,7 @@ async fn a_damaged_row_of_choices_is_refused_and_left_as_it_is() {
     assert_eq!(error.code(), "memory-discovery-damaged");
     let error = world
         .sources
-        .set_enabled(&PERSON, &id, true)
+        .set_enabled(&PERSON, &id, true, None)
         .await
         .unwrap_err();
     assert_eq!(error.code(), "memory-discovery-damaged");
@@ -1348,13 +1384,19 @@ async fn a_damaged_row_of_choices_is_refused_and_left_as_it_is() {
             .unwrap();
     assert_eq!(kept, "[1]", "the damaged row was written over");
 
-    // only the person resets it; the found sources go, and a search finds them again
+    // only the person resets it; without the row nobody knows which sources were found
     let error = world.sources.reset_discovery(&AGENT).await.unwrap_err();
     assert_eq!(error.code(), "decision-needs-person");
     world.sources.reset_discovery(&PERSON).await.unwrap();
     let overview = world.sources.list_overview(&PERSON).await.unwrap();
     assert!(!overview.discovery_damaged);
-    assert_eq!(overview.states.len(), 0);
+    assert_eq!(overview.states.len(), 8, "no source was deleted");
+    assert!(
+        overview
+            .states
+            .iter()
+            .any(|state| state.view.source.id() == by_hand.source.id())
+    );
     let rows: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM settings WHERE key = 'memory-discovery'")
             .fetch_one(&world.raw)
@@ -1362,7 +1404,8 @@ async fn a_damaged_row_of_choices_is_refused_and_left_as_it_is() {
             .unwrap();
     assert_eq!(rows, 0);
     world.sources.reset_discovery(&PERSON).await.unwrap();
-    assert_eq!(world.sources.discover().await.unwrap().added, 8);
+    // the sources stay as ones added by hand: a search adds none
+    assert_eq!(world.sources.discover().await.unwrap().added, 0);
 }
 
 #[tokio::test]
@@ -1390,16 +1433,40 @@ async fn a_reset_removes_found_sources_archives_their_entries_and_keeps_hand_mad
     let id = by_hand.source.id().to_string();
     world.sources.sync(&PERSON, &id).await.unwrap();
     assert_eq!(world.entries("active").await, 8);
+    // the person restored the entry of a file that is gone: it is kept
+    let web = world.repo().join("web/CLAUDE.md");
+    fs::remove_file(&web).unwrap();
+    world.sources.discover().await.unwrap();
+    let (entry, version): (String, i64) = sqlx::query_as(
+        "SELECT lower(hex(id)), version FROM memory_entries WHERE state = 'archived'",
+    )
+    .fetch_one(&world.raw)
+    .await
+    .unwrap();
+    let entry = format!(
+        "{}-{}-{}-{}-{}",
+        &entry[..8],
+        &entry[8..12],
+        &entry[12..16],
+        &entry[16..20],
+        &entry[20..]
+    );
+    world
+        .memory
+        .restore(&PERSON, &entry, Version::parse(version).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(world.entries("active").await, 8);
     world.sources.reset_discovery(&PERSON).await.unwrap();
     let left = world.states().await;
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].view.source.id(), by_hand.source.id());
-    // the entries of the found sources left like gone ones; the one by hand stays active
+    // the entries of the found sources left, the kept one too; the one by hand stays active
     assert_eq!(world.entries("active").await, 1);
     assert_eq!(world.entries("archived").await, 7);
     // the next search finds everything fresh, and the import from outside waits again
     let report = world.sources.discover().await.unwrap();
-    assert_eq!(report.added, 8);
+    assert_eq!(report.added, 7);
     let rules = world
         .state_of(&world.dir.path().join("work/doc/Rules.md"))
         .await;
@@ -1492,7 +1559,11 @@ async fn an_import_from_outside_a_project_waits_for_it_and_changes_nothing_meanw
     }
     // the person approves it for the second project: switching on is enough, even when it is on
     let id = world.state_of(&private).await.view.source.id().to_string();
-    world.sources.set_enabled(&PERSON, &id, true).await.unwrap();
+    world
+        .sources
+        .set_enabled(&PERSON, &id, true, None)
+        .await
+        .unwrap();
     let wide = world.state_of(&private).await;
     assert_eq!(wide.view.project_key, None);
     assert!(wide.discovered.as_ref().unwrap().pending.is_empty());
@@ -1568,7 +1639,11 @@ async fn what_a_file_is_to_each_project_does_not_depend_on_the_order_of_the_proj
         assert_eq!(shared.view.project_key, None, "{note}");
         // approving it puts it in both and keeps the scope
         let id = shared.view.source.id().to_string();
-        world.sources.set_enabled(&PERSON, &id, true).await.unwrap();
+        world
+            .sources
+            .set_enabled(&PERSON, &id, true, None)
+            .await
+            .unwrap();
         let shared = world
             .state_of(&world.dir.path().join("work/shared/R.md"))
             .await;
@@ -1641,7 +1716,10 @@ async fn a_switch_waits_once_for_a_sync_that_runs_and_then_applies() {
         release.release.notify_one();
     });
     // the sync that runs ends within the wait: the switch applies before it answers
-    let off = service.set_enabled(&PERSON, &id, false).await.unwrap();
+    let off = service
+        .set_enabled(&PERSON, &id, false, None)
+        .await
+        .unwrap();
     assert_eq!((off.counts.active, off.counts.archived), (0, 1));
     running.await.unwrap().unwrap();
 }
@@ -1752,4 +1830,153 @@ async fn a_scope_move_that_fails_midway_is_finished_by_the_next_search() {
     world.sources.discover().await.unwrap();
     assert_eq!(world.state_of(&doc).await.view.project_key, None);
     assert_eq!(world.state_of(&doc).await.counts.active, 1);
+}
+
+#[tokio::test]
+async fn a_source_only_waiting_projects_want_counts_for_nobody_until_one_is_approved() {
+    let world = world().await;
+    let (arches, bravo) = (world.repo(), world.other_repo());
+    let doc = arches.join("docs/x.md");
+    write(&arches, "CLAUDE.md", "# Arches\n@docs/x.md\n");
+    write(&arches, "docs/x.md", "# X\nOnly here.\n");
+    write(&bravo, "CLAUDE.md", "# Bravo\n@../arches/docs/x.md\n");
+    world.set_areas(&[("ARC", &[&arches]), ("BRA", &[&bravo])]);
+    world.sources.discover().await.unwrap();
+    let first = world.state_of(&doc).await;
+    assert_eq!(first.counts.active, 1);
+    assert_eq!(first.discovered.as_ref().unwrap().pending.len(), 1);
+
+    // the project that counted it drops the import; the other still waits for approval
+    write(&arches, "CLAUDE.md", "# Arches\nNo import any more.\n");
+    for _ in 0..2 {
+        world.sources.discover().await.unwrap();
+        let idle = world.state_of(&doc).await;
+        let found = idle.discovered.as_ref().unwrap();
+        assert!(!found.off && found.areas.is_empty(), "nobody counts it");
+        assert_eq!(found.pending.iter().collect::<Vec<_>>(), ["BRA"]);
+        assert_eq!((idle.counts.active, idle.counts.archived), (0, 1));
+    }
+    // the approval hands it to the project that waited
+    let id = world.state_of(&doc).await.view.source.id().to_string();
+    world
+        .sources
+        .set_enabled(&PERSON, &id, true, None)
+        .await
+        .unwrap();
+    let mine = world.state_of(&doc).await;
+    assert_eq!(mine.view.project_key.as_deref(), Some("BRA"));
+    assert_eq!((mine.counts.active, mine.counts.archived), (1, 0));
+    assert!(mine.discovered.as_ref().unwrap().pending.is_empty());
+    let version = mine.view.source.record().version;
+    world.sources.discover().await.unwrap();
+    let kept = world.state_of(&doc).await;
+    assert_eq!(kept.view.source.record().version, version);
+    assert_eq!(kept.counts.active, 1);
+}
+
+#[tokio::test]
+async fn a_second_project_that_finds_the_same_memory_folder_counts_it_as_its_own() {
+    let world = world().await;
+    let repo = world.repo();
+    let memory = world
+        .config()
+        .join("projects")
+        .join(claude_folder_name(&text(&repo)))
+        .join("memory");
+    write(&memory, "note.md", "# A note\nRemember this.\n");
+    world.set_areas(&[("ARC", &[&repo]), ("BRA", &[&repo])]);
+    world.sources.discover().await.unwrap();
+    let state = world.state_of(&memory).await;
+    let found = state.discovered.as_ref().unwrap();
+    assert!(found.pending.is_empty(), "{found:?}");
+    assert_eq!(found.areas.len(), 2);
+    assert!(!found.off);
+    assert_eq!(state.view.project_key, None);
+    assert_eq!(state.counts.active, 1);
+}
+
+#[tokio::test]
+async fn a_switch_on_approves_only_the_projects_it_names() {
+    let world = world().await;
+    let (arches, bravo) = (world.repo(), world.other_repo());
+    let shared = world.dir.path().join("work/shared/R.md");
+    write(&arches, "CLAUDE.md", "# Arches\n@../shared/R.md\n");
+    write(&bravo, "CLAUDE.md", "# Bravo\n@../shared/R.md\n");
+    write(world.dir.path(), "work/shared/R.md", "# R\nShared.\n");
+    world.set_areas(&[("ARC", &[&arches]), ("BRA", &[&bravo])]);
+    world.sources.discover().await.unwrap();
+    let id = world.state_of(&shared).await.view.source.id().to_string();
+    // naming nobody switches it on and approves nothing
+    let none: Vec<String> = Vec::new();
+    world
+        .sources
+        .set_enabled(&PERSON, &id, true, Some(&none))
+        .await
+        .unwrap();
+    let idle = world.state_of(&shared).await;
+    let found = idle.discovered.as_ref().unwrap();
+    assert!(!found.off && found.areas.is_empty());
+    assert_eq!(found.pending.len(), 2);
+    assert_eq!(idle.counts.active, 0);
+    // one project named: the other still waits, and the source follows the first
+    let only = vec![String::from("ARC")];
+    world
+        .sources
+        .set_enabled(&PERSON, &id, true, Some(&only))
+        .await
+        .unwrap();
+    let one = world.state_of(&shared).await;
+    let found = one.discovered.as_ref().unwrap();
+    assert_eq!(found.pending.iter().collect::<Vec<_>>(), ["BRA"]);
+    assert_eq!(one.view.project_key.as_deref(), Some("ARC"));
+    assert_eq!(one.counts.active, 1);
+    // without a list every waiting project is approved
+    world
+        .sources
+        .set_enabled(&PERSON, &id, true, None)
+        .await
+        .unwrap();
+    let both = world.state_of(&shared).await;
+    assert!(both.discovered.as_ref().unwrap().pending.is_empty());
+    assert_eq!(both.view.project_key, None);
+}
+
+#[tokio::test]
+async fn a_reset_with_a_busy_source_deletes_nothing() {
+    let world = world().await;
+    lay_out(&world);
+    world.sources.discover().await.unwrap();
+    let before = world.states().await.len();
+    let last = world.states().await.pop().unwrap();
+    let id = last.view.source.id().to_string();
+    let gate = Arc::new(Gate::default());
+    let service = world.service(
+        world.store.clone(),
+        world.store.clone(),
+        Arc::new(Gated {
+            inner: world.store.clone(),
+            gate: gate.clone(),
+        }),
+    );
+    gate.armed.store(true, Ordering::SeqCst);
+    let running = {
+        let (service, id) = (service.clone(), id.clone());
+        tokio::spawn(async move { service.sync(&PERSON, &id).await })
+    };
+    gate.entered.notified().await;
+    let busy = service.reset_discovery(&PERSON).await.unwrap_err();
+    assert_eq!(busy.code(), "memory-sync-running");
+    assert_eq!(world.states().await.len(), before);
+    assert!(
+        world
+            .states()
+            .await
+            .iter()
+            .all(|state| state.discovered.is_some())
+    );
+    gate.release.notify_one();
+    running.await.unwrap().unwrap();
+    // once nothing is busy the reset goes through
+    service.reset_discovery(&PERSON).await.unwrap();
+    assert_eq!(world.states().await.len(), 0);
 }

@@ -30,6 +30,7 @@ import {
   useSwitchMemorySource,
   useSyncMemorySource,
   type ImportTarget,
+  type MemoryDiscovery,
   type MemoryDiscoveryOrigin,
   type MemoryDiscoveryReport,
   type MemoryImport,
@@ -316,7 +317,7 @@ function ResetDialog({ onClose }: { onClose: () => void }) {
   return (
     <FormDialog
       title="Reset the saved switches"
-      hint="Found sources are removed and found again; your switches are lost."
+      hint="Found sources are removed and found again; your switches are lost, so sources you switched off come back on. If the saved switches cannot be read, found sources stay as they are, like ones you added by hand."
       submitLabel="Reset"
       danger
       ready
@@ -353,6 +354,16 @@ function DeleteDialog({ source, onClose }: { source: MemorySource; onClose: () =
   );
 }
 
+function pendingNote(found: MemoryDiscovery): string {
+  const projects = found.pendingProjects.join(', ');
+  if (!found.enabled) {
+    return `Imported from outside the repository of ${projects}; switch on to use.`;
+  }
+  return found.counted
+    ? `Also imported from outside the repository of ${projects}; not used there until you approve.`
+    : `Not used: only imported from outside the repository of ${projects}; approve to use it there.`;
+}
+
 function Row({ source }: { source: MemorySource }) {
   const [deleting, setDeleting] = useState(false);
   const sync = useSyncMemorySource();
@@ -386,7 +397,11 @@ function Row({ source }: { source: MemorySource }) {
                 checked={on}
                 disabled={toggle.isPending}
                 onChange={(enabled) => {
-                  toggle.mutate({ id: source.id, enabled });
+                  toggle.mutate({
+                    id: source.id,
+                    enabled,
+                    approve: enabled ? found.pendingProjects : undefined,
+                  });
                 }}
               />
               {toggle.isPending && (
@@ -432,13 +447,11 @@ function Row({ source }: { source: MemorySource }) {
       )}
       {discovered && found.found && found.pendingProjects.length > 0 && (
         <p className="muted memory-source-note">
-          {found.enabled
-            ? `Also imported from outside the repository of ${found.pendingProjects.join(', ')}; not used there until you approve.`
-            : `Imported from outside the repository of ${found.pendingProjects.join(', ')}; switch on to use.`}
+          {pendingNote(found)}
           {found.enabled && (
             <Button
               onClick={() => {
-                toggle.mutate({ id: source.id, enabled: true });
+                toggle.mutate({ id: source.id, enabled: true, approve: found.pendingProjects });
               }}
             >
               {MEMORY_SOURCE_LABEL.approve}

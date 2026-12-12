@@ -392,6 +392,8 @@ struct Found {
     from: Option<String>,
     inside: BTreeSet<String>,
     outside: BTreeSet<String>,
+    /// The areas that count it now: inside, or approved before.
+    counted: BTreeSet<String>,
     /// The areas a new source is scoped by: the ones that want it from inside, else all.
     birth: BTreeSet<String>,
 }
@@ -436,7 +438,7 @@ impl Plan {
         if self.knows(&wanted.path) {
             self.claim(area, &wanted.path);
             if wanted.origin != DiscoveryOrigin::Import {
-                self.found_directly(&wanted.path, wanted.origin);
+                self.found_directly(area, &wanted.path, wanted.origin);
             }
             return false;
         }
@@ -455,10 +457,11 @@ impl Plan {
         true
     }
 
-    /// A known source that was first named by an import is found by an area itself as well.
-    fn found_directly(&mut self, path: &str, origin: DiscoveryOrigin) {
+    /// A known source is found by `area` itself as well: it is inside for it.
+    fn found_directly(&mut self, area: &str, path: &str, origin: DiscoveryOrigin) {
         if let Some(&at) = self.index.get(&path_key(path)) {
             let known = &mut self.wanted[at];
+            known.direct.insert(area.to_owned());
             if known.origin == DiscoveryOrigin::Import {
                 known.origin = origin;
                 known.from = None;
@@ -880,24 +883,24 @@ impl MemorySourceService {
         let mut moves = Vec::new();
         for wanted in ours {
             let (inside, outside) = plan.split(wanted);
-            if let Some(view) = by_key.get(&path_key(&wanted.path)) {
-                let approved = before
-                    .get(&wanted.path)
-                    .map_or_else(BTreeSet::new, |known| known.approved.clone());
-                let (areas, _) = judge_areas(&approved, &inside, &outside);
-                if !areas.is_empty() {
-                    match self.memory.scope(&scope_input(&areas)).await {
-                        Ok(scope) if scope != view.source.record().scope => {
-                            moves.push(ScopeMove {
-                                id: view.source.id(),
-                                scope,
-                                path: wanted.path.clone(),
-                            });
-                        }
-                        Ok(_) => {}
-                        Err(error) => {
-                            tracing::warn!(%error, path = %wanted.path, "cannot scope a discovered source");
-                        }
+            let approved = before
+                .get(&wanted.path)
+                .map_or_else(BTreeSet::new, |known| known.approved.clone());
+            let (areas, _) = judge_areas(&approved, &inside, &outside);
+            if let Some(view) = by_key.get(&path_key(&wanted.path))
+                && !areas.is_empty()
+            {
+                match self.memory.scope(&scope_input(&areas)).await {
+                    Ok(scope) if scope != view.source.record().scope => {
+                        moves.push(ScopeMove {
+                            id: view.source.id(),
+                            scope,
+                            path: wanted.path.clone(),
+                        });
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, path = %wanted.path, "cannot scope a discovered source");
                     }
                 }
             }
@@ -912,6 +915,7 @@ impl MemorySourceService {
                 },
                 inside,
                 outside,
+                counted: areas,
             });
         }
         (finds, moves)
@@ -931,8 +935,12 @@ impl MemorySourceService {
         for (wanted, find) in ours.iter().zip(finds) {
             let key = path_key(&wanted.path);
             if let Some(view) = by_key.get(&key) {
-                // a source that came back is synced at once, so its entries return with it
-                if before.get(&wanted.path).is_some_and(|known| !known.found) {
+                // a source that came back or whose counting changed is synced at once
+                let counts = |known: &DiscoveredSource| !known.off && !find.counted.is_empty();
+                if before
+                    .get(&wanted.path)
+                    .is_some_and(|known| !known.found || known.active() != counts(known))
+                {
                     sync.push(view.source.id());
                 }
             } else {
@@ -960,35 +968,32 @@ impl MemorySourceService {
         sync
     }
 
-    /// Deletes the switches and the found sources, archiving their entries; a search finds them.
+    /// Deletes the switches and found sources, archiving their entries; a bad row keeps them all.
     pub async fn reset_discovery(&self, actor: &MemoryActor) -> Result<(), AppError> {
         actor.require_person("resetting the switches of discovered memory sources")?;
         let Some(discovery) = &self.discovery else {
             return Ok(());
         };
         let _pass = Pass::take(&discovery.running).ok_or_else(discovery_running)?;
-        tracing::warn!("the saved switches of discovered memory sources are deleted");
         let stored = discovery.records.read().await?;
-        let mut keys = known_keys(stored.as_deref());
-        if keys.is_none() {
-            // nothing of the row can be read: what a search finds now stands for it
-            let plan = discovery.plan().await?;
-            keys = Some(
-                plan.wanted
-                    .iter()
-                    .map(|wanted| path_key(&wanted.path))
-                    .collect(),
-            );
-        }
-        let keys = keys.unwrap_or_default();
-        for view in self.sources.list().await? {
-            let record = view.source.record();
-            if !keys.contains(&path_key(&record.path)) {
-                continue;
-            }
+        let keys = known_keys(stored.as_deref()).unwrap_or_default();
+        let found: Vec<SourceView> = self
+            .sources
+            .list()
+            .await?
+            .into_iter()
+            .filter(|view| keys.contains(&path_key(&view.source.record().path)))
+            .collect();
+        // every source is locked first: one that is busy refuses the whole reset
+        let mut marks = Vec::with_capacity(found.len());
+        for view in &found {
             let id = view.source.id();
-            let mark = Running::acquire(&self.running, id).ok_or_else(|| running(id))?;
-            // no file counts, so the entries leave like gone ones
+            marks.push(Running::acquire(&self.running, id).ok_or_else(|| running(id))?);
+        }
+        tracing::warn!("the saved switches of discovered memory sources are deleted");
+        for view in &found {
+            let id = view.source.id();
+            // no file counts, so the entries leave like gone ones; the kept ones go as well
             match self.run(&view.source, false).await {
                 Ok(Ok(_)) => {}
                 Ok(Err(problem)) => {
@@ -998,15 +1003,15 @@ impl MemorySourceService {
                     tracing::warn!(%error, source = %id, "cannot archive the entries of a source");
                 }
             }
-            drop(mark);
-            if let Some(change) = self
-                .sources
-                .delete(id, record.version, self.clock.now())
-                .await?
-            {
+            if let Err(error) = self.archive_active(id).await {
+                tracing::warn!(%error, source = %id, "cannot archive the kept entries of a source");
+            }
+            let version = view.source.record().version;
+            if let Some(change) = self.sources.delete(id, version, self.clock.now()).await? {
                 self.signal.notify(&change);
             }
         }
+        drop(marks);
         if let Some(change) = discovery.records.reset(self.clock.now()).await? {
             self.signal.notify(&change);
         }
@@ -1032,6 +1037,7 @@ impl MemorySourceService {
         actor: &MemoryActor,
         id: &str,
         enabled: bool,
+        approve: Option<&[String]>,
     ) -> Result<SourceState, AppError> {
         actor.require_person("switching a memory source")?;
         let id = parse_id(id)?;
@@ -1039,17 +1045,19 @@ impl MemorySourceService {
         let Some(discovery) = &self.discovery else {
             return Err(source_not_discovered(&path));
         };
-        // switching on approves the projects that wait, which widens the source once
+        // switching on approves the projects the person saw, which widens the source once
+        let shown: Option<BTreeSet<String>> = approve.map(|list| list.iter().cloned().collect());
         let approving = enabled
-            && discovery
-                .state()
-                .await?
-                .get(&path)
-                .is_some_and(|known| !known.pending.is_empty());
+            && discovery.state().await?.get(&path).is_some_and(|known| {
+                known
+                    .pending
+                    .iter()
+                    .any(|area| shown.as_ref().is_none_or(|only| only.contains(area)))
+            });
         let own = path.clone();
         let edit = move |text: Option<&str>| -> Result<String, AppError> {
             let mut state = parse_state(text)?;
-            if !state.switch(&own, enabled) {
+            if !state.switch(&own, enabled, shown.as_ref()) {
                 return Err(source_not_discovered(&own));
             }
             Ok(render_state(&state))

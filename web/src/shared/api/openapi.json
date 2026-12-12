@@ -25441,9 +25441,14 @@
           "origin",
           "enabled",
           "found",
+          "counted",
           "pendingProjects"
         ],
         "properties": {
+          "counted": {
+            "type": "boolean",
+            "description": "False while no project and not General counts it, so it makes no entries."
+          },
           "enabled": {
             "type": "boolean",
             "description": "False once the person switched the source off; its entries are archived then."
@@ -25467,7 +25472,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Keys of the projects whose files import it from outside their folders, until you switch it\non."
+            "description": "Projects that import it from outside their folders; switching it on approves them."
           }
         }
       },
@@ -31625,6 +31630,16 @@
           "enabled"
         ],
         "properties": {
+          "approve": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "With `enabled`: the waiting projects to approve; left out, all that wait are approved."
+          },
           "enabled": {
             "type": "boolean",
             "description": "False archives the entries of the source; true brings them back."

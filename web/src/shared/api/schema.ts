@@ -5458,6 +5458,8 @@ export interface components {
         };
         /** @description What discovery knows about a source it found on its own. */
         MemoryDiscoveryDto: {
+            /** @description False while no project and not General counts it, so it makes no entries. */
+            counted: boolean;
             /** @description False once the person switched the source off; its entries are archived then. */
             enabled: boolean;
             /** @description False once the file or folder is gone. */
@@ -5465,10 +5467,7 @@ export interface components {
             /** @description The file whose `@path` import named this one. */
             from?: string | null;
             origin: components["schemas"]["MemoryDiscoveryOriginDto"];
-            /**
-             * @description Keys of the projects whose files import it from outside their folders, until you switch it
-             *     on.
-             */
+            /** @description Projects that import it from outside their folders; switching it on approves them. */
             pendingProjects: string[];
         };
         /**
@@ -7483,6 +7482,8 @@ export interface components {
         };
         /** @description Turns a switch on or off. */
         SwitchMemorySource: {
+            /** @description With `enabled`: the waiting projects to approve; left out, all that wait are approved. */
+            approve?: string[] | null;
             /** @description False archives the entries of the source; true brings them back. */
             enabled: boolean;
         };
