@@ -877,6 +877,54 @@ async fn the_state_after_a_change_is_unknown_when_the_next_version_is_gone() {
 }
 
 #[tokio::test]
+async fn a_restore_scans_the_old_version_for_secrets_and_leaves_the_entry_alone() {
+    let fx = fixture().await;
+    let (text, _) = create(&fx, "First").await;
+    let edited = fx
+        .memory
+        .update(
+            &MemoryActor::Person,
+            &text,
+            &retitle("Second"),
+            Version::INITIAL,
+        )
+        .await
+        .unwrap();
+    let now = edited.entry.record().version;
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new().filename(fx.dir.path().join("nullradix.db")),
+        )
+        .await
+        .unwrap();
+    let secret = ["ghp", "_", "R7kP2mXq9LzV4nB8tWc1YdF6hJsA3eGu0oIx"].concat();
+    let clean: String = sqlx::query_scalar("SELECT state_json FROM memory_versions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    for field in ["title", "body", "why", "howToApply", "description"] {
+        sqlx::query("UPDATE memory_versions SET state_json = json_set(?, ?, ?)")
+            .bind(&clean)
+            .bind(format!("$.entry.{field}"))
+            .bind(format!("the token is {secret}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let refused = fx
+            .memory
+            .restore_version(&MemoryActor::Person, &text, Version::INITIAL, now)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), "memory-secret", "{field}");
+        assert_eq!(refused.fields()[0].field, field);
+    }
+    let kept = fx.memory.get(&MemoryActor::Person, &text).await.unwrap();
+    assert_eq!(kept.entry.record().version, now);
+    assert_eq!(kept.entry.record().title, "Second");
+}
+
+#[tokio::test]
 async fn agents_neither_read_nor_restore_history() {
     let fx = fixture().await;
     let (text, _) = create(&fx, "First").await;

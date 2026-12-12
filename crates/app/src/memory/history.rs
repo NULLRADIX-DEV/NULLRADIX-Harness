@@ -10,6 +10,7 @@ use nullradix_domain::{
 
 use super::{MemoryActor, MemoryService, MemoryView, cursor_invalid, invalid, missing, parse_id};
 use crate::AppError;
+use crate::memory_secrets::{changes_fields, refuse_secrets};
 use crate::memory_sources::{MemorySourceService, SyncAll};
 
 /// Versions one page holds at most.
@@ -138,6 +139,8 @@ impl MemoryService {
             .ok_or_else(|| version_missing(id, version))?;
         let content = detail.stored.before;
         self.scope_exists(id, content.scope).await?;
+        // an old version may hold what the scan refuses now, and it would reach more readers
+        refuse_secrets(changes_fields(&content.content())).await?;
         let mut write = self
             .repository
             .begin(&Revision::new(VersionActor::Person, Via::Rollback))
