@@ -776,8 +776,17 @@ impl MemoryEntry {
 }
 
 /// Words every hit must contain, in any case.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct MemoryQuery(SearchQuery, String);
+
+/// Leaves the typed text out, so a logged filter cannot carry a secret.
+impl std::fmt::Debug for MemoryQuery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("MemoryQuery")
+            .field(&self.0)
+            .finish_non_exhaustive()
+    }
+}
 
 impl PartialEq for MemoryQuery {
     fn eq(&self, other: &Self) -> bool {
