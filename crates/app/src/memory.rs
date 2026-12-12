@@ -715,12 +715,13 @@ impl MemoryService {
     /// Applies `next` to the stored entry at `expected`; callers check the person first.
     async fn change(
         &self,
+        actor: &MemoryActor,
         id: &str,
         expected: Version,
         next: impl FnOnce(&MemoryEntry, Timestamp) -> Result<MemoryEntry, AppError> + Send,
     ) -> Result<MemoryView, AppError> {
         let id = parse_id(id)?;
-        let mut write = self.repository.begin(&Revision::person()).await?;
+        let mut write = self.repository.begin(&actor.revision()).await?;
         let current = write.entry(id).await?.ok_or_else(|| missing(id))?;
         if current.record().version != expected {
             return Err(AppError::version_conflict("memory entry", id));
@@ -774,7 +775,7 @@ impl MemoryService {
                 .transpose()?,
             details: None,
         };
-        self.change(id, expected, |entry, now| {
+        self.change(actor, id, expected, |entry, now| {
             invalid(entry.edited(changes, now))
         })
         .await
@@ -789,7 +790,7 @@ impl MemoryService {
     ) -> Result<MemoryView, AppError> {
         let note = invalid(memory_note(note))?;
         actor.require_person("confirming a memory entry")?;
-        self.change(id, expected, |entry, now| {
+        self.change(actor, id, expected, |entry, now| {
             invalid(entry.confirmed(note, now))
         })
         .await
@@ -804,7 +805,7 @@ impl MemoryService {
     ) -> Result<MemoryView, AppError> {
         let note = invalid(memory_note(note))?;
         actor.require_person("rejecting a memory entry")?;
-        self.change(id, expected, |entry, now| {
+        self.change(actor, id, expected, |entry, now| {
             invalid(entry.rejected(note, now))
         })
         .await
@@ -817,8 +818,10 @@ impl MemoryService {
         expected: Version,
     ) -> Result<MemoryView, AppError> {
         actor.require_person("archiving a memory entry")?;
-        self.change(id, expected, |entry, now| invalid(entry.archived(now)))
-            .await
+        self.change(actor, id, expected, |entry, now| {
+            invalid(entry.archived(now))
+        })
+        .await
     }
 
     pub async fn restore(
@@ -828,8 +831,10 @@ impl MemoryService {
         expected: Version,
     ) -> Result<MemoryView, AppError> {
         actor.require_person("restoring a memory entry")?;
-        self.change(id, expected, |entry, now| invalid(entry.restored(now)))
-            .await
+        self.change(actor, id, expected, |entry, now| {
+            invalid(entry.restored(now))
+        })
+        .await
     }
 
     pub async fn delete(

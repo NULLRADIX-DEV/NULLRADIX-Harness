@@ -50,8 +50,8 @@ export function VersionView({
     );
   }
   const { before, after } = detail.data;
-  const fields = fieldChanges(before, after, names);
-  const rows = bodyDiff(before.body, after.body);
+  const fields = after === null ? [] : fieldChanges(before, after, names);
+  const rows = after === null ? [] : bodyDiff(before.body, after.body);
   return (
     <section className="mem-version-view" aria-labelledby={headingId}>
       <h3 id={headingId}>{heading}</h3>
@@ -59,6 +59,7 @@ export function VersionView({
         {changeLabel(summary.change)} by {actorLabel(summary.by)} on {TIME.format(summary.at)}. The
         entry as it was before, against the entry the change made.
       </p>
+      {after === null && <p className="muted">The state after this change is not kept any more.</p>}
       {fields.length > 0 && (
         <table className="mem-field-changes">
           <caption>Field changes</caption>
@@ -80,7 +81,7 @@ export function VersionView({
           </tbody>
         </table>
       )}
-      {hasChange(rows) ? (
+      {after === null ? null : hasChange(rows) ? (
         <pre className="mem-diff" role="region" aria-label="Body changes" tabIndex={0}>
           {fold(rows, KEEP).map((row, index) =>
             row.kind === 'folded' ? (

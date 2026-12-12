@@ -117,6 +117,21 @@ describe('the history of an entry', () => {
     expect(await screen.findByText('The text did not change.')).toBeInTheDocument();
   });
 
+  it('says the state after a change is unknown when the next version is gone', async () => {
+    memoryServer({
+      [`GET ${VERSIONS}`]: () => list([row()]),
+      [`GET ${VERSIONS}/2`]: () => json(200, detail({ after: null })),
+    });
+    const user = userEvent.setup();
+    await openHistory(user);
+    await user.click(await screen.findByRole('button', { name: /Version 2/ }));
+    expect(
+      await screen.findByText('The state after this change is not kept any more.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('The text did not change.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Body changes' })).not.toBeInTheDocument();
+  });
+
   it('restores after a confirmation, from the version the entry has now', async () => {
     const api = memoryServer({
       [`GET ${VERSIONS}`]: () => list([row()]),

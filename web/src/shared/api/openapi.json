@@ -26633,13 +26633,19 @@
           {
             "type": "object",
             "required": [
-              "before",
-              "after"
+              "before"
             ],
             "properties": {
               "after": {
-                "$ref": "#/components/schemas/MemorySnapshotDto",
-                "description": "The entry the change produced: the next version, or the entry as it is now."
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/MemorySnapshotDto",
+                    "description": "The entry the change produced; absent when the next version is gone."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "before": {
                 "$ref": "#/components/schemas/MemorySnapshotDto",

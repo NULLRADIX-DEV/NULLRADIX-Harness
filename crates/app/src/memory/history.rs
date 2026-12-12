@@ -55,8 +55,8 @@ pub struct StoredVersion {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionDetail {
     pub stored: StoredVersion,
-    /// The state the change produced: the next version, or the entry as it is now.
-    pub after: MemorySnapshot,
+    /// The state the change produced; unknown when the next version is gone.
+    pub after: Option<MemorySnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +130,7 @@ impl MemoryService {
     ) -> Result<MemoryView, AppError> {
         actor.require_person("restoring a version of a memory entry")?;
         let id = parse_id(id)?;
+        self.stored(id).await?;
         let detail = self
             .repository
             .version(id, version)

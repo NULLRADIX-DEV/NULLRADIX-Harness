@@ -5804,8 +5804,7 @@ export interface components {
         };
         /** @description A version with the entry before and after its change. */
         MemoryVersionDto: components["schemas"]["MemoryVersionSummaryDto"] & {
-            /** @description The entry the change produced: the next version, or the entry as it is now. */
-            after: components["schemas"]["MemorySnapshotDto"];
+            after?: components["schemas"]["MemorySnapshotDto"] | null;
             /** @description The entry as it was before the change. */
             before: components["schemas"]["MemorySnapshotDto"];
         };

@@ -193,8 +193,8 @@ pub struct MemoryVersionDto {
     pub summary: MemoryVersionSummaryDto,
     /// The entry as it was before the change.
     pub before: MemorySnapshotDto,
-    /// The entry the change produced: the next version, or the entry as it is now.
-    pub after: MemorySnapshotDto,
+    /// The entry the change produced; absent when the next version is gone.
+    pub after: Option<MemorySnapshotDto>,
 }
 
 impl From<VersionDetail> for MemoryVersionDto {
@@ -202,7 +202,7 @@ impl From<VersionDetail> for MemoryVersionDto {
         Self {
             summary: detail.stored.summary.into(),
             before: detail.stored.before.into(),
-            after: detail.after.into(),
+            after: detail.after.map(Into::into),
         }
     }
 }

@@ -13,9 +13,9 @@ use nullradix_app::memory::{
 use nullradix_app::projects::ProjectService;
 use nullradix_app::{ChangeSignal, Clock, ErrorKind, SystemClock, UuidV7Generator};
 use nullradix_domain::{
-    ChangeKind, HISTORY_KEEP_DAYS, HISTORY_KEEP_VERSIONS, HISTORY_MAX_VERSIONS, Id, MemoryChanges,
-    MemoryDraft, MemoryEntry, MemoryKind, MemoryScope, MemoryState, Revision, Timestamp, Validity,
-    Version, VersionActor, Via,
+    Actor, ChangeKind, HISTORY_KEEP_DAYS, HISTORY_KEEP_VERSIONS, HISTORY_MAX_VERSIONS, Id,
+    MemoryChanges, MemoryDraft, MemoryEntry, MemoryKind, MemoryScope, MemoryState, Revision,
+    Timestamp, Validity, Version, VersionActor, Via,
 };
 use nullradix_store::Store;
 
@@ -33,9 +33,11 @@ impl Clock for MovingClock {
 struct Fixture {
     memory: MemoryService,
     projects: ProjectService,
+    boards: BoardService,
+    person: Actor,
     store: Arc<Store>,
     clock: Arc<AtomicI64>,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl Fixture {
@@ -79,9 +81,11 @@ async fn fixture() -> Fixture {
             signal,
         ),
         projects,
+        boards,
+        person,
         store,
         clock,
-        _dir: dir,
+        dir,
     }
 }
 
@@ -207,7 +211,7 @@ async fn every_change_keeps_the_old_state_with_who_when_and_the_version() {
         .unwrap();
     assert_eq!(detail.stored.before.title, "First");
     assert_eq!(detail.stored.before.body, "Line one\nLine two\n");
-    assert_eq!(detail.after.title, "Second");
+    assert_eq!(detail.after.unwrap().title, "Second");
 }
 
 #[tokio::test]
@@ -715,6 +719,163 @@ async fn a_restore_refuses_a_scope_whose_project_is_gone() {
     assert_eq!(refused.code(), "memory-version-scope-gone");
 }
 
+/// An entry on a new board of ARC, moved to global at once.
+async fn moved_off_a_board(fx: &Fixture) -> (String, nullradix_app::boards::BoardSummary, Version) {
+    let arc = fx.projects.list().await.unwrap().remove(0);
+    let board = fx
+        .boards
+        .create(arc.id(), "Extra", &fx.person)
+        .await
+        .unwrap();
+    let person = MemoryActor::Person;
+    let scoped = MemoryInput {
+        scope: ScopeInput {
+            scope: String::from("board"),
+            project: None,
+            board: Some(board.board.id().to_string()),
+        },
+        ..input("On the board")
+    };
+    let text = fx
+        .memory
+        .create(&person, &scoped)
+        .await
+        .unwrap()
+        .entry
+        .id()
+        .to_string();
+    let moved = fx
+        .memory
+        .update(
+            &person,
+            &text,
+            &MemoryPatch {
+                scope: Some(ScopeInput {
+                    scope: String::from("global"),
+                    ..ScopeInput::default()
+                }),
+                ..MemoryPatch::default()
+            },
+            Version::INITIAL,
+        )
+        .await
+        .unwrap();
+    (text, board, moved.entry.record().version)
+}
+
+#[tokio::test]
+async fn a_restore_refuses_a_scope_whose_board_is_gone() {
+    let fx = fixture().await;
+    let (text, board, version) = moved_off_a_board(&fx).await;
+    let arc = fx.projects.list().await.unwrap().remove(0);
+    fx.boards
+        .delete(
+            arc.id(),
+            board.board.id(),
+            board.board.version(),
+            false,
+            &fx.person,
+            false,
+        )
+        .await
+        .unwrap();
+    let refused = fx
+        .memory
+        .restore_version(&MemoryActor::Person, &text, Version::INITIAL, version)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "memory-version-scope-gone");
+}
+
+#[tokio::test]
+async fn a_restore_refuses_a_board_that_now_belongs_to_another_project() {
+    let fx = fixture().await;
+    let (text, _, version) = moved_off_a_board(&fx).await;
+    let other = fx.projects.create("OTH", "Other").await.unwrap();
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new().filename(fx.dir.path().join("nullradix.db")),
+        )
+        .await
+        .unwrap();
+    // the kept state names the board under another project
+    sqlx::query(
+        "UPDATE memory_versions SET state_json = json_set(state_json, '$.entry.project', ?)",
+    )
+    .bind(other.id().to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let refused = fx
+        .memory
+        .restore_version(&MemoryActor::Person, &text, Version::INITIAL, version)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "memory-version-scope-gone");
+}
+
+#[tokio::test]
+async fn a_restore_of_a_missing_entry_is_not_found() {
+    let fx = fixture().await;
+    let refused = fx
+        .memory
+        .restore_version(
+            &MemoryActor::Person,
+            &Id::<MemoryEntry>::from_uuid(uuid::Uuid::from_u128(7)).to_string(),
+            Version::INITIAL,
+            Version::INITIAL,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::NotFound);
+    assert_eq!(
+        refused.code(),
+        fx.memory
+            .versions(
+                &MemoryActor::Person,
+                &Id::<MemoryEntry>::from_uuid(uuid::Uuid::from_u128(7)).to_string(),
+                None,
+                None,
+            )
+            .await
+            .unwrap_err()
+            .code()
+    );
+}
+
+#[tokio::test]
+async fn the_state_after_a_change_is_unknown_when_the_next_version_is_gone() {
+    let fx = fixture().await;
+    let (text, id) = create(&fx, "First").await;
+    churn(&fx, &text, 3, START).await;
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new().filename(fx.dir.path().join("nullradix.db")),
+        )
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM memory_versions WHERE version = 2")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let gap = fx
+        .store
+        .version(id, Version::INITIAL)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(gap.after.is_none());
+    let next = fx
+        .store
+        .version(id, Version::from_stored(3))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(next.after.is_some());
+}
+
 #[tokio::test]
 async fn agents_neither_read_nor_restore_history() {
     let fx = fixture().await;
@@ -759,14 +920,14 @@ async fn the_detail_of_the_newest_version_ends_in_the_entry_as_it_is() {
         .unwrap()
         .unwrap();
     assert_eq!(stored.before.title, format!("Title {START} 1"));
-    assert_eq!(after.title, format!("Title {START} 2"));
+    assert_eq!(after.unwrap().title, format!("Title {START} 2"));
     let middle = fx
         .store
         .version(id, Version::from_stored(2))
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(middle.after.title, format!("Title {START} 1"));
+    assert_eq!(middle.after.unwrap().title, format!("Title {START} 1"));
     assert!(
         fx.store
             .version(id, Version::from_stored(9))

@@ -8,9 +8,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use nullradix_domain::{
     DISCOVERED_PER_AREA_MAX, DiscoveredSource, DiscoveryFinding, DiscoveryOrigin, DiscoveryState,
-    FolderRules, IMPORT_DEPTH_MAX, Id, MemoryScope, MemorySource, MemorySourceKind, Timestamp,
-    claude_folder_name, import_targets, judge_areas, parent_folder, path_key, resolve_import,
-    source_path,
+    FolderRules, IMPORT_DEPTH_MAX, Id, MemoryScope, MemorySource, MemorySourceKind, Revision,
+    Timestamp, claude_folder_name, import_targets, judge_areas, parent_folder, path_key,
+    resolve_import, source_path,
 };
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -977,7 +977,10 @@ impl MemorySourceService {
             }
         }
         for step in moves {
-            if let Err(error) = self.rescope(step.id, step.scope).await {
+            if let Err(error) = self
+                .rescope(&Revision::sync(step.id), step.id, step.scope)
+                .await
+            {
                 tracing::warn!(%error, path = %step.path, "cannot rescope a discovered source");
             }
         }

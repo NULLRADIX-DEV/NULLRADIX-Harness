@@ -1839,6 +1839,46 @@ async fn a_scope_move_that_fails_midway_is_finished_by_the_next_search() {
 }
 
 #[tokio::test]
+async fn a_scope_move_by_discovery_is_kept_under_the_sync_not_the_person() {
+    let world = world().await;
+    let repo = world.repo();
+    write(&repo, "CLAUDE.md", "# Root\n@docs/x.md\n");
+    write(&repo, "docs/x.md", "# X\nInside.\n");
+    world.set_projects(&[&repo]);
+    world.sources.discover().await.unwrap();
+    write(
+        &world.home(),
+        ".claude/CLAUDE.md",
+        "# Mine\n@../../work/arches/docs/x.md\n",
+    );
+    world.sources.discover().await.unwrap();
+    let scopes = world.entry_scopes().await;
+    assert!(
+        scopes
+            .iter()
+            .any(|(path, scope)| path.ends_with("x.md") && scope == "global"),
+        "{scopes:?}"
+    );
+    let actors: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT v.by_kind, v.by_id FROM memory_versions v
+         JOIN memory_entries e ON e.id = v.entry_id
+         JOIN memory_sources s ON s.id = e.source_id
+         WHERE s.path LIKE '%x.md'",
+    )
+    .fetch_all(&world.raw)
+    .await
+    .unwrap();
+    assert_ne!(actors.len(), 0);
+    assert!(
+        actors
+            .iter()
+            .all(|(kind, id)| kind == "agent"
+                && id.as_deref().is_some_and(|id| id.starts_with("sync:"))),
+        "{actors:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_source_only_waiting_projects_want_counts_for_nobody_until_one_is_approved() {
     let world = world().await;
     let (arches, bravo) = (world.repo(), world.other_repo());

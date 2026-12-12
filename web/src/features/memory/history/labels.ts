@@ -8,8 +8,8 @@ const CHANGES: Readonly<Record<ChangeKind, string>> = {
   confirm: 'Confirmed',
   reject: 'Rejected',
   archive: 'Archived',
-  restore: 'Restored from archive',
-  rollback: 'Version restored',
+  restore: 'Brought back from archive',
+  rollback: 'Restored an older version',
   sync: 'Synced',
   import: 'Imported',
 };

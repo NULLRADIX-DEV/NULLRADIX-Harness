@@ -274,8 +274,8 @@ pub(crate) async fn version(
         return Ok(None);
     };
     let (change, before) = decode(&row.state_json)?;
-    let next = sqlx::query_scalar!(
-        "SELECT state_json FROM memory_versions
+    let next = sqlx::query!(
+        "SELECT version, state_json FROM memory_versions
          WHERE entry_id = ? AND version > ? ORDER BY version LIMIT 1",
         entry,
         number,
@@ -283,10 +283,15 @@ pub(crate) async fn version(
     .fetch_optional(&mut *connection)
     .await
     .map_err(database)?;
+    // a pruned version in between leaves the state after the change unknown
     let after = match next {
-        Some(json) => decode(&json)?.1,
+        Some(row) if row.version == number + 1 => Some(decode(&row.state_json)?.1),
+        Some(_) => None,
         None => match load(connection, id).await? {
-            Some(view) => MemorySnapshot::of(view.entry.record()),
+            Some(view) if view.entry.record().version.value() == number + 1 => {
+                Some(MemorySnapshot::of(view.entry.record()))
+            }
+            Some(_) => None,
             None => return Ok(None),
         },
     };

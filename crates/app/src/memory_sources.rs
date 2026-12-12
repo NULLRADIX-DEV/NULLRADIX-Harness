@@ -541,13 +541,18 @@ impl MemorySourceService {
     }
 
     /// Moves a source to another scope; the entries it made follow unless the person moved them.
-    async fn rescope(&self, id: Id<MemorySource>, scope: MemoryScope) -> Result<(), AppError> {
+    async fn rescope(
+        &self,
+        revision: &Revision,
+        id: Id<MemorySource>,
+        scope: MemoryScope,
+    ) -> Result<(), AppError> {
         let current = self.stored(id).await?.source;
         let (old, version) = (current.record().scope, current.record().version);
         let now = self.clock.now();
         // the entries go first and the row last: a failure midway is mended by the next search
         for state in self.entries.source_files(id).await? {
-            let mut write = self.entries.begin(&Revision::person()).await?;
+            let mut write = self.entries.begin(revision).await?;
             let Some(entry) = write.source_entry(id, &state.path).await? else {
                 continue;
             };
