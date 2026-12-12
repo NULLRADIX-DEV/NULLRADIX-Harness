@@ -202,11 +202,13 @@ pub use interface_settings::{
     InterfacePatch, InterfaceSettings, RailHover, SetupStep, folded_fit,
 };
 pub use memory::{
-    MEMORY_BODY_MAX, MEMORY_DESCRIPTION_MAX, MEMORY_HOW_TO_APPLY_MAX, MEMORY_LINK_TARGET_MAX,
-    MEMORY_ORIGIN_REF_MAX, MEMORY_WHY_MAX, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError,
-    MemoryKind, MemoryOrigin, MemoryQuery, MemoryRecord, MemoryScope, MemoryState, SectionEntry,
-    SectionLimit, Validity, claude_code_writer, memory_body, memory_denied_tools, memory_note,
-    memory_section, memory_section_within, memory_tags, memory_title, memory_tools, memory_writer,
+    CONTEXT_BUDGET_DEFAULT, CONTEXT_BUDGET_MAX, CONTEXT_BUDGET_MIN, ContextPart, MEMORY_BODY_MAX,
+    MEMORY_DESCRIPTION_MAX, MEMORY_HOW_TO_APPLY_MAX, MEMORY_LINK_TARGET_MAX, MEMORY_ORIGIN_REF_MAX,
+    MEMORY_WHY_MAX, MemoryChanges, MemoryContext, MemoryDraft, MemoryEntry, MemoryError,
+    MemoryKind, MemoryOrigin, MemoryQuery, MemoryRecord, MemoryScope, MemoryState, PartForm,
+    SectionEntry, SectionLimit, Validity, claude_code_writer, estimate_tokens, memory_body,
+    memory_context, memory_denied_tools, memory_note, memory_section, memory_tags, memory_title,
+    memory_tools, memory_writer,
 };
 pub use memory_details::{
     MemoryDetails, MemoryLinkKind, OriginRef, OriginRefKind, SplitBody, memory_description,

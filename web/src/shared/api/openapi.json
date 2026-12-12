@@ -4650,6 +4650,148 @@
         }
       }
     },
+    "/api/v1/memory/context/{project}": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "memory_context_preview",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Id of the project.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What a session and a run of the project get; only the person reads it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContextPreviewDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/context/{project}/budget": {
+      "put": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "set_memory_context_budget",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Id of the project.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetContextBudget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The budget in force now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContextBudgetDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`memory-budget-invalid`: outside the range",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/memory/counts": {
       "get": {
         "tags": [
@@ -21844,6 +21986,174 @@
           }
         }
       },
+      "ContextBudgetDto": {
+        "type": "object",
+        "description": "The tokens the full entries of a project's context may take.",
+        "required": [
+          "tokens",
+          "custom",
+          "default",
+          "min",
+          "max"
+        ],
+        "properties": {
+          "custom": {
+            "type": "boolean",
+            "description": "False while the default applies."
+          },
+          "default": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "max": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "min": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "tokens": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The budget in force.",
+            "minimum": 0
+          }
+        }
+      },
+      "ContextFormDto": {
+        "type": "string",
+        "description": "How an entry reaches the text.",
+        "enum": [
+          "full",
+          "line"
+        ]
+      },
+      "ContextPartDto": {
+        "type": "object",
+        "description": "One entry of a text with the room it takes.",
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "form",
+          "tokens"
+        ],
+        "properties": {
+          "form": {
+            "$ref": "#/components/schemas/ContextFormDto"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MemoryKindDto"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tokens": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Estimated tokens, one per four characters.",
+            "minimum": 0
+          }
+        }
+      },
+      "ContextPreviewDto": {
+        "type": "object",
+        "description": "What a session and a run of a project get right now.",
+        "required": [
+          "projectId",
+          "budget",
+          "session",
+          "run"
+        ],
+        "properties": {
+          "budget": {
+            "$ref": "#/components/schemas/ContextBudgetDto"
+          },
+          "projectId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "run": {
+            "$ref": "#/components/schemas/ContextTextDto",
+            "description": "The Memory section a run prompt carries."
+          },
+          "session": {
+            "$ref": "#/components/schemas/ContextTextDto",
+            "description": "The hint lines and the Memory section; a real start adds the code map hint on top."
+          }
+        }
+      },
+      "ContextTextDto": {
+        "type": "object",
+        "description": "One text a start of work gets.",
+        "required": [
+          "text",
+          "tokens",
+          "size",
+          "limit",
+          "full",
+          "lines",
+          "leftOut",
+          "largest"
+        ],
+        "properties": {
+          "full": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Entries shown in full.",
+            "minimum": 0
+          },
+          "largest": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContextPartDto"
+            },
+            "description": "The parts taking the most tokens, largest first."
+          },
+          "leftOut": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Entries that fit neither way.",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The most `size` may be.",
+            "minimum": 0
+          },
+          "lines": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Entries shown as one index line.",
+            "minimum": 0
+          },
+          "size": {
+            "type": "integer",
+            "format": "int32",
+            "description": "UTF-16 units for a session, bytes for a run.",
+            "minimum": 0
+          },
+          "text": {
+            "type": "string",
+            "description": "Exactly what is handed over; empty when nothing is."
+          },
+          "tokens": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Estimated tokens of the text, one per four characters.",
+            "minimum": 0
+          }
+        }
+      },
       "ContextUsageDto": {
         "type": "object",
         "description": "Context use after the last answer, input and cache included.",
@@ -31152,6 +31462,22 @@
           "enabled": {
             "type": "boolean",
             "description": "Put the Claude part of the chosen theme into the Claude config folders, or take it out."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetContextBudget": {
+        "type": "object",
+        "description": "Sets or clears the budget.",
+        "properties": {
+          "budget": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Tokens for the full entries; `null` goes back to the default.",
+            "minimum": 0
           }
         },
         "additionalProperties": false

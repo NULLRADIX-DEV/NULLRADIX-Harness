@@ -921,6 +921,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/memory/context/{project}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["memory_context_preview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/context/{project}/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_memory_context_budget"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/memory/counts": {
         parameters: {
             query?: never;
@@ -4257,6 +4289,87 @@ export interface components {
             /** @description Version of the package. */
             version: string;
         };
+        /** @description The tokens the full entries of a project's context may take. */
+        ContextBudgetDto: {
+            /** @description False while the default applies. */
+            custom: boolean;
+            /** Format: int32 */
+            default: number;
+            /** Format: int32 */
+            max: number;
+            /** Format: int32 */
+            min: number;
+            /**
+             * Format: int32
+             * @description The budget in force.
+             */
+            tokens: number;
+        };
+        /**
+         * @description How an entry reaches the text.
+         * @enum {string}
+         */
+        ContextFormDto: "full" | "line";
+        /** @description One entry of a text with the room it takes. */
+        ContextPartDto: {
+            form: components["schemas"]["ContextFormDto"];
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["MemoryKindDto"];
+            title: string;
+            /**
+             * Format: int32
+             * @description Estimated tokens, one per four characters.
+             */
+            tokens: number;
+        };
+        /** @description What a session and a run of a project get right now. */
+        ContextPreviewDto: {
+            budget: components["schemas"]["ContextBudgetDto"];
+            /** Format: uuid */
+            projectId: string;
+            /** @description The Memory section a run prompt carries. */
+            run: components["schemas"]["ContextTextDto"];
+            /** @description The hint lines and the Memory section; a real start adds the code map hint on top. */
+            session: components["schemas"]["ContextTextDto"];
+        };
+        /** @description One text a start of work gets. */
+        ContextTextDto: {
+            /**
+             * Format: int32
+             * @description Entries shown in full.
+             */
+            full: number;
+            /** @description The parts taking the most tokens, largest first. */
+            largest: components["schemas"]["ContextPartDto"][];
+            /**
+             * Format: int32
+             * @description Entries that fit neither way.
+             */
+            leftOut: number;
+            /**
+             * Format: int32
+             * @description The most `size` may be.
+             */
+            limit: number;
+            /**
+             * Format: int32
+             * @description Entries shown as one index line.
+             */
+            lines: number;
+            /**
+             * Format: int32
+             * @description UTF-16 units for a session, bytes for a run.
+             */
+            size: number;
+            /** @description Exactly what is handed over; empty when nothing is. */
+            text: string;
+            /**
+             * Format: int32
+             * @description Estimated tokens of the text, one per four characters.
+             */
+            tokens: number;
+        };
         /** @description Context use after the last answer, input and cache included. */
         ContextUsageDto: {
             /** Format: int64 */
@@ -7254,6 +7367,14 @@ export interface components {
         SetClaudeTheme: {
             /** @description Put the Claude part of the chosen theme into the Claude config folders, or take it out. */
             enabled: boolean;
+        };
+        /** @description Sets or clears the budget. */
+        SetContextBudget: {
+            /**
+             * Format: int32
+             * @description Tokens for the full entries; `null` goes back to the default.
+             */
+            budget?: number | null;
         };
         SetPrompt: {
             /** @description The own template; blank goes back to the default. */
@@ -11992,6 +12113,117 @@ export interface operations {
                 };
             };
             /** @description Bad field or scope, or `memory-secret`: the title, body, why, how to apply, description or tags seem to hold a key, token, private key or password */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    memory_context_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the project. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What a session and a run of the project get; only the person reads it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContextPreviewDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_memory_context_budget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the project. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetContextBudget"];
+            };
+        };
+        responses: {
+            /** @description The budget in force now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContextBudgetDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-budget-invalid`: outside the range */
             422: {
                 headers: {
                     [name: string]: unknown;

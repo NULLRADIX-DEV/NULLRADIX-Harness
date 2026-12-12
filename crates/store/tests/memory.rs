@@ -699,17 +699,17 @@ async fn always_entries_reach_prompts_of_their_scope_only() {
     };
     let store: &dyn MemoryRepository = fx.store.as_ref();
     assert_eq!(
-        names(store.always_for(None, None, NOW).await.unwrap()),
-        ["Everywhere"]
+        names(store.prompt_entries(None, None, NOW).await.unwrap()),
+        ["Everywhere", "Plain"]
     );
     assert_eq!(
         names(
             store
-                .always_for(Some(fx.project), Some(fx.board), NOW)
+                .prompt_entries(Some(fx.project), Some(fx.board), NOW)
                 .await
                 .unwrap()
         ),
-        ["Everywhere", "Board only"]
+        ["Everywhere", "Board only", "Plain"]
     );
     let other = fx.projects.create("OTH", "Other").await.unwrap();
     let mut elsewhere = input("project", "Other project only", "x");
@@ -717,17 +717,22 @@ async fn always_entries_reach_prompts_of_their_scope_only() {
     elsewhere.always = true;
     fx.memory.create(&person, &elsewhere).await.unwrap();
     assert_eq!(
-        names(store.always_for(Some(other.id()), None, NOW).await.unwrap()),
-        ["Everywhere", "Other project only"]
+        names(
+            store
+                .prompt_entries(Some(other.id()), None, NOW)
+                .await
+                .unwrap()
+        ),
+        ["Everywhere", "Plain", "Other project only"]
     );
     assert_eq!(
         names(
             store
-                .always_for(Some(fx.project), Some(fx.board), NOW)
+                .prompt_entries(Some(fx.project), Some(fx.board), NOW)
                 .await
                 .unwrap()
         ),
-        ["Everywhere", "Board only"]
+        ["Everywhere", "Board only", "Plain"]
     );
     let section = fx
         .memory
@@ -735,7 +740,7 @@ async fn always_entries_reach_prompts_of_their_scope_only() {
         .await
         .unwrap()
         .unwrap();
-    assert!(section.contains("Board only") && !section.contains("Plain"));
+    assert!(section.contains("Board only") && !section.contains("Title: Plain"));
     assert!(!section.contains("Other project only"), "{section}");
     assert!(
         section.contains(&format!("scope=\"board {} of project ARC\"", fx.board)),
@@ -788,7 +793,7 @@ async fn always_entries_outside_their_validity_stay_out_of_prompts() {
     fx.memory.create(&MemoryActor::Person, &now).await.unwrap();
     let store: &dyn MemoryRepository = fx.store.as_ref();
     let titles: Vec<String> = store
-        .always_for(None, None, NOW)
+        .prompt_entries(None, None, NOW)
         .await
         .unwrap()
         .into_iter()
@@ -1151,4 +1156,164 @@ async fn a_write_of_the_day_before_does_not_hold_a_writer() {
         .await
         .unwrap();
     assert_eq!(first.entry.record().state, MemoryState::Active);
+}
+
+async fn remember(fx: &Fixture, scope: &str, title: &str, body: &str, always: bool) {
+    let mut entry = input(scope, title, body);
+    entry.scope.project = (scope == "project").then(|| String::from("ARC"));
+    entry.always = always;
+    fx.memory
+        .create(&MemoryActor::Person, &entry)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_preview_shows_what_a_session_and_a_run_get_and_follows_the_budget() {
+    let fx = fixture().await;
+    let person = MemoryActor::Person;
+    for n in 0..3 {
+        remember(
+            &fx,
+            "project",
+            &format!("Always {n}"),
+            &"a".repeat(2000),
+            true,
+        )
+        .await;
+    }
+    remember(&fx, "global", "Quiet", "Found by id.", false).await;
+    let preview = fx
+        .memory
+        .context_preview(&person, fx.project)
+        .await
+        .unwrap();
+    assert!(!preview.budget.custom);
+    assert_eq!(
+        preview.budget.tokens,
+        nullradix_domain::CONTEXT_BUDGET_DEFAULT
+    );
+    assert_eq!((preview.run.full, preview.run.lines), (3, 1));
+    assert!(preview.run.text.contains("Title: Always 0"));
+    assert!(preview.run.text.contains("[knowledge] Quiet: Found by id."));
+    assert!(preview.session.text.starts_with("NULLRADIX memory:"));
+    assert!(preview.session.text.contains("## Memory"));
+    assert_eq!(
+        preview.run.tokens,
+        preview.run.text.chars().count().div_ceil(4)
+    );
+    assert!(preview.run.largest[0].tokens >= preview.run.largest[1].tokens);
+    assert_eq!(preview.run.limit, 32 * 1024);
+
+    // 3 blocks of about 550 tokens: a budget for two moves the third to a line
+    let set = fx
+        .memory
+        .set_context_budget(&person, fx.project, Some(1300))
+        .await
+        .unwrap();
+    assert_eq!((set.tokens, set.custom), (1300, true));
+    let again = fx
+        .memory
+        .context_preview(&person, fx.project)
+        .await
+        .unwrap();
+    assert_eq!((again.run.full, again.run.lines), (2, 2));
+    assert_eq!((again.session.full, again.session.lines), (2, 2));
+    // the section a run prompt carries is the same text, built under the same budget
+    let section = fx
+        .memory
+        .prompt_section(Some(fx.project), None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(section, again.run.text);
+    // another project keeps the default
+    let other = fx.projects.create("OTH", "Other").await.unwrap();
+    let theirs = fx
+        .memory
+        .context_preview(&person, other.id())
+        .await
+        .unwrap();
+    assert!(!theirs.budget.custom);
+
+    let reset = fx
+        .memory
+        .set_context_budget(&person, fx.project, None)
+        .await
+        .unwrap();
+    assert!(!reset.custom);
+    let last = fx
+        .memory
+        .context_preview(&person, fx.project)
+        .await
+        .unwrap();
+    assert_eq!(last.run.full, 3);
+}
+
+#[tokio::test]
+async fn only_the_person_reads_the_preview_and_sets_a_budget_inside_the_range() {
+    let fx = fixture().await;
+    let agent = MemoryActor::Agent { writer: None };
+    assert_eq!(
+        fx.memory
+            .context_preview(&agent, fx.project)
+            .await
+            .unwrap_err()
+            .code(),
+        "decision-needs-person"
+    );
+    assert_eq!(
+        fx.memory
+            .set_context_budget(&agent, fx.project, Some(1000))
+            .await
+            .unwrap_err()
+            .code(),
+        "decision-needs-person"
+    );
+    for tokens in [0, 199, 50_001] {
+        let refused = fx
+            .memory
+            .set_context_budget(&MemoryActor::Person, fx.project, Some(tokens))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), "memory-budget-invalid", "{tokens}");
+    }
+    for tokens in [200, 50_000] {
+        fx.memory
+            .set_context_budget(&MemoryActor::Person, fx.project, Some(tokens))
+            .await
+            .unwrap();
+    }
+    let gone = Id::<Project>::from_uuid(uuid::Uuid::from_u128(9));
+    let missing = fx
+        .memory
+        .context_preview(&MemoryActor::Person, gone)
+        .await
+        .unwrap_err();
+    assert_eq!(missing.code(), "project-not-found");
+}
+
+#[tokio::test]
+async fn a_damaged_budget_row_reads_as_the_default_and_a_save_repairs_it() {
+    let fx = fixture().await;
+    sqlx::query("INSERT INTO settings (key, value, version, updated_at) VALUES ('memory-context', '[1]', 1, 0)")
+        .execute(&fx.raw)
+        .await
+        .unwrap();
+    let preview = fx
+        .memory
+        .context_preview(&MemoryActor::Person, fx.project)
+        .await
+        .unwrap();
+    assert!(!preview.budget.custom);
+    fx.memory
+        .set_context_budget(&MemoryActor::Person, fx.project, Some(900))
+        .await
+        .unwrap();
+    let after = fx
+        .memory
+        .context_preview(&MemoryActor::Person, fx.project)
+        .await
+        .unwrap();
+    assert_eq!(after.budget.tokens, 900);
 }

@@ -2,9 +2,10 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use nullradix_app::memory::{
-    AreaCount, GraphFilter, GraphLookup, GraphNode, GraphRows, MATCH_END, MATCH_START,
-    MemoryCursor, MemoryFilter, MemoryPage, MemoryRepository, MemorySummary, MemoryView,
-    MemoryWrite, ScopeFilter, SourceFileState, VersionDetail, VersionPage, WriteTotals, missing,
+    AreaCount, CONTEXT_BUDGET_FEED_ID, GraphFilter, GraphLookup, GraphNode, GraphRows, MATCH_END,
+    MATCH_START, MemoryCursor, MemoryFilter, MemoryPage, MemoryRepository, MemorySummary,
+    MemoryView, MemoryWrite, ScopeFilter, SourceFileState, VersionDetail, VersionPage, WriteTotals,
+    missing,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
@@ -18,6 +19,31 @@ use uuid::Uuid;
 
 use crate::error::{database, missed_guard};
 use crate::{Store, StoreError, change_feed, memory_history};
+
+/// Key of the row in the settings table that holds the context budgets of the projects.
+const BUDGET_KEY: &str = "memory-context";
+
+/// The budgets a stored row holds by project id; a row that does not parse holds none.
+fn budgets_in(text: &str) -> std::collections::BTreeMap<String, usize> {
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|value| {
+            value.get("budgets")?.as_object().map(|map| {
+                map.iter()
+                    .filter_map(|(key, value)| {
+                        Some((key.clone(), usize::try_from(value.as_u64()?).ok()?))
+                    })
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
+}
+
+fn budget_of(text: &str, project: Id<Project>) -> Option<usize> {
+    budgets_in(text)
+        .get(&project.as_uuid().to_string())
+        .copied()
+}
 
 /// Characters of a body a list shows.
 const EXCERPT_CHARS: i64 = 300;
@@ -1064,7 +1090,7 @@ impl MemoryRepository for Store {
             .collect()
     }
 
-    async fn always_for(
+    async fn prompt_entries(
         &self,
         project: Option<Id<Project>>,
         board: Option<Id<Board>>,
@@ -1076,7 +1102,7 @@ impl MemoryRepository for Store {
         let at = now.as_millis();
         let seqs = sqlx::query_scalar!(
             r#"SELECT seq AS "seq!: i64" FROM memory_entries
-               WHERE always = 1 AND state = 'active'
+               WHERE state = 'active'
                  AND (valid_from IS NULL OR valid_from <= ?3)
                  AND (valid_until IS NULL OR valid_until > ?3)
                  AND (scope = 'global'
@@ -1102,9 +1128,64 @@ impl MemoryRepository for Store {
                     MemoryScope::Project(own) => project == Some(own),
                     MemoryScope::Board { board: own, .. } => board == Some(own),
                 };
-                place && record.always && record.kind.in_prompts() && view.entry.in_force(now)
+                place && record.kind.in_prompts() && view.entry.in_force(now)
             })
             .collect())
+    }
+
+    async fn context_budget(&self, project: Id<Project>) -> Result<Option<usize>, AppError> {
+        let mut read = self.reader.acquire().await.map_err(database)?;
+        let text = sqlx::query_scalar!("SELECT value FROM settings WHERE key = ?", BUDGET_KEY)
+            .fetch_optional(&mut *read)
+            .await
+            .map_err(database)?;
+        Ok(text.and_then(|text| budget_of(&text, project)))
+    }
+
+    async fn set_context_budget(
+        &self,
+        project: Id<Project>,
+        budget: Option<usize>,
+        at: Timestamp,
+    ) -> Result<Option<Change>, AppError> {
+        let mut write = self.begin().await?;
+        let before = sqlx::query_scalar!("SELECT value FROM settings WHERE key = ?", BUDGET_KEY)
+            .fetch_optional(&mut *write)
+            .await
+            .map_err(database)?;
+        let mut budgets = before.as_deref().map_or_else(Default::default, budgets_in);
+        let key = project.as_uuid().to_string();
+        if budgets.get(&key).copied() == budget {
+            return Ok(None);
+        }
+        match budget {
+            Some(tokens) => budgets.insert(key, tokens),
+            None => budgets.remove(&key),
+        };
+        let text = serde_json::json!({ "budgets": budgets }).to_string();
+        let millis = at.as_millis();
+        sqlx::query!(
+            "INSERT INTO settings (key, value, version, updated_at) VALUES (?, ?, 1, ?)
+             ON CONFLICT (key) DO UPDATE
+                 SET value = excluded.value, version = version + 1,
+                     updated_at = excluded.updated_at",
+            BUDGET_KEY,
+            text,
+            millis,
+        )
+        .execute(&mut *write)
+        .await
+        .map_err(database)?;
+        let change = change_feed::record(
+            &mut write,
+            Entity::Setting,
+            CONTEXT_BUDGET_FEED_ID,
+            ChangeOp::Update,
+            at,
+        )
+        .await?;
+        write.commit().await.map_err(database)?;
+        Ok(Some(change))
     }
 
     async fn source_files(

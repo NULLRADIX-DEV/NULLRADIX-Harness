@@ -39,6 +39,7 @@ mod mcp;
 mod mcp_code;
 mod mcp_docs;
 mod memory;
+mod memory_context;
 mod memory_history;
 mod memory_sources;
 mod merge;
@@ -246,6 +247,10 @@ pub use memory::{
     CreateMemory, DecideMemory, MemoryAreaCount, MemoryCounts, MemoryDto, MemoryEdgeKindDto,
     MemoryGraphDto, MemoryGraphEdge, MemoryGraphNode, MemoryKindDto, MemoryList, MemoryOriginDto,
     MemoryScopeDto, MemoryStateDto, MemorySummaryDto, MemoryVersion, UpdateMemory, ValidityDto,
+};
+pub use memory_context::{
+    ContextBudgetDto, ContextFormDto, ContextPartDto, ContextPreviewDto, ContextTextDto,
+    SetContextBudget,
 };
 pub use memory_history::{
     MemoryActorDto, MemoryActorKindDto, MemoryChangeKindDto, MemorySnapshotDto, MemoryVersionDto,
@@ -572,6 +577,12 @@ fn memory_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(mcp::mcp))
 }
 
+fn memory_context_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(memory_context::memory_context_preview))
+        .routes(routes!(memory_context::set_memory_context_budget))
+}
+
 fn memory_history_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(memory_history::list_memory_versions))
@@ -879,6 +890,7 @@ fn routes() -> OpenApiRouter<ApiState> {
         .merge(dispatcher_routes())
         .merge(memory_source_routes())
         .merge(memory_history_routes())
+        .merge(memory_context_routes())
         .merge(known_value_routes())
         .merge(search_routes())
         .merge(doc_routes())

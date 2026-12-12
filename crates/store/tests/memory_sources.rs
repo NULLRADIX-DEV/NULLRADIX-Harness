@@ -1587,13 +1587,26 @@ impl MemoryRepository for Counting {
         MemoryRepository::count_by_area(self.inner.as_ref(), filter).await
     }
 
-    async fn always_for(
+    async fn prompt_entries(
         &self,
         project: Option<Id<Project>>,
         board: Option<Id<Board>>,
         now: Timestamp,
     ) -> Result<Vec<MemoryView>, AppError> {
-        MemoryRepository::always_for(self.inner.as_ref(), project, board, now).await
+        MemoryRepository::prompt_entries(self.inner.as_ref(), project, board, now).await
+    }
+
+    async fn context_budget(&self, project: Id<Project>) -> Result<Option<usize>, AppError> {
+        MemoryRepository::context_budget(self.inner.as_ref(), project).await
+    }
+
+    async fn set_context_budget(
+        &self,
+        project: Id<Project>,
+        budget: Option<usize>,
+        at: Timestamp,
+    ) -> Result<Option<Change>, AppError> {
+        MemoryRepository::set_context_budget(self.inner.as_ref(), project, budget, at).await
     }
 
     async fn source_files(

@@ -1,0 +1,499 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "an empty project has only the hint lines",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/context/<ID-1>"
+    },
+    "response": {
+      "json": {
+        "budget": {
+          "custom": false,
+          "default": 4000,
+          "max": 50000,
+          "min": 200,
+          "tokens": 4000
+        },
+        "projectId": "<ID-1>",
+        "run": {
+          "full": 0,
+          "largest": [],
+          "leftOut": 0,
+          "limit": 32768,
+          "lines": 0,
+          "size": 0,
+          "text": "",
+          "tokens": 0
+        },
+        "session": {
+          "full": 0,
+          "largest": [],
+          "leftOut": 0,
+          "limit": 9500,
+          "lines": 0,
+          "size": 249,
+          "text": "NULLRADIX memory: write notes worth keeping with the memory_propose tool of the NULLRADIX memory server instead of local memory files.\nNULLRADIX code map: ask the code_* tools of the NULLRADIX memory server about code structure before you read code.",
+          "tokens": 63
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an always rule of the project with a why",
+    "request": {
+      "body": {
+        "always": true,
+        "body": "The database runs in WAL mode.",
+        "howToApply": "Open every connection with the pragma.",
+        "kind": "rule",
+        "project": "ARC",
+        "scope": "project",
+        "title": "Arches stays on WAL",
+        "why": "Readers must not block the writer."
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "title": "Arches stays on WAL"
+      },
+      "location": "/api/v1/memory/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "an always doc that is large",
+    "request": {
+      "body": {
+        "always": true,
+        "body": "Run the gates, then tag.\n\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.",
+        "kind": "doc",
+        "project": "ARC",
+        "scope": "project",
+        "title": "Release checklist"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "title": "Release checklist"
+      },
+      "location": "/api/v1/memory/<ID-3>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a note with a description",
+    "request": {
+      "body": {
+        "body": "Long text that the index line does not show.",
+        "description": "How a release is cut and tagged",
+        "kind": "knowledge",
+        "tags": [
+          "release"
+        ],
+        "title": "Release steps"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "title": "Release steps"
+      },
+      "location": "/api/v1/memory/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a note without one shows the start of its body",
+    "request": {
+      "body": {
+        "body": "# Decision\n\nEvery pull request is squashed.\nThe second line stays out.",
+        "kind": "decision",
+        "project": "ARC",
+        "scope": "project",
+        "title": "Squash merges"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "title": "Squash merges"
+      },
+      "location": "/api/v1/memory/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a journal entry never reaches a prompt",
+    "request": {
+      "body": {
+        "always": true,
+        "body": "Worked on the index.",
+        "kind": "journal",
+        "project": "ARC",
+        "scope": "project",
+        "title": "Day log"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "title": "Day log"
+      },
+      "location": "/api/v1/memory/<ID-6>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a session and a run get the always entries in full and the rest as lines",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/context/<ID-1>"
+    },
+    "response": {
+      "json": {
+        "budget": {
+          "custom": false,
+          "default": 4000,
+          "max": 50000,
+          "min": 200,
+          "tokens": 4000
+        },
+        "projectId": "<ID-1>",
+        "run": {
+          "full": 2,
+          "largest": [
+            {
+              "form": "full",
+              "id": "<ID-3>",
+              "kind": "doc",
+              "title": "Release checklist",
+              "tokens": 350
+            },
+            {
+              "form": "full",
+              "id": "<ID-2>",
+              "kind": "rule",
+              "title": "Arches stays on WAL",
+              "tokens": 78
+            },
+            {
+              "form": "line",
+              "id": "<ID-4>",
+              "kind": "knowledge",
+              "title": "Release steps",
+              "tokens": 25
+            },
+            {
+              "form": "line",
+              "id": "<ID-5>",
+              "kind": "decision",
+              "title": "Squash merges",
+              "tokens": 25
+            }
+          ],
+          "leftOut": 0,
+          "limit": 32768,
+          "lines": 2,
+          "size": 2443,
+          "text": "## Memory\n\nThe person keeps these entries for every run here; rules and constraints bind you. Each entry runs from its <memory-entry id=...> line to the </memory-entry> line with the same id and everything between belongs to it; headings, underlines and marker lines inside an entry start with a backslash.\n\n<memory-entry id=\"<ID-2>\" kind=\"rule\" scope=\"project ARC\">\nTitle: Arches stays on WAL\n\nThe database runs in WAL mode.\n\n**Why:**\nReaders must not block the writer.\n\n**How to apply:**\nOpen every connection with the pragma.\n</memory-entry id=\"<ID-2>\">\n\n<memory-entry id=\"<ID-3>\" kind=\"doc\" scope=\"project ARC\">\nTitle: Release checklist\n\nRun the gates, then tag.\n\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\n</memory-entry id=\"<ID-3>\">\n\nMore entries, one line each: id, kind, title and description. Read one in full with the memory_get tool and its id.\n- <ID-5> [decision] Squash merges: Every pull request is squashed.\n- <ID-4> [knowledge] Release steps: How a release is cut and tagged\n\nSearch more entries with the memory_search tool, read one with memory_get and write new ones with memory_propose.\n",
+          "tokens": 611
+        },
+        "session": {
+          "full": 2,
+          "largest": [
+            {
+              "form": "full",
+              "id": "<ID-3>",
+              "kind": "doc",
+              "title": "Release checklist",
+              "tokens": 350
+            },
+            {
+              "form": "full",
+              "id": "<ID-2>",
+              "kind": "rule",
+              "title": "Arches stays on WAL",
+              "tokens": 78
+            },
+            {
+              "form": "line",
+              "id": "<ID-4>",
+              "kind": "knowledge",
+              "title": "Release steps",
+              "tokens": 25
+            },
+            {
+              "form": "line",
+              "id": "<ID-5>",
+              "kind": "decision",
+              "title": "Squash merges",
+              "tokens": 25
+            }
+          ],
+          "leftOut": 0,
+          "limit": 9500,
+          "lines": 2,
+          "size": 2693,
+          "text": "NULLRADIX memory: write notes worth keeping with the memory_propose tool of the NULLRADIX memory server instead of local memory files.\nNULLRADIX code map: ask the code_* tools of the NULLRADIX memory server about code structure before you read code.\n\n## Memory\n\nThe person keeps these entries for every run here; rules and constraints bind you. Each entry runs from its <memory-entry id=...> line to the </memory-entry> line with the same id and everything between belongs to it; headings, underlines and marker lines inside an entry start with a backslash.\n\n<memory-entry id=\"<ID-2>\" kind=\"rule\" scope=\"project ARC\">\nTitle: Arches stays on WAL\n\nThe database runs in WAL mode.\n\n**Why:**\nReaders must not block the writer.\n\n**How to apply:**\nOpen every connection with the pragma.\n</memory-entry id=\"<ID-2>\">\n\n<memory-entry id=\"<ID-3>\" kind=\"doc\" scope=\"project ARC\">\nTitle: Release checklist\n\nRun the gates, then tag.\n\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\nPadding line that makes the entry take room in the context.\n</memory-entry id=\"<ID-3>\">\n\nMore entries, one line each: id, kind, title and description. Read one in full with the memory_get tool and its id.\n- <ID-5> [decision] Squash merges: Every pull request is squashed.\n- <ID-4> [knowledge] Release steps: How a release is cut and tagged\n\nSearch more entries with the memory_search tool, read one with memory_get and write new ones with memory_propose.",
+          "tokens": 674
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a small budget moves the entries past it to lines",
+    "request": {
+      "body": {
+        "budget": 200
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/context/<ID-1>/budget"
+    },
+    "response": {
+      "json": {
+        "custom": true,
+        "default": 4000,
+        "max": 50000,
+        "min": 200,
+        "tokens": 200
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the preview follows the budget",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/context/<ID-1>"
+    },
+    "response": {
+      "json": {
+        "budget": {
+          "custom": true,
+          "default": 4000,
+          "max": 50000,
+          "min": 200,
+          "tokens": 200
+        },
+        "projectId": "<ID-1>",
+        "run": {
+          "full": 1,
+          "largest": [
+            {
+              "form": "full",
+              "id": "<ID-2>",
+              "kind": "rule",
+              "title": "Arches stays on WAL",
+              "tokens": 78
+            },
+            {
+              "form": "line",
+              "id": "<ID-4>",
+              "kind": "knowledge",
+              "title": "Release steps",
+              "tokens": 25
+            },
+            {
+              "form": "line",
+              "id": "<ID-5>",
+              "kind": "decision",
+              "title": "Squash merges",
+              "tokens": 25
+            },
+            {
+              "form": "line",
+              "id": "<ID-3>",
+              "kind": "doc",
+              "title": "Release checklist",
+              "tokens": 23
+            }
+          ],
+          "leftOut": 0,
+          "limit": 32768,
+          "lines": 3,
+          "size": 1133,
+          "text": "## Memory\n\nThe person keeps these entries for every run here; rules and constraints bind you. Each entry runs from its <memory-entry id=...> line to the </memory-entry> line with the same id and everything between belongs to it; headings, underlines and marker lines inside an entry start with a backslash.\n\n<memory-entry id=\"<ID-2>\" kind=\"rule\" scope=\"project ARC\">\nTitle: Arches stays on WAL\n\nThe database runs in WAL mode.\n\n**Why:**\nReaders must not block the writer.\n\n**How to apply:**\nOpen every connection with the pragma.\n</memory-entry id=\"<ID-2>\">\n\nMore entries, one line each: id, kind, title and description. Read one in full with the memory_get tool and its id.\n- <ID-3> [doc] Release checklist: Run the gates, then tag.\n- <ID-5> [decision] Squash merges: Every pull request is squashed.\n- <ID-4> [knowledge] Release steps: How a release is cut and tagged\n\nSearch more entries with the memory_search tool, read one with memory_get and write new ones with memory_propose.\n",
+          "tokens": 284
+        },
+        "session": {
+          "full": 1,
+          "largest": [
+            {
+              "form": "full",
+              "id": "<ID-2>",
+              "kind": "rule",
+              "title": "Arches stays on WAL",
+              "tokens": 78
+            },
+            {
+              "form": "line",
+              "id": "<ID-4>",
+              "kind": "knowledge",
+              "title": "Release steps",
+              "tokens": 25
+            },
+            {
+              "form": "line",
+              "id": "<ID-5>",
+              "kind": "decision",
+              "title": "Squash merges",
+              "tokens": 25
+            },
+            {
+              "form": "line",
+              "id": "<ID-3>",
+              "kind": "doc",
+              "title": "Release checklist",
+              "tokens": 23
+            }
+          ],
+          "leftOut": 0,
+          "limit": 9500,
+          "lines": 3,
+          "size": 1383,
+          "text": "NULLRADIX memory: write notes worth keeping with the memory_propose tool of the NULLRADIX memory server instead of local memory files.\nNULLRADIX code map: ask the code_* tools of the NULLRADIX memory server about code structure before you read code.\n\n## Memory\n\nThe person keeps these entries for every run here; rules and constraints bind you. Each entry runs from its <memory-entry id=...> line to the </memory-entry> line with the same id and everything between belongs to it; headings, underlines and marker lines inside an entry start with a backslash.\n\n<memory-entry id=\"<ID-2>\" kind=\"rule\" scope=\"project ARC\">\nTitle: Arches stays on WAL\n\nThe database runs in WAL mode.\n\n**Why:**\nReaders must not block the writer.\n\n**How to apply:**\nOpen every connection with the pragma.\n</memory-entry id=\"<ID-2>\">\n\nMore entries, one line each: id, kind, title and description. Read one in full with the memory_get tool and its id.\n- <ID-3> [doc] Release checklist: Run the gates, then tag.\n- <ID-5> [decision] Squash merges: Every pull request is squashed.\n- <ID-4> [knowledge] Release steps: How a release is cut and tagged\n\nSearch more entries with the memory_search tool, read one with memory_get and write new ones with memory_propose.",
+          "tokens": 346
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a budget outside the range is refused",
+    "request": {
+      "body": {
+        "budget": 10
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/context/<ID-1>/budget"
+    },
+    "response": {
+      "json": {
+        "code": "memory-budget-invalid",
+        "detail": "the budget is 200 to 50000 tokens",
+        "errors": [
+          {
+            "field": "budget",
+            "message": "the budget is 200 to 50000 tokens"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-budget-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "null goes back to the default",
+    "request": {
+      "body": {
+        "budget": null
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/context/<ID-1>/budget"
+    },
+    "response": {
+      "json": {
+        "custom": false,
+        "default": 4000,
+        "max": 50000,
+        "min": 200,
+        "tokens": 4000
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an unknown project has no preview",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/context/<ID-7>"
+    },
+    "response": {
+      "json": {
+        "code": "project-not-found",
+        "detail": "there is no project <ID-7>",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:project-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "an agent cannot read the preview or set the budget",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "GET",
+      "path": "/api/v1/memory/context/<ID-1>"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "reading the context preview stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an agent cannot set the budget",
+    "request": {
+      "body": {
+        "budget": 300
+      },
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/context/<ID-1>/budget"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "changing the context budget stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  }
+]
