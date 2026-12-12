@@ -36,6 +36,8 @@ pub enum MemorySourceKind {
     DocRepo,
     /// The `memory` folders of Claude Code; the front matter decides the kind.
     ClaudeMemory,
+    /// Skill folders; each skill is a doc entry.
+    Skills,
 }
 
 impl MemorySourceKind {
@@ -54,7 +56,7 @@ impl MemorySourceKind {
     pub const fn folder_rules(self) -> Option<FolderRules> {
         match self {
             Self::ClaudeMd => None,
-            Self::DocRepo => Some(FolderRules {
+            Self::DocRepo | Self::Skills => Some(FolderRules {
                 skip_dirs: &[".git", "node_modules"],
                 skip_files: &[],
                 only_in_dir: None,
@@ -91,7 +93,7 @@ pub enum SourceError {
     PathNetwork,
     #[error("device paths are refused; use a plain folder or file path")]
     PathDevice,
-    #[error("source kind {0} is invalid; allowed: claude-md, doc-repo, claude-memory")]
+    #[error("source kind {0} is invalid; allowed: claude-md, doc-repo, claude-memory, skills")]
     InvalidKind(String),
 }
 
@@ -520,7 +522,7 @@ pub fn parse_source_file(
     let (front, after) = SourceFrontMatter::split(text);
     let entry_kind = match kind {
         MemorySourceKind::ClaudeMd => MemoryKind::Rule,
-        MemorySourceKind::DocRepo => MemoryKind::Doc,
+        MemorySourceKind::DocRepo | MemorySourceKind::Skills => MemoryKind::Doc,
         MemorySourceKind::ClaudeMemory => memory_file_kind(&front),
     };
     Ok(SourceEntry {
@@ -632,6 +634,11 @@ mod tests {
         assert_eq!(MemorySourceKind::ClaudeMd.as_str(), "claude-md");
         assert_eq!(MemorySourceKind::DocRepo.as_str(), "doc-repo");
         assert_eq!(MemorySourceKind::ClaudeMemory.as_str(), "claude-memory");
+        assert_eq!(MemorySourceKind::Skills.as_str(), "skills");
+        assert_eq!(
+            MemorySourceKind::parse("skills"),
+            Ok(MemorySourceKind::Skills)
+        );
         assert_eq!(
             MemorySourceKind::parse("zip"),
             Err(SourceError::InvalidKind(String::from("zip")))

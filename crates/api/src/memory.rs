@@ -33,6 +33,7 @@ pub enum MemoryKindDto {
     Knowledge,
     Doc,
     Experience,
+    Journal,
 }
 
 impl From<MemoryKind> for MemoryKindDto {
@@ -44,6 +45,7 @@ impl From<MemoryKind> for MemoryKindDto {
             MemoryKind::Knowledge => Self::Knowledge,
             MemoryKind::Doc => Self::Doc,
             MemoryKind::Experience => Self::Experience,
+            MemoryKind::Journal => Self::Journal,
         }
     }
 }

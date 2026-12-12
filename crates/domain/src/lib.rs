@@ -34,6 +34,7 @@ mod image;
 mod inbox;
 mod interface_settings;
 mod memory;
+mod memory_details;
 mod memory_discovery;
 mod memory_graph;
 mod memory_source;
@@ -200,10 +201,15 @@ pub use interface_settings::{
     InterfacePatch, InterfaceSettings, RailHover, SetupStep, folded_fit,
 };
 pub use memory::{
-    MEMORY_BODY_MAX, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind,
-    MemoryOrigin, MemoryQuery, MemoryRecord, MemoryScope, MemoryState, SectionEntry, SectionLimit,
-    Validity, claude_code_writer, memory_body, memory_denied_tools, memory_note, memory_section,
-    memory_section_within, memory_tags, memory_title, memory_tools, memory_writer,
+    MEMORY_BODY_MAX, MEMORY_DESCRIPTION_MAX, MEMORY_HOW_TO_APPLY_MAX, MEMORY_LINK_TARGET_MAX,
+    MEMORY_ORIGIN_REF_MAX, MEMORY_WHY_MAX, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError,
+    MemoryKind, MemoryOrigin, MemoryQuery, MemoryRecord, MemoryScope, MemoryState, SectionEntry,
+    SectionLimit, Validity, claude_code_writer, memory_body, memory_denied_tools, memory_note,
+    memory_section, memory_section_within, memory_tags, memory_title, memory_tools, memory_writer,
+};
+pub use memory_details::{
+    MemoryDetails, MemoryLinkKind, OriginRef, OriginRefKind, memory_description,
+    memory_how_to_apply, memory_link_target, memory_why,
 };
 pub use memory_discovery::{
     DISCOVERED_PER_AREA_MAX, DiscoveredSource, DiscoveryFinding, DiscoveryOrigin, DiscoveryState,

@@ -372,6 +372,24 @@ async fn a_doc_repo_becomes_doc_entries_without_git_and_node_modules() {
 }
 
 #[tokio::test]
+async fn a_skills_source_is_stored_read_back_and_makes_doc_entries() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "review/SKILL.md", "# Review\nSteps\n");
+    let source = add(&fx, "skills", dir.path()).await;
+    assert_eq!(source.source.record().kind, MemorySourceKind::Skills);
+    let stored: String = sqlx::query_scalar("SELECT kind FROM memory_sources")
+        .fetch_one(&fx.raw)
+        .await
+        .unwrap();
+    assert_eq!(stored, "skills");
+    assert_eq!(sync(&fx, &source).await.report.added, 1);
+    let skill = entry(&fx, &source, "review/SKILL.md").await;
+    assert_eq!(skill.kind, MemoryKind::Doc);
+    assert_eq!(skill.origin, MemoryOrigin::File);
+}
+
+#[tokio::test]
 async fn a_changed_file_replaces_title_and_body_but_keeps_what_the_person_set() {
     let fx = fixture().await;
     let dir = tempfile::tempdir().unwrap();
