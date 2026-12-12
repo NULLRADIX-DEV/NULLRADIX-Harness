@@ -111,6 +111,27 @@ fn entry_sql(
 /// The old schema with projects, a board, two sources and four entries, the newest one deleted.
 async fn old_database() -> SqlitePool {
     let pool = pool().await;
+    fill_old_database(&pool).await;
+    pool
+}
+
+async fn file_pool(path: &std::path::Path) -> SqlitePool {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(true)
+        .foreign_keys(true);
+    SqlitePoolOptions::new()
+        .min_connections(1)
+        .max_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .connect_with(options)
+        .await
+        .unwrap()
+}
+
+async fn fill_old_database(pool: &SqlitePool) {
+    let pool = pool.clone();
     before_migration().run(&pool).await.unwrap();
     run(
         &pool,
@@ -204,7 +225,6 @@ async fn old_database() -> SqlitePool {
     )
     .await;
     run(&pool, "DELETE FROM memory_entries WHERE seq = 4").await;
-    pool
 }
 
 async fn entry_snapshot(pool: &SqlitePool) -> Vec<String> {
@@ -663,4 +683,253 @@ async fn a_project_may_hold_its_normalized_remote_and_the_remote_is_indexed() {
     .unwrap()
     .get("detail");
     assert!(detail.contains("ix_projects_remote_url"), "{detail}");
+}
+
+const SCRIPT: &str = include_str!("../migrations/20261212000000_memory_v2.sql");
+
+async fn schema_snapshot(pool: &SqlitePool) -> Vec<String> {
+    strings(
+        pool,
+        "SELECT type || ':' || name || ':' || tbl_name || ':' || ifnull(sql, '') \
+         FROM sqlite_master ORDER BY 1",
+    )
+    .await
+}
+
+async fn new_table_rows(pool: &SqlitePool) -> Vec<String> {
+    let mut rows = Vec::new();
+    for sql in [
+        "SELECT json_array(hex(entry_id), version, state_json, by_kind, by_id, created_at) \
+         FROM memory_versions ORDER BY 1",
+        "SELECT json_array(hex(entry_id), count, last_used_at) FROM memory_usage ORDER BY 1",
+        "SELECT json_array(query, scope, count, last_seen_at) FROM memory_search_gaps ORDER BY 1",
+        "SELECT json_array(id, hex(from_entry), kind, hex(to_entry), target, created_at) \
+         FROM memory_links ORDER BY 1",
+        "SELECT name || ':' || seq FROM sqlite_sequence ORDER BY 1",
+    ] {
+        rows.extend(strings(pool, sql).await);
+    }
+    rows
+}
+
+#[tokio::test]
+async fn a_crash_before_sqlx_records_the_migration_makes_a_rerun_that_loses_nothing() {
+    let pool = old_database().await;
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    let (a, b) = (id(0x21), id(0x22));
+    run(
+        &pool,
+        &format!(
+            "INSERT INTO memory_versions (entry_id, version, state_json, by_kind, created_at) \
+             VALUES ({a}, 1, '{{}}', 'person', 10)"
+        ),
+    )
+    .await;
+    run(
+        &pool,
+        &format!("INSERT INTO memory_usage (entry_id, count, last_used_at) VALUES ({a}, 3, 9)"),
+    )
+    .await;
+    run(
+        &pool,
+        "INSERT INTO memory_search_gaps (query, scope, last_seen_at) VALUES ('wal', 'global', 9)",
+    )
+    .await;
+    run(
+        &pool,
+        &format!(
+            "INSERT INTO memory_links (from_entry, kind, to_entry, created_at) \
+             VALUES ({b}, 'supersedes', {a}, 5)"
+        ),
+    )
+    .await;
+    let entries = entry_snapshot(&pool).await;
+    let sources = source_snapshot(&pool).await;
+    let schema = schema_snapshot(&pool).await;
+    let rows = new_table_rows(&pool).await;
+
+    for _ in 0..2 {
+        // the script ran and committed, but the record of it never reached the table
+        run(
+            &pool,
+            &format!("DELETE FROM _sqlx_migrations WHERE version = {MIGRATION}"),
+        )
+        .await;
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+        assert_eq!(entry_snapshot(&pool).await, entries);
+        assert_eq!(source_snapshot(&pool).await, sources);
+        assert_eq!(new_table_rows(&pool).await, rows);
+        assert_eq!(schema_snapshot(&pool).await, schema);
+        assert_eq!(hits(&pool, "wal").await, [1]);
+        assert_eq!(hits(&pool, "hooks").await, [3]);
+        run(
+            &pool,
+            "INSERT INTO memory_search (memory_search) VALUES ('integrity-check')",
+        )
+        .await;
+        assert_eq!(
+            number(&pool, "SELECT count(*) FROM pragma_foreign_key_check").await,
+            0
+        );
+        assert_eq!(number(&pool, "PRAGMA foreign_keys").await, 1);
+        assert_eq!(
+            number(
+                &pool,
+                &format!("SELECT count(*) FROM _sqlx_migrations WHERE version = {MIGRATION} AND success = 1")
+            )
+            .await,
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_script_alone_runs_twice_on_an_upgraded_database() {
+    let pool = old_database().await;
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    let entries = entry_snapshot(&pool).await;
+    for _ in 0..2 {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(SCRIPT.to_owned()))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    assert_eq!(entry_snapshot(&pool).await, entries);
+    assert_eq!(hits(&pool, "wal").await, [1]);
+}
+
+#[tokio::test]
+async fn tables_left_by_an_earlier_attempt_do_not_block_the_upgrade() {
+    let pool = old_database().await;
+    run(&pool, "CREATE TABLE memory_entries_new (x INTEGER)").await;
+    run(&pool, "CREATE TABLE memory_sources_new (y INTEGER)").await;
+    let entries = entry_snapshot(&pool).await;
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    assert_eq!(entry_snapshot(&pool).await, entries);
+    assert_eq!(
+        number(
+            &pool,
+            "SELECT count(*) FROM sqlite_master WHERE name IN ('memory_entries_new', 'memory_sources_new')"
+        )
+        .await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn a_dangling_row_of_another_table_does_not_block_the_upgrade() {
+    let pool = old_database().await;
+    run(&pool, "PRAGMA foreign_keys = OFF").await;
+    run(
+        &pool,
+        &format!(
+            "INSERT INTO boards (id, project_id, name, owner_id, created_at, updated_at) \
+             VALUES ({}, {}, 'Orphan', {}, 1, 1)",
+            id(0x50),
+            id(0x77),
+            id(0xa0)
+        ),
+    )
+    .await;
+    run(&pool, "PRAGMA foreign_keys = ON").await;
+    let entries = entry_snapshot(&pool).await;
+
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+    assert_eq!(entry_snapshot(&pool).await, entries);
+    assert_eq!(
+        number(
+            &pool,
+            "SELECT count(*) FROM pragma_foreign_key_check('boards')"
+        )
+        .await,
+        1,
+        "the unrelated row is left as it was"
+    );
+}
+
+#[tokio::test]
+async fn a_dangling_source_reference_stops_the_upgrade_and_a_retry_after_the_fix_works() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nullradix.db");
+    let pool = file_pool(&path).await;
+    fill_old_database(&pool).await;
+    run(&pool, "PRAGMA foreign_keys = OFF").await;
+    run(
+        &pool,
+        &format!(
+            "UPDATE memory_entries SET source_id = {} WHERE seq = 1",
+            id(0x66)
+        ),
+    )
+    .await;
+    run(&pool, "PRAGMA foreign_keys = ON").await;
+    let entries = entry_snapshot(&pool).await;
+    let sources = source_snapshot(&pool).await;
+    let schema = schema_snapshot(&pool).await;
+    let applied = number(&pool, "SELECT count(*) FROM _sqlx_migrations").await;
+
+    let failed = sqlx::migrate!("./migrations").run(&pool).await;
+    assert!(
+        failed.is_err(),
+        "a dangling reference must stop the upgrade"
+    );
+    // the daemon exits on this error; closing the connection ends the open transaction
+    pool.close().await;
+
+    let pool = file_pool(&path).await;
+    assert_eq!(
+        schema_snapshot(&pool).await,
+        schema,
+        "the database is unchanged"
+    );
+    assert_eq!(entry_snapshot(&pool).await, entries);
+    assert_eq!(source_snapshot(&pool).await, sources);
+    assert_eq!(
+        number(&pool, "SELECT count(*) FROM _sqlx_migrations").await,
+        applied
+    );
+    assert_eq!(
+        number(
+            &pool,
+            &format!("SELECT count(*) FROM _sqlx_migrations WHERE version = {MIGRATION}")
+        )
+        .await,
+        0,
+        "nothing records the failed migration"
+    );
+    assert_eq!(number(&pool, "PRAGMA foreign_keys").await, 1);
+
+    run(
+        &pool,
+        "UPDATE memory_entries SET source_id = NULL WHERE seq = 1",
+    )
+    .await;
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+    assert_eq!(
+        number(&pool, "SELECT count(*) FROM memory_entries").await,
+        3
+    );
+    assert_eq!(hits(&pool, "wal").await, [1]);
+    assert_eq!(
+        number(
+            &pool,
+            &format!(
+                "SELECT count(*) FROM _sqlx_migrations WHERE version = {MIGRATION} AND success = 1"
+            )
+        )
+        .await,
+        1
+    );
+    run(
+        &pool,
+        &format!(
+            "INSERT INTO memory_sources (id, kind, path, scope, created_at, updated_at) \
+             VALUES ({}, 'skills', '/skills', 'global', 1, 1)",
+            id(0x12)
+        ),
+    )
+    .await;
 }

@@ -1,11 +1,18 @@
 -- no-transaction
 -- memory v2 (plans/v1/memory.md, Extensions of 2026-12-02): the journal kind, the skills source kind,
--- more entry fields, version history, usage, search gaps, links and the project remote.
+-- more entry fields, version history, usage, search gaps and links; the project remote follows in
+-- the next migration, which sqlx applies and records in one transaction.
 -- Rebuilds memory_sources and memory_entries (sqlite.org/lang_altertable.html) with foreign keys off
 -- so no referencing row changes; the search index keeps its rowids, since seq is copied.
+-- sqlx records a no-transaction migration after the script's own COMMIT, so a crash in between
+-- runs the script again: every step works on a finished database too. The rebuild then copies the
+-- old columns only, and the new ones are still empty because the daemon writes none before the
+-- migrations are done.
 PRAGMA foreign_keys = OFF;
 
 BEGIN IMMEDIATE;
+
+DROP TABLE IF EXISTS memory_sources_new;
 
 CREATE TABLE memory_sources_new (
   id             BLOB PRIMARY KEY CHECK (length(id) = 16),
@@ -36,6 +43,8 @@ FROM memory_sources;
 DROP TABLE memory_sources;
 
 ALTER TABLE memory_sources_new RENAME TO memory_sources;
+
+DROP TABLE IF EXISTS memory_entries_new;
 
 CREATE TABLE memory_entries_new (
   -- rowid of the search index, never reused
@@ -127,7 +136,7 @@ CREATE TRIGGER memory_entries_au AFTER UPDATE OF title, body, tags ON memory_ent
 END;
 
 -- the old state of an entry before each change; pruned after 90 days or beyond 50 versions
-CREATE TABLE memory_versions (
+CREATE TABLE IF NOT EXISTS memory_versions (
   entry_id   BLOB NOT NULL REFERENCES memory_entries (id) ON DELETE CASCADE,
   version    INTEGER NOT NULL CHECK (version >= 1),
   state_json TEXT NOT NULL CHECK (json_valid(state_json)),
@@ -139,16 +148,16 @@ CREATE TABLE memory_versions (
 ) STRICT;
 
 -- the age cut of the pruning; the primary key serves the count cut per entry
-CREATE INDEX ix_memory_versions_created ON memory_versions (created_at);
+CREATE INDEX IF NOT EXISTS ix_memory_versions_created ON memory_versions (created_at);
 
-CREATE TABLE memory_usage (
+CREATE TABLE IF NOT EXISTS memory_usage (
   entry_id     BLOB PRIMARY KEY REFERENCES memory_entries (id) ON DELETE CASCADE,
   count        INTEGER NOT NULL DEFAULT 0 CHECK (count >= 0),
   last_used_at INTEGER NOT NULL
 ) STRICT;
 
 -- searches without a hit
-CREATE TABLE memory_search_gaps (
+CREATE TABLE IF NOT EXISTS memory_search_gaps (
   query        TEXT NOT NULL CHECK (length(query) BETWEEN 1 AND 500),
   scope        TEXT NOT NULL CHECK (length(scope) BETWEEN 1 AND 200),
   count        INTEGER NOT NULL DEFAULT 1 CHECK (count >= 1),
@@ -156,10 +165,10 @@ CREATE TABLE memory_search_gaps (
   PRIMARY KEY (query, scope)
 ) STRICT;
 
-CREATE INDEX ix_memory_search_gaps_seen ON memory_search_gaps (last_seen_at DESC);
+CREATE INDEX IF NOT EXISTS ix_memory_search_gaps_seen ON memory_search_gaps (last_seen_at DESC);
 
 -- an entry replaces another, or points at a symbol or a file of the code map
-CREATE TABLE memory_links (
+CREATE TABLE IF NOT EXISTS memory_links (
   id         INTEGER PRIMARY KEY,
   from_entry BLOB NOT NULL REFERENCES memory_entries (id) ON DELETE CASCADE,
   kind       TEXT NOT NULL CHECK (kind IN ('supersedes', 'symbol', 'file')),
@@ -170,21 +179,20 @@ CREATE TABLE memory_links (
       OR (kind <> 'supersedes' AND to_entry IS NULL AND target IS NOT NULL))
 ) STRICT;
 
-CREATE UNIQUE INDEX ux_memory_links_entry ON memory_links (from_entry, to_entry)
+CREATE UNIQUE INDEX IF NOT EXISTS ux_memory_links_entry ON memory_links (from_entry, to_entry)
   WHERE kind = 'supersedes';
-CREATE UNIQUE INDEX ux_memory_links_code ON memory_links (from_entry, kind, target)
+CREATE UNIQUE INDEX IF NOT EXISTS ux_memory_links_code ON memory_links (from_entry, kind, target)
   WHERE kind <> 'supersedes';
-CREATE INDEX ix_memory_links_to ON memory_links (to_entry) WHERE to_entry IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_memory_links_to ON memory_links (to_entry) WHERE to_entry IS NOT NULL;
 -- the entries that point at a symbol or file, for the code map to mark them
-CREATE INDEX ix_memory_links_target ON memory_links (kind, target) WHERE target IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_memory_links_target ON memory_links (kind, target) WHERE target IS NOT NULL;
 
--- the normalized git remote URL; folders of one repository land in one project
-ALTER TABLE projects ADD COLUMN remote_url TEXT CHECK (length(remote_url) BETWEEN 1 AND 2000);
-
-CREATE INDEX ix_projects_remote_url ON projects (remote_url) WHERE remote_url IS NOT NULL;
-
--- overflows and aborts when a reference dangles
-SELECT abs(-9223372036854775807 - 1) FROM pragma_foreign_key_check LIMIT 1;
+-- each overflows and aborts when a reference of its table dangles; other tables cannot block this
+SELECT abs(-9223372036854775807 - 1) FROM pragma_foreign_key_check('memory_sources') LIMIT 1;
+SELECT abs(-9223372036854775807 - 1) FROM pragma_foreign_key_check('memory_entries') LIMIT 1;
+SELECT abs(-9223372036854775807 - 1) FROM pragma_foreign_key_check('memory_versions') LIMIT 1;
+SELECT abs(-9223372036854775807 - 1) FROM pragma_foreign_key_check('memory_usage') LIMIT 1;
+SELECT abs(-9223372036854775807 - 1) FROM pragma_foreign_key_check('memory_links') LIMIT 1;
 
 COMMIT;
 
