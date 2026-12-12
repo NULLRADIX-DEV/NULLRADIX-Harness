@@ -257,7 +257,26 @@ describe('BoardPage', () => {
     failing = false;
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await screen.findByText('Back again');
-    expect(document.querySelector('.db-columns')).toHaveFocus();
+    const tickets = screen.getByRole('group', { name: 'Tickets' });
+    expect(tickets).toHaveFocus();
+    await userEvent.tab();
+    expect(tickets).not.toHaveAttribute('tabindex');
+  });
+
+  it('puts the focus on Clear filters when the retried tickets match no filter', async () => {
+    const { api } = boardServer({ entries: [entry(ticket({ title: 'Back again' }))] });
+    let failing = true;
+    api.set('GET /api/v1/cards', () =>
+      failing
+        ? json(500, { title: 'broken' })
+        : json(200, { items: [cardOf(ticket({ title: 'Back again' }))] }),
+    );
+    renderApp('/board?q=zzz');
+    await screen.findByText('Could not load the tickets.');
+    failing = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('No tickets match these filters');
+    expect(screen.getByRole('button', { name: 'Clear filters' })).toHaveFocus();
   });
 
   it('keeps the focus on Try again when the retry fails too', async () => {

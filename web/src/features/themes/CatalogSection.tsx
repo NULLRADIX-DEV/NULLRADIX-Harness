@@ -373,7 +373,7 @@ export function CatalogSection() {
           </li>
         ))}
       </ul>
-      {removing && (
+      {removing && items.some((item) => item.id === removing.id) && (
         <RemoveSourceDialog
           source={removing}
           version={sources.data?.version ?? 0}

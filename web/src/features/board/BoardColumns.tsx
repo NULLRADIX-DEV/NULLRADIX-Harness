@@ -18,6 +18,7 @@ import {
   type DragEvent,
   type FocusEvent,
 } from 'react';
+import { focusTransient } from '../../shared/lib/focus';
 import type { Board } from '../boards/queries';
 import type { HostAttributes } from '../../shared/ui/SlotHost';
 import { COLUMN_LABELS, byColumn } from '../tickets/labels';
@@ -663,13 +664,13 @@ export function BoardColumns({
   );
   // Try again swaps the alert for the skeleton; the focus follows to what the retry brings
   const retried = useRef(false);
-  const failure = useRef<HTMLDivElement | null>(null);
+  const landing = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     if (!retried.current || status === 'pending') return;
     retried.current = false;
-    const target =
-      status === 'error' ? failure.current?.querySelector('button') : container.current;
-    target?.focus();
+    const button = landing.current?.querySelector('button');
+    if (button) button.focus();
+    else if (container.current) focusTransient(container.current);
   }, [status]);
   const move = useCardMove(board.id, onOpen);
   const bulk = useBulk(board.id);
@@ -882,7 +883,7 @@ export function BoardColumns({
   }
   if (status === 'error') {
     return (
-      <div ref={failure}>
+      <div ref={landing} className="db-landing">
         <Alert
           tone="danger"
           title="Could not load the tickets."
@@ -897,17 +898,20 @@ export function BoardColumns({
   const empty = filtering && data.length > 0 && columns.every((c) => !shown?.get(c)?.length);
   if (empty) {
     return (
-      <EmptyState
-        className="db-filter-empty"
-        title="No tickets match these filters"
-        action={<PlainButton onClick={onClearFilter}>Clear filters</PlainButton>}
-      />
+      <div ref={landing} className="db-landing">
+        <EmptyState
+          className="db-filter-empty"
+          title="No tickets match these filters"
+          action={<PlainButton onClick={onClearFilter}>Clear filters</PlainButton>}
+        />
+      </div>
     );
   }
   return (
     <div
       ref={mountBoard}
-      tabIndex={-1}
+      role="group"
+      aria-label="Tickets"
       className="columns db-columns"
       style={template}
       data-density={density}

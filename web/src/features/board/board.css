@@ -59,9 +59,13 @@
   padding: 2px 2px var(--space-2);
 }
 
-/* it takes the focus after a retry, not a tab stop */
+/* it takes the focus after a retry; the focus ring would only frame the whole board */
 .db-columns:focus {
   outline: none;
+}
+
+.db-landing {
+  display: contents;
 }
 
 .column {

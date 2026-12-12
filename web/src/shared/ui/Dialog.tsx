@@ -8,6 +8,7 @@ import {
   type SubmitEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { focusTransient } from '../lib/focus';
 import { PlainButton } from './Button';
 import { useSlotted } from './useSlotted';
 import './dialog.css';
@@ -29,19 +30,25 @@ function focusables(node: HTMLElement): HTMLElement[] {
 const MODALS = '[data-modal]';
 
 // The part of the page around an opener; it takes the focus when the opener cannot.
-const REGION = 'section, [role="region"], main';
+const REGION = 'section, [role="region"]';
+
+// Hidden and inert controls cannot take the focus.
+function usable(node: HTMLElement): boolean {
+  if (node.closest('[inert]')) return false;
+  return typeof node.checkVisibility !== 'function' || node.checkVisibility();
+}
 
 // The first enabled control after the opener, else the region itself.
-function fallbackFocus(opener: HTMLElement, region: HTMLElement | null): HTMLElement | null {
-  if (!region?.isConnected) return null;
+function focusAround(opener: HTMLElement, region: HTMLElement | null) {
+  if (!region?.isConnected) return;
   const after = opener.isConnected
     ? focusables(region).find(
-        (item) => opener.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING,
+        (item) =>
+          opener.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING && usable(item),
       )
     : undefined;
-  if (after) return after;
-  if (!region.hasAttribute('tabindex')) region.tabIndex = -1;
-  return region;
+  if (after) after.focus();
+  else focusTransient(region);
 }
 
 // Whether a dialog of this component holds the page right now.
@@ -114,10 +121,12 @@ export function Dialog({
         below.focus();
         return;
       }
-      // nothing else holds the page: the part around the opener, not the body
-      if (opener instanceof HTMLElement && opener !== document.body) {
-        fallbackFocus(opener, region)?.focus();
-      }
+      // a parent that restores the focus itself, or a control that took it, goes first
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (active && active !== document.body) return;
+        if (opener instanceof HTMLElement && opener !== document.body) focusAround(opener, region);
+      });
     };
   }, [opener, region]);
 
