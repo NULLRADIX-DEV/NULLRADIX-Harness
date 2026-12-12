@@ -283,6 +283,7 @@ impl Store {
         Ok(Some(Self {
             writer: pool.clone(),
             reader: pool,
+            anchor: None,
         }))
     }
 

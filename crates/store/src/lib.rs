@@ -86,6 +86,8 @@ const READERS: u32 = 8;
 pub struct Store {
     writer: SqlitePool,
     reader: SqlitePool,
+    /// A held connection that keeps a shared in-memory database alive; none for a file.
+    anchor: Option<SqlitePool>,
 }
 
 impl Store {
@@ -106,7 +108,11 @@ impl Store {
             .connect_with(writer_options)
             .await?;
         match Self::readers_after_migrating(&writer, base).await {
-            Ok(reader) => Ok(Self { writer, reader }),
+            Ok(reader) => Ok(Self {
+                writer,
+                reader,
+                anchor: None,
+            }),
             Err(error) => {
                 // a pool left open holds the file, and Windows then refuses to move or remove it
                 writer.close().await;
@@ -128,12 +134,25 @@ impl Store {
             .await?)
     }
 
-    /// Private in-memory database for tests.
+    /// In-memory database of its own for tests, which survives a closed connection.
     pub async fn in_memory() -> Result<Self, StoreError> {
+        // a named shared-cache database lives while one connection to it is open
+        let name = format!(
+            "file:nullradix-{}?mode=memory&cache=shared",
+            uuid::Uuid::now_v7().simple()
+        );
         let options = SqliteConnectOptions::new()
-            .in_memory(true)
+            .filename(name)
             .foreign_keys(true)
             .busy_timeout(BUSY_TIMEOUT);
+        // the connection that only holds the database; the pool below may lose and reopen its own
+        let anchor = SqlitePoolOptions::new()
+            .min_connections(1)
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(options.clone())
+            .await?;
         // the one connection is shared; a stalled machine must not turn waiting into failing
         let pool = SqlitePoolOptions::new()
             .min_connections(1)
@@ -147,12 +166,16 @@ impl Store {
         Ok(Self {
             writer: pool.clone(),
             reader: pool,
+            anchor: Some(anchor),
         })
     }
 
     pub async fn close(&self) {
         self.reader.close().await;
         self.writer.close().await;
+        if let Some(anchor) = &self.anchor {
+            anchor.close().await;
+        }
     }
 
     /// Write transaction taking the lock up front instead of failing on upgrade.
@@ -163,6 +186,8 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use sqlx::Connection;
+
     use super::*;
 
     #[tokio::test]
@@ -179,6 +204,78 @@ mod tests {
             .unwrap();
         assert_eq!(mode, "wal");
         assert_eq!(foreign_keys, 1);
+        store.close().await;
+    }
+
+    async fn table_count(pool: &SqlitePool) -> Result<i64, sqlx::Error> {
+        sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE type = 'table'")
+            .fetch_one(pool)
+            .await
+    }
+
+    #[tokio::test]
+    async fn an_in_memory_store_keeps_its_tables_when_its_connection_closes() {
+        let store = Store::in_memory().await.unwrap();
+        let before = table_count(&store.writer).await.unwrap();
+        assert!(before > 0);
+        // the pool opens a new connection for the next query, as after a dropped query
+        let connection = store.writer.acquire().await.unwrap();
+        connection.detach().close().await.unwrap();
+        assert_eq!(table_count(&store.writer).await.unwrap(), before);
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn an_in_memory_store_keeps_its_tables_when_queries_are_dropped_midway() {
+        let store = Store::in_memory().await.unwrap();
+        let before = table_count(&store.writer).await.unwrap();
+        for step in 0..300u64 {
+            let wait = Duration::from_micros(step * 5);
+            let scan = async {
+                for _ in 0..5 {
+                    let _ = sqlx::query("SELECT * FROM sqlite_master")
+                        .fetch_all(&store.writer)
+                        .await;
+                }
+            };
+            let _ = tokio::time::timeout(wait, scan).await;
+        }
+        assert_eq!(table_count(&store.writer).await.unwrap(), before);
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn in_memory_stores_do_not_see_each_other() {
+        let first = Store::in_memory().await.unwrap();
+        let second = Store::in_memory().await.unwrap();
+        sqlx::query("CREATE TABLE only_in_the_first (id INTEGER)")
+            .execute(&first.writer)
+            .await
+            .unwrap();
+        let seen: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM sqlite_master WHERE name = 'only_in_the_first'",
+        )
+        .fetch_one(&second.writer)
+        .await
+        .unwrap();
+        assert_eq!(seen, 0);
+        first.close().await;
+        second.close().await;
+    }
+
+    #[tokio::test]
+    async fn an_in_memory_store_applies_foreign_keys_and_the_busy_timeout() {
+        let store = Store::in_memory().await.unwrap();
+        let foreign_keys: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+            .fetch_one(&store.reader)
+            .await
+            .unwrap();
+        let busy: i64 = sqlx::query_scalar("PRAGMA busy_timeout")
+            .fetch_one(&store.reader)
+            .await
+            .unwrap();
+        assert_eq!(foreign_keys, 1);
+        assert_eq!(busy, i64::try_from(BUSY_TIMEOUT.as_millis()).unwrap());
         store.close().await;
     }
 
