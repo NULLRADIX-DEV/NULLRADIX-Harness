@@ -248,6 +248,153 @@ describe('Dialog focus', () => {
     });
   });
 
+  describe('without an opener to return to', () => {
+    function Section({ vanishes, inert = false }: { vanishes: boolean; inert?: boolean }) {
+      const [open, setOpen] = useState(false);
+      const [pending, setPending] = useState(false);
+      const [gone, setGone] = useState(false);
+      return (
+        <section aria-label="Things">
+          <h2>Things</h2>
+          {!gone && (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => {
+                setOpen(true);
+                setPending(true);
+              }}
+            >
+              Open
+            </button>
+          )}
+          <div {...(inert ? { inert: true } : {})}>
+            <button type="button">Middle</button>
+          </div>
+          <button type="button">Next</button>
+          {open && (
+            <Dialog labelledBy="inner" onEscape={vi.fn()} onSubmit={vi.fn()} plain>
+              <h2 id="inner">Inner</h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setGone(vanishes);
+                }}
+              >
+                Done
+              </button>
+            </Dialog>
+          )}
+        </section>
+      );
+    }
+
+    async function openAndFinish() {
+      await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Done' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: 'Inner' })).not.toBeInTheDocument();
+      });
+    }
+
+    it('moves the focus to the next enabled control when the opener is disabled', async () => {
+      render(<Section vanishes={false} />);
+      await openAndFinish();
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Middle' })).toHaveFocus();
+      });
+    });
+
+    it('skips an inert control on the way', async () => {
+      render(<Section vanishes={false} inert />);
+      await openAndFinish();
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Next' })).toHaveFocus();
+      });
+    });
+
+    it('moves the focus to the section when the opener is gone, and leaves no tabindex', async () => {
+      render(<Section vanishes />);
+      await openAndFinish();
+      const region = screen.getByRole('region', { name: 'Things' });
+      await waitFor(() => {
+        expect(region).toHaveFocus();
+      });
+      await userEvent.click(screen.getByRole('button', { name: 'Next' }));
+      expect(region).not.toHaveAttribute('tabindex');
+    });
+
+    it('leaves the focus to a parent that restores it while the dialog closes', async () => {
+      function Panel({ onClose }: { onClose: () => void }) {
+        useEffect(
+          () => () => {
+            // as a card that comes back after Undo: it takes the focus only from the page
+            setTimeout(() => {
+              if (document.activeElement === document.body)
+                document.getElementById('card')?.focus();
+            }, 0);
+          },
+          [],
+        );
+        return (
+          <Dialog labelledBy="panel" onEscape={onClose} onSubmit={vi.fn()} plain>
+            <h2 id="panel">Panel</h2>
+            <button type="button" onClick={onClose}>
+              Close
+            </button>
+          </Dialog>
+        );
+      }
+      function Host() {
+        const [open, setOpen] = useState(false);
+        const [used, setUsed] = useState(false);
+        return (
+          <>
+            <button id="card" type="button">
+              Card
+            </button>
+            <section aria-label="Things">
+              <button
+                type="button"
+                disabled={used}
+                onClick={() => {
+                  setOpen(true);
+                  setUsed(true);
+                }}
+              >
+                Open
+              </button>
+            </section>
+            {open && (
+              <Panel
+                onClose={() => {
+                  setOpen(false);
+                }}
+              />
+            )}
+          </>
+        );
+      }
+      render(<Host />);
+      await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Close' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: 'Panel' })).not.toBeInTheDocument();
+      });
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Card' })).toHaveFocus();
+      });
+      // a frame later the fallback has had its turn
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      });
+      expect(screen.getByRole('button', { name: 'Card' })).toHaveFocus();
+    });
+  });
+
   it('does not take the focus while it rests on the page between two controls', async () => {
     const dialog = open(
       <>
