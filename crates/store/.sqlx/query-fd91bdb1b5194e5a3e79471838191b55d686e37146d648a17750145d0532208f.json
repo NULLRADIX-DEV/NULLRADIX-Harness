@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE projects SET remote_url = ? WHERE id = ? AND remote_url IS NOT ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "fd91bdb1b5194e5a3e79471838191b55d686e37146d648a17750145d0532208f"
+}

@@ -458,9 +458,33 @@ describe('MemorySourcesSection', () => {
     const panel = await section();
     await userEvent.click(await panel.findByRole('button', { name: 'Find sources' }));
     expect(
-      await screen.findByText('Search done: 7 found, 5 new, 1 gone, 1 skipped: link.'),
+      await screen.findByText('Search done: 7 found, 5 new, 1 gone, 1 skipped: 1 link.'),
     ).toBeInTheDocument();
     expect(api.requests('POST /api/v1/memory/sources/discover')).toHaveLength(1);
+  });
+
+  it('counts the skipped places by reason', async () => {
+    fakeApi({
+      [LIST]: () => json(200, { items: [] }),
+      'POST /api/v1/memory/sources/discover': () =>
+        json(200, {
+          found: 2,
+          added: 0,
+          missing: 0,
+          skipped: [
+            { path: '/tmp/a/memory', reason: 'temp' },
+            { path: '/tmp/b/memory', reason: 'temp' },
+            { path: '/home/anna/.claude/projects/c/memory', reason: 'empty' },
+            { path: '/home/anna/.claude/CLAUDE.md', reason: 'link' },
+          ],
+        }),
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: 'Find sources' }));
+    expect(
+      await screen.findByText('Search done: 2 found, 0 new, 4 skipped: 2 temp, 1 empty, 1 link.'),
+    ).toBeInTheDocument();
   });
 
   it('turns the search off and offers a reset when the saved switches are damaged', async () => {

@@ -19,6 +19,9 @@ pub struct ProjectDto {
     pub created_at: i64,
     pub updated_at: i64,
     pub version: i64,
+    /// Normalized git remote of the project's checkout, such as `github.com/acme/arches`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_url: Option<String>,
 }
 
 impl From<Project> for ProjectDto {
@@ -30,6 +33,7 @@ impl From<Project> for ProjectDto {
             created_at: project.created_at().as_millis(),
             updated_at: project.updated_at().as_millis(),
             version: project.version().value(),
+            remote_url: project.remote_url().map(str::to_owned),
         }
     }
 }

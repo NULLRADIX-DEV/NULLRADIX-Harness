@@ -4,9 +4,9 @@ use std::path::Path;
 
 use async_trait::async_trait;
 use nullradix_app::memory_sources::{
-    DISCOVERY_FEED_ID, DISCOVERY_KEY, DiscoveryEdit, DiscoveryFiles, DiscoveryRepository,
-    FileListing, FileText, FoundFiles, MemorySourceRepository, SourceCounts, SourceFiles,
-    SourceProblem, SourceView, SyncRecord, path_taken, source_missing,
+    ClaudeFolder, DISCOVERY_FEED_ID, DISCOVERY_KEY, DiscoveryEdit, DiscoveryFiles,
+    DiscoveryRepository, FileListing, FileText, FoundFiles, MemorySourceRepository, SourceCounts,
+    SourceFiles, SourceProblem, SourceView, SyncRecord, path_taken, source_missing,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
@@ -22,6 +22,9 @@ use uuid::Uuid;
 use crate::error::{database, missed_guard, unique_violation};
 use crate::memory::{corrupt, scope_of};
 use crate::{Store, StoreError, change_feed};
+
+/// Most folders discovery reads of Claude Code's `projects` folder.
+const CLAUDE_FOLDERS_MAX: usize = 2_000;
 
 /// Directory entries one walk looks at before it stops.
 const SOURCE_ENTRIES_MAX: usize = 200_000;
@@ -563,6 +566,27 @@ impl DiscoveryFiles for Store {
         tokio::task::spawn_blocking(move || nullradix_os::is_link(Path::new(&path)))
             .await
             .unwrap_or(false)
+    }
+
+    async fn claude_folders(&self, projects: &str) -> Result<Vec<ClaudeFolder>, SourceProblem> {
+        let projects = projects.to_owned();
+        let (folders, complete) = tokio::task::spawn_blocking(move || {
+            nullradix_os::claude_project_folders(Path::new(&projects), CLAUDE_FOLDERS_MAX)
+        })
+        .await
+        .map_err(|error| SourceProblem::Unreadable(error.to_string()))?
+        .map_err(|error| SourceProblem::Unreadable(io_text(&error)))?;
+        // a folder list cut short might hold what the rest holds
+        if !complete {
+            return Err(SourceProblem::Unreadable(String::from("too many folders")));
+        }
+        Ok(folders
+            .into_iter()
+            .map(|folder| ClaudeFolder {
+                name: folder.name,
+                cwd: folder.cwd,
+            })
+            .collect())
     }
 
     async fn folder_named(

@@ -72,6 +72,7 @@ pub struct Project {
     created_at: Timestamp,
     updated_at: Timestamp,
     version: Version,
+    remote_url: Option<String>,
 }
 
 impl Project {
@@ -84,6 +85,7 @@ impl Project {
             created_at: now,
             updated_at: now,
             version: Version::INITIAL,
+            remote_url: None,
         }
     }
 
@@ -104,7 +106,15 @@ impl Project {
             created_at,
             updated_at,
             version,
+            remote_url: None,
         }
+    }
+
+    /// The project with the normalized git remote its checkout has; persistence adapters call this.
+    #[must_use]
+    pub fn with_remote_url(mut self, remote_url: Option<String>) -> Self {
+        self.remote_url = remote_url;
+        self
     }
 
     /// The renamed project, or `None` when the name does not change.
@@ -146,6 +156,12 @@ impl Project {
     #[must_use]
     pub const fn version(&self) -> Version {
         self.version
+    }
+
+    /// `host/owner/repo` of the project's git remote, when a checkout of it was seen.
+    #[must_use]
+    pub fn remote_url(&self) -> Option<&str> {
+        self.remote_url.as_deref()
     }
 }
 

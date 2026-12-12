@@ -1331,6 +1331,14 @@ mod tests {
         async fn update(&self, _project: &Project, _expected: Version) -> Result<Change, AppError> {
             unreachable!()
         }
+        async fn set_remote_url(
+            &self,
+            _id: Id<Project>,
+            _remote_url: &str,
+            _at: Timestamp,
+        ) -> Result<Option<Change>, AppError> {
+            unreachable!()
+        }
         async fn delete(
             &self,
             _id: Id<Project>,
