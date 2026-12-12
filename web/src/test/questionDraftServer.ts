@@ -51,6 +51,8 @@ export function questionDraftServer(api: ReturnType<typeof docsServer>) {
     // the answer to the create at this position (0 is the first), and to an answer by its key
     createRefusals: new Map<number, Response>(),
     answerRefusals: new Map<string, Response>(),
+    // the create at this position answers when its promise is settled
+    createHolds: new Map<number, Promise<void>>(),
   };
 
   function refused(route: string): Response | undefined {
@@ -81,6 +83,7 @@ export function questionDraftServer(api: ReturnType<typeof docsServer>) {
     const body = (await request.json()) as CreateQuestionBody;
     state.creates.push(body);
     state.log.push(`create ${String(at + 1)}`);
+    await state.createHolds.get(at);
     const response = state.createRefusals.get(at);
     if (response) return response;
     const number = at + 1;

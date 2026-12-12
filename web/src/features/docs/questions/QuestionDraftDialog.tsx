@@ -134,16 +134,26 @@ export function QuestionDraftDialog({
   }, [resume]);
 
   if (shown?.state === 'ready' && edit?.runId !== shown.runId) {
-    const skip = kept?.runId === shown.runId ? kept.done : [];
-    setEdit({ runId: shown.runId, rows: rowsOf(shown.drafts, skip) });
+    setEdit({ runId: shown.runId, rows: rowsOf(shown.drafts, doneOf(shown.runId), shown.path) });
   }
-  const rows = shown?.state === 'ready' && edit?.runId === shown.runId ? edit.rows : [];
+  const ready = shown?.state === 'ready' && edit?.runId === shown.runId ? edit.rows : [];
+  // a draft another tab of this run made leaves the list
+  const gone = shown !== undefined && kept?.runId === shown.runId ? kept.done : [];
+  const rows = ready.some((row) => gone.includes(row.id))
+    ? ready.filter((row) => !gone.includes(row.id))
+    : ready;
   const pending = start.isPending || cancel.isPending || creating;
   // the question belongs to the review: a run that went away takes it along
   if (leaving && (shown?.state !== 'ready' || rows.length === 0)) setLeaving(false);
   const problems = problemsOf(refused, fixed, rows);
   // another start's refusal names the run this browser kept
   const other = isBusy(start.error) ? storedQuestionRun(board.id) : null;
+
+  // the drafts of a run that already became questions, as the browser keeps them
+  function doneOf(id: string): number[] {
+    const stored = storedQuestionRun(board.id);
+    return stored?.runId === id ? stored.done : [];
+  }
 
   function forget() {
     if (runId !== null) forgetQuestionRun(board.id, runId);
@@ -163,7 +173,6 @@ export function QuestionDraftDialog({
   function again() {
     forget();
     setRunId(null);
-    setFrom(document);
     setEdit(null);
     setLeaving(false);
     setRefused(NO_PROBLEMS);
@@ -190,11 +199,10 @@ export function QuestionDraftDialog({
 
   function generate() {
     start.mutate(
-      { projectId: board.projectId, boardId: board.id, path: document.path, title: document.title },
+      { projectId: board.projectId, boardId: board.id, path: from.path, title: from.title },
       {
         onSuccess: (started) => {
           setRunId(started.runId);
-          setFrom(document);
         },
       },
     );
@@ -219,6 +227,10 @@ export function QuestionDraftDialog({
           return { key: question.key, version: question.version };
         },
         answer: (key, version, text) => answerQuestion.mutateAsync({ key, version, text }),
+        onCreated: (row) => {
+          markQuestionsDone(board.id, id, [row.id]);
+        },
+        isDone: (row) => doneOf(id).includes(row.id),
       });
       settle(id, results);
     } finally {
@@ -254,10 +266,11 @@ export function QuestionDraftDialog({
       })),
     ];
     const madeIds = new Set(done.map((result) => result.row.id));
-    const left = rows.filter((row) => !madeIds.has(row.id));
+    // drafts another tab made meanwhile are not offered either
+    const others = doneOf(id);
+    const left = rows.filter((row) => !madeIds.has(row.id) && !others.includes(row.id));
     setMade(nowMade);
     setEdit({ runId: id, rows: left });
-    markQuestionsDone(board.id, id, [...madeIds]);
     setRefused(new Map(failed.map((result) => [result.row.id, rowProblem(result.error)])));
     if (left.length > 0) return;
     // nothing is left to offer again after a reload

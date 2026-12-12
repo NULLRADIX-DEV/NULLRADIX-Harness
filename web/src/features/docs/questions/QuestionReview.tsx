@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type Ref } from 'react';
 import { Link } from 'react-router';
 import { Badge } from '../../../shared/ui/Badge';
 import { Button } from '../../../shared/ui/Button';
@@ -40,11 +40,24 @@ function tileProblem(problem: RowProblem | undefined): string | null {
   return problem.message ?? [...problem.fields.values()][0] ?? null;
 }
 
-function Made({ made }: { made: readonly MadeQuestion[] }) {
+// "5 created, 1 answer not saved"; nothing to say while every answer went through.
+export function madeSummary(made: readonly MadeQuestion[]): string | null {
+  const lost = made.filter((one) => one.answerProblem !== null).length;
+  if (lost === 0) return null;
+  return `${String(made.length)} created, ${String(lost)} ${lost === 1 ? 'answer' : 'answers'} not saved`;
+}
+
+function Made({ made, ref }: { made: readonly MadeQuestion[]; ref: Ref<HTMLElement> }) {
   if (made.length === 0) return null;
+  const summary = madeSummary(made);
   return (
-    <section className="qdraft-made" aria-label="Created questions">
+    <section ref={ref} tabIndex={-1} className="qdraft-made" aria-label="Created questions">
       <p className="muted draft-hint">Created so far</p>
+      {summary !== null && (
+        <p role="status" className="form-error">
+          {summary}
+        </p>
+      )}
       <ul>
         {made.map((one) => (
           <li key={one.key}>
@@ -250,7 +263,14 @@ function Detail({
             }}
           />
         </label>
-        <FieldError id={`${errorId}-description`} message={descriptionProblem} />
+        <FieldError
+          id={`${errorId}-description`}
+          message={
+            descriptionProblem !== undefined && row.source !== undefined
+              ? `${descriptionProblem} The limit includes the source line.`
+              : descriptionProblem
+          }
+        />
         {row.description.length >= room && (
           <p className="muted draft-hint">
             The description is at its limit of {String(room)} characters.
@@ -314,6 +334,8 @@ export function QuestionReview({
   const side = useRef<HTMLDivElement>(null);
   const detail = useRef<HTMLDivElement>(null);
   const empty = useRef<HTMLDivElement>(null);
+  const madeList = useRef<HTMLElement>(null);
+  const wasPending = useRef(false);
   const focusTile = useRef(false);
   const asked = useRef(false);
   const [seen, setSeen] = useState(refusal);
@@ -337,6 +359,17 @@ export function QuestionReview({
     if (all === undefined || all.length === 0) empty.current?.focus();
     else all[Math.min(selected, all.length - 1)]?.focus();
   }, [rows, selected]);
+
+  // a Create that left no draft but a lost answer puts the focus on what was made
+  useEffect(() => {
+    if (pending) {
+      wasPending.current = true;
+      return;
+    }
+    if (!wasPending.current) return;
+    wasPending.current = false;
+    if (rows.length === 0) (madeList.current ?? empty.current)?.focus();
+  }, [pending, rows.length]);
 
   // a refused Create puts the focus on the first field to fix, else on the draft's heading
   useEffect(() => {
@@ -378,7 +411,7 @@ export function QuestionReview({
     <>
       <StepHeading>Review the questions</StepHeading>
       <LeftOut dropped={dropped} />
-      <Made made={made} />
+      <Made made={made} ref={madeList} />
       {rows.length === 0 ? (
         <div ref={empty} tabIndex={-1}>
           <EmptyState

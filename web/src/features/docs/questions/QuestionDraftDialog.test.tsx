@@ -10,7 +10,7 @@ import {
 import { userEvent } from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { BOARD_ID, TICKETS, doc, docTicket, docsServer, file } from '../../../test/docsServer';
-import { problem } from '../../../test/fakeApi';
+import { json, problem } from '../../../test/fakeApi';
 import {
   QUESTION_RUN_ID,
   questionDraftDto,
@@ -21,7 +21,7 @@ import {
 import { renderApp } from '../../../test/renderApp';
 import { descriptionRoom } from './create';
 import type { QuestionDraft } from './queries';
-import { QUESTION_RUN_PREFIX, keepQuestionRun } from './questionStore';
+import { QUESTION_RUN_PREFIX, keepQuestionRun, markQuestionsDone } from './questionStore';
 
 // the answer of the daemon is asked for again quickly, so a test need not wait seconds
 vi.mock('../revise/poll', () => ({ REVISE_POLL_MS: 20 }));
@@ -229,6 +229,38 @@ describe('Find open questions', () => {
     expect(q.startBodies).toHaveLength(1);
   });
 
+  it('tries again with the document of the search that was followed', async () => {
+    const { api, q } = server();
+    renderApp(at(SPEC));
+    await screen.findByRole('button', { name: 'Find open questions' });
+    api.set(`POST ${START}`, async (request) => {
+      q.startBodies.push(await request.json());
+      keep({ path: PLAN, title: 'Login plan' });
+      q.run = questionDraftDto({ state: 'running', path: PLAN });
+      return problem(409, 'question-draft-running', 'one runs');
+    });
+    const box = await find();
+    await userEvent.click(await box.findByRole('button', { name: 'Open that search' }));
+    const other = within(
+      await screen.findByRole('dialog', { name: 'Open questions in Login plan' }),
+    );
+    await other.findByRole('heading', { name: 'Looking for open questions...' });
+    api.set(`POST ${START}`, async (request) => {
+      q.startBodies.push(await request.json());
+      return json(202, questionDraftDto({ path: PLAN }));
+    });
+    q.run = questionDraftDto({
+      state: 'failed',
+      path: PLAN,
+      failure: { code: 'question-draft-run-failed', message: 'Claude stopped' },
+    });
+    await userEvent.click(await other.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => {
+      expect(q.startBodies).toHaveLength(2);
+    });
+    expect(q.startBodies[1]).toEqual({ path: PLAN });
+  });
+
   it('says another search runs when a start is refused and nothing is kept for it', async () => {
     const { q } = server();
     q.refusals.set('start', problem(409, 'question-draft-running', 'one runs'));
@@ -367,6 +399,18 @@ describe('Create the questions', () => {
     expect(window.localStorage.getItem(KEY)).toBeNull();
   });
 
+  it('says the limit of a description includes the source line', async () => {
+    const { q, box } = await review();
+    q.createRefusals.set(
+      0,
+      problem(422, 'question-invalid', 'bad', [{ field: 'description', message: 'Too long.' }]),
+    );
+    await userEvent.click(box.getByRole('button', { name: 'Create 3 questions' }));
+    expect(
+      await box.findAllByText('Too long. The limit includes the source line.'),
+    ).not.toHaveLength(0);
+  });
+
   it('shows a refusal that names no field on the draft', async () => {
     const { q, box } = await review();
     q.createRefusals.set(0, problem(422, 'question-ticket-unknown', 'no such ticket'));
@@ -406,6 +450,93 @@ describe('Create the questions', () => {
 
     await userEvent.click(box.getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('marks each draft as made at once, so a reload in the middle offers only the rest', async () => {
+    const { q } = server();
+    const view = renderApp(at(SPEC));
+    const first = await find();
+    await first.findByRole('heading', { name: 'Looking for open questions...' });
+    q.run = questionDraftDto({ state: 'ready', path: SPEC, drafts: THREE });
+    await first.findByRole('heading', { name: 'Review the questions' });
+    // the second question is not answered until it is released
+    let release: () => void = () => undefined;
+    q.createHolds.set(
+      1,
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    await userEvent.click(first.getByRole('button', { name: 'Create 3 questions' }));
+    await waitFor(() => {
+      expect(JSON.parse(window.localStorage.getItem(KEY) ?? 'null')).toMatchObject({ done: [0] });
+    });
+    expect(q.log).toEqual(['create 1', 'create 2']);
+    view.unmount();
+
+    renderApp(at(SPEC));
+    const again = await dialog();
+    await again.findByRole('heading', { name: 'Review the questions' });
+    expect(tiles(again)).toHaveLength(2);
+    expect(again.getByRole('textbox', { name: 'Title' })).toHaveValue('Who may sign in?');
+    release();
+  });
+
+  it('does not make a draft that another tab of the run made meanwhile', async () => {
+    const { q, box } = await review();
+    expect(tiles(box)).toHaveLength(3);
+    // the other tab made the second draft
+    act(() => {
+      keepQuestionRun(BOARD_ID, {
+        runId: QUESTION_RUN_ID,
+        path: SPEC,
+        title: 'Login design',
+        startedAt: 1,
+      });
+      markQuestionsDone(BOARD_ID, QUESTION_RUN_ID, [1]);
+    });
+    await waitFor(() => {
+      expect(tiles(box)).toHaveLength(2);
+    });
+    expect(box.queryByText('Who may sign in?')).not.toBeInTheDocument();
+    await userEvent.click(box.getByRole('button', { name: 'Create 2 questions' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(q.creates.map((one) => one.title)).toEqual(['Which store?', 'How long is a session?']);
+  });
+
+  it('skips a draft that is stored as made right before its request', async () => {
+    const { q, box } = await review();
+    let release: () => void = () => undefined;
+    q.createHolds.set(
+      0,
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    await userEvent.click(box.getByRole('button', { name: 'Create 3 questions' }));
+    await waitFor(() => {
+      expect(q.log).toEqual(['create 1']);
+    });
+    // another tab made the second draft while the first request was out
+    markQuestionsDone(BOARD_ID, QUESTION_RUN_ID, [1]);
+    release();
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(q.creates.map((one) => one.title)).toEqual(['Which store?', 'How long is a session?']);
+  });
+
+  it('sums up the made questions and focuses them when nothing is left but a lost answer', async () => {
+    const { q, box } = await review(server(), { drafts: THREE });
+    await userEvent.type(box.getByRole('textbox', { name: 'Answer (optional)' }), 'SQLite');
+    q.answerRefusals.set('ARC-Q0001', problem(409, 'version-conflict', 'changed'));
+    await userEvent.click(box.getByRole('button', { name: 'Create 3 questions' }));
+
+    const summary = await box.findByRole('status');
+    expect(summary).toHaveTextContent('3 created, 1 answer not saved');
+    expect(box.getByRole('region', { name: 'Created questions' })).toHaveFocus();
   });
 
   it('creates nothing when the tickets of the document cannot be read', async () => {

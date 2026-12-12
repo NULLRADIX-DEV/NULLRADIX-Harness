@@ -162,10 +162,24 @@ describe('the drafts of a run', () => {
   ];
 
   it('are numbered by their place in the run, and made ones are left out', () => {
-    expect(rowsOf(items, [1]).map((one) => [one.id, one.title])).toEqual([
+    expect(rowsOf(items, [1], 'docs/a.md').map((one) => [one.id, one.title])).toEqual([
       [0, 'A'],
       [2, 'C'],
     ]);
+  });
+
+  it('come with a description that leaves room for the source line', () => {
+    const long = [
+      {
+        title: 'B',
+        description: 'x'.repeat(30000),
+        source: { heading: 'H', startLine: 1, endLine: 2 },
+      },
+      { title: 'C', description: 'y'.repeat(30000) },
+    ];
+    const [withSource, plain] = rowsOf(long, [], 'docs/a.md');
+    expect(descriptionOf(withSource ?? row(), 'docs/a.md')).toHaveLength(DESCRIPTION_MAX);
+    expect(plain?.description).toHaveLength(DESCRIPTION_MAX);
   });
 
   it('can be created with a title within the limit', () => {

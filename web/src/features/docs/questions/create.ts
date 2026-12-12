@@ -21,24 +21,24 @@ export interface QuestionRow {
   source?: QuestionSource;
 }
 
+// The drafts not made yet; a long description is cut so that the source line still fits.
 export function rowsOf(
   items: readonly QuestionDraftItem[],
   skip: readonly number[],
+  path: string,
 ): QuestionRow[] {
   const done = new Set(skip);
-  return items.flatMap((item, id) =>
-    done.has(id)
-      ? []
-      : [
-          {
-            id,
-            title: item.title,
-            description: item.description,
-            answer: '',
-            ...(item.source == null ? {} : { source: item.source }),
-          },
-        ],
-  );
+  return items.flatMap((item, id) => {
+    if (done.has(id)) return [];
+    const row: QuestionRow = {
+      id,
+      title: item.title,
+      description: item.description,
+      answer: '',
+      ...(item.source == null ? {} : { source: item.source }),
+    };
+    return [{ ...row, description: cutText(row.description, descriptionRoom(row, path)) }];
+  });
 }
 
 export function hasTitle(row: QuestionRow): boolean {
@@ -135,6 +135,10 @@ export type RowResult = CreatedResult | FailedResult;
 export interface QuestionWrites {
   create: (body: CreateQuestionBody) => Promise<{ key: string; version: number }>;
   answer: (key: string, version: number, text: string) => Promise<unknown>;
+  // right after a draft became a question, so a reload does not offer it again
+  onCreated?: (row: QuestionRow) => void;
+  // a draft another tab made meanwhile is not made twice
+  isDone?: (row: QuestionRow) => boolean;
 }
 
 // One request per draft, in order; a refused draft or answer does not stop the others.
@@ -146,6 +150,7 @@ export async function createInOrder(
 ): Promise<RowResult[]> {
   const results: RowResult[] = [];
   for (const row of rows) {
+    if (writes.isDone?.(row) === true) continue;
     let made: { key: string; version: number };
     try {
       made = await writes.create(bodyOf(row, path, tickets));
@@ -153,6 +158,7 @@ export async function createInOrder(
       results.push({ kind: 'failed', row, error });
       continue;
     }
+    writes.onCreated?.(row);
     let answerError: unknown = null;
     if (hasAnswer(row)) {
       try {
