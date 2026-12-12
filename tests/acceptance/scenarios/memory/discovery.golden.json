@@ -1484,6 +1484,12 @@
     }
   },
   {
+    "field": "items.7.lastSyncedAt",
+    "name": "the hand-made source finishes its first sync",
+    "reached": null,
+    "wait": "/api/v1/memory/sources"
+  },
+  {
     "name": "a hand-made source cannot be switched",
     "request": {
       "body": {

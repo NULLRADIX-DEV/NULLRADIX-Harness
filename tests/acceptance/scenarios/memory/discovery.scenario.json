@@ -332,6 +332,14 @@
       }
     },
     {
+      "name": "the hand-made source finishes its first sync",
+      "wait": {
+        "path": "/api/v1/memory/sources",
+        "field": "items.7.lastSyncedAt",
+        "notNull": true
+      }
+    },
+    {
       "name": "a hand-made source cannot be switched",
       "http": {
         "method": "PUT",

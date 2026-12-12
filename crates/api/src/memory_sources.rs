@@ -414,9 +414,9 @@ pub(crate) async fn create_memory_source(
         project: None,
         board: None,
     });
-    let view = state
+    let created = state
         .memory_sources
-        .create(
+        .create_described(
             &person,
             &SourceInput {
                 kind: input.kind,
@@ -425,7 +425,7 @@ pub(crate) async fn create_memory_source(
             },
         )
         .await?;
-    let dto = MemorySourceDto::from(state.memory_sources.describe(view).await?);
+    let dto = MemorySourceDto::from(created);
     let mut response = HeaderMap::new();
     if let Ok(value) = HeaderValue::from_str(&format!("{API_PREFIX}/memory/sources/{}", dto.id)) {
         response.insert(header::LOCATION, value);

@@ -1610,3 +1610,43 @@ async fn a_sync_opens_no_write_for_a_kept_entry_whose_file_is_still_missing() {
     assert_eq!(outcome.report.archived, 0);
     assert_eq!(counting.begins.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_source_answers_with_the_counts_of_its_creation_not_of_its_first_sync() {
+    let fx = fixture().await;
+    for round in 0..20 {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a", "b", "c"] {
+            write(
+                dir.path(),
+                &format!("{name}.md"),
+                &format!("# {name}\nbody\n"),
+            );
+        }
+        let created = fx
+            .sources
+            .create_described(&PERSON, &input("doc-repo", dir.path()))
+            .await
+            .unwrap();
+        assert_eq!(
+            (created.counts.active, created.counts.archived),
+            (0, 0),
+            "round {round}"
+        );
+        // the first sync still runs on its own
+        let id = created.view.source.id();
+        let mut active = 0;
+        for _ in 0..200 {
+            let listed = fx.sources.list_states(&PERSON).await.unwrap();
+            active = listed
+                .iter()
+                .find(|state| state.view.source.id() == id)
+                .map_or(0, |state| state.counts.active);
+            if active == 3 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(active, 3, "round {round}");
+    }
+}

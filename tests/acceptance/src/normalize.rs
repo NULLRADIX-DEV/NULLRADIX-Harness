@@ -41,6 +41,18 @@ static PATH_TAIL: LazyLock<Option<Regex>> =
 static POWERSHELL_RESUME: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"Set-Location -LiteralPath ('<[A-Z]+>[^']*'); claude").ok());
 
+/// A pattern for `literal` with a word boundary only where the literal has a word edge.
+fn whole_word(literal: &str) -> String {
+    let word = |letter: char| letter.is_alphanumeric() || letter == '_';
+    let edge = |letter: Option<char>| if letter.is_some_and(word) { r"\b" } else { "" };
+    format!(
+        "{}{}{}",
+        edge(literal.chars().next()),
+        regex::escape(literal),
+        edge(literal.chars().next_back())
+    )
+}
+
 /// Replaces what differs between runs with stable placeholders; ids keep their identity.
 #[derive(Debug, Default)]
 pub(crate) struct Normalizer {
@@ -65,7 +77,7 @@ impl Normalizer {
         let literals = literals
             .iter()
             .filter_map(|(name, literal)| {
-                let pattern = format!(r"\b{}\b", regex::escape(literal));
+                let pattern = whole_word(literal);
                 Regex::new(&pattern)
                     .ok()
                     .map(|found| (found, format!("<{name}>")))
@@ -323,5 +335,37 @@ mod tests {
         }
         let windows = format!("{}\\data\\runs x", home.to_string_lossy());
         assert_eq!(normalizer.text(&windows), "<HOME>/data/runs x");
+    }
+
+    #[test]
+    fn a_folder_name_starting_with_a_dash_is_replaced_as_on_linux() {
+        let work = Path::new("/tmp/nullradix-acceptance0GxR90/work");
+        let folder = String::from("-tmp-nullradix-acceptance0GxR90-work-arches");
+        let mut normalizer = Normalizer::new(&[("WORK", work)], &[("ARCHES_CLAUDE", folder)]);
+        assert_eq!(
+            normalizer.text(
+                "/tmp/nullradix-acceptance0GxR90/work/claude-config/projects/\
+                 -tmp-nullradix-acceptance0GxR90-work-arches/memory/note.md"
+            ),
+            "<WORK>/claude-config/projects/<ARCHES_CLAUDE>/memory/note.md"
+        );
+        // a dash after the name ends the word, so it still matches
+        assert_eq!(
+            normalizer.text("projects/-tmp-nullradix-acceptance0GxR90-work-arches-2/memory"),
+            "projects/<ARCHES_CLAUDE>-2/memory"
+        );
+        // the Windows form starts with a letter and keeps its word boundary
+        let mut windows = Normalizer::new(
+            &[],
+            &[("ARCHES_CLAUDE", String::from("C--Users-me-work-arches"))],
+        );
+        assert_eq!(
+            windows.text("x/C--Users-me-work-arches/y"),
+            "x/<ARCHES_CLAUDE>/y"
+        );
+        assert_eq!(
+            windows.text("xC--Users-me-work-arches"),
+            "xC--Users-me-work-arches"
+        );
     }
 }

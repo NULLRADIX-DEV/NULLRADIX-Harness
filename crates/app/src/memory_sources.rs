@@ -366,14 +366,20 @@ impl MemorySourceService {
         actor: &MemoryActor,
         input: &SourceInput,
     ) -> Result<SourceView, AppError> {
-        actor.require_person("adding a memory source")?;
-        self.add_source(input).await
+        Ok(self.create_described(actor, input).await?.view)
     }
 
-    /// The one place a source is made; discovery calls it for the sources it finds.
-    pub async fn add_source(self: &Arc<Self>, input: &SourceInput) -> Result<SourceView, AppError> {
+    /// Like [`Self::create`], with the counts as they stand at creation, before any sync starts.
+    pub async fn create_described(
+        self: &Arc<Self>,
+        actor: &MemoryActor,
+        input: &SourceInput,
+    ) -> Result<SourceState, AppError> {
+        actor.require_person("adding a memory source")?;
         let view = self.insert_source(input).await?;
         let id = view.source.id();
+        // the counts are read before the first sync starts: the answer never depends on timing
+        let state = self.describe(view).await?;
         // the first sync runs on its own: the answer does not wait for the files
         let service = self.clone();
         tokio::spawn(async move {
@@ -381,7 +387,7 @@ impl MemorySourceService {
                 tracing::warn!(%error, source = %id, "cannot sync a new memory source");
             }
         });
-        Ok(view)
+        Ok(state)
     }
 
     /// Stores a new source without syncing it.
