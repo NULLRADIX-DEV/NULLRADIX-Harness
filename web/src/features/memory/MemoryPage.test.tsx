@@ -960,6 +960,31 @@ describe('MemoryPage edit', () => {
     expect(await sent?.json()).toEqual({ title: 'My title', version: 3 });
   });
 
+  it('puts a refused secret under the body and keeps the text for a fix', async () => {
+    const message = 'the body looks like it holds a private key; remove it';
+    memoryServer({
+      [`PATCH ${DETAIL}`]: () =>
+        problem(422, 'memory-secret', message, [{ field: 'body', message }]),
+    });
+    const user = userEvent.setup();
+    renderApp(`/memory?entry=${ENTRY_ID}`);
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const form = within(await screen.findByRole('form', { name: 'Edit the entry' }));
+    const body = form.getByRole('textbox', { name: /Body/ });
+    await user.clear(body);
+    await user.type(body, 'the key follows');
+    await user.click(form.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(body).toHaveAccessibleDescription(message);
+    });
+    expect(body).toBeInvalid();
+    expect(body).toHaveValue('the key follows');
+    expect(form.getByRole('textbox', { name: 'Title' })).toBeValid();
+    expect(form.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
   it('puts a refusal under the field it names', async () => {
     memoryServer({
       [`PATCH ${DETAIL}`]: () =>

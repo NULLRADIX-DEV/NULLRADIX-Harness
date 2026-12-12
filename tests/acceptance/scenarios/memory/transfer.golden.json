@@ -260,6 +260,7 @@
       "json": {
         "added": 2,
         "skipped": 2,
+        "skippedSecrets": 0,
         "unchanged": 0,
         "updated": 1
       },
@@ -277,6 +278,7 @@
       "json": {
         "added": 0,
         "skipped": 2,
+        "skippedSecrets": 0,
         "unchanged": 3,
         "updated": 0
       },
@@ -402,6 +404,7 @@
       "json": {
         "added": 0,
         "skipped": 1,
+        "skippedSecrets": 0,
         "unchanged": 0,
         "updated": 0
       },
@@ -424,6 +427,7 @@
       "json": {
         "added": 1,
         "skipped": 0,
+        "skippedSecrets": 0,
         "unchanged": 0,
         "updated": 0
       },
@@ -441,6 +445,7 @@
       "json": {
         "added": 0,
         "skipped": 0,
+        "skippedSecrets": 0,
         "unchanged": 1,
         "updated": 0
       },

@@ -301,6 +301,7 @@
         "archived": 0,
         "restored": 0,
         "skipped": 0,
+        "skippedSecrets": 0,
         "source": {
           "boardId": null,
           "createdAt": "<TIME>",
@@ -339,6 +340,7 @@
         "archived": 0,
         "restored": 0,
         "skipped": 0,
+        "skippedSecrets": 0,
         "source": {
           "boardId": null,
           "createdAt": "<TIME>",
@@ -536,6 +538,7 @@
         "archived": 0,
         "restored": 0,
         "skipped": 0,
+        "skippedSecrets": 0,
         "source": {
           "boardId": null,
           "createdAt": "<TIME>",
@@ -579,6 +582,7 @@
         "archived": 0,
         "restored": 0,
         "skipped": 0,
+        "skippedSecrets": 0,
         "source": {
           "boardId": null,
           "createdAt": "<TIME>",
@@ -685,6 +689,7 @@
         "archived": 1,
         "restored": 0,
         "skipped": 0,
+        "skippedSecrets": 0,
         "source": {
           "boardId": null,
           "createdAt": "<TIME>",
@@ -756,6 +761,7 @@
         "archived": 0,
         "restored": 0,
         "skipped": 0,
+        "skippedSecrets": 0,
         "source": {
           "boardId": null,
           "createdAt": "<TIME>",
