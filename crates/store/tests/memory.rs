@@ -723,7 +723,7 @@ async fn always_entries_reach_prompts_of_their_scope_only() {
                 .await
                 .unwrap()
         ),
-        ["Everywhere", "Plain", "Other project only"]
+        ["Everywhere", "Other project only", "Plain"]
     );
     assert_eq!(
         names(
