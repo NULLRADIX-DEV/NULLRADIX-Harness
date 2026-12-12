@@ -47,6 +47,9 @@ import { DocTicketsPanel } from './progress/DocTicketsPanel';
 import { bySpec } from './progress/progress';
 import { docTicketsQuery, specProgressQuery, type DocTicket } from './progress/queries';
 import { DOCS_WATCH, docFileQuery, docsQuery, type DocSource } from './queries';
+import { QuestionDraftDialog } from './questions/QuestionDraftDialog';
+import { useKeptQuestions } from './questions/queries';
+import { storedQuestionRun } from './questions/questionStore';
 import { ReviseDialog, type ReviseOpening } from './revise/ReviseDialog';
 import { storedRevision, useStoredRevision } from './revise/reviseStore';
 import { SectionEditor } from './SectionEditor';
@@ -134,6 +137,16 @@ export function DocsBench({
   // the dialog of the drafts: a new run for a document, or the one this browser kept
   const [drafting, setDrafting] = useState<{ document: DraftDocument; resume: boolean } | null>(
     null,
+  );
+  const keptQuestions = useKeptQuestions(board.id);
+  // a search this browser kept resumes its dialog on the first visit of the board, as a revision
+  const [searching, setSearching] = useState<{ document: DraftDocument; resume: boolean } | null>(
+    () => {
+      const kept = storedQuestionRun(board.id);
+      return kept === null
+        ? null
+        : { document: { path: kept.path, title: kept.title }, resume: true };
+    },
   );
   const [draftsOnly, setDraftsOnly] = useState(false);
   const onlyDrafts = draftsOnly && ticketDraft !== null;
@@ -536,6 +549,19 @@ export function DocsBench({
                   onOpen={(kept) => {
                     setDrafting({ document: { path: kept.path, title: kept.title }, resume: true });
                   }}
+                  found={keptQuestions}
+                  onFind={() => {
+                    setSearching({
+                      document: { path: item.path, title: item.title },
+                      resume: false,
+                    });
+                  }}
+                  onOpenFound={(kept) => {
+                    setSearching({
+                      document: { path: kept.path, title: kept.title },
+                      resume: true,
+                    });
+                  }}
                 />
               )}
               {file.data === undefined ? (
@@ -622,6 +648,17 @@ export function DocsBench({
           resume={drafting.resume}
           onClose={() => {
             setDrafting(null);
+          }}
+        />
+      )}
+      {searching !== null && (
+        <QuestionDraftDialog
+          key={`${searching.document.path}:${String(searching.resume)}`}
+          board={board}
+          document={searching.document}
+          resume={searching.resume}
+          onClose={() => {
+            setSearching(null);
           }}
         />
       )}
