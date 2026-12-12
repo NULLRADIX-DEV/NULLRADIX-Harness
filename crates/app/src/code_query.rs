@@ -15,6 +15,7 @@ use nullradix_domain::{
 
 use crate::boards::BoardService;
 use crate::code_map::{CodeIndexRepository, invalid_query};
+use crate::late_work::LateWork;
 use crate::projects::ProjectService;
 use crate::repositories::RunnerService;
 use crate::runs::RunService;
@@ -29,6 +30,8 @@ pub const OUTLINE_SYMBOLS_MAX: u32 = 500;
 pub const CANDIDATES_MAX: u32 = 10;
 /// How long the hint to a starting session may take before it is left out.
 const HINT_WAIT: Duration = Duration::from_millis(150);
+/// Store lookups of the hint running at once in this service, not per user.
+const HINT_LOOKUPS: usize = 8;
 
 /// What the views of the map read; none of it writes.
 #[async_trait]
@@ -412,6 +415,8 @@ pub struct CodeQueryService {
     runners: Arc<RunnerService>,
     runs: Arc<RunService>,
     sessions: Arc<SessionService>,
+    hint_wait: Duration,
+    hint_lookups: LateWork,
 }
 
 /// What the service is built from.
@@ -444,7 +449,16 @@ impl CodeQueryService {
             runners: parts.runners,
             runs: parts.runs,
             sessions: parts.sessions,
+            hint_wait: HINT_WAIT,
+            hint_lookups: LateWork::new(HINT_LOOKUPS),
         }
+    }
+
+    /// Leaves the hint out after `wait` instead of the default.
+    #[must_use]
+    pub fn with_hint_wait(mut self, wait: Duration) -> Self {
+        self.hint_wait = wait;
+        self
     }
 
     /// The repositories of the project named, else of the run, else of the session asking.
@@ -922,13 +936,14 @@ impl CodeQueryService {
 
     /// A line for a session in `repository` when its map has something to ask; no git, no walk.
     pub async fn hint(&self, repository: Id<Repository>) -> Option<String> {
-        let lookup = async {
-            let index = self.indexes.find(repository).await?;
+        let indexes = self.indexes.clone();
+        let runners = self.runners.clone();
+        let lookup = async move {
+            let index = indexes.find(repository).await?;
             let Some(index) = index else {
                 return Ok(None);
             };
-            let name = self
-                .runners
+            let name = runners
                 .repositories()
                 .await?
                 .into_iter()
@@ -936,14 +951,15 @@ impl CodeQueryService {
                 .map(|summary| summary.repository.name().as_str().to_owned());
             Ok::<_, AppError>(name.and_then(|name| hint_text(&name, &index)))
         };
-        match tokio::time::timeout(HINT_WAIT, lookup).await {
+        // a late lookup ends in the background: dropping it mid-query would drop the connection
+        match self.hint_lookups.within(self.hint_wait, lookup).await {
             Ok(Ok(hint)) => hint,
             Ok(Err(error)) => {
                 tracing::debug!(%error, %repository, "no code map hint");
                 None
             }
-            Err(_) => {
-                tracing::debug!(%repository, "the code map hint took too long");
+            Err(late) => {
+                tracing::debug!(?late, %repository, "the code map hint was not ready in time");
                 None
             }
         }
