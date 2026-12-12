@@ -330,9 +330,14 @@ impl BoardService {
 
     /// Gives `project` the git remote of the checkout at `path` unless it has one; best effort.
     pub async fn record_remote(&self, project: Id<Project>, runner: Id<Runner>, path: &str) {
-        if matches!(self.project_remote(project).await, Ok(None))
-            && let Some(remote) = self.runners.remote_of(runner, path).await
-        {
+        if !matches!(self.project_remote(project).await, Ok(None)) {
+            return;
+        }
+        // the remote belongs to the checkout root, not to a folder inside it
+        let Ok(located) = self.runners.locate(runner, path).await else {
+            return;
+        };
+        if let Some(remote) = self.runners.remote_of(runner, &located.root).await {
             self.keep_remote(project, &remote).await;
         }
     }

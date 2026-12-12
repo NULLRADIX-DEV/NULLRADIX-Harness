@@ -24,22 +24,86 @@ pub fn normalize_remote(url: &str) -> Option<String> {
         None => scp_like(url)?,
     };
     let path = path.split(['?', '#']).next().unwrap_or_default();
-    let mut parts: Vec<&str> = Vec::new();
+    let mut parts: Vec<String> = Vec::new();
     for part in path.split(['/', '\\']) {
         match part {
             "" | "." => {}
             ".." => return None,
-            _ => parts.push(part),
+            _ => parts.push(decode(part)?),
         }
     }
     let last = parts.pop()?;
-    let name = strip_git(last);
+    let name = strip_git(&last);
     if name.is_empty() {
         return None;
     }
-    parts.push(name);
+    parts.push(name.to_owned());
+    let (host, parts) = canonical(host, parts);
     let text = format!("{host}/{}", parts.join("/")).to_lowercase();
     (text.chars().count() <= REMOTE_URL_MAX).then_some(text)
+}
+
+/// Spellings of one service's repository as one: Azure DevOps (ssh, legacy hosts), GitHub over 443.
+fn canonical(host: String, parts: Vec<String>) -> (String, Vec<String>) {
+    let lower = host.to_lowercase();
+    if lower == "ssh.github.com" {
+        return (String::from("github.com"), parts);
+    }
+    let azure = String::from("dev.azure.com");
+    let git_url = |org: &str, project: &str, repo: &str| {
+        [org, project, "_git", repo].map(str::to_owned).to_vec()
+    };
+    // `v3/org/project/repo` over ssh
+    if matches!(
+        lower.as_str(),
+        "ssh.dev.azure.com" | "vs-ssh.visualstudio.com"
+    ) && parts.len() == 4
+        && parts[0].eq_ignore_ascii_case("v3")
+    {
+        return (azure, git_url(&parts[1], &parts[2], &parts[3]));
+    }
+    if lower == "dev.azure.com" {
+        return (azure, parts);
+    }
+    // `org.visualstudio.com/[DefaultCollection/]project/_git/repo`
+    if let Some(org) = lower.strip_suffix(".visualstudio.com")
+        && !org.contains('.')
+    {
+        let rest: Vec<String> = match parts.first() {
+            Some(first) if first.eq_ignore_ascii_case("DefaultCollection") => parts[1..].to_vec(),
+            _ => parts.clone(),
+        };
+        if rest.len() >= 3 && rest[rest.len() - 2].eq_ignore_ascii_case("_git") {
+            return (azure, [vec![org.to_owned()], rest].concat());
+        }
+    }
+    (host, parts)
+}
+
+/// `%20` and the like back to letters; none when the bytes are no text.
+fn decode(part: &str) -> Option<String> {
+    let bytes = part.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let pair = bytes
+            .get(at + 1..at + 3)
+            .and_then(|pair| std::str::from_utf8(pair).ok());
+        match (
+            bytes[at],
+            pair.and_then(|pair| u8::from_str_radix(pair, 16).ok()),
+        ) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                at += 3;
+            }
+            (byte, _) => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// `host` and the path of `user@host:path`; a drive path such as `C:\repo` is no remote.
@@ -158,6 +222,53 @@ mod tests {
             "{text}"
         );
         assert_eq!(same("ssh://deploy:pw@h.example/a/b"), "h.example/a/b");
+    }
+
+    #[test]
+    fn azure_devops_spellings_are_one() {
+        let want = "dev.azure.com/org/proj/_git/repo";
+        for url in [
+            "git@ssh.dev.azure.com:v3/org/proj/repo",
+            "https://dev.azure.com/org/proj/_git/repo",
+            "https://org@dev.azure.com/org/proj/_git/repo",
+            "https://org.visualstudio.com/proj/_git/repo",
+            "https://org.visualstudio.com/DefaultCollection/proj/_git/repo",
+            "org@vs-ssh.visualstudio.com:v3/org/proj/repo",
+            "ssh://git@ssh.dev.azure.com/v3/Org/Proj/Repo",
+        ] {
+            assert_eq!(same(url), want, "{url}");
+        }
+        assert_eq!(
+            same("https://dev.azure.com/org/my%20proj/_git/repo"),
+            "dev.azure.com/org/my proj/_git/repo"
+        );
+        assert_eq!(
+            same("git@ssh.dev.azure.com:v3/org/my%20proj/repo"),
+            "dev.azure.com/org/my proj/_git/repo"
+        );
+    }
+
+    #[test]
+    fn on_prem_tfs_over_https_and_ssh_match() {
+        assert_eq!(
+            same("https://tfs.example.com/tfs/Collection/Proj/_git/Repo"),
+            same("ssh://tfs.example.com:22/tfs/Collection/Proj/_git/Repo")
+        );
+    }
+
+    #[test]
+    fn github_over_port_443_ssh_is_github() {
+        assert_eq!(
+            same("ssh://git@ssh.github.com:443/acme/arches.git"),
+            "github.com/acme/arches"
+        );
+    }
+
+    #[test]
+    fn broken_percent_escapes_stay_and_bad_bytes_are_refused() {
+        assert_eq!(same("https://h.com/o/100%"), "h.com/o/100%");
+        assert_eq!(same("https://h.com/o/a%zzb"), "h.com/o/a%zzb");
+        assert_eq!(normalize_remote("https://h.com/o/%ff"), None);
     }
 
     #[test]

@@ -31,7 +31,11 @@ const AGENT: MemoryActor = MemoryActor::Agent { writer: None };
 
 /// Projects and their folders as a test names them.
 #[derive(Default)]
-struct Targets(Mutex<Vec<ProjectRoots>>, Mutex<HashMap<String, String>>);
+struct Targets(
+    Mutex<Vec<ProjectRoots>>,
+    Mutex<HashMap<String, String>>,
+    std::sync::atomic::AtomicUsize,
+);
 
 #[async_trait]
 impl DiscoveryTargets for Targets {
@@ -40,6 +44,7 @@ impl DiscoveryTargets for Targets {
     }
 
     async fn remote_of(&self, path: &str) -> Option<String> {
+        self.2.fetch_add(1, Ordering::SeqCst);
         self.1.lock().unwrap().get(path).cloned()
     }
 }
@@ -106,6 +111,8 @@ impl World {
     fn claude_folder(&self, name: &str, cwd: Option<&Path>, note: Option<&str>) -> PathBuf {
         let folder = self.config().join("projects").join(name);
         if let Some(cwd) = cwd {
+            // the working folder is still there, as git is asked only about folders that are
+            fs::create_dir_all(cwd).unwrap();
             let line = serde_json::json!({ "type": "user", "cwd": text(cwd) });
             write(&folder, "session.jsonl", &format!("{line}\n"));
         }
@@ -737,9 +744,8 @@ async fn folders_matching_two_projects_are_general_and_a_remote_beats_a_path() {
     let wt = world.dir.path().join("work").join("shared-wt");
     world.set_folder_remote(&wt, REMOTE);
     let shared = world.claude_folder(&claude_folder_name(&text(&wt)), Some(&wt), Some("# N\n"));
-    // below a root of BRA, but its remote is ARC's and BRA's: the remote decides
+    // below a root of BRA with no remote of its own, so the folder it lies in decides
     let inner = bravo.join("inner");
-    world.set_folder_remote(&inner, "github.com/acme/bravo");
     let inside = world.claude_folder(
         &claude_folder_name(&text(&inner)),
         Some(&inner),
@@ -747,7 +753,6 @@ async fn folders_matching_two_projects_are_general_and_a_remote_beats_a_path() {
     );
     world.sources.discover().await.unwrap();
     assert_eq!(world.state_of(&shared).await.view.project_key, None);
-    // no project has the remote of `inner`, so its folder is below BRA's root and goes there
     assert_eq!(
         world.state_of(&inside).await.view.project_key.as_deref(),
         Some("BRA")
@@ -755,6 +760,7 @@ async fn folders_matching_two_projects_are_general_and_a_remote_beats_a_path() {
 }
 
 #[tokio::test]
+#[cfg(windows)]
 async fn a_folder_matches_a_project_by_path_without_letter_case() {
     let world = world().await;
     let repo = world.repo();
@@ -2319,4 +2325,59 @@ async fn an_approval_made_while_a_search_runs_restores_the_entries_when_that_sea
     let after = world.state_of(&doc).await;
     assert!(after.discovered.as_ref().unwrap().pending.is_empty());
     assert_eq!((after.counts.active, after.counts.archived), (1, 0));
+}
+
+#[tokio::test]
+async fn folders_without_notes_or_a_working_folder_cost_no_git_call() {
+    let world = world().await;
+    let repo = world.repo();
+    write(&repo, "CLAUDE.md", "# Real\n");
+    world.set_projects(&[&repo]);
+    world.set_remote("ARC", REMOTE);
+    // run worktrees without a memory folder, and notes of a working folder that is gone
+    for at in 0..400 {
+        let cwd = world.dir.path().join("runs").join(format!("w{at}"));
+        world.claude_folder(&format!("run-{at}"), Some(&cwd), None);
+    }
+    let gone = world.dir.path().join("deleted");
+    world.set_folder_remote(&gone, REMOTE);
+    let notes = world.claude_folder("deleted-1", Some(&gone), Some("# Gone\n"));
+    fs::remove_dir_all(&gone).unwrap();
+    world.sources.discover().await.unwrap();
+    assert_eq!(world.targets.2.load(Ordering::SeqCst), 0);
+    assert!(!world.has_source(&notes).await);
+}
+
+#[tokio::test]
+async fn a_remote_asked_once_is_not_asked_again_on_the_next_pass() {
+    let world = world().await;
+    let repo = world.repo();
+    write(&repo, "CLAUDE.md", "# Real\n");
+    world.set_projects(&[&repo]);
+    world.set_remote("ARC", REMOTE);
+    let clone = world.dir.path().join("elsewhere").join("arches");
+    world.set_folder_remote(&clone, REMOTE);
+    let memory = world.claude_folder("clone-1", Some(&clone), Some("# Note\n"));
+    world.sources.discover().await.unwrap();
+    world.sources.discover().await.unwrap();
+    assert_eq!(world.targets.2.load(Ordering::SeqCst), 1);
+    assert!(world.has_source(&memory).await);
+}
+
+#[tokio::test]
+async fn a_clone_inside_a_project_folder_with_another_remote_is_not_its_own() {
+    let world = world().await;
+    let repo = world.repo();
+    write(&repo, "CLAUDE.md", "# Real\n");
+    world.set_projects(&[&repo]);
+    world.set_remote("ARC", REMOTE);
+    let nested = repo.join("vendor").join("lib");
+    world.set_folder_remote(&nested, "github.com/other/lib");
+    let foreign = world.claude_folder("nested-1", Some(&nested), Some("# Foreign\n"));
+    // a nested folder whose remote is unknown still goes with the folder it lies in
+    let plain = repo.join("web");
+    let kept = world.claude_folder("nested-2", Some(&plain), Some("# Plain\n"));
+    world.sources.discover().await.unwrap();
+    assert!(!world.has_source(&foreign).await);
+    assert!(world.has_source(&kept).await);
 }

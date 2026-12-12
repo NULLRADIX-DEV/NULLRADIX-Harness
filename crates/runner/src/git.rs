@@ -51,8 +51,12 @@ pub(crate) async fn locate(path: &str, shares: &NetworkShares) -> Result<Located
 /// How long `git remote get-url` may take; it reads one config file.
 const REMOTE_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// The `origin` URL of the checkout at `root`; none when it has none, is gone or git is slow.
+/// The `origin` URL of `root`; it needs its own `.git`, since git would walk up to a parent repo.
 pub(crate) async fn remote_url(root: &str) -> Option<String> {
+    let own = PathBuf::from(root).join(".git");
+    if !blocking(move || own.exists()).await.ok()? {
+        return None;
+    }
     let asked = crate::worktree::attempt(Path::new(root), &["remote", "get-url", "origin"]);
     // a dropped call kills git (`kill_on_drop`), so a stuck one cannot pile up
     let text = tokio::time::timeout(REMOTE_LIMIT, asked)
@@ -300,10 +304,10 @@ mod tests {
         );
         let url = run(remote_url(&text(dir.path())));
         assert_eq!(url.as_deref(), Some("git@github.com:Acme/Arches.git"));
-        // a folder inside the checkout asks the same repository
         let inner = dir.path().join("src");
         fs::create_dir(&inner).unwrap();
-        assert_eq!(run(remote_url(&text(&inner))), url);
+        // a folder inside the checkout is no checkout of its own, nor is one under a repository
+        assert_eq!(run(remote_url(&text(&inner))), None);
         assert_eq!(run(remote_url(&text(&dir.path().join("gone")))), None);
     }
 

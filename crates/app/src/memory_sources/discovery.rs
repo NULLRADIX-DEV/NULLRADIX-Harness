@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use nullradix_domain::{
@@ -22,6 +22,9 @@ use super::{
 
 /// Folders whose git remote one search asks for; more are matched by their names only.
 const REMOTE_PROBES_MAX: usize = 300;
+
+/// How long a remote asked for stays known; a folder's origin rarely changes.
+const REMOTE_TTL: Duration = Duration::from_hours(1);
 
 /// How long a switch waits for a sync of its source that runs, before it tries once more.
 const SWITCH_SYNC_WAIT: Duration = Duration::from_millis(500);
@@ -158,7 +161,7 @@ impl DiscoveryTargets for BoardTargets {
 }
 
 impl BoardTargets {
-    /// The remote of the project's first checkout that has one, kept on the project as it changes.
+    /// The first checkout's remote, kept on the project; later repositories of it add none.
     async fn identity(&self, project: Id<Project>, roots: &[String]) -> Option<String> {
         let local = self.runners.local().id();
         let mut live = None;
@@ -195,6 +198,8 @@ pub struct Discovery {
     targets: Arc<dyn DiscoveryTargets>,
     env: DiscoveryEnvironment,
     running: Arc<AtomicBool>,
+    /// Remotes asked for before, by lower-case working folder, so passes do not ask again.
+    probed: Mutex<HashMap<String, (Instant, Option<String>)>>,
 }
 
 impl Discovery {
@@ -211,6 +216,7 @@ impl Discovery {
             targets,
             env,
             running: Arc::new(AtomicBool::new(false)),
+            probed: Mutex::new(HashMap::new()),
         }
     }
 
@@ -890,7 +896,7 @@ impl Discovery {
                 .extend(projects.iter().map(|project| project.key.clone()));
             return;
         };
-        let mut remotes: HashMap<String, Option<String>> = HashMap::new();
+        let mut probes = 0;
         for folder in folders {
             if plan.claimed.contains(&folder.name.to_lowercase()) {
                 continue;
@@ -906,26 +912,24 @@ impl Discovery {
                 }
                 continue;
             }
-            let owners = match cwd {
-                Some(cwd) => {
-                    let remote = match remotes.get(&cwd.to_lowercase()) {
-                        Some(known) => known.clone(),
-                        None if remotes.len() >= REMOTE_PROBES_MAX => {
-                            plan.incomplete
-                                .extend(projects.iter().map(|project| project.key.clone()));
-                            None
-                        }
-                        None => {
-                            let asked = self.targets.remote_of(cwd).await;
-                            remotes.insert(cwd.to_lowercase(), asked.clone());
-                            asked
-                        }
-                    };
-                    owners_of(projects, &folder.name, remote.as_deref(), Some(cwd))
-                }
-                None => owners_of(projects, &folder.name, None, None),
+            let mut remote = None;
+            // ask git only for a folder with notes and a working folder that still exists
+            let has_notes = match MemorySourceKind::ClaudeMemory.folder_rules() {
+                Some(rules) => matches!(self.files.has_markdown(&memory, rules).await, Ok(true)),
+                None => false,
             };
-            for owner in owners {
+            if !has_notes && self.is_folder(&memory).await {
+                // no owner is asked for: git is not run for a folder that holds nothing to read
+                Self::leave_out(plan, &memory, "empty");
+                continue;
+            }
+            if let Some(cwd) = cwd
+                && has_notes
+                && self.is_folder(cwd).await
+            {
+                remote = self.remote_cached(cwd, &mut probes, projects, plan).await;
+            }
+            for owner in owners_of(projects, &folder.name, remote.as_deref(), cwd) {
                 self.plan_folder(
                     plan,
                     owner,
@@ -937,9 +941,50 @@ impl Discovery {
             }
         }
     }
+
+    /// The remote git reports for `cwd`, from an earlier pass when it is recent enough.
+    async fn remote_cached(
+        &self,
+        cwd: &str,
+        probes: &mut usize,
+        projects: &[ProjectRoots],
+        plan: &mut Plan,
+    ) -> Option<String> {
+        let key = cwd.to_lowercase();
+        let known = {
+            let seen = self.probed.lock().unwrap_or_else(PoisonError::into_inner);
+            seen.get(&key)
+                .filter(|(at, _)| at.elapsed() < REMOTE_TTL)
+                .map(|(_, remote)| remote.clone())
+        };
+        if let Some(remote) = known {
+            return remote;
+        }
+        if *probes >= REMOTE_PROBES_MAX {
+            plan.incomplete
+                .extend(projects.iter().map(|project| project.key.clone()));
+            return None;
+        }
+        *probes += 1;
+        let asked = self.targets.remote_of(cwd).await;
+        let mut seen = self.probed.lock().unwrap_or_else(PoisonError::into_inner);
+        seen.retain(|_, (at, _)| at.elapsed() < REMOTE_TTL);
+        seen.insert(key, (Instant::now(), asked.clone()));
+        asked
+    }
 }
 
-/// The projects with the folder's remote, else those it ran in, letter case aside; no forks.
+/// Whether two spellings of a folder name or path are one: letter case counts only on Windows.
+fn same_place(left: &str, right: &str) -> bool {
+    let drive = |text: &str| text.as_bytes().get(1) == Some(&b':');
+    if drive(left) || drive(right) {
+        left.eq_ignore_ascii_case(right)
+    } else {
+        left == right
+    }
+}
+
+/// The projects with the folder's remote, else those it ran in; never one with another remote.
 fn owners_of<'a>(
     projects: &'a [ProjectRoots],
     name: &str,
@@ -954,14 +999,23 @@ fn owners_of<'a>(
     if !by_remote.is_empty() {
         return by_remote;
     }
-    let name = name.to_lowercase();
     projects
         .iter()
         .filter(|project| {
-            project.roots.iter().any(|root| {
-                claude_folder_name(root).to_lowercase() == name
-                    || cwd.is_some_and(|cwd| inside(&cwd.to_lowercase(), &root.to_lowercase()))
-            })
+            // a folder of the very root, or named for it, is the person's own link
+            let same = project.roots.iter().any(|root| {
+                // the name is made from the root, so letter case follows the root's own rule
+                let made = claude_folder_name(root);
+                (if root.as_bytes().get(1) == Some(&b':') {
+                    made.eq_ignore_ascii_case(name)
+                } else {
+                    made == name
+                }) || cwd.is_some_and(|cwd| same_place(cwd, root))
+            });
+            // one below a root is another repository when its remote says so
+            let below = cwd.is_some_and(|cwd| project.roots.iter().any(|root| inside(cwd, root)))
+                && !matches!((remote, project.remote.as_deref()), (Some(a), Some(b)) if a != b);
+            same || below
         })
         .map(|project| project.key.as_str())
         .collect()
