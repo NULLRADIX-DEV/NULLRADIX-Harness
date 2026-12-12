@@ -316,7 +316,7 @@ function ResetDialog({ onClose }: { onClose: () => void }) {
   return (
     <FormDialog
       title="Reset the saved switches"
-      hint="Every switch you set on found sources is lost. The sources stay in the list, as if you had added them by hand."
+      hint="Found sources are removed and found again; your switches are lost."
       submitLabel="Reset"
       danger
       ready
@@ -430,11 +430,25 @@ function Row({ source }: { source: MemorySource }) {
           the file returns.
         </p>
       )}
-      {discovered && found.found && !found.enabled && (
+      {discovered && found.found && found.pendingProjects.length > 0 && (
         <p className="muted memory-source-note">
-          {found.outside
-            ? 'Imported from outside the repository; switch on to use.'
-            : 'Switched off: its entries are archived, except ones you restored, until you switch it on.'}
+          {found.enabled
+            ? `Also imported from outside the repository of ${found.pendingProjects.join(', ')}; not used there until you approve.`
+            : `Imported from outside the repository of ${found.pendingProjects.join(', ')}; switch on to use.`}
+          {found.enabled && (
+            <Button
+              onClick={() => {
+                toggle.mutate({ id: source.id, enabled: true });
+              }}
+            >
+              {MEMORY_SOURCE_LABEL.approve}
+            </Button>
+          )}
+        </p>
+      )}
+      {discovered && found.found && !found.enabled && found.pendingProjects.length === 0 && (
+        <p className="muted memory-source-note">
+          Switched off: its entries are archived, except ones you restored, until you switch it on.
         </p>
       )}
       {source.lastError !== null && source.lastError !== undefined && (

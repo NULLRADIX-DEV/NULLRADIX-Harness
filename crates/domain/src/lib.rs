@@ -209,7 +209,7 @@ pub use memory_discovery::{
     DISCOVERED_PER_AREA_MAX, DiscoveredSource, DiscoveryFinding, DiscoveryOrigin, DiscoveryState,
     FIND_DEPTH_MAX, FIND_ENTRIES_MAX, FIND_FILES_MAX, FIND_SKIP_DIRS, FIND_SKIP_PATHS,
     IMPORT_DEPTH_MAX, IMPORT_TOKEN_MAX, IMPORTS_PER_FILE_MAX, claude_folder_name, import_targets,
-    parent_folder, path_key, resolve_import,
+    judge_areas, parent_folder, path_key, resolve_import,
 };
 pub use memory_graph::{
     BodyReferences, GRAPH_EDGES_MAX, GRAPH_EDGES_PER_ENTRY_MAX, GRAPH_LOOKUP_MAX, GRAPH_NODES_MAX,

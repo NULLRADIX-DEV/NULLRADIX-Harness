@@ -40,6 +40,13 @@ pub struct SourceCounts {
     pub archived: u64,
 }
 
+/// The sources with what discovery says about them, and whether its saved switches are damaged.
+#[derive(Debug, Clone)]
+pub struct SourceOverview {
+    pub states: Vec<SourceState>,
+    pub discovery_damaged: bool,
+}
+
 /// A source with what discovery and its entries say about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceState {
@@ -483,18 +490,30 @@ impl MemorySourceService {
 
     /// Every source with what discovery says about it and the entries made from it.
     pub async fn list_states(&self, actor: &MemoryActor) -> Result<Vec<SourceState>, AppError> {
+        Ok(self.list_overview(actor).await?.states)
+    }
+
+    /// The same, and whether the saved switches of discovered sources are damaged.
+    pub async fn list_overview(&self, actor: &MemoryActor) -> Result<SourceOverview, AppError> {
         actor.require_person("listing memory sources")?;
         let views = self.sources.list().await?;
         let counts = self.sources.counts().await?;
-        let state = self.discovered().await?;
-        Ok(views
+        let (state, discovery_damaged) = match &self.discovery {
+            Some(discovery) => discovery.view().await?,
+            None => (nullradix_domain::DiscoveryState::default(), false),
+        };
+        let states = views
             .into_iter()
             .map(|view| SourceState {
                 counts: counts.get(&view.source.id()).copied().unwrap_or_default(),
                 discovered: state.get(&view.source.record().path).cloned(),
                 view,
             })
-            .collect())
+            .collect();
+        Ok(SourceOverview {
+            states,
+            discovery_damaged,
+        })
     }
 
     /// One source with what discovery says about it and the entries made from it.
@@ -627,7 +646,11 @@ impl MemorySourceService {
 
     /// Whether the files of the source count: not switched off and not lost by discovery.
     async fn counts_files(&self, path: &str) -> Result<bool, AppError> {
-        Ok(self.discovered().await?.active(path))
+        // a damaged row refuses: a sync would count the files of a source the person switched off
+        match &self.discovery {
+            Some(discovery) => Ok(discovery.state().await?.active(path)),
+            None => Ok(true),
+        }
     }
 
     async fn finish(&self, id: Id<MemorySource>, record: &SyncRecord) -> Result<(), AppError> {

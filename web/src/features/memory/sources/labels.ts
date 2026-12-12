@@ -7,6 +7,7 @@ export const MEMORY_SOURCE_LABEL = {
   syncNow: 'Sync now',
   discover: 'Find sources',
   reset: 'Reset',
+  approve: 'Approve',
   enabled: 'Use this source',
   remove: 'Delete',
   exportMarkdown: 'Export Markdown',

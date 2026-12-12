@@ -77,10 +77,12 @@ pub struct DiscoveredSource {
     pub off: bool,
     /// The last discovery found it; false once its file or folder is gone.
     pub found: bool,
-    /// An import that leaves the folders of a project that wants it: it started switched off.
-    pub outside: bool,
-    /// The areas that wanted it last time: a project key each, an empty text for General.
+    /// The areas the source counts for: a project key each, an empty text for General.
     pub areas: BTreeSet<String>,
+    /// Projects whose files lead to it from outside their folders, until the person approves.
+    pub pending: BTreeSet<String>,
+    /// Projects the person approved an outside import for; it stays approved.
+    pub approved: BTreeSet<String>,
 }
 
 impl DiscoveredSource {
@@ -97,12 +99,26 @@ pub struct DiscoveryFinding<'a> {
     pub path: &'a str,
     pub origin: DiscoveryOrigin,
     pub from: Option<&'a str>,
-    /// It leaves the folders of a project that wants it.
-    pub outside: bool,
-    /// The areas that want it: a project key each, an empty text for General.
-    pub areas: BTreeSet<String>,
-    /// Its scope became wider than the one the person switched it on for.
-    pub widened: bool,
+    /// Areas that want it from inside their own folders.
+    pub inside: BTreeSet<String>,
+    /// Projects that want it from outside their folders.
+    pub outside: BTreeSet<String>,
+}
+
+/// The areas a source counts for and the projects waiting for approval, by what is approved.
+#[must_use]
+pub fn judge_areas(
+    approved: &BTreeSet<String>,
+    inside: &BTreeSet<String>,
+    outside: &BTreeSet<String>,
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    let areas = inside
+        .iter()
+        .chain(outside.iter().filter(|area| approved.contains(*area)))
+        .cloned()
+        .collect();
+    let pending = outside.difference(approved).cloned().collect();
+    (areas, pending)
 }
 
 /// The key of a path in one spelling, whichever separators it comes with.
@@ -139,35 +155,36 @@ impl DiscoveryState {
         self.get(path).is_none_or(DiscoveredSource::active)
     }
 
-    /// A source was found: a new or newly `outside` one, or a widened outside one, is switched off.
+    /// A source was found; a new one that no area wants from inside starts off.
     pub fn found(&mut self, finding: DiscoveryFinding<'_>) {
         let DiscoveryFinding {
             path,
             origin,
             from,
+            inside,
             outside,
-            areas,
-            widened,
         } = finding;
-        let entry = self
+        let key = path_key(path);
+        let approved = self
             .sources
-            .entry(path_key(path))
-            .or_insert_with(|| DiscoveredSource {
-                origin,
-                from: None,
-                off: outside,
-                found: true,
-                outside,
-                areas: BTreeSet::new(),
-            });
-        if outside && (!entry.outside || widened) {
-            entry.off = true;
-        }
+            .get(&key)
+            .map_or_else(BTreeSet::new, |known| known.approved.clone());
+        let (areas, pending) = judge_areas(&approved, &inside, &outside);
+        // a new source that no area wants from inside waits for the person
+        let entry = self.sources.entry(key).or_insert_with(|| DiscoveredSource {
+            origin,
+            from: None,
+            off: areas.is_empty(),
+            found: true,
+            areas: BTreeSet::new(),
+            pending: BTreeSet::new(),
+            approved: BTreeSet::new(),
+        });
         entry.origin = origin;
         entry.from = from.map(str::to_owned);
         entry.found = true;
-        entry.outside = outside;
         entry.areas = areas;
+        entry.pending = pending;
     }
 
     /// A discovery that saw everything of the area did not find `path`; false when unknown.
@@ -186,11 +203,15 @@ impl DiscoveryState {
         self.sources.remove(&path_key(path)).is_some()
     }
 
-    /// The person's switch; false when `path` is no discovered source.
+    /// The person's switch, which approves waiting projects on; false for an unknown `path`.
     pub fn switch(&mut self, path: &str, on: bool) -> bool {
         match self.sources.get_mut(&path_key(path)) {
             Some(entry) => {
                 entry.off = !on;
+                if on {
+                    // switching on approves the projects that wait
+                    entry.approved.append(&mut entry.pending);
+                }
                 true
             }
             None => false,
@@ -427,19 +448,23 @@ mod tests {
         assert_eq!(parent_folder("C:\\b.md"), "C:\\");
     }
 
+    fn areas(keys: &[&str]) -> BTreeSet<String> {
+        keys.iter().map(|key| (*key).to_owned()).collect()
+    }
+
     fn finding<'a>(
         path: &'a str,
         origin: DiscoveryOrigin,
         from: Option<&'a str>,
-        outside: bool,
+        inside: &[&str],
+        outside: &[&str],
     ) -> DiscoveryFinding<'a> {
         DiscoveryFinding {
             path,
             origin,
             from,
-            outside,
-            areas: BTreeSet::new(),
-            widened: false,
+            inside: areas(inside),
+            outside: areas(outside),
         }
     }
 
@@ -449,7 +474,8 @@ mod tests {
             path,
             DiscoveryOrigin::RepositoryClaudeMd,
             None,
-            false,
+            &["ARC"],
+            &[],
         ));
         state
     }
@@ -463,7 +489,8 @@ mod tests {
             "/r/CLAUDE.md",
             DiscoveryOrigin::Import,
             Some("/r/X.md"),
-            false,
+            &["ARC"],
+            &[],
         ));
         let kept = state.get("/r/CLAUDE.md").unwrap();
         assert!(kept.off && kept.found);
@@ -483,85 +510,87 @@ mod tests {
             "C:\\r\\CLAUDE.md",
             DiscoveryOrigin::RepositoryClaudeMd,
             None,
-            false,
+            &["ARC"],
+            &[],
         ));
         assert!(state.active("C:\\r\\CLAUDE.md"));
     }
 
     #[test]
-    fn an_import_from_outside_starts_off_and_stays_the_persons_choice_afterwards() {
+    fn a_source_only_outside_its_projects_starts_off_and_waits_for_approval() {
         let mut state = DiscoveryState::default();
         state.found(finding(
             "/doc/R.md",
             DiscoveryOrigin::Import,
-            Some("/r/CLAUDE.md"),
-            true,
+            None,
+            &[],
+            &["ARC"],
         ));
         let first = state.get("/doc/R.md").unwrap();
-        assert!(first.off && first.outside);
+        assert!(first.off && first.areas.is_empty());
+        assert_eq!(first.pending, areas(&["ARC"]));
+        // switching on approves the waiting project once and for all
         assert!(state.switch("/doc/R.md", true));
+        let on = state.get("/doc/R.md").unwrap();
+        assert!(!on.off && on.pending.is_empty());
+        assert_eq!(on.approved, areas(&["ARC"]));
         state.found(finding(
             "/doc/R.md",
             DiscoveryOrigin::Import,
-            Some("/r/CLAUDE.md"),
-            true,
+            None,
+            &[],
+            &["ARC"],
         ));
         let kept = state.get("/doc/R.md").unwrap();
-        assert!(
-            !kept.off && kept.outside,
-            "a later search kept the person's switch"
-        );
-        // an import found inside starts on
+        assert!(!kept.off && kept.pending.is_empty());
+        assert_eq!(kept.areas, areas(&["ARC"]));
+    }
+
+    #[test]
+    fn a_project_that_waits_changes_nothing_of_a_source_that_counts_elsewhere() {
+        let mut state = state_with("/a/CLAUDE.md");
         state.found(finding(
-            "/r/x.md",
-            DiscoveryOrigin::Import,
-            Some("/r/CLAUDE.md"),
-            false,
+            "/a/CLAUDE.md",
+            DiscoveryOrigin::RepositoryClaudeMd,
+            None,
+            &["ARC"],
+            &["BRA"],
         ));
-        assert!(!state.get("/r/x.md").unwrap().off);
-    }
-
-    #[test]
-    fn a_source_that_newly_turns_outside_is_switched_off_and_asks_again() {
-        let mut state = state_with("/a/p.md");
-        assert!(state.active("/a/p.md"));
-        state.found(finding("/a/p.md", DiscoveryOrigin::Import, None, true));
-        let turned = state.get("/a/p.md").unwrap();
-        assert!(turned.off && turned.outside);
-        // the person's yes holds while nothing else changes
-        assert!(state.switch("/a/p.md", true));
-        state.found(finding("/a/p.md", DiscoveryOrigin::Import, None, true));
-        assert!(state.active("/a/p.md"));
-    }
-
-    #[test]
-    fn a_widened_outside_source_is_switched_off_but_an_inside_one_keeps_its_switch() {
-        let widened = |outside| DiscoveryFinding {
-            widened: true,
-            ..finding("/a/p.md", DiscoveryOrigin::Import, None, outside)
-        };
-        let mut state = DiscoveryState::default();
-        state.found(finding("/a/p.md", DiscoveryOrigin::Import, None, true));
-        assert!(state.switch("/a/p.md", true));
-        state.found(widened(true));
-        assert!(state.get("/a/p.md").unwrap().off);
-        let mut inside = state_with("/a/p.md");
-        inside.found(widened(false));
-        assert!(inside.active("/a/p.md"));
+        let known = state.get("/a/CLAUDE.md").unwrap();
+        assert!(!known.off, "the own file of A stays on");
+        assert_eq!(known.areas, areas(&["ARC"]));
+        assert_eq!(known.pending, areas(&["BRA"]));
+        // an approval widens it, and the next search keeps both
+        assert!(state.switch("/a/CLAUDE.md", true));
+        state.found(finding(
+            "/a/CLAUDE.md",
+            DiscoveryOrigin::RepositoryClaudeMd,
+            None,
+            &["ARC"],
+            &["BRA"],
+        ));
+        let known = state.get("/a/CLAUDE.md").unwrap();
+        assert_eq!(known.areas, areas(&["ARC", "BRA"]));
+        assert!(known.pending.is_empty() && !known.off);
     }
 
     #[test]
     fn the_areas_of_a_source_are_the_ones_of_the_last_discovery() {
         let mut state = DiscoveryState::default();
-        let areas = |keys: &[&str]| keys.iter().map(|key| (*key).to_owned()).collect();
-        state.found(DiscoveryFinding {
-            areas: areas(&["", "ARC"]),
-            ..finding("/a/p.md", DiscoveryOrigin::Import, None, false)
-        });
-        state.found(DiscoveryFinding {
-            areas: areas(&["BRA"]),
-            ..finding("/a/p.md", DiscoveryOrigin::Import, None, false)
-        });
+        state.found(finding(
+            "/a/p.md",
+            DiscoveryOrigin::Import,
+            None,
+            &["", "ARC"],
+            &[],
+        ));
+        state.found(finding(
+            "/a/p.md",
+            DiscoveryOrigin::Import,
+            None,
+            &["BRA"],
+            &[],
+        ));
         assert_eq!(state.get("/a/p.md").unwrap().areas, areas(&["BRA"]));
     }
 

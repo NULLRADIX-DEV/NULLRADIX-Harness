@@ -25441,7 +25441,7 @@
           "origin",
           "enabled",
           "found",
-          "outside"
+          "pendingProjects"
         ],
         "properties": {
           "enabled": {
@@ -25462,9 +25462,12 @@
           "origin": {
             "$ref": "#/components/schemas/MemoryDiscoveryOriginDto"
           },
-          "outside": {
-            "type": "boolean",
-            "description": "An import that leaves the folders of its project; it starts switched off."
+          "pendingProjects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keys of the projects whose files import it from outside their folders, until you switch it\non."
           }
         }
       },

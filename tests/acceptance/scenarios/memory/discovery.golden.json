@@ -177,7 +177,7 @@
               "found": true,
               "from": null,
               "origin": "user-claude-md",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -202,7 +202,7 @@
               "found": true,
               "from": "<WORK>/claude-config/CLAUDE.md",
               "origin": "import",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -308,7 +308,7 @@
               "found": true,
               "from": null,
               "origin": "user-claude-md",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -333,7 +333,7 @@
               "found": true,
               "from": "<WORK>/claude-config/CLAUDE.md",
               "origin": "import",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -358,7 +358,7 @@
               "found": true,
               "from": null,
               "origin": "repository-claude-md",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -383,7 +383,7 @@
               "found": true,
               "from": null,
               "origin": "repository-claude-md",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -408,7 +408,9 @@
               "found": true,
               "from": "<WORK>/arches/CLAUDE.md",
               "origin": "import",
-              "outside": true
+              "pendingProjects": [
+                "ARC"
+              ]
             },
             "entries": {
               "active": 0,
@@ -433,7 +435,7 @@
               "found": true,
               "from": null,
               "origin": "remember",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -458,7 +460,7 @@
               "found": true,
               "from": null,
               "origin": "claude-memory",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -498,7 +500,7 @@
               "found": true,
               "from": null,
               "origin": "user-claude-md",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -523,7 +525,7 @@
               "found": true,
               "from": "<WORK>/claude-config/CLAUDE.md",
               "origin": "import",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -548,7 +550,7 @@
               "found": true,
               "from": null,
               "origin": "repository-claude-md",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -573,7 +575,7 @@
               "found": true,
               "from": null,
               "origin": "repository-claude-md",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -598,7 +600,9 @@
               "found": true,
               "from": "<WORK>/arches/CLAUDE.md",
               "origin": "import",
-              "outside": true
+              "pendingProjects": [
+                "ARC"
+              ]
             },
             "entries": {
               "active": 0,
@@ -623,7 +627,7 @@
               "found": true,
               "from": null,
               "origin": "remember",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -648,7 +652,7 @@
               "found": true,
               "from": null,
               "origin": "claude-memory",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -704,7 +708,7 @@
           "found": true,
           "from": "<WORK>/arches/CLAUDE.md",
           "origin": "import",
-          "outside": true
+          "pendingProjects": []
         },
         "entries": {
           "active": 1,
@@ -886,7 +890,7 @@
           "found": true,
           "from": null,
           "origin": "repository-claude-md",
-          "outside": false
+          "pendingProjects": []
         },
         "entries": {
           "active": 0,
@@ -979,7 +983,7 @@
             "found": true,
             "from": null,
             "origin": "repository-claude-md",
-            "outside": false
+            "pendingProjects": []
           },
           "entries": {
             "active": 0,
@@ -1021,7 +1025,7 @@
               "found": true,
               "from": null,
               "origin": "user-claude-md",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1046,7 +1050,7 @@
               "found": true,
               "from": "<WORK>/claude-config/CLAUDE.md",
               "origin": "import",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1071,7 +1075,7 @@
               "found": true,
               "from": null,
               "origin": "repository-claude-md",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 0,
@@ -1096,7 +1100,7 @@
               "found": true,
               "from": null,
               "origin": "repository-claude-md",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1121,7 +1125,7 @@
               "found": true,
               "from": "<WORK>/arches/CLAUDE.md",
               "origin": "import",
-              "outside": true
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1146,7 +1150,7 @@
               "found": true,
               "from": null,
               "origin": "remember",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1171,7 +1175,7 @@
               "found": true,
               "from": null,
               "origin": "claude-memory",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1269,7 +1273,7 @@
           "found": true,
           "from": null,
           "origin": "repository-claude-md",
-          "outside": false
+          "pendingProjects": []
         },
         "entries": {
           "active": 1,
@@ -1529,7 +1533,7 @@
               "found": true,
               "from": null,
               "origin": "user-claude-md",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1554,7 +1558,7 @@
               "found": true,
               "from": "<WORK>/claude-config/CLAUDE.md",
               "origin": "import",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1579,7 +1583,7 @@
               "found": true,
               "from": null,
               "origin": "repository-claude-md",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1604,7 +1608,7 @@
               "found": true,
               "from": null,
               "origin": "repository-claude-md",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1629,7 +1633,7 @@
               "found": false,
               "from": "<WORK>/arches/CLAUDE.md",
               "origin": "import",
-              "outside": true
+              "pendingProjects": []
             },
             "entries": {
               "active": 0,
@@ -1654,7 +1658,7 @@
               "found": true,
               "from": null,
               "origin": "remember",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1679,7 +1683,7 @@
               "found": true,
               "from": null,
               "origin": "claude-memory",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1748,7 +1752,7 @@
               "found": true,
               "from": null,
               "origin": "user-claude-md",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1773,7 +1777,7 @@
               "found": true,
               "from": "<WORK>/claude-config/CLAUDE.md",
               "origin": "import",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1798,7 +1802,7 @@
               "found": true,
               "from": null,
               "origin": "repository-claude-md",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1823,7 +1827,7 @@
               "found": true,
               "from": null,
               "origin": "repository-claude-md",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1848,7 +1852,7 @@
               "found": true,
               "from": null,
               "origin": "remember",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1873,7 +1877,7 @@
               "found": true,
               "from": null,
               "origin": "claude-memory",
-              "outside": false
+              "pendingProjects": []
             },
             "entries": {
               "active": 1,
@@ -1945,7 +1949,7 @@
     }
   },
   {
-    "name": "the sources stay, as if added by hand",
+    "name": "the found sources are gone, the one added by hand stays",
     "request": {
       "method": "GET",
       "path": "/api/v1/memory/sources"
@@ -1962,112 +1966,48 @@
               "active": 1,
               "archived": 0
             },
-            "id": "<ID-5>",
+            "id": "<ID-20>",
             "kind": "claude-md",
             "lastError": null,
             "lastSyncedAt": "<TIME>",
-            "path": "<WORK>/claude-config/CLAUDE.md",
+            "path": "<WORK>/extra/CLAUDE.md",
             "projectId": null,
             "projectKey": null,
             "scope": "global",
             "updatedAt": "<TIME>",
             "version": 1
-          },
-          {
-            "boardId": null,
-            "createdAt": "<TIME>",
-            "discovery": null,
-            "entries": {
-              "active": 1,
-              "archived": 0
-            },
-            "id": "<ID-6>",
-            "kind": "claude-md",
-            "lastError": null,
-            "lastSyncedAt": "<TIME>",
-            "path": "<WORK>/claude-config/style.md",
-            "projectId": null,
-            "projectKey": null,
-            "scope": "global",
-            "updatedAt": "<TIME>",
-            "version": 1
-          },
-          {
-            "boardId": null,
-            "createdAt": "<TIME>",
-            "discovery": null,
-            "entries": {
-              "active": 1,
-              "archived": 0
-            },
-            "id": "<ID-9>",
-            "kind": "claude-md",
-            "lastError": null,
-            "lastSyncedAt": "<TIME>",
-            "path": "<WORK>/arches/CLAUDE.md",
-            "projectId": "<ID-1>",
-            "projectKey": "ARC",
-            "scope": "project",
-            "updatedAt": "<TIME>",
-            "version": 1
-          },
-          {
-            "boardId": null,
-            "createdAt": "<TIME>",
-            "discovery": null,
-            "entries": {
-              "active": 1,
-              "archived": 0
-            },
-            "id": "<ID-10>",
-            "kind": "claude-md",
-            "lastError": null,
-            "lastSyncedAt": "<TIME>",
-            "path": "<WORK>/arches/web/CLAUDE.md",
-            "projectId": "<ID-1>",
-            "projectKey": "ARC",
-            "scope": "project",
-            "updatedAt": "<TIME>",
-            "version": 1
-          },
-          {
-            "boardId": null,
-            "createdAt": "<TIME>",
-            "discovery": null,
-            "entries": {
-              "active": 1,
-              "archived": 0
-            },
-            "id": "<ID-12>",
-            "kind": "doc-repo",
-            "lastError": null,
-            "lastSyncedAt": "<TIME>",
-            "path": "<WORK>/arches/.remember",
-            "projectId": "<ID-1>",
-            "projectKey": "ARC",
-            "scope": "project",
-            "updatedAt": "<TIME>",
-            "version": 1
-          },
-          {
-            "boardId": null,
-            "createdAt": "<TIME>",
-            "discovery": null,
-            "entries": {
-              "active": 1,
-              "archived": 0
-            },
-            "id": "<ID-13>",
-            "kind": "claude-memory",
-            "lastError": null,
-            "lastSyncedAt": "<TIME>",
-            "path": "<WORK>/claude-config/projects/<ARCHES_CLAUDE>/memory",
-            "projectId": "<ID-1>",
-            "projectKey": "ARC",
-            "scope": "project",
-            "updatedAt": "<TIME>",
-            "version": 1
-          },
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a search finds them again",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/discover"
+    },
+    "response": {
+      "json": {
+        "added": 6,
+        "found": 6,
+        "missing": 0,
+        "skipped": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the import from outside waits for the person again",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "discoveryDamaged": false,
+        "items": [
           {
             "boardId": null,
             "createdAt": "<TIME>",
@@ -2084,6 +2024,156 @@
             "projectId": null,
             "projectKey": null,
             "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "user-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-21>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/CLAUDE.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "enabled": true,
+              "found": true,
+              "from": "<WORK>/claude-config/CLAUDE.md",
+              "origin": "import",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-22>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/style.md",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "repository-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-23>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/CLAUDE.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "repository-claude-md",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-24>",
+            "kind": "claude-md",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/web/CLAUDE.md",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "remember",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-25>",
+            "kind": "doc-repo",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/arches/.remember",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": {
+              "enabled": true,
+              "found": true,
+              "from": null,
+              "origin": "claude-memory",
+              "pendingProjects": []
+            },
+            "entries": {
+              "active": 1,
+              "archived": 0
+            },
+            "id": "<ID-26>",
+            "kind": "claude-memory",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/claude-config/projects/<ARCHES_CLAUDE>/memory",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
             "updatedAt": "<TIME>",
             "version": 1
           }

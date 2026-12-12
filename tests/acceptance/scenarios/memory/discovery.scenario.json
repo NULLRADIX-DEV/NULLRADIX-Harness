@@ -404,7 +404,21 @@
       }
     },
     {
-      "name": "the sources stay, as if added by hand",
+      "name": "the found sources are gone, the one added by hand stays",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/sources"
+      }
+    },
+    {
+      "name": "a search finds them again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources/discover"
+      }
+    },
+    {
+      "name": "the import from outside waits for the person again",
       "http": {
         "method": "GET",
         "path": "/api/v1/memory/sources"

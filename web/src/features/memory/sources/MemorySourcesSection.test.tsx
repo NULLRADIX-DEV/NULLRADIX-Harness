@@ -34,7 +34,7 @@ function found(overrides: Partial<MemoryDiscovery> = {}): MemoryDiscovery {
     from: null,
     enabled: true,
     found: true,
-    outside: false,
+    pendingProjects: [],
     ...overrides,
   };
 }
@@ -260,7 +260,7 @@ describe('MemorySourcesSection', () => {
     expect(bodies).toEqual([{ enabled: false }, { enabled: true }]);
   });
 
-  it('says that an import from outside the repository starts off', async () => {
+  it('says which projects an import from outside waits for', async () => {
     fakeApi({
       [LIST]: () =>
         json(200, {
@@ -268,7 +268,11 @@ describe('MemorySourcesSection', () => {
             source({
               kind: 'claude-md',
               path: '/work/doc/Rules.md',
-              discovery: found({ origin: 'import', enabled: false, outside: true }),
+              discovery: found({
+                origin: 'import',
+                enabled: false,
+                pendingProjects: ['ARC', 'BRA'],
+              }),
             }),
           ],
         }),
@@ -276,8 +280,38 @@ describe('MemorySourcesSection', () => {
     renderApp('/settings#memory-sources');
     const panel = await section();
     expect(
-      await panel.findByText('Imported from outside the repository; switch on to use.'),
+      await panel.findByText('Imported from outside the repository of ARC, BRA; switch on to use.'),
     ).toBeInTheDocument();
+  });
+
+  it('lets the person approve a project that waits for a source that is on', async () => {
+    const api = fakeApi({
+      [LIST]: () =>
+        json(200, {
+          items: [
+            source({
+              kind: 'claude-md',
+              path: '/work/arches/CLAUDE.md',
+              discovery: found({ pendingProjects: ['BRA'] }),
+            }),
+          ],
+        }),
+      [`PUT /api/v1/memory/sources/${ID}/enabled`]: () =>
+        json(200, source({ kind: 'claude-md', discovery: found() })),
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    expect(
+      await panel.findByText(/Also imported from outside the repository of BRA/),
+    ).toBeInTheDocument();
+    await userEvent.click(panel.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => {
+      expect(api.requests(`PUT /api/v1/memory/sources/${ID}/enabled`)).toHaveLength(1);
+    });
+    const bodies = await Promise.all(
+      api.requests(`PUT /api/v1/memory/sources/${ID}/enabled`).map((r) => r.clone().json()),
+    );
+    expect(bodies).toEqual([{ enabled: true }]);
   });
 
   it('shows that the switch is updating while the request runs', async () => {
@@ -394,7 +428,9 @@ describe('MemorySourcesSection', () => {
     await userEvent.click(panel.getByRole('button', { name: 'Reset' }));
     // the dialog says that the switches are lost, and nothing is sent before the person confirms
     const dialog = await screen.findByRole('alertdialog', { name: 'Reset the saved switches' });
-    expect(within(dialog).getByText(/Every switch you set on found sources is lost/)).toBeVisible();
+    expect(
+      within(dialog).getByText(/Found sources are removed and found again; your switches are lost/),
+    ).toBeVisible();
     expect(api.requests('POST /api/v1/memory/sources/discovery/reset')).toHaveLength(0);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Reset' }));
     await waitFor(() => {

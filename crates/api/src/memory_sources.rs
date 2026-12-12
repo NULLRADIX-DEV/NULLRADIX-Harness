@@ -83,8 +83,8 @@ pub struct MemoryDiscoveryDto {
     pub enabled: bool,
     /// False once the file or folder is gone.
     pub found: bool,
-    /// An import that leaves the folders of its project; it starts switched off.
-    pub outside: bool,
+    /// Projects that import it from outside their folders; switching it on approves them.
+    pub pending_projects: Vec<String>,
 }
 
 impl From<DiscoveredSource> for MemoryDiscoveryDto {
@@ -94,7 +94,7 @@ impl From<DiscoveredSource> for MemoryDiscoveryDto {
             from: source.from,
             enabled: !source.off,
             found: source.found,
-            outside: source.outside,
+            pending_projects: source.pending.into_iter().collect(),
         }
     }
 }
@@ -371,11 +371,14 @@ pub(crate) async fn list_memory_sources(
     headers: HeaderMap,
 ) -> Result<Json<MemorySourceList>, ApiError> {
     let person = actor(&state, context, &headers).await?;
-    let items = state.memory_sources.list_states(&person).await?;
-    let discovery_damaged = state.memory_sources.discovery_damaged(&person).await?;
+    let overview = state.memory_sources.list_overview(&person).await?;
     Ok(Json(MemorySourceList {
-        items: items.into_iter().map(MemorySourceDto::from).collect(),
-        discovery_damaged,
+        items: overview
+            .states
+            .into_iter()
+            .map(MemorySourceDto::from)
+            .collect(),
+        discovery_damaged: overview.discovery_damaged,
     }))
 }
 

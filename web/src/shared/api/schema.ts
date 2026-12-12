@@ -5465,8 +5465,11 @@ export interface components {
             /** @description The file whose `@path` import named this one. */
             from?: string | null;
             origin: components["schemas"]["MemoryDiscoveryOriginDto"];
-            /** @description An import that leaves the folders of its project; it starts switched off. */
-            outside: boolean;
+            /**
+             * @description Keys of the projects whose files import it from outside their folders, until you switch it
+             *     on.
+             */
+            pendingProjects: string[];
         };
         /**
          * @description Where a discovered source comes from.
