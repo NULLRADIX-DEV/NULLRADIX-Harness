@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT query, scope, count, last_seen_at FROM memory_search_gaps\n         ORDER BY last_seen_at DESC, query, scope LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "query",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_search_gaps",
+            "name": "query"
+          }
+        }
+      },
+      {
+        "name": "scope",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_search_gaps",
+            "name": "scope"
+          }
+        }
+      },
+      {
+        "name": "count",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_search_gaps",
+            "name": "count"
+          }
+        }
+      },
+      {
+        "name": "last_seen_at",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_search_gaps",
+            "name": "last_seen_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e9318b5ccfd1c96f735660346ea5d5aaa7ed3bae3afcf5b947a165df508c5863"
+}

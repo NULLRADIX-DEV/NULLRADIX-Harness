@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT entry_id AS \"entry_id!: Uuid\", count, last_used_at\n           FROM memory_usage ORDER BY entry_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "entry_id!: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_usage",
+            "name": "entry_id"
+          }
+        }
+      },
+      {
+        "name": "count",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_usage",
+            "name": "count"
+          }
+        }
+      },
+      {
+        "name": "last_used_at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_usage",
+            "name": "last_used_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e39febe204858993dde0ad630eb71d5bb396f048fe0cf9949d198c8bd45c618b"
+}

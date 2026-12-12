@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM memory_search_gaps WHERE query = ? AND scope = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "f0ff27f6b419c7176555c77374d821e265e0e7f1995b184980bad8e90225d946"
+}

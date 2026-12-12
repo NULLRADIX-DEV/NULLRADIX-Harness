@@ -985,6 +985,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/memory/gaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_memory_gaps"];
+        put?: never;
+        post?: never;
+        delete: operations["dismiss_memory_gap"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/gaps/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["clear_memory_gaps"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/memory/graph": {
         parameters: {
             query?: never;
@@ -1125,6 +1157,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["sync_memory_source"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_memory_usage"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5728,6 +5776,29 @@ export interface components {
         };
         /** @enum {string} */
         MemoryEdgeKindDto: "link" | "mention";
+        /** @description A search of an agent that found nothing. */
+        MemoryGapDto: {
+            /**
+             * Format: int64
+             * @description How often this search found nothing.
+             */
+            count: number;
+            /** Format: int64 */
+            lastSeenAt: number;
+            /** @description The words of the search, lowercase. */
+            query: string;
+            /** @description Where it looked: `any`, `global`, `project:<id>` or `board:<id>`. */
+            scope: string;
+        };
+        /** @description The searches without a hit, newest first. */
+        MemoryGapList: {
+            items: components["schemas"]["MemoryGapDto"][];
+        };
+        /** @description How many gaps a clear dropped. */
+        MemoryGapsCleared: {
+            /** Format: int64 */
+            cleared: number;
+        };
         /** @description The entries and the references between them, derived from their text. */
         MemoryGraphDto: {
             /** @description At most one per pair of entries, between the nodes only. */
@@ -5933,6 +6004,22 @@ export interface components {
             unchanged: number;
             /** Format: int64 */
             updated: number;
+        };
+        /** @description What an entry was used for since use is counted; timestamps are Unix milliseconds. */
+        MemoryUsageDto: {
+            /**
+             * Format: int64
+             * @description Reads, search hits and inclusions in a prompt or session start, added up.
+             */
+            count: number;
+            /** Format: uuid */
+            entryId: string;
+            /** Format: int64 */
+            lastUsedAt: number;
+        };
+        /** @description The use of every entry that was used; an entry not listed was never used. */
+        MemoryUsageList: {
+            items: components["schemas"]["MemoryUsageDto"][];
         };
         /** @description A state change without further input. */
         MemoryVersion: {
@@ -12329,6 +12416,129 @@ export interface operations {
             };
         };
     };
+    list_memory_gaps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The searches without a hit, newest first; only the person reads it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryGapList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    dismiss_memory_gap: {
+        parameters: {
+            query: {
+                /** @description The words of the gap, as listed. */
+                query: string;
+                /** @description The scope of the gap, as listed. */
+                scope: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dismissed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-gap-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    clear_memory_gaps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every gap dropped */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryGapsCleared"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     memory_graph: {
         parameters: {
             query?: {
@@ -12960,6 +13170,43 @@ export interface operations {
             };
             /** @description `memory-sync-running`: this source is being synced right now */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_memory_usage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The use of every entry that was used; only the person reads it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryUsageList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

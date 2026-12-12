@@ -2,10 +2,10 @@ import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
 import { CODE_PARAMS, ENTRY_PARAM, readFilter, writeFilter, type MemoryFilter } from './filter';
 
-export type MemoryView = 'entries' | 'graph' | 'code' | 'context';
+export type MemoryView = 'entries' | 'graph' | 'code' | 'context' | 'gaps';
 
 export interface MemoryRoute {
-  // the entries of the area as a list or a graph, or the code map or context of its project
+  // entries as list or graph, searches without a hit, or the code map or context of a project
   view: MemoryView;
   setView: (view: MemoryView) => void;
   filter: MemoryFilter;
@@ -24,8 +24,8 @@ export function useMemoryRoute(): MemoryRoute {
   const asked = params.get('view');
   // the code map and the context preview belong to a project; the graph to every area
   const view: MemoryView =
-    asked === 'graph'
-      ? 'graph'
+    asked === 'graph' || asked === 'gaps'
+      ? asked
       : filter.project !== '' && (asked === 'code' || asked === 'context')
         ? asked
         : 'entries';

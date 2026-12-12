@@ -42,6 +42,7 @@ mod memory;
 mod memory_context;
 mod memory_history;
 mod memory_sources;
+mod memory_usage;
 mod merge;
 mod notes;
 mod notification_settings;
@@ -260,6 +261,9 @@ pub use memory_sources::{
     CreateMemorySource, MemoryDiscoveryDto, MemoryDiscoveryOriginDto, MemoryDiscoveryReportDto,
     MemoryDiscoverySkippedDto, MemoryImportDto, MemorySourceDto, MemorySourceEntriesDto,
     MemorySourceKindDto, MemorySourceList, MemorySyncDto, SwitchMemorySource, UpdateMemorySource,
+};
+pub use memory_usage::{
+    MemoryGapDto, MemoryGapList, MemoryGapsCleared, MemoryUsageDto, MemoryUsageList,
 };
 pub use merge::{
     MergeJobDto, MergeJobList, MergeOutcomeDto, MergePhaseDto, MergeRetryDto, RetryMerge,
@@ -583,6 +587,16 @@ fn memory_context_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(memory_context::set_memory_context_budget))
 }
 
+fn memory_usage_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(memory_usage::list_memory_usage))
+        .routes(routes!(
+            memory_usage::list_memory_gaps,
+            memory_usage::dismiss_memory_gap
+        ))
+        .routes(routes!(memory_usage::clear_memory_gaps))
+}
+
 fn memory_history_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(memory_history::list_memory_versions))
@@ -891,6 +905,7 @@ fn routes() -> OpenApiRouter<ApiState> {
         .merge(memory_source_routes())
         .merge(memory_history_routes())
         .merge(memory_context_routes())
+        .merge(memory_usage_routes())
         .merge(known_value_routes())
         .merge(search_routes())
         .merge(doc_routes())

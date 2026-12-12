@@ -792,6 +792,12 @@ impl MemoryQuery {
         self.0.is_empty()
     }
 
+    /// The lowercase words, each once.
+    #[must_use]
+    pub fn terms(&self) -> &[String] {
+        self.0.terms()
+    }
+
     /// The FTS5 match expression of the words long enough for trigrams.
     #[must_use]
     pub fn fts_match(&self) -> Option<String> {

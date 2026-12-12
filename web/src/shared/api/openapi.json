@@ -4920,6 +4920,144 @@
         }
       }
     },
+    "/api/v1/memory/gaps": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "list_memory_gaps",
+        "responses": {
+          "200": {
+            "description": "The searches without a hit, newest first; only the person reads it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryGapList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "dismiss_memory_gap",
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "description": "The words of the gap, as listed.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "The scope of the gap, as listed.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Dismissed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`memory-gap-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/gaps/clear": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "clear_memory_gaps",
+        "responses": {
+          "200": {
+            "description": "Every gap dropped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryGapsCleared"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/memory/graph": {
       "get": {
         "tags": [
@@ -5722,6 +5860,45 @@
           },
           "409": {
             "description": "`memory-sync-running`: this source is being synced right now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/usage": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "list_memory_usage",
+        "responses": {
+          "200": {
+            "description": "The use of every entry that was used; only the person reads it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryUsageList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
             "content": {
               "application/json": {
                 "schema": {
@@ -26341,6 +26518,65 @@
           "mention"
         ]
       },
+      "MemoryGapDto": {
+        "type": "object",
+        "description": "A search of an agent that found nothing.",
+        "required": [
+          "query",
+          "scope",
+          "count",
+          "lastSeenAt"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How often this search found nothing.",
+            "minimum": 0
+          },
+          "lastSeenAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "query": {
+            "type": "string",
+            "description": "The words of the search, lowercase."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Where it looked: `any`, `global`, `project:<id>` or `board:<id>`."
+          }
+        }
+      },
+      "MemoryGapList": {
+        "type": "object",
+        "description": "The searches without a hit, newest first.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryGapDto"
+            }
+          }
+        }
+      },
+      "MemoryGapsCleared": {
+        "type": "object",
+        "description": "How many gaps a clear dropped.",
+        "required": [
+          "cleared"
+        ],
+        "properties": {
+          "cleared": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "MemoryGraphDto": {
         "type": "object",
         "description": "The entries and the references between them, derived from their text.",
@@ -26982,6 +27218,46 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "MemoryUsageDto": {
+        "type": "object",
+        "description": "What an entry was used for since use is counted; timestamps are Unix milliseconds.",
+        "required": [
+          "entryId",
+          "count",
+          "lastUsedAt"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Reads, search hits and inclusions in a prompt or session start, added up.",
+            "minimum": 0
+          },
+          "entryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lastUsedAt": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MemoryUsageList": {
+        "type": "object",
+        "description": "The use of every entry that was used; an entry not listed was never used.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryUsageDto"
+            }
           }
         }
       },

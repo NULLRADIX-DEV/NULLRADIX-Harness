@@ -38,7 +38,7 @@ use nullradix_app::images::ImageService;
 use nullradix_app::inbox::InboxService;
 use nullradix_app::known_values::KnownValueService;
 use nullradix_app::login::LoginService;
-use nullradix_app::memory::{MemoryService, SyncAndPrune};
+use nullradix_app::memory::{MemoryService, SyncAndPrune, USAGE_FLUSH_INTERVAL};
 use nullradix_app::memory_sources::{
     BoardTargets, Discovery as SourceDiscovery, DiscoveryEnvironment, MemorySourceService,
     SYNC_INTERVAL, spawn_schedule as spawn_source_schedule,
@@ -450,6 +450,7 @@ async fn serve(
         shutdown.clone(),
         SYNC_INTERVAL,
     );
+    let usage_flush = memory.spawn_usage_flush(shutdown.clone(), USAGE_FLUSH_INTERVAL);
     let docs = Arc::new(nullradix_app::docs::DocsService::new(
         board.boards.clone(),
         runners.clone(),
@@ -622,6 +623,10 @@ async fn serve(
     }
     if source_schedule.await.is_err() {
         tracing::warn!("the memory source schedule ended badly");
+    }
+    // writes the counted use once more, so it must end before the store closes
+    if usage_flush.await.is_err() {
+        tracing::warn!("the memory usage writer ended badly");
     }
     // the store is still open: a restore a stop dropped is recorded before the round ends
     let waiting = match backups.take_restore().await {

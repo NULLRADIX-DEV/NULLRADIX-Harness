@@ -1,4 +1,4 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
 import { Alert } from '../../shared/ui/Alert';
 import { EmptyState } from '../../shared/ui/EmptyState';
@@ -9,6 +9,8 @@ import { sectionsOf, type EntryGroup, type Section } from './group';
 import { MemoryRow } from './MemoryRow';
 import { memoryProblem } from './messages';
 import { memoryListQuery, type MemorySummary } from './queries';
+import { memoryUsageQuery } from './usage/queries';
+import { sortByUse } from './usage/usage';
 import { useBoardName } from './useScopeLabel';
 
 const EMPTY_HINTS = {
@@ -62,6 +64,7 @@ export function MemoryList({
   onOpen: (id: string) => void;
 }) {
   const list = useInfiniteQuery(memoryListQuery(filter));
+  const usage = useQuery(memoryUsageQuery());
   const folds = useFoldedGroups(filter.project === '' ? 'general' : filter.project);
   const boardName = useBoardName();
   const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = list;
@@ -119,10 +122,20 @@ export function MemoryList({
   }
   const searching = filter.q.trim() !== '';
   const everywhere = searchesAllAreas(filter);
-  const sections = sectionsOf(items, {
+  // a search keeps its ranking; the sort by use needs the counts and goes over all rows at once
+  const byUse =
+    filter.sort !== '' && !searching && usage.data !== undefined
+      ? sortByUse(items, usage.data, filter.sort)
+      : null;
+  const sections = sectionsOf(byUse ?? items, {
     // a search keeps its ranking and the agents filter its newest-first order: no groups
-    ranked: searching || filter.agents,
-    boards: !everywhere && filter.project !== '' && filter.board === '' && !filter.agents,
+    ranked: searching || filter.agents || byUse !== null,
+    boards:
+      !everywhere &&
+      filter.project !== '' &&
+      filter.board === '' &&
+      !filter.agents &&
+      byUse === null,
     boardLabel: boardName,
   });
   // a search never folds a section; a group without a label never folds either
@@ -139,6 +152,18 @@ export function MemoryList({
   const tabStop = shown.some((entry) => entry.id === selectedId) ? selectedId : shown[0]?.id;
   return (
     <>
+      {filter.sort !== '' && !searching && usage.isError && (
+        <Alert
+          tone="danger"
+          title={
+            memoryProblem(usage.error, 'Could not load how often entries are used.') ??
+            'Could not load.'
+          }
+          onRetry={() => {
+            void usage.refetch();
+          }}
+        />
+      )}
       {sections.map((section) => {
         const sectionId = sectionFoldId(section.id);
         const sectionOpen = isSectionOpen(section);
@@ -188,6 +213,11 @@ export function MemoryList({
                             selected={entry.id === selectedId}
                             tabStop={entry.id === tabStop}
                             showArea={everywhere}
+                            usage={
+                              usage.data === undefined
+                                ? undefined
+                                : (usage.data.get(entry.id) ?? null)
+                            }
                             onOpen={onOpen}
                           />
                         ))}

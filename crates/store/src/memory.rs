@@ -2,10 +2,10 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use nullradix_app::memory::{
-    AreaCount, CONTEXT_BUDGET_FEED_ID, GraphFilter, GraphLookup, GraphNode, GraphRows, MATCH_END,
-    MATCH_START, MemoryCursor, MemoryFilter, MemoryPage, MemoryRepository, MemorySummary,
-    MemoryView, MemoryWrite, ScopeFilter, SourceFileState, VersionDetail, VersionPage, WriteTotals,
-    missing,
+    AreaCount, CONTEXT_BUDGET_FEED_ID, GapRow, GraphFilter, GraphLookup, GraphNode, GraphRows,
+    MATCH_END, MATCH_START, MemoryCursor, MemoryFilter, MemoryPage, MemoryRepository,
+    MemorySummary, MemoryView, MemoryWrite, ScopeFilter, SourceFileState, UsageRow, VersionDetail,
+    VersionPage, WriteTotals, missing,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
@@ -18,7 +18,7 @@ use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection, Transaction};
 use uuid::Uuid;
 
 use crate::error::{database, missed_guard};
-use crate::{Store, StoreError, change_feed, memory_history};
+use crate::{Store, StoreError, change_feed, memory_history, memory_usage};
 
 /// Key of the row in the settings table that holds the context budgets of the projects.
 const BUDGET_KEY: &str = "memory-context";
@@ -1378,5 +1378,54 @@ impl MemoryRepository for Store {
         let pruned = memory_history::prune_all(&mut write, now).await?;
         write.commit().await.map_err(database)?;
         Ok(pruned)
+    }
+
+    async fn add_usage(&self, rows: &[UsageRow]) -> Result<(), AppError> {
+        let mut write = self.begin().await?;
+        memory_usage::add_usage(&mut write, rows).await?;
+        write.commit().await.map_err(database)?;
+        Ok(())
+    }
+
+    async fn usage(&self) -> Result<Vec<UsageRow>, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let rows = memory_usage::usage(&mut read).await?;
+        read.commit().await.map_err(database)?;
+        Ok(rows)
+    }
+
+    async fn add_gaps(&self, rows: &[GapRow], cap: u32) -> Result<(), AppError> {
+        let mut write = self.begin().await?;
+        memory_usage::add_gaps(&mut write, rows, cap).await?;
+        write.commit().await.map_err(database)?;
+        Ok(())
+    }
+
+    async fn gaps(&self, limit: u32) -> Result<Vec<GapRow>, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let rows = memory_usage::gaps(&mut read, limit).await?;
+        read.commit().await.map_err(database)?;
+        Ok(rows)
+    }
+
+    async fn delete_gap(&self, query: &str, scope: &str) -> Result<bool, AppError> {
+        let mut write = self.begin().await?;
+        let gone = memory_usage::delete_gap(&mut write, query, scope).await?;
+        write.commit().await.map_err(database)?;
+        Ok(gone)
+    }
+
+    async fn clear_gaps(&self) -> Result<u64, AppError> {
+        let mut write = self.begin().await?;
+        let gone = memory_usage::clear_gaps(&mut write).await?;
+        write.commit().await.map_err(database)?;
+        Ok(gone)
+    }
+
+    async fn prune_gaps(&self, older_than: Timestamp, cap: u32) -> Result<u64, AppError> {
+        let mut write = self.begin().await?;
+        let gone = memory_usage::prune_gaps(&mut write, older_than, cap).await?;
+        write.commit().await.map_err(database)?;
+        Ok(gone)
     }
 }

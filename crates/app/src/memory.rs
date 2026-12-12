@@ -22,6 +22,7 @@ mod context;
 mod graph;
 mod history;
 mod transfer;
+mod usage;
 
 pub use context::{
     CONTEXT_BUDGET_FEED_ID, ContextBudget, ContextPreview, ContextText, LARGEST_PARTS,
@@ -35,6 +36,7 @@ pub use history::{
 pub use transfer::{
     IMPORT_MAX, IMPORT_NAME_MAX, ImportOptions, ImportReport, export_too_large, import_too_large,
 };
+pub use usage::{GAP_KEEP_DAYS, GAP_QUERY_MAX, GAPS_MAX, GapRow, USAGE_FLUSH_INTERVAL, UsageRow};
 
 /// Entries one page holds at most.
 pub const MEMORY_PAGE_MAX: u32 = 500;
@@ -304,6 +306,34 @@ pub trait MemoryRepository: Send + Sync {
     ) -> Result<Option<VersionDetail>, AppError>;
     /// Drops the versions the keep rules no longer hold, for every entry; counts them.
     async fn prune_history(&self, now: Timestamp) -> Result<u64, AppError>;
+    /// Adds the counts to the use of their entries; entries that are gone are skipped.
+    async fn add_usage(&self, _rows: &[UsageRow]) -> Result<(), AppError> {
+        Ok(())
+    }
+    /// The use of every entry that has any.
+    async fn usage(&self) -> Result<Vec<UsageRow>, AppError> {
+        Ok(Vec::new())
+    }
+    /// Adds the counts to the gaps, then keeps only the newest `cap`.
+    async fn add_gaps(&self, _rows: &[GapRow], _cap: u32) -> Result<(), AppError> {
+        Ok(())
+    }
+    /// The newest `limit` gaps.
+    async fn gaps(&self, _limit: u32) -> Result<Vec<GapRow>, AppError> {
+        Ok(Vec::new())
+    }
+    /// Drops one gap; false when there was none.
+    async fn delete_gap(&self, _query: &str, _scope: &str) -> Result<bool, AppError> {
+        Ok(false)
+    }
+    /// Drops every gap; counts them.
+    async fn clear_gaps(&self) -> Result<u64, AppError> {
+        Ok(0)
+    }
+    /// Drops the gaps last seen before `older_than` and all but the newest `cap`; counts them.
+    async fn prune_gaps(&self, _older_than: Timestamp, _cap: u32) -> Result<u64, AppError> {
+        Ok(0)
+    }
 }
 
 /// Who writes: the person, or an agent whose writes count at once but who decides nothing.
@@ -520,6 +550,7 @@ pub struct MemoryService {
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
     signal: ChangeSignal,
+    usage: usage::UsageTracker,
 }
 
 impl std::fmt::Debug for MemoryService {
@@ -545,6 +576,7 @@ impl MemoryService {
             clock,
             ids,
             signal,
+            usage: usage::UsageTracker::default(),
         }
     }
 
@@ -668,7 +700,14 @@ impl MemoryService {
             filter.state = Some(MemoryState::Active);
             filter.in_force_at = Some(self.clock.now());
         }
-        self.repository.list(&filter).await
+        let page = self.repository.list(&filter).await?;
+        if matches!(actor, MemoryActor::Agent { .. }) && !filter.query.is_empty() {
+            self.note_uses(page.items.iter().map(|item| item.id));
+            if page.items.is_empty() && filter.before.is_none() {
+                self.note_gap(filter.query.terms(), filter.scope);
+            }
+        }
+        Ok(page)
     }
 
     /// The entries `list` shows for `actor` in `state`, counted per area.
@@ -696,7 +735,13 @@ impl MemoryService {
             MemoryActor::Person => true,
             MemoryActor::Agent { .. } => view.entry.in_force(self.clock.now()),
         };
-        if visible { Ok(view) } else { Err(missing(id)) }
+        if !visible {
+            return Err(missing(id));
+        }
+        if matches!(actor, MemoryActor::Agent { .. }) {
+            self.note_uses([id]);
+        }
+        Ok(view)
     }
 
     async fn stored(&self, id: Id<MemoryEntry>) -> Result<MemoryView, AppError> {
@@ -969,6 +1014,18 @@ impl MemoryService {
             .await
     }
 
+    /// The section a preview shows; it counts no use.
+    pub async fn preview_section(
+        &self,
+        project: Option<Id<Project>>,
+        board: Option<Id<Board>>,
+    ) -> Result<Option<String>, AppError> {
+        Ok(self
+            .context_within(project, board, SectionLimit::PROMPT)
+            .await?
+            .text)
+    }
+
     /// Like `prompt_section`, for a reader with another size limit, such as a hook.
     pub async fn section_within(
         &self,
@@ -976,7 +1033,9 @@ impl MemoryService {
         board: Option<Id<Board>>,
         limit: SectionLimit,
     ) -> Result<Option<String>, AppError> {
-        Ok(self.context_within(project, board, limit).await?.text)
+        let context = self.context_within(project, board, limit).await?;
+        self.note_included(&context);
+        Ok(context.text)
     }
 
     /// The tokens the full entries of the project's context may take.

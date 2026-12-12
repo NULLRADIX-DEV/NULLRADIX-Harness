@@ -29,6 +29,8 @@ import {
   type Memory,
 } from './queries';
 import { sourceLabel, STATE_TONES } from './row';
+import { memoryUsageQuery } from './usage/queries';
+import { usageText } from './usage/usage';
 import { useScopeLabel } from './useScopeLabel';
 
 const TIME = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -85,10 +87,17 @@ function DeleteDialog({
 
 function Facts({ memory }: { memory: Memory }) {
   const scopeLabel = useScopeLabel();
+  const usage = useQuery(memoryUsageQuery());
   return (
     <dl className="mem-facts">
       <dt>Source</dt>
       <dd>{sourceLabel(memory)}</dd>
+      {usage.data !== undefined && (
+        <>
+          <dt>Use</dt>
+          <dd>{usageText(usage.data.get(memory.id))}</dd>
+        </>
+      )}
       <dt>Scope</dt>
       <dd>{scopeLabel(memory)}</dd>
       {(memory.validFrom != null || memory.validUntil != null) && (

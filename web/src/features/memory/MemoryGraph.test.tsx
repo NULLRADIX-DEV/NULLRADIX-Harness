@@ -96,7 +96,7 @@ describe('the views of the Memory page', () => {
       within(views)
         .getAllByRole('radio')
         .map((radio) => radio.textContent),
-    ).toEqual(['Entries', 'Graph']);
+    ).toEqual(['Entries', 'Graph', 'Gaps']);
     general.unmount();
 
     renderApp('/memory?project=ARC');
@@ -107,7 +107,7 @@ describe('the views of the Memory page', () => {
       within(inProject)
         .getAllByRole('radio')
         .map((radio) => radio.textContent),
-    ).toEqual(['Entries', 'Graph', 'Code', 'Context']);
+    ).toEqual(['Entries', 'Graph', 'Gaps', 'Code', 'Context']);
   });
 
   it('switches to the graph and back with the address', async () => {

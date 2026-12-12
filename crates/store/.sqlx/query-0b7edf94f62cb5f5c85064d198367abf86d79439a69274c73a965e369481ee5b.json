@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO memory_usage (entry_id, count, last_used_at)\n             SELECT id, ?2, ?3 FROM memory_entries WHERE id = ?1\n             ON CONFLICT (entry_id) DO UPDATE SET\n               count = count + excluded.count,\n               last_used_at = max(last_used_at, excluded.last_used_at)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "0b7edf94f62cb5f5c85064d198367abf86d79439a69274c73a965e369481ee5b"
+}
