@@ -12,7 +12,7 @@ use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::memory::{
     AreaCount, GraphFilter, GraphLookup, GraphRows, MemoryActor, MemoryFilter, MemoryGraph,
     MemoryInput, MemoryPage, MemoryRepository, MemoryService, MemoryView, MemoryWrite, ScopeFilter,
-    ScopeInput, SourceFileState,
+    ScopeInput, SourceFileState, VersionDetail, VersionPage,
 };
 use nullradix_app::memory_sources::{MemorySourceRepository, MemorySourceService};
 use nullradix_app::projects::ProjectService;
@@ -22,7 +22,7 @@ use nullradix_app::{
 use nullradix_domain::{
     Board, GRAPH_EDGES_MAX, GRAPH_EDGES_PER_ENTRY_MAX, GRAPH_NODES_MAX, Id, MemoryDraft,
     MemoryEdgeKind, MemoryEntry, MemoryKind, MemoryScope, MemorySource, MemorySourceKind,
-    MemoryState, Project, Timestamp, Validity, source_path,
+    MemoryState, Project, Revision, Timestamp, Validity, Version, source_path,
 };
 use nullradix_store::Store;
 
@@ -114,7 +114,10 @@ async fn leave_a_proposal(fx: &Fixture, title: &str, body: &str) -> Id<MemoryEnt
         .record()
         .clone();
     record.state = MemoryState::Proposed;
-    let mut write = MemoryRepository::begin(fx.store.as_ref()).await.unwrap();
+    let mut write =
+        MemoryRepository::begin(fx.store.as_ref(), &nullradix_domain::Revision::person())
+            .await
+            .unwrap();
     write.insert(&MemoryEntry::restore(record)).await.unwrap();
     write.commit().await.unwrap();
     id
@@ -507,8 +510,29 @@ struct Racing {
 
 #[async_trait]
 impl MemoryRepository for Racing {
-    async fn begin(&self) -> Result<Box<dyn MemoryWrite>, AppError> {
-        MemoryRepository::begin(self.inner.as_ref()).await
+    async fn begin(&self, revision: &Revision) -> Result<Box<dyn MemoryWrite>, AppError> {
+        MemoryRepository::begin(self.inner.as_ref(), revision).await
+    }
+
+    async fn versions(
+        &self,
+        id: Id<MemoryEntry>,
+        before: Option<Version>,
+        limit: u32,
+    ) -> Result<VersionPage, AppError> {
+        MemoryRepository::versions(self.inner.as_ref(), id, before, limit).await
+    }
+
+    async fn version(
+        &self,
+        id: Id<MemoryEntry>,
+        version: Version,
+    ) -> Result<Option<VersionDetail>, AppError> {
+        MemoryRepository::version(self.inner.as_ref(), id, version).await
+    }
+
+    async fn prune_history(&self, now: Timestamp) -> Result<u64, AppError> {
+        MemoryRepository::prune_history(self.inner.as_ref(), now).await
     }
 
     async fn get(&self, id: Id<MemoryEntry>) -> Result<Option<MemoryView>, AppError> {
@@ -562,7 +586,9 @@ impl MemoryRepository for Racing {
         ids: &[Id<MemoryEntry>],
     ) -> Result<Vec<(Id<MemoryEntry>, String)>, AppError> {
         if self.armed.swap(false, Ordering::SeqCst) {
-            let mut write = MemoryRepository::begin(self.inner.as_ref()).await?;
+            let mut write =
+                MemoryRepository::begin(self.inner.as_ref(), &nullradix_domain::Revision::person())
+                    .await?;
             let version = write.entry(self.victim).await?.unwrap().record().version;
             write
                 .delete(self.victim, version, SystemClock.now())

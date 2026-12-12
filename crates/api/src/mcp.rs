@@ -1103,7 +1103,11 @@ mod tests {
         .record()
         .clone();
         record.state = MemoryState::Proposed;
-        let mut write = api.store.begin().await.unwrap();
+        let mut write = api
+            .store
+            .begin(&nullradix_domain::Revision::person())
+            .await
+            .unwrap();
         write.insert(&MemoryEntry::restore(record)).await.unwrap();
         write.commit().await.unwrap();
         id.to_string()

@@ -146,8 +146,7 @@ pub struct MemoryDto {
     /// One line for the compact index.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// `run:<id>`, `session:<id>` or `claude-session:<id>`: what wrote the entry. An import takes
-    /// the one on a block header as given.
+    /// `run:<id>`, `session:<id>` or `claude-session:<id>`; an import takes it as given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_ref: Option<String>,
     pub decision_note: Option<String>,

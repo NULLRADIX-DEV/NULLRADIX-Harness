@@ -6157,6 +6157,272 @@
         }
       }
     },
+    "/api/v1/memory/{id}/versions": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "list_memory_versions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the entry.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 100, 50 when left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `next` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The old states of the entry, newest change first; only the person reads them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryVersionList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Bad cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/{id}/versions/{version}": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "get_memory_version",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the entry.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "description": "The version the entry had before the change; the `version` of a row of the history.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryVersionDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such entry, or `memory-version-not-found` for one that never existed or was pruned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/{id}/versions/{version}/restore": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "restore_memory_version",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the entry.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "description": "The version the entry had before the change; the `version` of a row of the history.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreMemoryVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The entry with the content of that version, as a new change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such entry, or `memory-version-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version, `memory-state-conflict` for a rejected entry, or `memory-version-scope-gone` when the project or board of that version is deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/notes/{noteNumber}": {
       "get": {
         "tags": [
@@ -25420,6 +25686,33 @@
           }
         }
       },
+      "MemoryActorDto": {
+        "type": "object",
+        "description": "Who made a change.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`run:<id>`, `session:<id>`, `claude-code:<key or none>` or `sync:<id>`; none for a person."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MemoryActorKindDto"
+          }
+        }
+      },
+      "MemoryActorKindDto": {
+        "type": "string",
+        "enum": [
+          "person",
+          "agent",
+          "session"
+        ]
+      },
       "MemoryAreaCount": {
         "type": "object",
         "description": "The entries of one area: General, or a project with its boards.",
@@ -25440,6 +25733,20 @@
             "description": "Key of the project; none for General."
           }
         }
+      },
+      "MemoryChangeKindDto": {
+        "type": "string",
+        "description": "What a change did to the entry.",
+        "enum": [
+          "edit",
+          "confirm",
+          "reject",
+          "archive",
+          "restore",
+          "rollback",
+          "sync",
+          "import"
+        ]
       },
       "MemoryCounts": {
         "type": "object",
@@ -25642,7 +25949,7 @@
               "string",
               "null"
             ],
-            "description": "`run:<id>`, `session:<id>` or `claude-session:<id>`: what wrote the entry."
+            "description": "`run:<id>`, `session:<id>` or `claude-session:<id>`; an import takes it as given."
           },
           "projectId": {
             "type": [
@@ -25933,6 +26240,112 @@
           "project",
           "board"
         ]
+      },
+      "MemorySnapshotDto": {
+        "type": "object",
+        "description": "The fields of an entry at one moment.",
+        "required": [
+          "scope",
+          "kind",
+          "state",
+          "title",
+          "body",
+          "tags",
+          "always"
+        ],
+        "properties": {
+          "always": {
+            "type": "boolean"
+          },
+          "boardId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "body": {
+            "type": "string",
+            "description": "Markdown."
+          },
+          "decidedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "decisionNote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "howToApply": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MemoryKindDto"
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "reviewAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/MemoryScopeDto"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MemoryStateDto"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "validFrom": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "validUntil": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "MemorySourceDto": {
         "type": "object",
@@ -26275,6 +26688,97 @@
           }
         },
         "additionalProperties": false
+      },
+      "MemoryVersionDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MemoryVersionSummaryDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "before"
+            ],
+            "properties": {
+              "after": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/MemorySnapshotDto",
+                    "description": "The entry the change produced; absent when the next version is gone."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "before": {
+                "$ref": "#/components/schemas/MemorySnapshotDto",
+                "description": "The entry as it was before the change."
+              }
+            }
+          }
+        ],
+        "description": "A version with the entry before and after its change."
+      },
+      "MemoryVersionList": {
+        "type": "object",
+        "required": [
+          "items",
+          "more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryVersionSummaryDto"
+            },
+            "description": "Newest change first."
+          },
+          "more": {
+            "type": "boolean",
+            "description": "Whether another page follows."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `before` for the next page; none on the last page."
+          }
+        }
+      },
+      "MemoryVersionSummaryDto": {
+        "type": "object",
+        "description": "One row of the history; timestamps are Unix milliseconds.",
+        "required": [
+          "version",
+          "change",
+          "by",
+          "at",
+          "title"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the change was made."
+          },
+          "by": {
+            "$ref": "#/components/schemas/MemoryActorDto"
+          },
+          "change": {
+            "$ref": "#/components/schemas/MemoryChangeKindDto"
+          },
+          "title": {
+            "type": "string",
+            "description": "The title the entry had before the change."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version the entry had before the change."
+          }
+        }
       },
       "MergeJobDto": {
         "type": "object",
@@ -29000,6 +29504,21 @@
           "file": {
             "type": "string",
             "description": "A backup name; a token outside runs may give an absolute path to a local file."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RestoreMemoryVersion": {
+        "type": "object",
+        "description": "Brings the content of a version back.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version the entry has now, as for every edit."
           }
         },
         "additionalProperties": false
@@ -33315,14 +33834,14 @@
               "string",
               "null"
             ],
-            "description": "Replaces the description; blank clears it, left out keeps it."
+            "description": "Replaces the description; left out or null keeps it, blank clears it."
           },
           "howToApply": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Replaces the how to apply; blank clears it, left out keeps it."
+            "description": "Replaces the how to apply; left out or null keeps it, blank clears it."
           },
           "kind": {
             "oneOf": [
@@ -33386,7 +33905,7 @@
               "string",
               "null"
             ],
-            "description": "Replaces the why; blank clears it, left out keeps it."
+            "description": "Replaces the why; left out or null keeps it, blank clears it."
           }
         },
         "additionalProperties": false

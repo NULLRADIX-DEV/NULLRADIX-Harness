@@ -14,7 +14,7 @@ use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::memory::{
     AreaCount, GraphFilter, GraphLookup, GraphRows, MemoryActor, MemoryFilter, MemoryPage,
     MemoryPatch, MemoryRepository, MemoryService, MemoryView, MemoryWrite, ScopeFilter, ScopeInput,
-    SourceFileState,
+    SourceFileState, VersionDetail, VersionPage,
 };
 use nullradix_app::memory_sources::{
     FileListing, FileText, MemorySourceRepository, MemorySourceService, SourceCounts, SourceFiles,
@@ -26,8 +26,8 @@ use nullradix_app::{
 };
 use nullradix_domain::{
     Board, FolderRules, Id, MemoryEntry, MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope,
-    MemorySource, MemorySourceKind, MemoryState, Project, SOURCE_FILE_BYTES_MAX, SOURCE_FILES_MAX,
-    SOURCE_GONE_NOTE, SOURCE_KEPT_NOTE, Timestamp, Version, source_path,
+    MemorySource, MemorySourceKind, MemoryState, Project, Revision, SOURCE_FILE_BYTES_MAX,
+    SOURCE_FILES_MAX, SOURCE_GONE_NOTE, SOURCE_KEPT_NOTE, Timestamp, Version, source_path,
 };
 use nullradix_store::Store;
 use tokio::sync::Notify;
@@ -296,7 +296,10 @@ async fn sync(fx: &Fixture, source: &SourceView) -> SyncOutcome {
 }
 
 async fn entry(fx: &Fixture, source: &SourceView, relative: &str) -> MemoryRecord {
-    let mut write = MemoryRepository::begin(fx.store.as_ref()).await.unwrap();
+    let mut write =
+        MemoryRepository::begin(fx.store.as_ref(), &nullradix_domain::Revision::person())
+            .await
+            .unwrap();
     write
         .source_entry(source.source.id(), relative)
         .await
@@ -1546,9 +1549,30 @@ struct Counting {
 
 #[async_trait]
 impl MemoryRepository for Counting {
-    async fn begin(&self) -> Result<Box<dyn MemoryWrite>, AppError> {
+    async fn begin(&self, revision: &Revision) -> Result<Box<dyn MemoryWrite>, AppError> {
         self.begins.fetch_add(1, Ordering::SeqCst);
-        MemoryRepository::begin(self.inner.as_ref()).await
+        MemoryRepository::begin(self.inner.as_ref(), revision).await
+    }
+
+    async fn versions(
+        &self,
+        id: Id<MemoryEntry>,
+        before: Option<Version>,
+        limit: u32,
+    ) -> Result<VersionPage, AppError> {
+        MemoryRepository::versions(self.inner.as_ref(), id, before, limit).await
+    }
+
+    async fn version(
+        &self,
+        id: Id<MemoryEntry>,
+        version: Version,
+    ) -> Result<Option<VersionDetail>, AppError> {
+        MemoryRepository::version(self.inner.as_ref(), id, version).await
+    }
+
+    async fn prune_history(&self, now: Timestamp) -> Result<u64, AppError> {
+        MemoryRepository::prune_history(self.inner.as_ref(), now).await
     }
 
     async fn get(&self, id: Id<MemoryEntry>) -> Result<Option<MemoryView>, AppError> {

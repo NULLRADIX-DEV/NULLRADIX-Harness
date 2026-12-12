@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use nullradix_domain::{
     Id, MemoryChanges, MemoryDetails, MemoryDraft, MemoryEntry, MemoryError, MemoryKind,
-    MemoryScope, MemorySourceKind, MemoryState, OriginRef, Timestamp, Validity, content_hash,
-    parse_source_file, split_why_how,
+    MemoryScope, MemorySourceKind, MemoryState, OriginRef, Revision, Timestamp, Validity,
+    VersionActor, Via, content_hash, parse_source_file, split_why_how,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -404,8 +404,7 @@ fn plain_entry(
     }))
 }
 
-/// The details after an import: what it names wins, the rest stays as the person left it.
-// an import keeps a field its block leaves out, so it cannot clear one; originRef is taken as is
+/// The details after an import: what it names wins; it cannot clear one; originRef is as given.
 fn merged_details(current: &MemoryDetails, incoming: MemoryDetails) -> MemoryDetails {
     MemoryDetails {
         why: incoming.why.or_else(|| current.why.clone()),
@@ -615,8 +614,7 @@ impl MemoryService {
         ) else {
             return Ok(None);
         };
-        // a field on the opening line wins; a block without the format mark may hold them in
-        // its text, one of an export holds the text as it is
+        // a header field wins; only a block without the details mark may hold them in its text
         let split = split_why_how(
             &body,
             fields.details.is_none() && fields.why.is_none(),
@@ -717,7 +715,10 @@ impl MemoryService {
         let (entries, secrets) = without_secrets(entries).await?;
         report.skipped_secrets = secrets;
         let now = self.clock.now();
-        let mut write = self.repository.begin().await?;
+        let mut write = self
+            .repository
+            .begin(&Revision::new(VersionActor::Person, Via::Import))
+            .await?;
         let mut last: Option<Change> = None;
         let resolved = resolve(write.as_mut(), entries, &mut report.skipped).await?;
         let won = winners(&resolved);

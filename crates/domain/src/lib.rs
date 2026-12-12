@@ -37,6 +37,7 @@ mod memory;
 mod memory_details;
 mod memory_discovery;
 mod memory_graph;
+mod memory_history;
 mod memory_source;
 mod memory_summary;
 mod merge;
@@ -221,6 +222,10 @@ pub use memory_graph::{
     BodyReferences, GRAPH_EDGES_MAX, GRAPH_EDGES_PER_ENTRY_MAX, GRAPH_LOOKUP_MAX, GRAPH_NODES_MAX,
     GRAPH_REFERENCES_PER_ENTRY_MAX, GraphEntry, GraphSource, MemoryEdge, MemoryEdgeKind,
     MemoryEdges, Reference, memory_edges, memory_references,
+};
+pub use memory_history::{
+    ChangeKind, HISTORY_ACTOR_MAX, HISTORY_KEEP_DAYS, HISTORY_KEEP_VERSIONS, HISTORY_MAX_VERSIONS,
+    MemorySnapshot, Revision, VersionActor, Via,
 };
 pub use memory_source::{
     EntrySource, FolderRules, MemorySource, MemorySourceChanges, MemorySourceKind,

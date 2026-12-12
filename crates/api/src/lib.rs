@@ -39,6 +39,7 @@ mod mcp;
 mod mcp_code;
 mod mcp_docs;
 mod memory;
+mod memory_history;
 mod memory_sources;
 mod merge;
 mod notes;
@@ -245,6 +246,10 @@ pub use memory::{
     CreateMemory, DecideMemory, MemoryAreaCount, MemoryCounts, MemoryDto, MemoryEdgeKindDto,
     MemoryGraphDto, MemoryGraphEdge, MemoryGraphNode, MemoryKindDto, MemoryList, MemoryOriginDto,
     MemoryScopeDto, MemoryStateDto, MemorySummaryDto, MemoryVersion, UpdateMemory, ValidityDto,
+};
+pub use memory_history::{
+    MemoryActorDto, MemoryActorKindDto, MemoryChangeKindDto, MemorySnapshotDto, MemoryVersionDto,
+    MemoryVersionList, MemoryVersionSummaryDto, RestoreMemoryVersion,
 };
 pub use memory_sources::{
     CreateMemorySource, MemoryDiscoveryDto, MemoryDiscoveryOriginDto, MemoryDiscoveryReportDto,
@@ -567,6 +572,13 @@ fn memory_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(mcp::mcp))
 }
 
+fn memory_history_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(memory_history::list_memory_versions))
+        .routes(routes!(memory_history::get_memory_version))
+        .routes(routes!(memory_history::restore_memory_version))
+}
+
 // Merged in routes(): one more chain of routes in memory_routes overflows a Windows debug stack.
 fn memory_source_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
@@ -866,6 +878,7 @@ fn routes() -> OpenApiRouter<ApiState> {
     let v1 = extension_routes(v1)
         .merge(dispatcher_routes())
         .merge(memory_source_routes())
+        .merge(memory_history_routes())
         .merge(known_value_routes())
         .merge(search_routes())
         .merge(doc_routes())

@@ -1,0 +1,778 @@
+[
+  {
+    "name": "a rule",
+    "request": {
+      "body": {
+        "always": true,
+        "body": "The database runs in WAL mode.\nIt keeps one writer.\nReaders never block.",
+        "kind": "rule",
+        "tags": [
+          "store"
+        ],
+        "title": "Use WAL mode"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "always": true,
+        "boardId": null,
+        "body": "The database runs in WAL mode.\nIt keeps one writer.\nReaders never block.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-1>",
+        "kind": "rule",
+        "origin": "person",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": null,
+        "scope": "global",
+        "state": "active",
+        "tags": [
+          "store"
+        ],
+        "title": "Use WAL mode",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a new entry has no history",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-1>/versions"
+    },
+    "response": {
+      "json": {
+        "items": [],
+        "more": false,
+        "next": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "edit the title and the body",
+    "request": {
+      "body": {
+        "body": "The database runs in WAL mode.\nIt keeps one writer.\nReaders never block.\nCheckpoints run on close.",
+        "title": "Use WAL journaling",
+        "version": 1
+      },
+      "method": "PATCH",
+      "path": "/api/v1/memory/<ID-1>"
+    },
+    "response": {
+      "json": {
+        "always": true,
+        "boardId": null,
+        "body": "The database runs in WAL mode.\nIt keeps one writer.\nReaders never block.\nCheckpoints run on close.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-1>",
+        "kind": "rule",
+        "origin": "person",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": null,
+        "scope": "global",
+        "state": "active",
+        "tags": [
+          "store"
+        ],
+        "title": "Use WAL journaling",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "edit the tags and drop always",
+    "request": {
+      "body": {
+        "always": false,
+        "tags": [
+          "store",
+          "sqlite"
+        ],
+        "version": 2
+      },
+      "method": "PATCH",
+      "path": "/api/v1/memory/<ID-1>"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "The database runs in WAL mode.\nIt keeps one writer.\nReaders never block.\nCheckpoints run on close.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-1>",
+        "kind": "rule",
+        "origin": "person",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": null,
+        "scope": "global",
+        "state": "active",
+        "tags": [
+          "sqlite",
+          "store"
+        ],
+        "title": "Use WAL journaling",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 3
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "archive",
+    "request": {
+      "body": {
+        "version": 3
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-1>/archive"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "The database runs in WAL mode.\nIt keeps one writer.\nReaders never block.\nCheckpoints run on close.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-1>",
+        "kind": "rule",
+        "origin": "person",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": null,
+        "scope": "global",
+        "state": "archived",
+        "tags": [
+          "sqlite",
+          "store"
+        ],
+        "title": "Use WAL journaling",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 4
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "restore from the archive",
+    "request": {
+      "body": {
+        "version": 4
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-1>/restore"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "The database runs in WAL mode.\nIt keeps one writer.\nReaders never block.\nCheckpoints run on close.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-1>",
+        "kind": "rule",
+        "origin": "person",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": null,
+        "scope": "global",
+        "state": "active",
+        "tags": [
+          "sqlite",
+          "store"
+        ],
+        "title": "Use WAL journaling",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 5
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the history lists the old states newest first",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-1>/versions"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "by": {
+              "id": null,
+              "kind": "person"
+            },
+            "change": "restore",
+            "title": "Use WAL journaling",
+            "version": 4
+          },
+          {
+            "at": "<TIME>",
+            "by": {
+              "id": null,
+              "kind": "person"
+            },
+            "change": "archive",
+            "title": "Use WAL journaling",
+            "version": 3
+          },
+          {
+            "at": "<TIME>",
+            "by": {
+              "id": null,
+              "kind": "person"
+            },
+            "change": "edit",
+            "title": "Use WAL journaling",
+            "version": 2
+          },
+          {
+            "at": "<TIME>",
+            "by": {
+              "id": null,
+              "kind": "person"
+            },
+            "change": "edit",
+            "title": "Use WAL mode",
+            "version": 1
+          }
+        ],
+        "more": false,
+        "next": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the first page of two",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-1>/versions?limit=2"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "by": {
+              "id": null,
+              "kind": "person"
+            },
+            "change": "restore",
+            "title": "Use WAL journaling",
+            "version": 4
+          },
+          {
+            "at": "<TIME>",
+            "by": {
+              "id": null,
+              "kind": "person"
+            },
+            "change": "archive",
+            "title": "Use WAL journaling",
+            "version": 3
+          }
+        ],
+        "more": true,
+        "next": "3"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the next page follows the cursor",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-1>/versions?limit=2&before=3"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "by": {
+              "id": null,
+              "kind": "person"
+            },
+            "change": "edit",
+            "title": "Use WAL journaling",
+            "version": 2
+          },
+          {
+            "at": "<TIME>",
+            "by": {
+              "id": null,
+              "kind": "person"
+            },
+            "change": "edit",
+            "title": "Use WAL mode",
+            "version": 1
+          }
+        ],
+        "more": false,
+        "next": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a cursor that is no version is refused",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-1>/versions?before=soon"
+    },
+    "response": {
+      "json": {
+        "code": "memory-cursor-invalid",
+        "detail": "the page cursor is invalid; take it from the page before",
+        "errors": [
+          {
+            "field": "before",
+            "message": "the page cursor is invalid; take it from the page before"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-cursor-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "one version holds the old state and the state the change made",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-1>/versions/1"
+    },
+    "response": {
+      "json": {
+        "after": {
+          "always": true,
+          "boardId": null,
+          "body": "The database runs in WAL mode.\nIt keeps one writer.\nReaders never block.\nCheckpoints run on close.",
+          "decidedAt": null,
+          "decisionNote": null,
+          "description": null,
+          "howToApply": null,
+          "kind": "rule",
+          "projectId": null,
+          "reviewAt": null,
+          "scope": "global",
+          "state": "active",
+          "tags": [
+            "store"
+          ],
+          "title": "Use WAL journaling",
+          "validFrom": null,
+          "validUntil": null,
+          "why": null
+        },
+        "at": "<TIME>",
+        "before": {
+          "always": true,
+          "boardId": null,
+          "body": "The database runs in WAL mode.\nIt keeps one writer.\nReaders never block.",
+          "decidedAt": null,
+          "decisionNote": null,
+          "description": null,
+          "howToApply": null,
+          "kind": "rule",
+          "projectId": null,
+          "reviewAt": null,
+          "scope": "global",
+          "state": "active",
+          "tags": [
+            "store"
+          ],
+          "title": "Use WAL mode",
+          "validFrom": null,
+          "validUntil": null,
+          "why": null
+        },
+        "by": {
+          "id": null,
+          "kind": "person"
+        },
+        "change": "edit",
+        "title": "Use WAL mode",
+        "version": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the state before the archive",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-1>/versions/3"
+    },
+    "response": {
+      "json": {
+        "after": {
+          "always": false,
+          "boardId": null,
+          "body": "The database runs in WAL mode.\nIt keeps one writer.\nReaders never block.\nCheckpoints run on close.",
+          "decidedAt": null,
+          "decisionNote": null,
+          "description": null,
+          "howToApply": null,
+          "kind": "rule",
+          "projectId": null,
+          "reviewAt": null,
+          "scope": "global",
+          "state": "archived",
+          "tags": [
+            "sqlite",
+            "store"
+          ],
+          "title": "Use WAL journaling",
+          "validFrom": null,
+          "validUntil": null,
+          "why": null
+        },
+        "at": "<TIME>",
+        "before": {
+          "always": false,
+          "boardId": null,
+          "body": "The database runs in WAL mode.\nIt keeps one writer.\nReaders never block.\nCheckpoints run on close.",
+          "decidedAt": null,
+          "decisionNote": null,
+          "description": null,
+          "howToApply": null,
+          "kind": "rule",
+          "projectId": null,
+          "reviewAt": null,
+          "scope": "global",
+          "state": "active",
+          "tags": [
+            "sqlite",
+            "store"
+          ],
+          "title": "Use WAL journaling",
+          "validFrom": null,
+          "validUntil": null,
+          "why": null
+        },
+        "by": {
+          "id": null,
+          "kind": "person"
+        },
+        "change": "archive",
+        "title": "Use WAL journaling",
+        "version": 3
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the current version has no row of its own",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-1>/versions/5"
+    },
+    "response": {
+      "json": {
+        "code": "memory-version-not-found",
+        "detail": "memory entry <ID-1> has no version 5; versions older than 90 days or beyond the newest 50 are dropped",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:memory-version-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "a version number must be positive",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-1>/versions/0"
+    },
+    "response": {
+      "json": {
+        "code": "version-invalid",
+        "detail": "a version is a whole number from 1",
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:version-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an unknown entry has no history",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-2>/versions"
+    },
+    "response": {
+      "json": {
+        "code": "memory-not-found",
+        "detail": "there is no memory entry <ID-2>",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:memory-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "a run reads no history",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-1>/versions"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "reading the history of a memory entry stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a session reads no version",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-1>/versions/1"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "reading the history of a memory entry stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a session restores nothing",
+    "request": {
+      "body": {
+        "version": 5
+      },
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-1>/versions/1/restore"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "restoring a version of a memory entry stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a restore from a stale version is refused",
+    "request": {
+      "body": {
+        "version": 4
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-1>/versions/1/restore"
+    },
+    "response": {
+      "json": {
+        "code": "version-conflict",
+        "detail": "memory entry <ID-1> was changed by someone else, reload and try again",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:version-conflict"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "a version that was never kept cannot be restored",
+    "request": {
+      "body": {
+        "version": 5
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-1>/versions/9/restore"
+    },
+    "response": {
+      "json": {
+        "code": "memory-version-not-found",
+        "detail": "memory entry <ID-1> has no version 9; versions older than 90 days or beyond the newest 50 are dropped",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:memory-version-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "restore the first version",
+    "request": {
+      "body": {
+        "version": 5
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-1>/versions/1/restore"
+    },
+    "response": {
+      "json": {
+        "always": true,
+        "boardId": null,
+        "body": "The database runs in WAL mode.\nIt keeps one writer.\nReaders never block.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-1>",
+        "kind": "rule",
+        "origin": "person",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": null,
+        "scope": "global",
+        "state": "active",
+        "tags": [
+          "store"
+        ],
+        "title": "Use WAL mode",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 6
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the restore is a change of its own",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-1>/versions?limit=1"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "at": "<TIME>",
+            "by": {
+              "id": null,
+              "kind": "person"
+            },
+            "change": "rollback",
+            "title": "Use WAL journaling",
+            "version": 5
+          }
+        ],
+        "more": true,
+        "next": "5"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the restore can be taken back",
+    "request": {
+      "body": {
+        "version": 6
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-1>/versions/5/restore"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "The database runs in WAL mode.\nIt keeps one writer.\nReaders never block.\nCheckpoints run on close.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-1>",
+        "kind": "rule",
+        "origin": "person",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": null,
+        "scope": "global",
+        "state": "active",
+        "tags": [
+          "sqlite",
+          "store"
+        ],
+        "title": "Use WAL journaling",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 7
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "delete the entry",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/memory/<ID-1>?version=7"
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "the history goes with it",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-1>/versions"
+    },
+    "response": {
+      "json": {
+        "code": "memory-not-found",
+        "detail": "there is no memory entry <ID-1>",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:memory-not-found"
+      },
+      "status": 404
+    }
+  }
+]

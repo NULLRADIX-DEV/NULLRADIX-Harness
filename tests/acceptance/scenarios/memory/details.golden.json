@@ -195,7 +195,7 @@
         "result": {
           "content": [
             {
-              "text": "# Squash merges\n\nKind: decision. Scope: global. State: active. Tags: none.\n\nOne commit per ticket.\n\n**Why:** The history stays readable.\n\n**How to apply:** Merge every pull request squashed.",
+              "text": "# Squash merges\n\nKind: decision. Scope: global. State: active. Tags: none.\n\nOne commit per ticket.\n\n**Why:**\nThe history stays readable.\n\n**How to apply:**\nMerge every pull request squashed.",
               "type": "text"
             }
           ],
@@ -354,7 +354,7 @@
     },
     "response": {
       "status": 200,
-      "text": "# NULLRADIX memory\n\n<!-- memory {\"id\":\"<ID-1>\",\"scope\":\"global\",\"kind\":\"rule\",\"state\":\"active\",\"title\":\"Use WAL mode\",\"tags\":[],\"always\":false,\"why\":\"Readers block writers in the default journal mode.\",\"howToApply\":\"On every new store:\\n\\n- set the pragma\\n- test a reader during a write\",\"description\":\"WAL mode for every database\"} -->\nOpen every database in WAL mode.\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-2>\",\"scope\":\"global\",\"kind\":\"experience\",\"state\":\"active\",\"title\":\"Heredocs unescape backslashes\",\"tags\":[],\"always\":false,\"why\":\"The shell unescapes them.\",\"description\":\"Backslash edits go through files\",\"originRef\":\"session:s-1\"} -->\nEdit such files with the editor tools.\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-3>\",\"scope\":\"global\",\"kind\":\"decision\",\"state\":\"active\",\"title\":\"Squash merges\",\"tags\":[],\"always\":false,\"why\":\"The history stays readable.\",\"howToApply\":\"Merge every pull request squashed.\",\"description\":\"Squash every pull request\",\"originRef\":\"session:s-2\"} -->\nOne commit per ticket.\n<!-- /memory -->\n\n"
+      "text": "# NULLRADIX memory\n\n<!-- memory {\"id\":\"<ID-1>\",\"scope\":\"global\",\"kind\":\"rule\",\"state\":\"active\",\"title\":\"Use WAL mode\",\"tags\":[],\"always\":false,\"why\":\"Readers block writers in the default journal mode.\",\"howToApply\":\"On every new store:\\n\\n- set the pragma\\n- test a reader during a write\",\"description\":\"WAL mode for every database\",\"details\":1} -->\nOpen every database in WAL mode.\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-2>\",\"scope\":\"global\",\"kind\":\"experience\",\"state\":\"active\",\"title\":\"Heredocs unescape backslashes\",\"tags\":[],\"always\":false,\"why\":\"The shell unescapes them.\",\"description\":\"Backslash edits go through files\",\"originRef\":\"session:s-1\",\"details\":1} -->\nEdit such files with the editor tools.\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-3>\",\"scope\":\"global\",\"kind\":\"decision\",\"state\":\"active\",\"title\":\"Squash merges\",\"tags\":[],\"always\":false,\"why\":\"The history stays readable.\",\"howToApply\":\"Merge every pull request squashed.\",\"description\":\"Squash every pull request\",\"originRef\":\"session:s-2\",\"details\":1} -->\nOne commit per ticket.\n<!-- /memory -->\n\n"
     }
   },
   {

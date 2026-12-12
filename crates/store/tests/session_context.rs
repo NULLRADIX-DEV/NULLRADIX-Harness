@@ -504,7 +504,9 @@ async fn a_start_with_no_wait_left_starts_no_store_read() {
     let f = fixture().await;
     f.filled().await;
     // a held write keeps every store read waiting for the one connection
-    let held = MemoryRepository::begin(f.store.as_ref()).await.unwrap();
+    let held = MemoryRepository::begin(f.store.as_ref(), &nullradix_domain::Revision::person())
+        .await
+        .unwrap();
     let context = SessionContext::new(f.memory.clone(), f.boards.clone()).with_wait(Duration::ZERO);
     let tasks = || {
         tokio::runtime::Handle::current()

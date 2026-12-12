@@ -11,9 +11,11 @@ import { IconButton } from '../../shared/ui/IconButton';
 import { Input } from '../../shared/ui/Input';
 import { Panel } from '../../shared/ui/Panel';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
+import { Tabs, type TabItem } from '../../shared/ui/Tabs';
 import { useToast } from '../../shared/ui/Toast';
 import { MarkdownView } from '../markdown/lazy';
 import { KIND_LABELS, STATE_LABELS } from './filter';
+import { MemoryHistory } from './history/MemoryHistory';
 import { MemoryExtras } from './MemoryExtras';
 import { MemoryEditForm } from './MemoryEditForm';
 import { memoryProblem } from './messages';
@@ -30,6 +32,13 @@ import { sourceLabel, STATE_TONES } from './row';
 import { useScopeLabel } from './useScopeLabel';
 
 const TIME = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+type Section = 'entry' | 'history';
+
+const SECTIONS: readonly TabItem<Section>[] = [
+  { id: 'entry', label: 'Entry' },
+  { id: 'history', label: 'History' },
+];
 
 function DeleteDialog({
   memory,
@@ -321,6 +330,7 @@ export function MemoryDetail({
   onDeleted: () => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const [section, setSection] = useState<Section>('entry');
   const entry = useQuery(memoryQuery(id));
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = entry.data !== undefined;
@@ -398,19 +408,33 @@ export function MemoryDetail({
           <h2 ref={heading} tabIndex={-1} className="mem-title">
             {memory.title}
           </h2>
-          <Facts memory={memory} />
-          {memory.tags.length > 0 && (
-            <span className="chips">
-              {memory.tags.map((tag) => (
-                <span key={tag} className="tag">
-                  {tag}
-                </span>
-              ))}
-            </span>
-          )}
-          <MarkdownView source={memory.body} diagramTitle={memory.title} />
-          <MemoryExtras memory={memory} />
-          <Actions memory={memory} onDeleted={onDeleted} />
+          <Tabs
+            label="Entry sections"
+            tabs={SECTIONS}
+            value={section}
+            onChange={setSection}
+            panelClassName="mem-section"
+          >
+            {section === 'history' ? (
+              <MemoryHistory memory={memory} />
+            ) : (
+              <>
+                <Facts memory={memory} />
+                {memory.tags.length > 0 && (
+                  <span className="chips">
+                    {memory.tags.map((tag) => (
+                      <span key={tag} className="tag">
+                        {tag}
+                      </span>
+                    ))}
+                  </span>
+                )}
+                <MarkdownView source={memory.body} diagramTitle={memory.title} />
+                <MemoryExtras memory={memory} />
+                <Actions memory={memory} onDeleted={onDeleted} />
+              </>
+            )}
+          </Tabs>
         </>
       )}
     </Panel>

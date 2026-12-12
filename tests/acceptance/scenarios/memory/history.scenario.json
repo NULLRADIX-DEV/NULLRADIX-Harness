@@ -1,0 +1,233 @@
+{
+  "title": "Every change of a memory entry keeps its old state; the person reads the history and restores a version",
+  "steps": [
+    {
+      "name": "a rule",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "Use WAL mode",
+          "body": "The database runs in WAL mode.\nIt keeps one writer.\nReaders never block.",
+          "tags": ["store"],
+          "always": true
+        }
+      },
+      "save": {
+        "rule": "json.id"
+      }
+    },
+    {
+      "name": "a new entry has no history",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{rule}}/versions"
+      }
+    },
+    {
+      "name": "edit the title and the body",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/memory/{{rule}}",
+        "body": {
+          "title": "Use WAL journaling",
+          "body": "The database runs in WAL mode.\nIt keeps one writer.\nReaders never block.\nCheckpoints run on close.",
+          "version": 1
+        }
+      }
+    },
+    {
+      "name": "edit the tags and drop always",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/memory/{{rule}}",
+        "body": {
+          "tags": ["store", "sqlite"],
+          "always": false,
+          "version": 2
+        }
+      }
+    },
+    {
+      "name": "archive",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{rule}}/archive",
+        "body": {
+          "version": 3
+        }
+      }
+    },
+    {
+      "name": "restore from the archive",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{rule}}/restore",
+        "body": {
+          "version": 4
+        }
+      }
+    },
+    {
+      "name": "the history lists the old states newest first",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{rule}}/versions"
+      }
+    },
+    {
+      "name": "the first page of two",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{rule}}/versions?limit=2"
+      },
+      "save": {
+        "cursor": "json.next"
+      }
+    },
+    {
+      "name": "the next page follows the cursor",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{rule}}/versions?limit=2&before={{cursor}}"
+      }
+    },
+    {
+      "name": "a cursor that is no version is refused",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{rule}}/versions?before=soon"
+      }
+    },
+    {
+      "name": "one version holds the old state and the state the change made",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{rule}}/versions/1"
+      }
+    },
+    {
+      "name": "the state before the archive",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{rule}}/versions/3"
+      }
+    },
+    {
+      "name": "the current version has no row of its own",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{rule}}/versions/5"
+      }
+    },
+    {
+      "name": "a version number must be positive",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{rule}}/versions/0"
+      }
+    },
+    {
+      "name": "an unknown entry has no history",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/0190a0b0-0000-7000-8000-00000000ffff/versions"
+      }
+    },
+    {
+      "name": "a run reads no history",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{rule}}/versions",
+        "headers": {
+          "X-Nullradix-Session": "s-1"
+        }
+      }
+    },
+    {
+      "name": "a session reads no version",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{rule}}/versions/1",
+        "headers": {
+          "X-Nullradix-Session": "s-1"
+        }
+      }
+    },
+    {
+      "name": "a session restores nothing",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{rule}}/versions/1/restore",
+        "headers": {
+          "X-Nullradix-Session": "s-1"
+        },
+        "body": {
+          "version": 5
+        }
+      }
+    },
+    {
+      "name": "a restore from a stale version is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{rule}}/versions/1/restore",
+        "body": {
+          "version": 4
+        }
+      }
+    },
+    {
+      "name": "a version that was never kept cannot be restored",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{rule}}/versions/9/restore",
+        "body": {
+          "version": 5
+        }
+      }
+    },
+    {
+      "name": "restore the first version",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{rule}}/versions/1/restore",
+        "body": {
+          "version": 5
+        }
+      }
+    },
+    {
+      "name": "the restore is a change of its own",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{rule}}/versions?limit=1"
+      }
+    },
+    {
+      "name": "the restore can be taken back",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{rule}}/versions/5/restore",
+        "body": {
+          "version": 6
+        }
+      }
+    },
+    {
+      "name": "delete the entry",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/memory/{{rule}}?version=7"
+      }
+    },
+    {
+      "name": "the history goes with it",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{rule}}/versions"
+      }
+    }
+  ]
+}
