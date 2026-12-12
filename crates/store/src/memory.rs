@@ -818,7 +818,7 @@ impl MemoryWrite for Write {
         let seq = sqlx::query_scalar!(
             "SELECT seq FROM memory_entries
              WHERE kind = 'journal' AND scope = 'project' AND project_id = ? AND title = ?
-             ORDER BY seq LIMIT 1",
+             ORDER BY (state = 'active') DESC, seq DESC LIMIT 1",
             project,
             day,
         )

@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use nullradix_app::memory::{
-    MemoryActor, MemoryFilter, MemoryRepository, MemoryService, MemoryView, VersionPage,
+    MemoryActor, MemoryFilter, MemoryInput, MemoryRepository, MemoryService, MemoryView,
+    ScopeInput, VersionPage,
 };
 use nullradix_app::projects::ProjectService;
 use nullradix_app::{ChangeSignal, Clock, SystemClock, UuidV7Generator};
@@ -273,4 +274,57 @@ async fn a_journal_never_reaches_prompts_even_marked_always() {
             .all(|view| view.entry.record().kind.in_prompts()),
         "{always:?}"
     );
+}
+
+#[tokio::test]
+async fn a_line_goes_to_the_active_day_when_an_archived_one_has_the_same_title() {
+    let fx = fixture().await;
+    let first = fx
+        .memory
+        .append_journal(&agent("run:r1"), "ARC", "a")
+        .await
+        .unwrap();
+    let record = first.view.entry.record();
+    fx.memory
+        .archive(&MemoryActor::Person, &record.id.to_string(), record.version)
+        .await
+        .unwrap();
+    // an archived day alone takes no lines
+    assert!(
+        fx.memory
+            .append_journal(&agent("run:r1"), "ARC", "b")
+            .await
+            .is_err()
+    );
+    // the person writes the day again; it is the active one now
+    let input = MemoryInput {
+        scope: ScopeInput {
+            scope: String::from("project"),
+            project: Some(String::from("ARC")),
+            board: None,
+        },
+        kind: String::from("journal"),
+        title: record.title.clone(),
+        body: String::from("- 09:00 person: start"),
+        tags: Vec::new(),
+        always: false,
+        valid_from: None,
+        valid_until: None,
+        why: None,
+        how_to_apply: None,
+        description: None,
+    };
+    let active = fx
+        .memory
+        .create(&MemoryActor::Person, &input)
+        .await
+        .unwrap();
+    let next = fx
+        .memory
+        .append_journal(&agent("run:r1"), "ARC", "c")
+        .await
+        .unwrap();
+    assert!(!next.created);
+    assert_eq!(next.view.entry.id(), active.entry.id());
+    assert_ne!(next.view.entry.id(), first.view.entry.id());
 }
