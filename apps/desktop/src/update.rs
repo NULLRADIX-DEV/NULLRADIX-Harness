@@ -122,6 +122,26 @@ pub(crate) fn after_check(checked: Checked, asked: bool) -> UpdateState {
     }
 }
 
+/// The update on offer is not the one the page shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OfferChanged;
+
+fn press_in(inner: &mut Inner, only: Option<Action>) -> Option<(Action, Option<Update>)> {
+    let (action, next) = inner.state.press()?;
+    if only == Some(Action::Check) && action == Action::Install {
+        return Some((Action::Recheck, None));
+    }
+    if only.is_some_and(|only| only != action) {
+        return None;
+    }
+    if action == Action::Install && inner.found.is_none() {
+        inner.state = UpdateState::Idle;
+        return None;
+    }
+    inner.state = next;
+    Some((action, inner.found.clone()))
+}
+
 struct Inner {
     state: UpdateState,
     found: Option<Update>,
@@ -173,20 +193,21 @@ impl Updates {
 
     /// Starts what a click means in the current state; two clicks never start two jobs.
     fn press(&self, only: Option<Action>) -> Option<(Action, Option<Update>)> {
+        press_in(&mut self.lock(), only)
+    }
+
+    /// An install for the page; another offer than the version its dialog shows is refused.
+    fn press_shown(&self, shown: &str) -> Result<Option<(Action, Option<Update>)>, OfferChanged> {
         let mut inner = self.lock();
-        let (action, next) = inner.state.press()?;
-        if only == Some(Action::Check) && action == Action::Install {
-            return Some((Action::Recheck, inner.found.clone()));
+        let changed = matches!(
+            &inner.state,
+            UpdateState::Found(offered) | UpdateState::Waiting { version: offered }
+                if offered != shown
+        );
+        if changed {
+            return Err(OfferChanged);
         }
-        if only.is_some_and(|only| only != action) {
-            return None;
-        }
-        if action == Action::Install && inner.found.is_none() {
-            inner.state = UpdateState::Idle;
-            return None;
-        }
-        inner.state = next;
-        Some((action, inner.found.clone()))
+        Ok(press_in(&mut inner, Some(Action::Install)))
     }
 
     fn set(&self, state: UpdateState, found: Option<Update>) {
@@ -332,19 +353,36 @@ pub(crate) fn click(app: &AppHandle, item: &MenuItem<Wry>) {
     run(app, item, None, true);
 }
 
-/// The page asks for what a click on the item does when an update is found.
-pub(crate) fn install_found(app: &AppHandle, item: &MenuItem<Wry>) -> bool {
-    run(app, item, Some(Action::Install), true)
+/// The page's click on the item for the version it shows; false if nothing started.
+pub(crate) fn install_found(
+    app: &AppHandle,
+    item: &MenuItem<Wry>,
+    shown: &str,
+) -> Result<bool, OfferChanged> {
+    let updates = Arc::clone(app.state::<Arc<Updates>>().inner());
+    let pressed = updates.press_shown(shown)?;
+    Ok(spawn_job(app, item, &updates, pressed, true))
 }
 
 /// `only` limits what may start, `asked` tells a click from the clock; false if nothing started.
 fn run(app: &AppHandle, item: &MenuItem<Wry>, only: Option<Action>, asked: bool) -> bool {
     let updates = Arc::clone(app.state::<Arc<Updates>>().inner());
-    let Some((action, found)) = updates.press(only) else {
+    let pressed = updates.press(only);
+    spawn_job(app, item, &updates, pressed, asked)
+}
+
+fn spawn_job(
+    app: &AppHandle,
+    item: &MenuItem<Wry>,
+    updates: &Arc<Updates>,
+    pressed: Option<(Action, Option<Update>)>,
+    asked: bool,
+) -> bool {
+    let Some((action, found)) = pressed else {
         return false;
     };
-    show(item, &updates);
-    let (app, item) = (app.clone(), item.clone());
+    show(item, updates);
+    let (app, item, updates) = (app.clone(), item.clone(), Arc::clone(updates));
     thread::spawn(move || match action {
         Action::Check => check(&app, &item, &updates, asked),
         Action::Recheck => recheck(&app, &item, &updates),
@@ -666,6 +704,38 @@ mod tests {
         assert!(updates.press(None).is_none());
         assert_eq!(updates.state(), UpdateState::Idle);
         assert!(Updates::new(false).press(None).is_none());
+    }
+
+    #[test]
+    fn an_install_of_another_version_than_the_dialog_shows_is_refused() {
+        for state in [
+            UpdateState::Found(String::from("0.3.0")),
+            UpdateState::Waiting {
+                version: String::from("0.3.0"),
+            },
+        ] {
+            let updates = Updates::new(true);
+            updates.store(state.clone(), None, String::new());
+            assert!(matches!(updates.press_shown("0.2.0"), Err(OfferChanged)));
+            // nothing started and the newer offer stays
+            assert_eq!(updates.state(), state);
+        }
+    }
+
+    #[test]
+    fn an_install_of_the_version_the_dialog_shows_goes_on() {
+        for state in [UpdateState::Found(version()), waiting()] {
+            let updates = Updates::new(true);
+            updates.store(state, None, String::new());
+            // without an update to install it falls back, as a click on the item does
+            assert!(matches!(updates.press_shown("0.2.0"), Ok(None)));
+            assert_eq!(updates.state(), UpdateState::Idle);
+        }
+        // an install under way or nothing on offer is not a changed offer
+        let updates = Updates::new(true);
+        updates.store(UpdateState::Installing(version()), None, String::new());
+        assert!(matches!(updates.press_shown("0.1.0"), Ok(None)));
+        assert_eq!(updates.state(), UpdateState::Installing(version()));
     }
 
     #[test]

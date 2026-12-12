@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useId, useState, type SubmitEvent } from 'react';
+import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react';
 import {
   canAnnounceUpdates,
   dismissUpdate,
   dismissWhatsNew,
   installUpdate,
   updateNotice,
+  UpdateOfferChangedError,
   type UpdateNote,
 } from '../../shared/lib/desktop';
 import { Alert } from '../../shared/ui/Alert';
@@ -20,6 +21,18 @@ const INSTALL_WATCH_MS = 2000;
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : 'The desktop app did not answer.';
+}
+
+// What the person reads when the desktop app could not be asked, with the way to ask again.
+function AskProblem({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  return (
+    <Alert
+      tone="warning"
+      title="Updates could not be checked"
+      children={messageOf(error)}
+      onRetry={onRetry}
+    />
+  );
 }
 
 // The notice of the desktop shell, asked again on a timer and when the window comes back.
@@ -63,16 +76,25 @@ function AvailableDialog({
   note,
   installing,
   problem,
+  askError,
+  onAskAgain,
   onInstall,
   onLater,
 }: {
   note: UpdateNote;
   installing: boolean;
   problem: string | null;
+  askError: unknown;
+  onAskAgain: () => void;
   onInstall: () => void;
   onLater: () => void;
 }) {
   const titleId = useId();
+  const problemRef = useRef<HTMLDivElement>(null);
+  // the button that started the install was disabled and left the focus on the body
+  useEffect(() => {
+    if (problem !== null) problemRef.current?.focus();
+  }, [problem]);
   const later = installing ? () => undefined : onLater;
   return (
     <Dialog
@@ -88,8 +110,15 @@ function AvailableDialog({
       <h2 id={titleId}>NULLRADIX {note.version} is available</h2>
       <ReleaseNotes notes={note.notes} />
       {problem !== null && (
-        <Alert tone="danger" title="The update did not install" children={problem} />
+        <Alert
+          ref={problemRef}
+          tabIndex={-1}
+          tone="danger"
+          title="The update did not install"
+          children={problem}
+        />
       )}
+      {askError !== null && <AskProblem error={askError} onRetry={onAskAgain} />}
       <div className="actions">
         <Button type="submit" variant="primary" disabled={installing}>
           {installing ? 'Installing...' : 'Install now'}
@@ -105,10 +134,14 @@ function AvailableDialog({
 function InstalledDialog({
   note,
   problem,
+  askError,
+  onAskAgain,
   onClose,
 }: {
   note: UpdateNote;
   problem: string | null;
+  askError: unknown;
+  onAskAgain: () => void;
   onClose: () => void;
 }) {
   const titleId = useId();
@@ -124,6 +157,7 @@ function InstalledDialog({
       <h2 id={titleId}>Updated to {note.version}</h2>
       <ReleaseNotes notes={note.notes} />
       {problem !== null && <Alert tone="danger" title="The note stays" children={problem} />}
+      {askError !== null && <AskProblem error={askError} onRetry={onAskAgain} />}
       <div className="actions">
         <Button type="submit" variant="primary" autoFocus>
           Close
@@ -143,7 +177,7 @@ interface Run {
 export function UpdateNotice() {
   const [run, setRun] = useState<Run | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const { data: notice, refetch } = useShellNotice(run !== null);
+  const { data: notice, refetch, error: askError } = useShellNotice(run !== null);
   // the shell took the install and says it does not run: it stopped without a restart
   const stopped = run?.accepted === true && notice?.installing === false;
   const installing = run !== null && !stopped;
@@ -153,13 +187,15 @@ export function UpdateNotice() {
     setProblem(null);
     setRun({ note, accepted: false });
     try {
-      await installUpdate();
+      await installUpdate(note.version);
       // the answer that says "installing" comes before the page counts on it
       await refetch();
       setRun({ note, accepted: true });
     } catch (error) {
       setRun(null);
       setProblem(messageOf(error));
+      // the dialog shows the newer update once the shell has been asked again
+      if (error instanceof UpdateOfferChangedError) await refetch();
     }
   }
 
@@ -184,6 +220,7 @@ export function UpdateNotice() {
     await refetch();
   }
 
+  const askAgain = () => void refetch();
   const offered = run?.note ?? notice?.available ?? null;
   if (offered !== null) {
     return (
@@ -191,6 +228,8 @@ export function UpdateNotice() {
         note={offered}
         installing={installing}
         problem={failure}
+        askError={askError}
+        onAskAgain={askAgain}
         onInstall={() => void install(offered)}
         onLater={() => {
           later(offered);
@@ -203,8 +242,17 @@ export function UpdateNotice() {
       <InstalledDialog
         note={notice.installed}
         problem={problem}
+        askError={askError}
+        onAskAgain={askAgain}
         onClose={() => void settle(dismissWhatsNew)}
       />
+    );
+  }
+  if (askError !== null) {
+    return (
+      <div className="update-ask-problem">
+        <AskProblem error={askError} onRetry={askAgain} />
+      </div>
     );
   }
   return null;

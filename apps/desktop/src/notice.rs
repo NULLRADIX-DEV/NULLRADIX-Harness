@@ -8,7 +8,7 @@ use url::Url;
 
 use crate::bridge::Refusal;
 use crate::launch::{LaunchError, Setup};
-use crate::update::{self, NoticeState, TrayItem, Updates};
+use crate::update::{self, NoticeState, OfferChanged, TrayItem, Updates};
 use crate::whatsnew;
 use crate::{ConfirmTarget, Shell, confirm_target};
 
@@ -17,6 +17,7 @@ use crate::{ConfirmTarget, Shell, confirm_target};
 pub(crate) enum NoticeCode {
     NotSignedIn,
     NothingFound,
+    NewerOffer,
     NotSaved,
 }
 
@@ -38,6 +39,14 @@ fn nothing_found() -> NoticeRefusal {
     NoticeRefusal::new(NoticeCode::NothingFound, "There is no update to act on.")
 }
 
+/// What the page reads when the offer changed under the dialog; it asks again then.
+fn newer_offer() -> NoticeRefusal {
+    NoticeRefusal::new(
+        NoticeCode::NewerOffer,
+        "A newer update came in; check again.",
+    )
+}
+
 /// The update on offer and the note of the last update.
 #[tauri::command]
 pub(crate) async fn update_notice(
@@ -49,19 +58,20 @@ pub(crate) async fn update_notice(
     Ok(updates.notice())
 }
 
-/// The same as a click on the tray item while an update is on offer; it starts the install.
+/// A click on the tray item while an update is on offer, for the version the dialog shows.
 #[tauri::command]
 pub(crate) async fn install_update(
     webview: tauri::Webview,
     shell: tauri::State<'_, Arc<Shell>>,
+    version: String,
 ) -> Result<(), NoticeRefusal> {
     check_page(webview.url().ok().as_ref(), shell.daemon().as_ref())?;
     let app = webview.app_handle();
     let item = app.try_state::<TrayItem>().ok_or_else(nothing_found)?;
-    if update::install_found(app, &item.0) {
-        Ok(())
-    } else {
-        Err(nothing_found())
+    match update::install_found(app, &item.0, &version) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(nothing_found()),
+        Err(OfferChanged) => Err(newer_offer()),
     }
 }
 
@@ -146,11 +156,23 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_offer_is_refused_with_words_the_page_can_show() {
+        let error = newer_offer();
+        assert_eq!(error.code, NoticeCode::NewerOffer);
+        assert_eq!(error.message, "A newer update came in; check again.");
+    }
+
+    #[test]
     fn the_page_reads_a_refusal_as_code_and_message() {
         let error = NoticeRefusal::new(NoticeCode::NothingFound, "x");
         assert_eq!(
             serde_json::to_value(error).unwrap(),
             serde_json::json!({ "code": "nothing-found", "message": "x" })
+        );
+        let error = NoticeRefusal::new(NoticeCode::NewerOffer, "x");
+        assert_eq!(
+            serde_json::to_value(error).unwrap(),
+            serde_json::json!({ "code": "newer-offer", "message": "x" })
         );
         let error = NoticeRefusal::new(NoticeCode::NotSaved, "x");
         assert_eq!(

@@ -139,6 +139,9 @@ export class UpdateShellError extends Error {}
 // The shell did not take the call: this window may not ask, or the shell is older than the page.
 export class UpdateUnavailableError extends UpdateShellError {}
 
+// The shell offers another update than the one the install named; the page asks again.
+export class UpdateOfferChangedError extends UpdateShellError {}
+
 // Undefined in a plain browser, where there is no shell to ask.
 async function updateCall(command: string, args?: Record<string, unknown>): Promise<unknown> {
   const invoke = shellInvoke();
@@ -150,6 +153,7 @@ async function updateCall(command: string, args?: Record<string, unknown>): Prom
     if (refusal === null) {
       throw new UpdateUnavailableError('Updates are not available in this window.');
     }
+    if (field(error, 'code') === 'newer-offer') throw new UpdateOfferChangedError(refusal);
     throw new UpdateShellError(refusal);
   }
 }
@@ -191,9 +195,9 @@ export async function updateNotice(): Promise<UpdateNotice | null> {
   }
 }
 
-// Starts the install of the update found, like the tray item; the app restarts itself.
-export async function installUpdate(): Promise<void> {
-  await updateCall('install_update');
+// Installs the version the dialog shows; the shell refuses when it offers another by now.
+export async function installUpdate(version: string): Promise<void> {
+  await updateCall('install_update', { version });
 }
 
 // "Later": the notice of this version stays away until the app starts again.
