@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT seq FROM memory_entries\n             WHERE kind = 'journal' AND scope = 'project' AND project_id = ? AND title = ?\n             ORDER BY (state = 'active') DESC, seq DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "seq",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "seq"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "db75923f57e9a2d01d34cf1a95862601766d14b829168d542c10d1f624e08307"
+}

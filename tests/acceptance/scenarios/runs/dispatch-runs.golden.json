@@ -345,7 +345,8 @@
           "Bash(git commit:*)",
           "mcp__plugin_nullradix-dev_memory__memory_search",
           "mcp__plugin_nullradix-dev_memory__memory_get",
-          "mcp__plugin_nullradix-dev_memory__memory_propose"
+          "mcp__plugin_nullradix-dev_memory__memory_propose",
+          "mcp__plugin_nullradix-dev_memory__memory_journal_append"
         ],
         "checks": null,
         "createdAt": "<TIME>",
@@ -549,7 +550,8 @@
           "Bash(git checkout:*)",
           "mcp__plugin_nullradix-dev_memory__memory_search",
           "mcp__plugin_nullradix-dev_memory__memory_get",
-          "mcp__plugin_nullradix-dev_memory__memory_propose"
+          "mcp__plugin_nullradix-dev_memory__memory_propose",
+          "mcp__plugin_nullradix-dev_memory__memory_journal_append"
         ],
         "checks": null,
         "createdAt": "<TIME>",
@@ -698,6 +700,7 @@
           "Bash(nullradix question discard:*)",
           "Bash(nullradix question reopen:*)",
           "mcp__plugin_nullradix-dev_memory__memory_propose",
+          "mcp__plugin_nullradix-dev_memory__memory_journal_append",
           "--allowedTools",
           "Read",
           "Glob",
@@ -893,6 +896,7 @@
           "Bash(nullradix plan release:*)",
           "Bash(nullradix plan next:*)",
           "mcp__plugin_nullradix-dev_memory__memory_propose",
+          "mcp__plugin_nullradix-dev_memory__memory_journal_append",
           "--allowedTools",
           "Read",
           "Glob",

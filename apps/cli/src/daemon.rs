@@ -883,14 +883,18 @@ fn session_context(memory: Arc<MemoryService>, boards: Arc<BoardService>) -> Ses
 }
 
 fn memory_service(store: &Store, signal: &ChangeSignal) -> Arc<MemoryService> {
-    Arc::new(MemoryService::new(
+    Arc::new(
+        MemoryService::new(
         Arc::new(store.clone()),
         Arc::new(store.clone()),
         Arc::new(store.clone()),
         Arc::new(SystemClock),
         Arc::new(UuidV7Generator),
         signal.clone(),
-    ))
+    )
+    // the journal days are the person's own days
+    .with_local_time(Arc::new(OsLocalTime)),
+    )
 }
 
 fn memory_source_service(

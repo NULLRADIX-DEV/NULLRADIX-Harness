@@ -379,7 +379,8 @@ pub fn claude_code_writer(project_key: Option<&str>) -> String {
 
 /// Memory tools every run may use: they only read.
 const READ_TOOLS: [&str; 2] = ["memory_search", "memory_get"];
-const PROPOSE_TOOL: &str = "memory_propose";
+/// Tools that write: work and merge runs may use them, plan and research runs never.
+const WRITE_TOOLS: [&str; 2] = ["memory_propose", "memory_journal_append"];
 
 /// The full name Claude Code gives `tool` of the memory server of the plugin named `plugin`.
 fn memory_tool(plugin: &str, tool: &str) -> String {
@@ -406,7 +407,7 @@ pub fn memory_tools(plugin: &str, kind: RunKind, allowed: &[String]) -> Vec<Stri
             if own != BTreeSet::from(DEFAULT_ALLOWED_TOOLS) {
                 return Vec::new();
             }
-            READ_TOOLS.into_iter().chain([PROPOSE_TOOL]).collect()
+            READ_TOOLS.into_iter().chain(WRITE_TOOLS).collect()
         }
     };
     names
@@ -419,7 +420,10 @@ pub fn memory_tools(plugin: &str, kind: RunKind, allowed: &[String]) -> Vec<Stri
 #[must_use]
 pub fn memory_denied_tools(plugin: &str, kind: RunKind) -> Vec<String> {
     match kind {
-        RunKind::Plan | RunKind::Research => vec![memory_tool(plugin, PROPOSE_TOOL)],
+        RunKind::Plan | RunKind::Research => WRITE_TOOLS
+            .into_iter()
+            .map(|tool| memory_tool(plugin, tool))
+            .collect(),
         RunKind::Work | RunKind::Merge => Vec::new(),
     }
 }
@@ -1365,6 +1369,7 @@ mod tests {
                     "mcp__plugin_nullradix_memory__memory_search",
                     "mcp__plugin_nullradix_memory__memory_get",
                     "mcp__plugin_nullradix_memory__memory_propose",
+                    "mcp__plugin_nullradix_memory__memory_journal_append",
                 ],
                 "{kind:?}"
             );
@@ -1375,13 +1380,16 @@ mod tests {
             let mut shuffled = shipped.clone();
             shuffled.reverse();
             shuffled.push(shipped[0].clone());
-            assert_eq!(memory_tools("nullradix", kind, &shuffled).len(), 3);
+            assert_eq!(memory_tools("nullradix", kind, &shuffled).len(), 4);
             assert_eq!(memory_denied_tools("nullradix", kind), Vec::<String>::new());
         }
         for kind in [RunKind::Plan, RunKind::Research] {
             assert_eq!(
                 memory_denied_tools("nullradix", kind),
-                ["mcp__plugin_nullradix_memory__memory_propose"]
+                [
+                    "mcp__plugin_nullradix_memory__memory_propose",
+                    "mcp__plugin_nullradix_memory__memory_journal_append"
+                ]
             );
         }
         assert_eq!(

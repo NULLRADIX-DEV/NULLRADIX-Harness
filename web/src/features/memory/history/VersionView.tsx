@@ -60,7 +60,13 @@ export function VersionView({
         {changeLabel(summary.change)} by {actorLabel(summary.by)} on {TIME.format(summary.at)}. The
         entry as it was before, against the entry the change made.
       </p>
-      {after === null && <p className="muted">The state after this change is not kept any more.</p>}
+      {after === null && (
+        <p className="muted">
+          {before.kind === 'journal'
+            ? 'Lines were added since this version.'
+            : 'The state after this change is not kept any more.'}
+        </p>
+      )}
       {fields.length > 0 && (
         <table className="mem-field-changes">
           <caption>Field changes</caption>

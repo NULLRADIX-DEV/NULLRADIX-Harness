@@ -132,6 +132,21 @@ describe('the history of an entry', () => {
     expect(screen.queryByRole('region', { name: 'Body changes' })).not.toBeInTheDocument();
   });
 
+  it('says lines were added when the entry is a journal day', async () => {
+    memoryServer({
+      [`GET ${VERSIONS}`]: () => list([row()]),
+      [`GET ${VERSIONS}/2`]: () =>
+        json(200, detail({ before: { ...detail().before, kind: 'journal' }, after: null })),
+    });
+    const user = userEvent.setup();
+    await openHistory(user);
+    await user.click(await screen.findByRole('button', { name: /Version 2/ }));
+    expect(await screen.findByText('Lines were added since this version.')).toBeInTheDocument();
+    expect(
+      screen.queryByText('The state after this change is not kept any more.'),
+    ).not.toBeInTheDocument();
+  });
+
   it('restores after a confirmation, from the version the entry has now', async () => {
     const api = memoryServer({
       [`GET ${VERSIONS}`]: () => list([row()]),
