@@ -208,8 +208,8 @@ pub use memory::{
     memory_section, memory_section_within, memory_tags, memory_title, memory_tools, memory_writer,
 };
 pub use memory_details::{
-    MemoryDetails, MemoryLinkKind, OriginRef, OriginRefKind, memory_description,
-    memory_how_to_apply, memory_link_target, memory_why,
+    MemoryDetails, MemoryLinkKind, OriginRef, OriginRefKind, SplitBody, memory_description,
+    memory_how_to_apply, memory_link_target, memory_why, split_why_how,
 };
 pub use memory_discovery::{
     DISCOVERED_PER_AREA_MAX, DiscoveredSource, DiscoveryFinding, DiscoveryOrigin, DiscoveryState,

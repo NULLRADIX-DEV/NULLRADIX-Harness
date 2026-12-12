@@ -12,6 +12,9 @@ export interface MemoryDraft {
   title: string;
   body: string;
   kind: MemoryKind;
+  description: string;
+  why: string;
+  howToApply: string;
   tags: string;
   always: boolean;
   scope: MemoryScope;
@@ -25,6 +28,9 @@ export interface MemoryDraft {
 export const EMPTY_DRAFT: MemoryDraft = {
   title: '',
   body: '',
+  description: '',
+  why: '',
+  howToApply: '',
   kind: 'knowledge',
   tags: '',
   always: false,
@@ -56,6 +62,9 @@ export function draftOf(memory: Memory): MemoryDraft {
   return {
     title: memory.title,
     body: memory.body,
+    description: memory.description ?? '',
+    why: memory.why ?? '',
+    howToApply: memory.howToApply ?? '',
     kind: memory.kind,
     tags: memory.tags.join(', '),
     always: memory.always,
@@ -83,6 +92,9 @@ export function createInput(draft: MemoryDraft): CreateMemoryInput {
     tags: splitList(draft.tags),
     always: draft.always,
     ...scopeFields(draft),
+    ...(draft.description.trim() === '' ? {} : { description: draft.description.trim() }),
+    ...(draft.why.trim() === '' ? {} : { why: draft.why }),
+    ...(draft.howToApply.trim() === '' ? {} : { howToApply: draft.howToApply }),
     ...(from === null ? {} : { validFrom: from }),
     ...(until === null ? {} : { validUntil: until }),
   };
@@ -102,6 +114,12 @@ export function patchOf(opened: MemoryDraft, now: MemoryDraft): UpdateMemoryInpu
     ...(now.kind === opened.kind ? {} : { kind: now.kind }),
     ...(now.tags === opened.tags ? {} : { tags: splitList(now.tags) }),
     ...(now.always === opened.always ? {} : { always: now.always }),
+    // a blank text clears the field on the daemon
+    ...(now.description.trim() === opened.description.trim()
+      ? {}
+      : { description: now.description.trim() }),
+    ...(now.why === opened.why ? {} : { why: now.why }),
+    ...(now.howToApply === opened.howToApply ? {} : { howToApply: now.howToApply }),
     ...(scopeChanged ? scopeFields(now) : {}),
     ...(validityChanged
       ? {

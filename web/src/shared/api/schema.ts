@@ -4335,6 +4335,10 @@ export interface components {
             board?: string | null;
             /** @description Markdown, at most 256 KiB. */
             body: string;
+            /** @description One line, at most 300 characters, for the compact index. */
+            description?: string | null;
+            /** @description Markdown, at most 4 KiB: when and how to apply it. */
+            howToApply?: string | null;
             kind: components["schemas"]["MemoryKindDto"];
             /** @description Project id or key, for project scopes. */
             project?: string | null;
@@ -4347,6 +4351,8 @@ export interface components {
             validFrom?: number | null;
             /** Format: int64 */
             validUntil?: number | null;
+            /** @description Markdown, at most 4 KiB: why the entry holds. */
+            why?: string | null;
         };
         /** @description A new source; a `claude-md` source makes an always rule. */
         CreateMemorySource: {
@@ -5514,10 +5520,16 @@ export interface components {
             /** Format: int64 */
             decidedAt?: number | null;
             decisionNote?: string | null;
+            /** @description One line for the compact index. */
+            description?: string | null;
+            /** @description Markdown: when and how to apply it; at most 4 KiB. */
+            howToApply?: string | null;
             /** Format: uuid */
             id: string;
             kind: components["schemas"]["MemoryKindDto"];
             origin: components["schemas"]["MemoryOriginDto"];
+            /** @description `run:<id>`, `session:<id>` or `claude-session:<id>`: what wrote the entry. */
+            originRef?: string | null;
             /** Format: uuid */
             projectId?: string | null;
             projectKey?: string | null;
@@ -5537,6 +5549,8 @@ export interface components {
             validUntil?: number | null;
             /** Format: int64 */
             version: number;
+            /** @description Markdown: why the entry holds; at most 4 KiB. */
+            why?: string | null;
         };
         /** @enum {string} */
         MemoryEdgeKindDto: "link" | "mention";
@@ -7963,6 +7977,10 @@ export interface components {
             always?: boolean | null;
             board?: string | null;
             body?: string | null;
+            /** @description Replaces the description; blank clears it, left out keeps it. */
+            description?: string | null;
+            /** @description Replaces the how to apply; blank clears it, left out keeps it. */
+            howToApply?: string | null;
             kind?: components["schemas"]["MemoryKindDto"] | null;
             project?: string | null;
             scope?: components["schemas"]["MemoryScopeDto"] | null;
@@ -7974,6 +7992,8 @@ export interface components {
              * @description Version the change is based on.
              */
             version: number;
+            /** @description Replaces the why; blank clears it, left out keeps it. */
+            why?: string | null;
         };
         UpdateMemorySource: {
             board?: string | null;
@@ -11844,7 +11864,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Bad field or scope, or `memory-secret`: the title, body or tags seem to hold a key, token, private key or password */
+            /** @description Bad field or scope, or `memory-secret`: the title, body, why, how to apply, description or tags seem to hold a key, token, private key or password */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -12751,7 +12771,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Bad field or scope, or `memory-secret`: the title, body or tags seem to hold a key, token, private key or password */
+            /** @description Bad field or scope, or `memory-secret`: the title, body, why, how to apply, description or tags seem to hold a key, token, private key or password */
             422: {
                 headers: {
                     [name: string]: unknown;

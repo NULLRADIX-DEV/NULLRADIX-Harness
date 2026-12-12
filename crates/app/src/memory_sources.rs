@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 use crate::memory::{
     MemoryActor, MemoryRepository, MemoryService, ScopeInput, SourceFileState, memory_invalid,
 };
-use crate::memory_secrets::scan_blocking;
+use crate::memory_secrets::{details_fields, scan_blocking};
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
 mod discovery;
@@ -812,7 +812,8 @@ impl MemorySourceService {
             self.follow_again(record.id, relative, known).await?;
             return Ok(false);
         };
-        let fields = vec![("title", file.title.clone()), ("body", file.body.clone())];
+        let mut fields = vec![("title", file.title.clone()), ("body", file.body.clone())];
+        fields.extend(details_fields(&file.details));
         if let Some(hit) = scan_blocking(fields).await? {
             tracing::info!(
                 source = %record.id,
@@ -967,6 +968,7 @@ fn draft_of(
         file.always,
         Validity::default(),
     )
+    .map(|draft| draft.with_details(file.details.clone()))
     .map_err(|error| memory_invalid(&error))
 }
 

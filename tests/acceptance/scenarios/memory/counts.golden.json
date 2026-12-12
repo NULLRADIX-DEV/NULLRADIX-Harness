@@ -234,6 +234,7 @@
         "id": "<ID-8>",
         "kind": "rule",
         "origin": "agent",
+        "originRef": "session:s-1",
         "projectId": null,
         "projectKey": null,
         "proposedBy": "session:s-1",

@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
 use crate::memory::hidden;
+use crate::memory_details::{MemoryDetails, OriginRef, memory_description, split_why_how};
 use crate::{
     Id, MemoryError, MemoryKind, MemoryScope, Timestamp, Version, classify_path, memory_body,
     memory_title, utf16_prefix,
@@ -302,6 +303,8 @@ pub struct SourceEntry {
     pub body: String,
     /// Goes into every run prompt of its scope; set when the entry is created only.
     pub always: bool,
+    /// What the file says beside its text: why, how to apply, description and origin session.
+    pub details: MemoryDetails,
 }
 
 /// The top level `key: value` lines of a file's front matter block.
@@ -525,11 +528,25 @@ pub fn parse_source_file(
         MemorySourceKind::DocRepo | MemorySourceKind::Skills => MemoryKind::Doc,
         MemorySourceKind::ClaudeMemory => memory_file_kind(&front),
     };
+    let split = split_why_how(text, true, true);
+    let details = MemoryDetails {
+        why: split.why,
+        how_to_apply: split.how_to_apply,
+        description: front
+            .description()
+            .and_then(|text| memory_description(Some(&text)).ok().flatten()),
+        review_at: None,
+        origin_ref: front
+            .get("originSessionId")
+            .or_else(|| front.get_under("metadata", "originSessionId"))
+            .and_then(|id| OriginRef::claude_session(&id)),
+    };
     Ok(SourceEntry {
         kind: entry_kind,
         title: derived_title(&front, after, relative),
-        body: memory_body(text)?,
+        body: memory_body(&split.body)?,
         always: kind == MemorySourceKind::ClaudeMd,
+        details,
     })
 }
 
@@ -816,6 +833,48 @@ mod tests {
         assert!(parse(MemorySourceKind::ClaudeMd, "CLAUDE.md", "# Rules\n").always);
         assert!(!parse(MemorySourceKind::DocRepo, "a.md", "text\n").always);
         assert!(!parse(MemorySourceKind::ClaudeMemory, "a.md", "text\n").always);
+    }
+
+    #[test]
+    fn a_memory_file_gives_why_how_description_and_origin_to_the_details() {
+        let text = "---\nname: Heredocs\ndescription: Use files for escapes\ntype: feedback\n\
+                    originSessionId: 7f3e-aa\n---\nWrite escapes with Edit.\n\n**Why:** shells \
+                    unescape them.\n\n**How to apply:** for any backslash edit.\n";
+        let entry = parse(MemorySourceKind::ClaudeMemory, "heredocs.md", text);
+        assert_eq!(entry.kind, MemoryKind::Experience);
+        assert_eq!(entry.details.why.as_deref(), Some("shells unescape them."));
+        assert_eq!(
+            entry.details.how_to_apply.as_deref(),
+            Some("for any backslash edit.")
+        );
+        assert_eq!(
+            entry.details.description.as_deref(),
+            Some("Use files for escapes")
+        );
+        assert_eq!(
+            entry.details.origin_ref.as_ref().map(ToString::to_string),
+            Some(String::from("claude-session:7f3e-aa"))
+        );
+        // the front matter stays in the body, the Why and How paragraphs leave it
+        assert_eq!(
+            entry.body,
+            "---\nname: Heredocs\ndescription: Use files for escapes\ntype: feedback\n\
+             originSessionId: 7f3e-aa\n---\nWrite escapes with Edit.\n"
+        );
+    }
+
+    #[test]
+    fn a_file_without_those_lines_has_empty_details_and_an_unchanged_body() {
+        let text = "# Title\n\nJust text.\n";
+        let entry = parse(MemorySourceKind::DocRepo, "a.md", text);
+        assert_eq!(entry.details, MemoryDetails::default());
+        assert_eq!(entry.body, text);
+        let bad = "---\ndescription: one\ntwo\noriginSessionId: a b\n---\nBody\n";
+        let entry = parse(MemorySourceKind::DocRepo, "b.md", bad);
+        assert_eq!(entry.details.origin_ref, None);
+        let long = format!("---\ndescription: {}\n---\nBody\n", "d".repeat(301));
+        let entry = parse(MemorySourceKind::DocRepo, "c.md", &long);
+        assert_eq!(entry.details.description, None);
     }
 
     #[test]

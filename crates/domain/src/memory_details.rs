@@ -8,6 +8,7 @@ use crate::memory::{
     MEMORY_DESCRIPTION_MAX, MEMORY_HOW_TO_APPLY_MAX, MEMORY_LINK_TARGET_MAX, MEMORY_ORIGIN_REF_MAX,
     MEMORY_WHY_MAX, hidden, unreadable,
 };
+use crate::memory_source::SourceFrontMatter;
 use crate::{MemoryError, Timestamp, utf16_len};
 
 /// Why an optional text is refused.
@@ -110,6 +111,19 @@ impl OriginRef {
         }
     }
 
+    /// The origin of an entry a writer such as `run:<id>` or `session:<id>` wrote; none for others.
+    #[must_use]
+    pub fn from_writer(writer: &str) -> Option<Self> {
+        let reference = Self::parse(writer).ok()?;
+        matches!(reference.kind, OriginRefKind::Run | OriginRefKind::Session).then_some(reference)
+    }
+
+    /// The origin named by the `originSessionId` of a Claude memory file; none when unusable.
+    #[must_use]
+    pub fn claude_session(id: &str) -> Option<Self> {
+        Self::new(OriginRefKind::ClaudeSession, id.trim()).ok()
+    }
+
     /// Reads the stored text `<kind>:<id>`.
     pub fn parse(text: &str) -> Result<Self, MemoryError> {
         let invalid = || MemoryError::InvalidOriginRef(text.to_owned());
@@ -163,6 +177,123 @@ impl MemoryDetails {
             review_at,
             origin_ref,
         })
+    }
+}
+
+const WHY_MARK: &str = "**Why:**";
+const HOW_MARK: &str = "**How to apply:**";
+
+/// A text without its `**Why:**` and `**How to apply:**` paragraphs, and what they said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SplitBody {
+    pub body: String,
+    pub why: Option<String>,
+    pub how_to_apply: Option<String>,
+}
+
+/// Whether a line ends the paragraph a mark owns.
+fn ends_section(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed.is_empty()
+        || trimmed.starts_with('#')
+        || trimmed.starts_with("```")
+        || trimmed.starts_with("~~~")
+        || trimmed.starts_with(WHY_MARK)
+        || trimmed.starts_with(HOW_MARK)
+}
+
+/// The paragraph a mark on line `at` opens, and the line after it.
+fn section(lines: &[&str], at: usize, mark: &str) -> (String, usize) {
+    let mut text = lines[at].trim_start()[mark.len()..].trim().to_owned();
+    let mut end = at + 1;
+    while end < lines.len() && !ends_section(lines[end]) {
+        text.push('\n');
+        text.push_str(lines[end].trim_end());
+        end += 1;
+    }
+    (text.trim().to_owned(), end)
+}
+
+/// Moves the first wanted `**Why:**` and `**How to apply:**` paragraph out of a text.
+#[must_use]
+pub fn split_why_how(text: &str, want_why: bool, want_how: bool) -> SplitBody {
+    let unchanged = || SplitBody {
+        body: text.to_owned(),
+        why: None,
+        how_to_apply: None,
+    };
+    // a misfit paragraph (too long, control characters) or one that empties the text stays put
+    let marked = (want_why && text.contains(WHY_MARK)) || (want_how && text.contains(HOW_MARK));
+    if !marked {
+        return unchanged();
+    }
+    let unix = text.replace("\r\n", "\n");
+    let (_, after) = SourceFrontMatter::split(&unix);
+    let head = &unix[..unix.len() - after.len()];
+    let lines: Vec<&str> = after.split('\n').collect();
+    let (mut why, mut how_to_apply) = (None, None);
+    let mut kept: Vec<&str> = Vec::with_capacity(lines.len());
+    let mut fence = false;
+    let mut at = 0;
+    while at < lines.len() {
+        let line = lines[at];
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fence = !fence;
+        }
+        let wanted = if fence {
+            None
+        } else if want_why && why.is_none() && trimmed.starts_with(WHY_MARK) {
+            Some(WHY_MARK)
+        } else if want_how && how_to_apply.is_none() && trimmed.starts_with(HOW_MARK) {
+            Some(HOW_MARK)
+        } else {
+            None
+        };
+        let moved = wanted.and_then(|mark| {
+            let (found, end) = section(&lines, at, mark);
+            let field = if mark == WHY_MARK {
+                memory_why(Some(&found))
+            } else {
+                memory_how_to_apply(Some(&found))
+            };
+            field.ok().flatten().map(|value| (mark, value, end))
+        });
+        let Some((mark, value, end)) = moved else {
+            kept.push(line);
+            at += 1;
+            continue;
+        };
+        if mark == WHY_MARK {
+            why = Some(value);
+        } else {
+            how_to_apply = Some(value);
+        }
+        at = end;
+        // the blank line after a moved paragraph goes too when one stands before it already
+        let blank_before = kept.last().is_none_or(|last| last.trim().is_empty());
+        if blank_before && lines.get(at).is_some_and(|next| next.trim().is_empty()) {
+            at += 1;
+        }
+    }
+    if why.is_none() && how_to_apply.is_none() {
+        return unchanged();
+    }
+    let ended_with_line_end = lines.last().is_some_and(|last| last.is_empty());
+    while kept.last().is_some_and(|last| last.trim().is_empty()) {
+        kept.pop();
+    }
+    if kept.is_empty() {
+        return unchanged();
+    }
+    let mut body = format!("{head}{}", kept.join("\n"));
+    if ended_with_line_end {
+        body.push('\n');
+    }
+    SplitBody {
+        body,
+        why,
+        how_to_apply,
     }
 }
 
@@ -342,6 +473,91 @@ mod tests {
             MemoryDetails::new(None, None, Some("a\nb"), None, None),
             Err(MemoryError::DescriptionMultiline)
         );
+    }
+
+    #[test]
+    fn a_writer_names_an_origin_only_for_runs_and_sessions() {
+        assert_eq!(
+            OriginRef::from_writer("run:019a-1").map(|origin| origin.to_string()),
+            Some(String::from("run:019a-1"))
+        );
+        assert_eq!(
+            OriginRef::from_writer("session:s1").map(|origin| origin.kind()),
+            Some(OriginRefKind::Session)
+        );
+        for other in [
+            "claude-code:ARC",
+            "claude-code:none",
+            "claude-session:x",
+            "x",
+            "",
+        ] {
+            assert_eq!(OriginRef::from_writer(other), None, "{other:?}");
+        }
+        assert_eq!(
+            OriginRef::claude_session(" 7f3e-1 ").map(|origin| origin.to_string()),
+            Some(String::from("claude-session:7f3e-1"))
+        );
+        assert_eq!(OriginRef::claude_session("two words"), None);
+    }
+
+    #[test]
+    fn why_and_how_lines_move_out_of_the_text() {
+        let text = "Use WAL.\n\n**Why:** readers block writers\notherwise.\n\n**How to apply:** \
+                    on every new database.\n\nMore notes.\n";
+        let split = split_why_how(text, true, true);
+        assert_eq!(split.body, "Use WAL.\n\nMore notes.\n");
+        assert_eq!(
+            split.why.as_deref(),
+            Some("readers block writers\notherwise.")
+        );
+        assert_eq!(
+            split.how_to_apply.as_deref(),
+            Some("on every new database.")
+        );
+    }
+
+    #[test]
+    fn a_text_without_marks_or_wishes_comes_back_unchanged() {
+        let text = "Plain\r\ntext **Why** not\r\n";
+        let split = split_why_how(text, true, true);
+        assert_eq!((split.body.as_str(), &split.why), (text, &None));
+        let marked = "Rule\n**Why:** because\n";
+        assert_eq!(split_why_how(marked, false, false).body, marked);
+        let only_how = split_why_how("Rule\n**Why:** a\n**How to apply:** b\n", false, true);
+        assert_eq!(only_how.body, "Rule\n**Why:** a\n");
+        assert_eq!(only_how.how_to_apply.as_deref(), Some("b"));
+        assert_eq!(only_how.why, None);
+    }
+
+    #[test]
+    fn front_matter_and_code_fences_stay_and_only_the_first_paragraph_moves() {
+        let text = "---\nname: n\n---\nRule\n```\n**Why:** in code\n```\n**Why:** first\n\
+                    **Why:** second\n";
+        let split = split_why_how(text, true, false);
+        assert_eq!(split.why.as_deref(), Some("first"));
+        assert_eq!(
+            split.body,
+            "---\nname: n\n---\nRule\n```\n**Why:** in code\n```\n**Why:** second\n"
+        );
+    }
+
+    #[test]
+    fn a_paragraph_that_does_not_fit_or_would_empty_the_text_stays() {
+        let long = format!("Rule\n\n**Why:** {}\n", "x".repeat(5000));
+        let split = split_why_how(&long, true, true);
+        assert_eq!((split.body.as_str(), &split.why), (long.as_str(), &None));
+        let alone = "**Why:** only this\n";
+        assert_eq!(split_why_how(alone, true, true).body, alone);
+        let empty = "Rule\n\n**Why:**\n\nafter\n";
+        assert_eq!(split_why_how(empty, true, true).why, None);
+    }
+
+    #[test]
+    fn crlf_text_is_split_like_unix_text() {
+        let split = split_why_how("Rule\r\n\r\n**Why:** a\r\n", true, true);
+        assert_eq!(split.body, "Rule\n");
+        assert_eq!(split.why.as_deref(), Some("a"));
     }
 
     #[test]

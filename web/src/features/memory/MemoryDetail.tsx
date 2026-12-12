@@ -14,6 +14,7 @@ import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { useToast } from '../../shared/ui/Toast';
 import { MarkdownView } from '../markdown/lazy';
 import { KIND_LABELS, STATE_LABELS } from './filter';
+import { MemoryExtras } from './MemoryExtras';
 import { MemoryEditForm } from './MemoryEditForm';
 import { memoryProblem } from './messages';
 import {
@@ -408,6 +409,7 @@ export function MemoryDetail({
             </span>
           )}
           <MarkdownView source={memory.body} diagramTitle={memory.title} />
+          <MemoryExtras memory={memory} />
           <Actions memory={memory} onDeleted={onDeleted} />
         </>
       )}

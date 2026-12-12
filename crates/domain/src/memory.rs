@@ -1,5 +1,6 @@
 //! Memory: rules, decisions, knowledge and experiences agents read and write.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -745,6 +746,11 @@ impl MemoryEntry {
         {
             record.title.clone_from(&file.title);
             record.body.clone_from(&file.body);
+            let review_at = record.details.review_at;
+            record.details = MemoryDetails {
+                review_at,
+                ..file.details.clone()
+            };
             hash.clone_into(&mut source.hash);
         }
         if self.is_gone() {
@@ -878,9 +884,25 @@ fn entry_block(record: &MemoryRecord, scope: &str) -> String {
         "\n{ENTRY_OPEN} id=\"{id}\" kind=\"{}\" scope=\"{}\">\n{title}\n\n{}{ENTRY_CLOSE} id=\"{id}\">\n",
         record.kind.as_str(),
         scope,
-        fenced_body(&record.body),
+        fenced_body(&with_details(record)),
         id = record.id,
     )
+}
+
+/// The body followed by the why and the how to apply the entry keeps beside it.
+fn with_details(record: &MemoryRecord) -> Cow<'_, str> {
+    let details = &record.details;
+    if details.why.is_none() && details.how_to_apply.is_none() {
+        return Cow::Borrowed(&record.body);
+    }
+    let mut text = record.body.trim_end().to_owned();
+    if let Some(why) = &details.why {
+        let _ = write!(text, "\n\n**Why:** {why}");
+    }
+    if let Some(how) = &details.how_to_apply {
+        let _ = write!(text, "\n\n**How to apply:** {how}");
+    }
+    Cow::Owned(text)
 }
 
 /// How large a Memory section may be: in bytes for prompts, in UTF-16 units for hook output.
@@ -993,6 +1015,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
+    use crate::memory_details::OriginRef;
 
     fn id<T>(n: u128) -> Id<T> {
         Id::from_uuid(Uuid::from_u128(n))
@@ -1464,6 +1487,65 @@ mod tests {
     }
 
     #[test]
+    fn the_prompt_section_shows_why_and_how_to_apply_after_the_body() {
+        let details = MemoryDetails::new(
+            Some("Costs a day\n# not a heading"),
+            Some("Every release"),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let rule = MemoryEntry::by_person(
+            id(1),
+            draft(MemoryKind::Rule, "R", true).with_details(details),
+            at(1),
+        );
+        let text = section(&[rule], at(2)).unwrap();
+        assert!(
+            text.contains(
+                "Body text\n\n**Why:** Costs a day\n\\# not a heading\n\n**How to apply:** Every \
+                 release\n"
+            ),
+            "{text}"
+        );
+        let plain = MemoryEntry::by_person(id(2), draft(MemoryKind::Rule, "P", true), at(1));
+        assert!(!section(&[plain], at(2)).unwrap().contains("**Why:**"));
+    }
+
+    #[test]
+    fn a_sync_replaces_the_details_of_the_file_and_keeps_the_review_date() {
+        let entry = file_entry("h1");
+        let mut record = entry.record().clone();
+        record.details = MemoryDetails::new(
+            Some("old why"),
+            None,
+            Some("old"),
+            Some(at(77)),
+            OriginRef::parse("claude-session:x").ok(),
+        )
+        .unwrap();
+        let entry = MemoryEntry::restore(record);
+        let mut file = file("T", "B");
+        file.details = MemoryDetails {
+            how_to_apply: Some(String::from("new how")),
+            ..MemoryDetails::default()
+        };
+        let synced = entry.synced(&file, "h2", at(30));
+        let details = &synced.record().details;
+        assert_eq!(details.how_to_apply.as_deref(), Some("new how"));
+        assert_eq!(
+            (details.why.clone(), details.description.clone()),
+            (None, None)
+        );
+        assert_eq!(details.origin_ref, None);
+        assert_eq!(details.review_at, Some(at(77)));
+        // a file that did not change leaves the details alone
+        let same = entry.synced(&file, "h1", at(30));
+        assert_eq!(same.record().details.why.as_deref(), Some("old why"));
+    }
+
+    #[test]
     fn the_journal_kind_parses_and_sorts_last() {
         assert_eq!(MemoryKind::parse("journal"), Ok(MemoryKind::Journal));
         assert_eq!(MemoryKind::Journal.as_str(), "journal");
@@ -1715,6 +1797,7 @@ mod tests {
             title: title.to_owned(),
             body: body.to_owned(),
             always: false,
+            details: MemoryDetails::default(),
         }
     }
 

@@ -131,6 +131,7 @@
         "id": "<ID-4>",
         "kind": "decision",
         "origin": "agent",
+        "originRef": "session:s-1",
         "projectId": null,
         "projectKey": null,
         "proposedBy": "session:s-1",
@@ -155,7 +156,7 @@
     },
     "response": {
       "status": 200,
-      "text": "# NULLRADIX memory\n\n<!-- memory {\"id\":\"<ID-2>\",\"scope\":\"global\",\"kind\":\"rule\",\"state\":\"active\",\"title\":\"Use WAL mode\",\"tags\":[\"store\"],\"always\":true} -->\nLine one\n\\<!-- memory {\"id\":\"x\"} -->\n\\\\<!-- /memory -->\nC:\\dir\\new\n\\<!-- /memory -->\nlast line\n\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-3>\",\"scope\":\"project\",\"project\":\"ARC\",\"kind\":\"knowledge\",\"state\":\"active\",\"title\":\"Ports\",\"tags\":[],\"always\":false} -->\nThe daemon picks a free loopback port.\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-4>\",\"scope\":\"global\",\"kind\":\"decision\",\"state\":\"active\",\"title\":\"Squash merges\",\"tags\":[],\"always\":false} -->\nOne commit per ticket.\n<!-- /memory -->\n\n"
+      "text": "# NULLRADIX memory\n\n<!-- memory {\"id\":\"<ID-2>\",\"scope\":\"global\",\"kind\":\"rule\",\"state\":\"active\",\"title\":\"Use WAL mode\",\"tags\":[\"store\"],\"always\":true} -->\nLine one\n\\<!-- memory {\"id\":\"x\"} -->\n\\\\<!-- /memory -->\nC:\\dir\\new\n\\<!-- /memory -->\nlast line\n\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-3>\",\"scope\":\"project\",\"project\":\"ARC\",\"kind\":\"knowledge\",\"state\":\"active\",\"title\":\"Ports\",\"tags\":[],\"always\":false} -->\nThe daemon picks a free loopback port.\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-4>\",\"scope\":\"global\",\"kind\":\"decision\",\"state\":\"active\",\"title\":\"Squash merges\",\"tags\":[],\"always\":false,\"originRef\":\"session:s-1\"} -->\nOne commit per ticket.\n<!-- /memory -->\n\n"
     }
   },
   {
@@ -186,7 +187,7 @@
     },
     "response": {
       "status": 200,
-      "text": "# NULLRADIX memory\n\n<!-- memory {\"id\":\"<ID-2>\",\"scope\":\"global\",\"kind\":\"rule\",\"state\":\"active\",\"title\":\"Use WAL mode\",\"tags\":[\"store\"],\"always\":true} -->\nLine one\n\\<!-- memory {\"id\":\"x\"} -->\n\\\\<!-- /memory -->\nC:\\dir\\new\n\\<!-- /memory -->\nlast line\n\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-4>\",\"scope\":\"global\",\"kind\":\"decision\",\"state\":\"active\",\"title\":\"Squash merges\",\"tags\":[],\"always\":false} -->\nOne commit per ticket.\n<!-- /memory -->\n\n"
+      "text": "# NULLRADIX memory\n\n<!-- memory {\"id\":\"<ID-2>\",\"scope\":\"global\",\"kind\":\"rule\",\"state\":\"active\",\"title\":\"Use WAL mode\",\"tags\":[\"store\"],\"always\":true} -->\nLine one\n\\<!-- memory {\"id\":\"x\"} -->\n\\\\<!-- /memory -->\nC:\\dir\\new\n\\<!-- /memory -->\nlast line\n\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-4>\",\"scope\":\"global\",\"kind\":\"decision\",\"state\":\"active\",\"title\":\"Squash merges\",\"tags\":[],\"always\":false,\"originRef\":\"session:s-1\"} -->\nOne commit per ticket.\n<!-- /memory -->\n\n"
     }
   },
   {
@@ -385,7 +386,7 @@
     },
     "response": {
       "status": 200,
-      "text": "# NULLRADIX memory\n\n<!-- memory {\"id\":\"<ID-2>\",\"scope\":\"global\",\"kind\":\"rule\",\"state\":\"active\",\"title\":\"Use WAL mode (edited)\",\"tags\":[\"store\"],\"always\":true} -->\nLine one\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-3>\",\"scope\":\"project\",\"project\":\"ARC\",\"kind\":\"knowledge\",\"state\":\"active\",\"title\":\"Ports\",\"tags\":[],\"always\":false} -->\nThe daemon picks a free loopback port.\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-4>\",\"scope\":\"global\",\"kind\":\"decision\",\"state\":\"active\",\"title\":\"Squash merges\",\"tags\":[],\"always\":false} -->\nOne commit per ticket.\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-6>\",\"scope\":\"project\",\"project\":\"ARC\",\"kind\":\"knowledge\",\"state\":\"active\",\"title\":\"Imported fact\",\"tags\":[\"imported\"],\"always\":false} -->\nA fact with a marker line below.\n\\<!-- memory is escaped\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-5>\",\"scope\":\"global\",\"kind\":\"experience\",\"state\":\"active\",\"title\":\"Imported experience\",\"tags\":[],\"always\":false} -->\nIt went well.\n<!-- /memory -->\n\n"
+      "text": "# NULLRADIX memory\n\n<!-- memory {\"id\":\"<ID-2>\",\"scope\":\"global\",\"kind\":\"rule\",\"state\":\"active\",\"title\":\"Use WAL mode (edited)\",\"tags\":[\"store\"],\"always\":true} -->\nLine one\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-3>\",\"scope\":\"project\",\"project\":\"ARC\",\"kind\":\"knowledge\",\"state\":\"active\",\"title\":\"Ports\",\"tags\":[],\"always\":false} -->\nThe daemon picks a free loopback port.\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-4>\",\"scope\":\"global\",\"kind\":\"decision\",\"state\":\"active\",\"title\":\"Squash merges\",\"tags\":[],\"always\":false,\"originRef\":\"session:s-1\"} -->\nOne commit per ticket.\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-6>\",\"scope\":\"project\",\"project\":\"ARC\",\"kind\":\"knowledge\",\"state\":\"active\",\"title\":\"Imported fact\",\"tags\":[\"imported\"],\"always\":false} -->\nA fact with a marker line below.\n\\<!-- memory is escaped\n<!-- /memory -->\n\n<!-- memory {\"id\":\"<ID-5>\",\"scope\":\"global\",\"kind\":\"experience\",\"state\":\"active\",\"title\":\"Imported experience\",\"tags\":[],\"always\":false} -->\nIt went well.\n<!-- /memory -->\n\n"
     }
   },
   {
