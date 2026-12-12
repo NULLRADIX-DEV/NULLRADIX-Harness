@@ -38,7 +38,7 @@ use nullradix_app::images::ImageService;
 use nullradix_app::inbox::InboxService;
 use nullradix_app::known_values::KnownValueService;
 use nullradix_app::login::LoginService;
-use nullradix_app::memory::MemoryService;
+use nullradix_app::memory::{MemoryService, SyncAndPrune};
 use nullradix_app::memory_sources::{
     BoardTargets, Discovery as SourceDiscovery, DiscoveryEnvironment, MemorySourceService,
     SYNC_INTERVAL, spawn_schedule as spawn_source_schedule,
@@ -445,8 +445,11 @@ async fn serve(
         tracing::warn!(%error, "cannot record the outcome of the restore");
     }
     let schedule = spawn_schedule(backups.clone(), shutdown.clone());
-    let source_schedule =
-        spawn_source_schedule(memory_sources.clone(), shutdown.clone(), SYNC_INTERVAL);
+    let source_schedule = spawn_source_schedule(
+        Arc::new(SyncAndPrune::new(memory_sources.clone(), memory.clone())),
+        shutdown.clone(),
+        SYNC_INTERVAL,
+    );
     let docs = Arc::new(nullradix_app::docs::DocsService::new(
         board.boards.clone(),
         runners.clone(),

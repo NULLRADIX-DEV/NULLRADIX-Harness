@@ -1,0 +1,76 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT version, json_extract(state_json, '$.change') AS \"change!: String\",\n               json_extract(state_json, '$.entry.title') AS \"title!: String\",\n               by_kind, by_id, created_at\n           FROM memory_versions\n           WHERE entry_id = ?1 AND (?2 IS NULL OR version < ?2)\n           ORDER BY version DESC LIMIT ?3",
+  "describe": {
+    "columns": [
+      {
+        "name": "version",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_versions",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "name": "change!: String",
+        "ordinal": 1,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 2,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "by_kind",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_versions",
+            "name": "by_kind"
+          }
+        }
+      },
+      {
+        "name": "by_id",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_versions",
+            "name": "by_id"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_versions",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "f1c3a5f26da6ddeffe631166d34151fcd1254eb00be48745750efae3199c487c"
+}

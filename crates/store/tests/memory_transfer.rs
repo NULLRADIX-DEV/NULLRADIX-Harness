@@ -85,7 +85,10 @@ async fn leave_a_proposal(fx: &Fixture, title: &str, body: &str) -> MemoryEntry 
         .clone();
     record.state = MemoryState::Proposed;
     let proposal = MemoryEntry::restore(record);
-    let mut write = MemoryRepository::begin(fx.store.as_ref()).await.unwrap();
+    let mut write =
+        MemoryRepository::begin(fx.store.as_ref(), &nullradix_domain::Revision::person())
+            .await
+            .unwrap();
     write.insert(&proposal).await.unwrap();
     write.commit().await.unwrap();
     proposal

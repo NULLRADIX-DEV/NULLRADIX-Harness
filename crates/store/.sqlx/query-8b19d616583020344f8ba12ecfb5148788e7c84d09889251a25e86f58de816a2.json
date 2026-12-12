@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT state_json FROM memory_versions\n         WHERE entry_id = ? AND version > ? ORDER BY version LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "state_json",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_versions",
+            "name": "state_json"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8b19d616583020344f8ba12ecfb5148788e7c84d09889251a25e86f58de816a2"
+}

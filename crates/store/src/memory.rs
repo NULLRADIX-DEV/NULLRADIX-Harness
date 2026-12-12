@@ -4,19 +4,20 @@ use async_trait::async_trait;
 use nullradix_app::memory::{
     AreaCount, GraphFilter, GraphLookup, GraphNode, GraphRows, MATCH_END, MATCH_START,
     MemoryCursor, MemoryFilter, MemoryPage, MemoryRepository, MemorySummary, MemoryView,
-    MemoryWrite, ScopeFilter, SourceFileState, WriteTotals, missing,
+    MemoryWrite, ScopeFilter, SourceFileState, VersionDetail, VersionPage, WriteTotals, missing,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
     Board, BodyReferences, EntrySource, GraphEntry, GraphSource, Id, MemoryDetails, MemoryEntry,
     MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope, MemorySource, MemoryState, OriginRef,
-    Project, SOURCE_KEPT_NOTE, SourceFrontMatter, Timestamp, Validity, Version, memory_summary,
+    Project, Revision, SOURCE_KEPT_NOTE, SourceFrontMatter, Timestamp, Validity, Version,
+    memory_summary,
 };
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection, Transaction};
 use uuid::Uuid;
 
 use crate::error::{database, missed_guard};
-use crate::{Store, StoreError, change_feed};
+use crate::{Store, StoreError, change_feed, memory_history};
 
 /// Characters of a body a list shows.
 const EXCERPT_CHARS: i64 = 300;
@@ -170,7 +171,7 @@ async fn views(
     rows.into_iter().map(Row::into_view).collect()
 }
 
-async fn load(
+pub(crate) async fn load(
     connection: &mut SqliteConnection,
     id: Id<MemoryEntry>,
 ) -> Result<Option<MemoryView>, StoreError> {
@@ -596,7 +597,7 @@ fn columns(record: &MemoryRecord) -> Columns {
     }
 }
 
-pub(crate) struct Write(Transaction<'static, Sqlite>);
+pub(crate) struct Write(Transaction<'static, Sqlite>, Revision);
 
 #[async_trait]
 impl MemoryWrite for Write {
@@ -694,6 +695,7 @@ impl MemoryWrite for Write {
         let version = record.version.value();
         let previous = previous.value();
         let source_hash = record.source.as_ref().map(|source| source.hash.as_str());
+        let old = load(&mut self.0, record.id).await?;
         let updated = sqlx::query!(
             "UPDATE memory_entries
              SET scope = ?, project_id = ?, board_id = ?, kind = ?, state = ?, title = ?,
@@ -739,6 +741,10 @@ impl MemoryWrite for Write {
                 AppError::version_conflict("memory entry", record.id),
                 missing(record.id),
             ));
+        }
+        // the old state of the guarded row, kept in the same transaction
+        if let Some(old) = old {
+            memory_history::keep(&mut self.0, old.entry.record(), record, &self.1).await?;
         }
         Ok(change_feed::record(
             &mut self.0,
@@ -1016,8 +1022,8 @@ async fn search(
 
 #[async_trait]
 impl MemoryRepository for Store {
-    async fn begin(&self) -> Result<Box<dyn MemoryWrite>, AppError> {
-        Ok(Box::new(Write(self.begin().await?)))
+    async fn begin(&self, revision: &Revision) -> Result<Box<dyn MemoryWrite>, AppError> {
+        Ok(Box::new(Write(self.begin().await?, revision.clone())))
     }
 
     async fn get(&self, id: Id<MemoryEntry>) -> Result<Option<MemoryView>, AppError> {
@@ -1219,5 +1225,35 @@ impl MemoryRepository for Store {
             .into_iter()
             .map(|row| (Id::from_uuid(row.id), row.body))
             .collect())
+    }
+
+    async fn versions(
+        &self,
+        id: Id<MemoryEntry>,
+        before: Option<Version>,
+        limit: u32,
+    ) -> Result<VersionPage, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let page = memory_history::versions(&mut read, id, before, limit).await?;
+        read.commit().await.map_err(database)?;
+        Ok(page)
+    }
+
+    async fn version(
+        &self,
+        id: Id<MemoryEntry>,
+        version: Version,
+    ) -> Result<Option<VersionDetail>, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let detail = memory_history::version(&mut read, id, version).await?;
+        read.commit().await.map_err(database)?;
+        Ok(detail)
+    }
+
+    async fn prune_history(&self, now: Timestamp) -> Result<u64, AppError> {
+        let mut write = self.begin().await?;
+        let pruned = memory_history::prune_all(&mut write, now).await?;
+        write.commit().await.map_err(database)?;
+        Ok(pruned)
     }
 }

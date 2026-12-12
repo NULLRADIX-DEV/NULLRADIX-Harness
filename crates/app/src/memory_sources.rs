@@ -7,7 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use nullradix_domain::{
     DiscoveredSource, FolderRules, Id, MemoryChanges, MemoryDraft, MemoryEntry, MemoryScope,
-    MemorySource, MemorySourceChanges, MemorySourceKind, MemoryState, SOURCE_FILES_MAX,
+    MemorySource, MemorySourceChanges, MemorySourceKind, MemoryState, Revision, SOURCE_FILES_MAX,
     SourceError, Timestamp, Validity, Version, content_hash, parse_source_file, source_error_text,
     source_path, source_path_key,
 };
@@ -547,7 +547,7 @@ impl MemorySourceService {
         let now = self.clock.now();
         // the entries go first and the row last: a failure midway is mended by the next search
         for state in self.entries.source_files(id).await? {
-            let mut write = self.entries.begin().await?;
+            let mut write = self.entries.begin(&Revision::person()).await?;
             let Some(entry) = write.source_entry(id, &state.path).await? else {
                 continue;
             };
@@ -778,7 +778,7 @@ impl MemorySourceService {
             return self.follow_again(record.id, relative, known).await;
         };
         let now = self.clock.now();
-        let mut write = self.entries.begin().await?;
+        let mut write = self.entries.begin(&Revision::sync(record.id)).await?;
         if !write.source_exists(record.id).await? {
             return Err(source_missing(record.id));
         }
@@ -826,7 +826,7 @@ impl MemorySourceService {
         if !known.is_some_and(|state| state.kept) {
             return Ok(());
         }
-        let mut write = self.entries.begin().await?;
+        let mut write = self.entries.begin(&Revision::sync(source)).await?;
         let Some(current) = write.source_entry(source, relative).await? else {
             return Ok(());
         };
@@ -847,7 +847,7 @@ impl MemorySourceService {
         report: &mut SyncReport,
     ) -> Result<(), AppError> {
         let now = self.clock.now();
-        let mut write = self.entries.begin().await?;
+        let mut write = self.entries.begin(&Revision::sync(source)).await?;
         let Some(current) = write.source_entry(source, relative).await? else {
             return Ok(());
         };
@@ -867,7 +867,7 @@ impl MemorySourceService {
             if state.state != MemoryState::Active {
                 continue;
             }
-            let mut write = self.entries.begin().await?;
+            let mut write = self.entries.begin(&Revision::person()).await?;
             let Some(current) = write.source_entry(id, &state.path).await? else {
                 continue;
             };

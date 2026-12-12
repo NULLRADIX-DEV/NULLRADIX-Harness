@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 use nullradix_domain::{
     Id, MemoryChanges, MemoryDraft, MemoryEntry, MemoryError, MemoryKind, MemoryScope,
-    MemorySourceKind, MemoryState, Timestamp, Validity, content_hash, parse_source_file,
+    MemorySourceKind, MemoryState, Revision, Timestamp, Validity, VersionActor, Via, content_hash,
+    parse_source_file,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -620,7 +621,10 @@ impl MemoryService {
             }
         }
         let now = self.clock.now();
-        let mut write = self.repository.begin().await?;
+        let mut write = self
+            .repository
+            .begin(&Revision::new(VersionActor::Person, Via::Import))
+            .await?;
         let mut last: Option<Change> = None;
         let resolved = resolve(write.as_mut(), entries, &mut report.skipped).await?;
         let won = winners(&resolved);

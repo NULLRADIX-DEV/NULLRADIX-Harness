@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM memory_versions\n         WHERE entry_id = ?1 AND version IN (\n           SELECT version FROM (\n             SELECT version, created_at,\n                    ROW_NUMBER() OVER (ORDER BY version DESC) AS place\n             FROM memory_versions WHERE entry_id = ?1)\n           WHERE place > ?2 OR (place > ?3 AND created_at < ?4))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "b0c52ad7be62eb4d892fbe11b4b9d756dcbbadc46f3ffeebb10d9d0cf22aecdf"
+}
