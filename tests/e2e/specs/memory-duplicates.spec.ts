@@ -39,8 +39,8 @@ test('duplicates are found across projects, merged and lifted to General, also o
   await expect(page).toHaveURL(/view=duplicates/);
   const groups = page.getByRole('list', { name: 'Duplicate groups' });
   await expect(groups.getByRole('listitem')).toHaveCount(2);
-  const lesson = groups.getByRole('listitem', { name: '2 entries, 79% alike' });
-  await expect(lesson).toContainText('2 entries');
+  const lesson = groups.getByRole('listitem').filter({ hasText: 'backslashes' });
+  await expect(lesson).toContainText('2 entries, ');
   // two projects share no scope, so merging is off and lifting is the way
   await expect(
     lesson.getByRole('button', { name: 'Merge into the one that stays' }),

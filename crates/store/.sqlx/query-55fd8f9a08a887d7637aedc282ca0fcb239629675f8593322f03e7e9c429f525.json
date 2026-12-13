@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT COUNT(*) AS \"count!: i64\", COALESCE(MAX(updated_at), 0) AS \"newest!: i64\",\n               COALESCE(SUM(version), 0) AS \"versions!: i64\"\n           FROM memory_entries WHERE state = 'active' AND kind <> 'journal'",
+  "query": "SELECT COUNT(*) AS \"count!: i64\", COALESCE(MAX(updated_at), 0) AS \"newest!: i64\",\n               COALESCE(SUM(version), 0) AS \"versions!: i64\"\n           FROM memory_entries\n           WHERE state = 'active' AND kind <> 'journal'\n             AND NOT EXISTS (SELECT 1 FROM memory_sources s\n                 WHERE s.id = memory_entries.source_id AND s.kind IN ('skills', 'scripts'))",
   "describe": {
     "columns": [
       {
@@ -31,5 +31,5 @@
       false
     ]
   },
-  "hash": "7c375c24bacd7517effa910f480df197807a6c6702f327d589e1505e37a90e35"
+  "hash": "55fd8f9a08a887d7637aedc282ca0fcb239629675f8593322f03e7e9c429f525"
 }

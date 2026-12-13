@@ -15,7 +15,7 @@ fn corrupt(what: &str) -> AppError {
     )))
 }
 
-/// The newest `limit` active entries that are not journal days.
+/// The newest `limit` active entries that are not journal days or imported skills and scripts.
 pub(crate) async fn candidates(
     connection: &mut SqliteConnection,
     limit: usize,
@@ -32,6 +32,8 @@ pub(crate) async fn candidates(
            FROM memory_entries m
            LEFT JOIN projects p ON p.id = m.project_id
            WHERE m.state = 'active' AND m.kind <> 'journal'
+             AND NOT EXISTS (SELECT 1 FROM memory_sources s
+                 WHERE s.id = m.source_id AND s.kind IN ('skills', 'scripts'))
            ORDER BY m.seq DESC LIMIT ?2"#,
         text_max,
         fetch,
@@ -65,7 +67,10 @@ pub(crate) async fn stamp(connection: &mut SqliteConnection) -> Result<String, A
     let entries = sqlx::query!(
         r#"SELECT COUNT(*) AS "count!: i64", COALESCE(MAX(updated_at), 0) AS "newest!: i64",
                COALESCE(SUM(version), 0) AS "versions!: i64"
-           FROM memory_entries WHERE state = 'active' AND kind <> 'journal'"#
+           FROM memory_entries
+           WHERE state = 'active' AND kind <> 'journal'
+             AND NOT EXISTS (SELECT 1 FROM memory_sources s
+                 WHERE s.id = memory_entries.source_id AND s.kind IN ('skills', 'scripts'))"#
     )
     .fetch_one(&mut *connection)
     .await

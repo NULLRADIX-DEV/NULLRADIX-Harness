@@ -490,6 +490,39 @@ async fn a_scan_over_its_limits_says_so() {
 }
 
 #[tokio::test]
+async fn entries_of_skills_and_scripts_sources_are_not_compared_but_other_files_are() {
+    let fx = fixture().await;
+    let general = add(&fx, None, "Heredoc escapes", LESSON).await;
+    let skill = add(&fx, Some("ARC"), "Heredoc escapes", LESSON).await;
+    let script = add(&fx, Some("BOX"), "Heredoc escapes", LESSON).await;
+    let doc = add(&fx, Some("BOX"), "Heredoc escapes docs", LESSON).await;
+    for (entry, kind) in [(skill, "skills"), (script, "scripts"), (doc, "doc-repo")] {
+        let source = uuid::Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO memory_sources (id, kind, path, scope, created_at, updated_at)
+             VALUES (?, ?, ?, 'global', 1, 1)",
+        )
+        .bind(source)
+        .bind(kind)
+        .bind(format!("/sources/{kind}"))
+        .execute(&fx.raw)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE memory_entries SET source_id = ? WHERE id = ?")
+            .bind(source)
+            .bind(entry.id.as_uuid())
+            .execute(&fx.raw)
+            .await
+            .unwrap();
+    }
+    let found = report(&fx).await;
+    let ids: Vec<_> = found.clusters[0].members.iter().map(|m| m.id).collect();
+    // a skill or a script is meant to exist in many projects; a doc file is an ordinary entry
+    assert_eq!(ids, [general.id, doc.id]);
+    assert_eq!(found.scanned, 2);
+}
+
+#[tokio::test]
 async fn a_lift_that_hits_a_secret_changes_nothing() {
     let fx = fixture().await;
     let arc = add(&fx, Some("ARC"), "Notes", LESSON).await;

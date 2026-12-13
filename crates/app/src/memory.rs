@@ -364,7 +364,7 @@ pub trait MemoryRepository: Send + Sync {
     async fn prune_gaps(&self, _older_than: Timestamp, _cap: u32) -> Result<u64, AppError> {
         Ok(0)
     }
-    /// The newest `limit` active entries but journal days, bodies cut to `text_max` characters.
+    /// The newest `limit` active entries but journal days and skills or scripts, cut to `text_max`.
     async fn duplicate_candidates(
         &self,
         _limit: usize,

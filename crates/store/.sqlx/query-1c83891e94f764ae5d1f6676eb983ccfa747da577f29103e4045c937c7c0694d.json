@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT m.id AS \"id: Uuid\", m.scope, m.project_id AS \"project_id: Uuid\",\n               m.board_id AS \"board_id: Uuid\", m.kind, m.title,\n               substr(m.body, 1, ?1) AS \"text!: String\", m.origin = 'file' AS \"from_file!: bool\",\n               m.version, p.key AS \"project_key?\"\n           FROM memory_entries m\n           LEFT JOIN projects p ON p.id = m.project_id\n           WHERE m.state = 'active' AND m.kind <> 'journal'\n           ORDER BY m.seq DESC LIMIT ?2",
+  "query": "SELECT m.id AS \"id: Uuid\", m.scope, m.project_id AS \"project_id: Uuid\",\n               m.board_id AS \"board_id: Uuid\", m.kind, m.title,\n               substr(m.body, 1, ?1) AS \"text!: String\", m.origin = 'file' AS \"from_file!: bool\",\n               m.version, p.key AS \"project_key?\"\n           FROM memory_entries m\n           LEFT JOIN projects p ON p.id = m.project_id\n           WHERE m.state = 'active' AND m.kind <> 'journal'\n             AND NOT EXISTS (SELECT 1 FROM memory_sources s\n                 WHERE s.id = m.source_id AND s.kind IN ('skills', 'scripts'))\n           ORDER BY m.seq DESC LIMIT ?2",
   "describe": {
     "columns": [
       {
@@ -120,5 +120,5 @@
       true
     ]
   },
-  "hash": "f1348889ffcc190150915c4196626d67a7cbd76ee34595b94028399e8294932e"
+  "hash": "1c83891e94f764ae5d1f6676eb983ccfa747da577f29103e4045c937c7c0694d"
 }
