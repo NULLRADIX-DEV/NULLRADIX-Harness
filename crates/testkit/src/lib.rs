@@ -24,6 +24,9 @@ impl Drop for Left {
             while fs::remove_dir_all(path).is_err() && path.exists() && Instant::now() < end {
                 thread::sleep(PAUSE);
             }
+            if path.exists() {
+                eprintln!("test folder left behind: {}", path.display());
+            }
         }
     }
 }
@@ -71,7 +74,12 @@ impl Drop for TestDir {
         let path = dir.keep();
         if fs::remove_dir_all(&path).is_err() && path.exists() {
             // the end of the test thread comes after its runtime released the files
-            let _ = LEFT.try_with(|left| left.borrow_mut().0.push(path));
+            if let Err(path) = LEFT
+                .try_with(|left| left.borrow_mut().0.push(path.clone()))
+                .map_err(|_| path)
+            {
+                eprintln!("test folder left behind: {}", path.display());
+            }
         }
     }
 }
