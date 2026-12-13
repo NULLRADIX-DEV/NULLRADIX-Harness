@@ -196,6 +196,7 @@ pub(crate) async fn put_memory_backup(
 /// What a run may be told.
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[serde(default, deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub(crate) struct MemoryBackupRunQuery {
     /// Skip the check for remote entries the memory lacks, this once; the person in the app only.
     anyway: bool,

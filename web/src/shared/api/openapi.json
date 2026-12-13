@@ -4882,9 +4882,9 @@
         "parameters": [
           {
             "name": "anyway",
-            "in": "path",
+            "in": "query",
             "description": "Skip the check for remote entries the memory lacks, this once; the person in the app only.",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }

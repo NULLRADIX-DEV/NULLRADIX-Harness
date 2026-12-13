@@ -12890,12 +12890,12 @@ export interface operations {
     };
     run_memory_backup: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Skip the check for remote entries the memory lacks, this once; the person in the app only. */
-                anyway: boolean;
+                anyway?: boolean;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
