@@ -969,6 +969,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/memory/duplicates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_memory_duplicates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/duplicates/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["dismiss_memory_duplicates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/duplicates/lift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["lift_memory_duplicates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/duplicates/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["merge_memory_duplicates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/memory/export": {
         parameters: {
             query?: never;
@@ -4773,6 +4837,11 @@ export interface components {
             /** @description Switched on with a webhook. */
             ready: boolean;
         };
+        /** @description Entries that are not duplicates of each other. */
+        DismissMemoryDuplicates: {
+            /** @description 2 to 20 entry ids. */
+            ids: string[];
+        };
         /** @description The gap to dismiss, as listed; in a body, so agent words stay out of URLs and logs. */
         DismissMemoryGap: {
             /** @description The words of the gap, as listed. */
@@ -5584,6 +5653,13 @@ export interface components {
             /** @description Whether this machine holds the data key; `null` unless restored or the store is silent. */
             vaultKeyPresent?: boolean | null;
         };
+        /** @description Lifts `source` to General and archives it and `others`, each linked to the General entry. */
+        LiftMemoryDuplicates: {
+            /** @description The other copies, up to 19. */
+            others?: components["schemas"]["MemoryDuplicateRef"][];
+            /** @description The entry whose text becomes the General entry; a General entry is reused as it is. */
+            source: components["schemas"]["MemoryDuplicateRef"];
+        };
         /**
          * @description What a log line is about.
          * @enum {string}
@@ -5725,7 +5801,7 @@ export interface components {
          * @description Where a discovered source comes from.
          * @enum {string}
          */
-        MemoryDiscoveryOriginDto: "user-claude-md" | "repository-claude-md" | "import" | "claude-memory" | "remember";
+        MemoryDiscoveryOriginDto: "user-claude-md" | "repository-claude-md" | "import" | "claude-memory" | "remember" | "skills";
         /** @description What a search for sources found. */
         MemoryDiscoveryReportDto: {
             /**
@@ -5796,6 +5872,79 @@ export interface components {
             version: number;
             /** @description Markdown: why the entry holds; at most 4 KiB. */
             why?: string | null;
+        };
+        /** @description Entries that are alike. */
+        MemoryDuplicateCluster: {
+            /** @description General first, then by project key; at most 20. */
+            entries: components["schemas"]["MemoryDuplicateEntry"][];
+            /**
+             * Format: int64
+             * @description Entries left out because the cluster is larger than it shows.
+             */
+            more: number;
+            /**
+             * Format: int32
+             * @description The lowest similarity among the pairs that tie the cluster together, in percent.
+             */
+            similarity: number;
+        };
+        /** @description An active entry that has near-duplicates. */
+        MemoryDuplicateEntry: {
+            /** Format: uuid */
+            boardId?: string | null;
+            /** @description The entry follows a file of a source: archiving it leaves the file alone. */
+            fromFile: boolean;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["MemoryKindDto"];
+            /** Format: uuid */
+            projectId?: string | null;
+            /** @description Key of the project; none for General. */
+            projectKey?: string | null;
+            scope: components["schemas"]["MemoryScopeDto"];
+            /** @description The first 4000 characters of the body, the part that was compared. */
+            text: string;
+            title: string;
+            /**
+             * Format: int64
+             * @description Version to send back with an action.
+             */
+            version: number;
+        };
+        /** @description The clusters of near-duplicates among the active entries, most alike first. */
+        MemoryDuplicateList: {
+            clusters: components["schemas"]["MemoryDuplicateCluster"][];
+            /**
+             * Format: int64
+             * @description Entries long enough to compare.
+             */
+            scanned: number;
+            /**
+             * Format: int32
+             * @description The similarity from which entries count, in percent.
+             */
+            threshold: number;
+            /** @description A cap cut the scan: older entries, comparisons or clusters were left out. */
+            truncated: boolean;
+        };
+        /** @description What a merge or lift did. */
+        MemoryDuplicateOutcome: {
+            /**
+             * Format: int64
+             * @description Entries archived and linked to it.
+             */
+            archived: number;
+            /**
+             * Format: uuid
+             * @description The entry that stays: the keeper, or the General entry.
+             */
+            entryId: string;
+        };
+        /** @description An entry an action names, with the version the person saw. */
+        MemoryDuplicateRef: {
+            id: string;
+            /** Format: int64 */
+            version: number;
         };
         /** @enum {string} */
         MemoryEdgeKindDto: "link" | "mention";
@@ -5954,7 +6103,7 @@ export interface components {
             archived: number;
         };
         /** @enum {string} */
-        MemorySourceKindDto: "claude-md" | "doc-repo" | "claude-memory" | "skills";
+        MemorySourceKindDto: "claude-md" | "doc-repo" | "claude-memory" | "skills" | "scripts";
         MemorySourceList: {
             /** @description The saved switches of discovered sources cannot be read; reset them to search again. */
             discoveryDamaged: boolean;
@@ -6112,6 +6261,12 @@ export interface components {
         };
         MergeJobList: {
             items: components["schemas"]["MergeJobDto"][];
+        };
+        /** @description Archives `others` and links them to the keeper, which stays as it is. */
+        MergeMemoryDuplicates: {
+            keeper: components["schemas"]["MemoryDuplicateRef"];
+            /** @description 1 to 19 other entries. */
+            others: components["schemas"]["MemoryDuplicateRef"][];
         };
         /** @enum {string} */
         MergeOutcomeDto: "merged" | "blocked" | "waiting" | "session" | "pending";
@@ -12376,6 +12531,230 @@ export interface operations {
                 };
             };
             /** @description Bad state */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_memory_duplicates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Clusters of near-duplicate active entries, found by trigram similarity of title and text; only the person reads them */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDuplicateList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    dismiss_memory_duplicates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DismissMemoryDuplicates"];
+            };
+        };
+        responses: {
+            /** @description These entries are not listed as duplicates of each other again */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lift_memory_duplicates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiftMemoryDuplicates"];
+            };
+        };
+        responses: {
+            /** @description A General entry holds the text, the copies are archived and linked to it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDuplicateOutcome"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version, `memory-state-conflict` when an entry is not active, or `memory-link-loop` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    merge_memory_duplicates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeMemoryDuplicates"];
+            };
+        };
+        responses: {
+            /** @description The others are archived and linked to the keeper */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDuplicateOutcome"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version, `memory-state-conflict` when an entry is not active, or `memory-link-loop` when an entry already replaces the keeper */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -1,0 +1,124 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT m.id AS \"id: Uuid\", m.scope, m.project_id AS \"project_id: Uuid\",\n               m.board_id AS \"board_id: Uuid\", m.kind, m.title,\n               substr(m.body, 1, ?1) AS \"text!: String\", m.origin = 'file' AS \"from_file!: bool\",\n               m.version, p.key AS \"project_key?\"\n           FROM memory_entries m\n           LEFT JOIN projects p ON p.id = m.project_id\n           WHERE m.state = 'active' AND m.kind <> 'journal'\n             AND NOT EXISTS (SELECT 1 FROM memory_sources s\n                 WHERE s.id = m.source_id AND s.kind IN ('skills', 'scripts'))\n           ORDER BY m.seq DESC LIMIT ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "scope",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "scope"
+          }
+        }
+      },
+      {
+        "name": "project_id: Uuid",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "board_id: Uuid",
+        "ordinal": 3,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "board_id"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "text!: String",
+        "ordinal": 6,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "from_file!: bool",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "version",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "name": "project_key?",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      null,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "1c83891e94f764ae5d1f6676eb983ccfa747da577f29103e4045c937c7c0694d"
+}

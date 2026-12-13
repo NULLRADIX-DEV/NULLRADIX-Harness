@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO memory_links (from_entry, kind, to_entry, created_at)\n         VALUES (?, 'supersedes', ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "689a767ab74a4bf90453b7141e9215913281782714cd08cc6f83442221301b6e"
+}

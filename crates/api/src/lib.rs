@@ -40,6 +40,7 @@ mod mcp_code;
 mod mcp_docs;
 mod memory;
 mod memory_context;
+mod memory_duplicates;
 mod memory_history;
 mod memory_sources;
 mod memory_usage;
@@ -252,6 +253,10 @@ pub use memory::{
 pub use memory_context::{
     ContextBudgetDto, ContextFormDto, ContextPartDto, ContextPreviewDto, ContextTextDto,
     SetContextBudget,
+};
+pub use memory_duplicates::{
+    DismissMemoryDuplicates, LiftMemoryDuplicates, MemoryDuplicateCluster, MemoryDuplicateEntry,
+    MemoryDuplicateList, MemoryDuplicateOutcome, MemoryDuplicateRef, MergeMemoryDuplicates,
 };
 pub use memory_history::{
     MemoryActorDto, MemoryActorKindDto, MemoryChangeKindDto, MemorySnapshotDto, MemoryVersionDto,
@@ -588,6 +593,14 @@ fn memory_context_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(memory_context::set_memory_context_budget))
 }
 
+fn memory_duplicate_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(memory_duplicates::list_memory_duplicates))
+        .routes(routes!(memory_duplicates::merge_memory_duplicates))
+        .routes(routes!(memory_duplicates::lift_memory_duplicates))
+        .routes(routes!(memory_duplicates::dismiss_memory_duplicates))
+}
+
 fn memory_usage_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(memory_usage::list_memory_usage))
@@ -905,6 +918,7 @@ fn routes() -> OpenApiRouter<ApiState> {
         .merge(memory_history_routes())
         .merge(memory_context_routes())
         .merge(memory_usage_routes())
+        .merge(memory_duplicate_routes())
         .merge(known_value_routes())
         .merge(search_routes())
         .merge(doc_routes())

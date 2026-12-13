@@ -451,6 +451,52 @@ async fn a_second_search_changes_nothing() {
 }
 
 #[tokio::test]
+async fn skill_folders_of_general_and_the_project_are_found_and_empty_ones_are_not() {
+    let world = world().await;
+    let (home, repo) = (world.home(), world.repo());
+    write(
+        &home,
+        ".claude/skills/review/SKILL.md",
+        "# Review\nUse it.\n",
+    );
+    write(
+        &repo,
+        ".claude/skills/deploy/SKILL.md",
+        "# Deploy\nShip it.\n",
+    );
+    write(&repo, ".claude/skills/deploy/notes.md", "# Notes\n");
+    world.set_projects(&[&repo]);
+    world.sources.discover().await.unwrap();
+    world.sources.sync_all().await;
+    let origin = |state: &SourceState| state.discovered.as_ref().unwrap().origin;
+
+    let general = world.state_of(&home.join(".claude/skills")).await;
+    assert_eq!(origin(&general), DiscoveryOrigin::Skills);
+    assert_eq!(general.view.source.record().kind, MemorySourceKind::Skills);
+    assert_eq!(general.view.project_key, None);
+    assert_eq!(general.counts.active, 1);
+    let project = world.state_of(&repo.join(".claude/skills")).await;
+    assert_eq!(origin(&project), DiscoveryOrigin::Skills);
+    assert_eq!(project.view.project_key.as_deref(), Some("ARC"));
+    // a SKILL.md only; the other note of the skill folder is no entry
+    assert_eq!(project.counts.active, 1);
+
+    // a skills folder without a skill is no source
+    fs::remove_dir_all(home.join(".claude/skills/review")).unwrap();
+    write(&home, ".claude/skills/stray/readme.md", "# Not a skill\n");
+    world.sources.discover().await.unwrap();
+    world.sources.sync_all().await;
+    assert_eq!(
+        world
+            .state_of(&home.join(".claude/skills"))
+            .await
+            .counts
+            .active,
+        0
+    );
+}
+
+#[tokio::test]
 async fn a_source_the_person_switched_off_stays_off_after_rediscovery() {
     let world = world().await;
     lay_out(&world);

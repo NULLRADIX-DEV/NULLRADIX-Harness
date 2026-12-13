@@ -6,9 +6,28 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
-/// Which `*.md` files below a folder a walk returns, and where it stops.
+/// Which files a walk picks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalkFiles {
+    /// Every `*.md` file.
+    Markdown,
+    /// The `SKILL.md` of each skill folder; a skill folder is not entered further.
+    Skills,
+    /// The files with one of the script extensions.
+    Scripts,
+}
+
+/// The name of a skill's file, in any letter case.
+const SKILL_FILE: &str = "SKILL.md";
+
+/// Which files below a folder a walk returns, and where it stops.
 #[derive(Debug, Clone, Copy)]
 pub struct WalkRules<'a> {
+    pub files: WalkFiles,
+    /// File endings with their dot, in any letter case; the files of [`WalkFiles::Scripts`].
+    pub script_extensions: &'a [&'a str],
+    /// Script files above this size are counted as skipped.
+    pub script_bytes: u64,
     pub skip_dirs: &'a [&'a str],
     pub skip_files: &'a [&'a str],
     /// Only files below a folder of this name, the walked folder included.
@@ -117,6 +136,26 @@ fn matches_name(name: &str, list: &[&str]) -> bool {
     list.iter().any(|item| item.eq_ignore_ascii_case(name))
 }
 
+/// The size limit of a file the walk picks; none when it does not pick the file.
+fn size_limit(rules: &WalkRules<'_>, name: &str) -> Option<u64> {
+    match rules.files {
+        WalkFiles::Markdown => is_markdown(name).then_some(rules.max_bytes),
+        WalkFiles::Skills => name
+            .eq_ignore_ascii_case(SKILL_FILE)
+            .then_some(rules.max_bytes),
+        WalkFiles::Scripts => rules
+            .script_extensions
+            .iter()
+            .any(|end| {
+                name.len() > end.len()
+                    && name
+                        .get(name.len() - end.len()..)
+                        .is_some_and(|tail| tail.eq_ignore_ascii_case(end))
+            })
+            .then_some(rules.script_bytes),
+    }
+}
+
 fn is_markdown(name: &str) -> bool {
     name.len() > 3
         && name
@@ -171,6 +210,15 @@ fn walk_on(folders: &dyn Folders, root: &Path, rules: &WalkRules<'_>) -> Result<
             }
         }
         children.sort_by(|left, right| left.name.cmp(&right.name));
+        // a skill folder holds its own files; what lies below it belongs to the skill
+        let skill_folder = rules.files == WalkFiles::Skills
+            && children.iter().any(|child| {
+                matches!(child.kind, Ok(Kind::File))
+                    && child
+                        .name
+                        .to_str()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(SKILL_FILE))
+            });
         let mut subfolders = Vec::new();
         for child in children {
             looked += 1;
@@ -195,7 +243,7 @@ fn walk_on(folders: &dyn Folders, root: &Path, rules: &WalkRules<'_>) -> Result<
             match kind {
                 Kind::Link | Kind::Other => {}
                 Kind::Dir => {
-                    if !matches_name(&name, rules.skip_dirs) {
+                    if !skill_folder && !matches_name(&name, rules.skip_dirs) {
                         let here = inside
                             || rules
                                 .only_in_dir
@@ -204,11 +252,14 @@ fn walk_on(folders: &dyn Folders, root: &Path, rules: &WalkRules<'_>) -> Result<
                     }
                 }
                 Kind::File => {
-                    if !inside || !is_markdown(&name) || matches_name(&name, rules.skip_files) {
+                    if !inside || matches_name(&name, rules.skip_files) {
                         continue;
                     }
+                    let Some(limit) = size_limit(rules, &name) else {
+                        continue;
+                    };
                     match folders.size(&child.path) {
-                        Ok(size) if size > rules.max_bytes => walked.skipped.push(relative),
+                        Ok(size) if size > limit => walked.skipped.push(relative),
                         Ok(_) if walked.files.len() >= rules.max_files => {
                             walked.truncated = true;
                             walked.files.sort();
@@ -700,6 +751,9 @@ mod tests {
     use super::*;
 
     const RULES: WalkRules<'static> = WalkRules {
+        files: WalkFiles::Markdown,
+        script_extensions: &[],
+        script_bytes: 0,
         skip_dirs: &[".git", "node_modules"],
         skip_files: &["MEMORY.md"],
         only_in_dir: None,
@@ -783,6 +837,51 @@ mod tests {
             read_markdown(dir.path(), "big.md", 10).unwrap(),
             ReadText::TooLarge
         );
+    }
+
+    const SCRIPTS: &[&str] = &[".sh", ".PS1", ".py"];
+
+    #[test]
+    fn a_skills_walk_takes_the_skill_file_of_each_folder_and_nothing_below_it() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "a/SKILL.md", "a");
+        touch(dir.path(), "a/more.md", "no");
+        touch(dir.path(), "a/scripts/run.sh", "no");
+        touch(dir.path(), "a/nested/SKILL.md", "no, inside a skill");
+        touch(dir.path(), "group/b/skill.MD", "b");
+        touch(dir.path(), "group/readme.md", "no");
+        touch(dir.path(), "loose.md", "no");
+        touch(dir.path(), "node_modules/c/SKILL.md", "no");
+        let rules = WalkRules {
+            files: WalkFiles::Skills,
+            ..RULES
+        };
+        let walked = walk_markdown(dir.path(), &rules).unwrap();
+        assert_eq!(walked.files, ["a/SKILL.md", "group/b/skill.MD"]);
+        // the folder itself may be a skill
+        let inside = walk_markdown(&dir.path().join("a"), &rules).unwrap();
+        assert_eq!(inside.files, ["SKILL.md"]);
+    }
+
+    #[test]
+    fn a_scripts_walk_takes_script_endings_under_their_own_size_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "a.sh", "ok");
+        touch(dir.path(), "sub/B.PS1", "ok");
+        touch(dir.path(), "sub/c.py", "0123456789ab");
+        touch(dir.path(), "sub/d.md", "no");
+        touch(dir.path(), "sub/sh", "no ending");
+        touch(dir.path(), ".sh", "no name");
+        touch(dir.path(), "node_modules/e.sh", "no");
+        let rules = WalkRules {
+            files: WalkFiles::Scripts,
+            script_extensions: SCRIPTS,
+            script_bytes: 10,
+            ..RULES
+        };
+        let walked = walk_markdown(dir.path(), &rules).unwrap();
+        assert_eq!(walked.files, ["a.sh", "sub/B.PS1"]);
+        assert_eq!(walked.skipped, ["sub/c.py"]);
     }
 
     #[test]
