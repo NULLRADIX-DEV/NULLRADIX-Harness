@@ -1,0 +1,685 @@
+[
+  {
+    "name": "project ARC",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "project BOX",
+    "request": {
+      "body": {
+        "key": "BOX",
+        "name": "Boxes"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-2>",
+        "key": "BOX",
+        "name": "Boxes",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "the lesson in ARC",
+    "request": {
+      "body": {
+        "body": "Heredocs unescape backslashes in the Bash tool, so write files that contain backslashes with the Write or Edit tools instead of a shell heredoc.",
+        "kind": "experience",
+        "project": "ARC",
+        "scope": "project",
+        "tags": [
+          "shell"
+        ],
+        "title": "Heredoc escapes"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "title": "Heredoc escapes",
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-3>",
+      "status": 201
+    }
+  },
+  {
+    "name": "the same lesson in BOX, slightly reworded",
+    "request": {
+      "body": {
+        "body": "Heredocs unescape backslashes in the Bash tool, so write files that contain backslashes with the Write or Edit tool instead of a shell heredoc.",
+        "kind": "experience",
+        "project": "BOX",
+        "scope": "project",
+        "tags": [
+          "shell"
+        ],
+        "title": "Heredoc and backslashes"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "title": "Heredoc and backslashes",
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "name": "another note with other words",
+    "request": {
+      "body": {
+        "body": "The release pipeline signs the installer, uploads it to the update feed and then announces the new version in the channel.",
+        "kind": "doc",
+        "project": "BOX",
+        "scope": "project",
+        "title": "Release steps"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "title": "Release steps",
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "name": "the duplicates are one cluster of the two lessons",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/duplicates"
+    },
+    "response": {
+      "json": {
+        "clusters": [
+          {
+            "entries": [
+              {
+                "boardId": null,
+                "fromFile": false,
+                "id": "<ID-3>",
+                "kind": "experience",
+                "projectId": "<ID-1>",
+                "projectKey": "ARC",
+                "scope": "project",
+                "text": "Heredocs unescape backslashes in the Bash tool, so write files that contain backslashes with the Write or Edit tools instead of a shell heredoc.",
+                "title": "Heredoc escapes",
+                "version": 1
+              },
+              {
+                "boardId": null,
+                "fromFile": false,
+                "id": "<ID-4>",
+                "kind": "experience",
+                "projectId": "<ID-2>",
+                "projectKey": "BOX",
+                "scope": "project",
+                "text": "Heredocs unescape backslashes in the Bash tool, so write files that contain backslashes with the Write or Edit tool instead of a shell heredoc.",
+                "title": "Heredoc and backslashes",
+                "version": 1
+              }
+            ],
+            "more": 0,
+            "similarity": 90
+          }
+        ],
+        "scanned": 3,
+        "threshold": 60,
+        "truncated": false
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an agent cannot read the duplicates",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "GET",
+      "path": "/api/v1/memory/duplicates"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "reading the duplicate memory entries stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an agent cannot merge",
+    "request": {
+      "body": {
+        "keeper": {
+          "id": "<ID-3>",
+          "version": 1
+        },
+        "others": [
+          {
+            "id": "<ID-4>",
+            "version": 1
+          }
+        ]
+      },
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/duplicates/merge"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "merging duplicate memory entries stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an agent cannot lift",
+    "request": {
+      "body": {
+        "others": [
+          {
+            "id": "<ID-4>",
+            "version": 1
+          }
+        ],
+        "source": {
+          "id": "<ID-3>",
+          "version": 1
+        }
+      },
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/duplicates/lift"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "lifting memory entries to General stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an agent cannot dismiss",
+    "request": {
+      "body": {
+        "ids": [
+          "<ID-3>",
+          "<ID-4>"
+        ]
+      },
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/duplicates/dismiss"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "dismissing duplicate memory entries stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a stale version changes nothing",
+    "request": {
+      "body": {
+        "others": [
+          {
+            "id": "<ID-4>",
+            "version": 7
+          }
+        ],
+        "source": {
+          "id": "<ID-3>",
+          "version": 1
+        }
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/duplicates/lift"
+    },
+    "response": {
+      "json": {
+        "code": "version-conflict",
+        "detail": "memory entry <ID-4> was changed by someone else, reload and try again",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:version-conflict"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "an entry named twice is refused",
+    "request": {
+      "body": {
+        "keeper": {
+          "id": "<ID-3>",
+          "version": 1
+        },
+        "others": [
+          {
+            "id": "<ID-3>",
+            "version": 1
+          }
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/duplicates/merge"
+    },
+    "response": {
+      "json": {
+        "code": "memory-duplicates-invalid",
+        "detail": "an entry is named twice",
+        "errors": [
+          {
+            "field": "others",
+            "message": "an entry is named twice"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-duplicates-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "the person lifts the lesson to General",
+    "request": {
+      "body": {
+        "others": [
+          {
+            "id": "<ID-4>",
+            "version": 1
+          }
+        ],
+        "source": {
+          "id": "<ID-3>",
+          "version": 1
+        }
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/duplicates/lift"
+    },
+    "response": {
+      "json": {
+        "archived": 2,
+        "entryId": "<ID-6>"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the General entry holds the text of the chosen entry",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-6>"
+    },
+    "response": {
+      "json": {
+        "kind": "experience",
+        "origin": "person",
+        "scope": "global",
+        "state": "active",
+        "tags": [
+          "shell"
+        ],
+        "title": "Heredoc escapes"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the ARC copy is archived",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-3>"
+    },
+    "response": {
+      "json": {
+        "scope": "project",
+        "state": "archived",
+        "title": "Heredoc escapes",
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the BOX copy is archived",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-4>"
+    },
+    "response": {
+      "json": {
+        "scope": "project",
+        "state": "archived",
+        "title": "Heredoc and backslashes",
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "nothing is left to find",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/duplicates"
+    },
+    "response": {
+      "json": {
+        "clusters": [],
+        "scanned": 2,
+        "threshold": 60,
+        "truncated": false
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a copy in ARC again, and the first one restored",
+    "request": {
+      "body": {
+        "body": "Heredocs unescape backslashes in the Bash tool, so write files that contain backslashes with the Write or Edit tools instead of a shell heredoc.",
+        "kind": "experience",
+        "project": "ARC",
+        "scope": "project",
+        "tags": [
+          "shell"
+        ],
+        "title": "Heredoc escapes again"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "title": "Heredoc escapes again",
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-7>",
+      "status": 201
+    }
+  },
+  {
+    "name": "it is a cluster with the General entry",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/duplicates"
+    },
+    "response": {
+      "json": {
+        "clusters": [
+          {
+            "entries": [
+              {
+                "boardId": null,
+                "fromFile": false,
+                "id": "<ID-6>",
+                "kind": "experience",
+                "projectId": null,
+                "projectKey": null,
+                "scope": "global",
+                "text": "Heredocs unescape backslashes in the Bash tool, so write files that contain backslashes with the Write or Edit tools instead of a shell heredoc.",
+                "title": "Heredoc escapes",
+                "version": 1
+              },
+              {
+                "boardId": null,
+                "fromFile": false,
+                "id": "<ID-7>",
+                "kind": "experience",
+                "projectId": "<ID-1>",
+                "projectKey": "ARC",
+                "scope": "project",
+                "text": "Heredocs unescape backslashes in the Bash tool, so write files that contain backslashes with the Write or Edit tools instead of a shell heredoc.",
+                "title": "Heredoc escapes again",
+                "version": 1
+              }
+            ],
+            "more": 0,
+            "similarity": 94
+          }
+        ],
+        "scanned": 3,
+        "threshold": 60,
+        "truncated": false
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the person merges it into General",
+    "request": {
+      "body": {
+        "keeper": {
+          "id": "<ID-6>",
+          "version": 1
+        },
+        "others": [
+          {
+            "id": "<ID-7>",
+            "version": 1
+          }
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/duplicates/merge"
+    },
+    "response": {
+      "json": {
+        "archived": 1,
+        "entryId": "<ID-6>"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the General entry stays as it was",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-6>"
+    },
+    "response": {
+      "json": {
+        "state": "active",
+        "version": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the merged copy is archived",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-7>"
+    },
+    "response": {
+      "json": {
+        "state": "archived",
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the merged copy comes back",
+    "request": {
+      "body": {
+        "version": 2
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-7>/restore"
+    },
+    "response": {
+      "json": {
+        "state": "active",
+        "version": 3
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "General cannot be merged into what it replaced",
+    "request": {
+      "body": {
+        "keeper": {
+          "id": "<ID-7>",
+          "version": 3
+        },
+        "others": [
+          {
+            "id": "<ID-6>",
+            "version": 1
+          }
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/duplicates/merge"
+    },
+    "response": {
+      "json": {
+        "code": "memory-link-loop",
+        "detail": "the other entry already replaces this one, so it cannot be replaced by it",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:memory-link-loop"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "the person says they are not duplicates",
+    "request": {
+      "body": {
+        "ids": [
+          "<ID-6>",
+          "<ID-7>"
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/duplicates/dismiss"
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "they are not listed again",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/duplicates"
+    },
+    "response": {
+      "json": {
+        "clusters": [],
+        "scanned": 3,
+        "threshold": 60,
+        "truncated": false
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a dismissal needs two entries",
+    "request": {
+      "body": {
+        "ids": [
+          "<ID-6>"
+        ]
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/duplicates/dismiss"
+    },
+    "response": {
+      "json": {
+        "code": "memory-duplicates-invalid",
+        "detail": "name 2 to 20 different entries",
+        "errors": [
+          {
+            "field": "others",
+            "message": "name 2 to 20 different entries"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-duplicates-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "the history of the archived copy keeps the change",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-4>/versions"
+    },
+    "response": {
+      "json": {
+        "items": {
+          "0": {
+            "change": "archive",
+            "version": 1
+          }
+        }
+      },
+      "status": 200
+    }
+  }
+]

@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT entry_a AS \"a: Uuid\", entry_b AS \"b: Uuid\" FROM memory_duplicate_dismissals",
+  "describe": {
+    "columns": [
+      {
+        "name": "a: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_duplicate_dismissals",
+            "name": "entry_a"
+          }
+        }
+      },
+      {
+        "name": "b: Uuid",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_duplicate_dismissals",
+            "name": "entry_b"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "27c6ed28f8bdd951ab9d2eb0825a8975c1914827357fee30f6291c1a0843a5e2"
+}

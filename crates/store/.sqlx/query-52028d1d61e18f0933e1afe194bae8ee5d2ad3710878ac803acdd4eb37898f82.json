@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO memory_duplicate_dismissals (entry_a, entry_b, created_at)\n             VALUES (?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "52028d1d61e18f0933e1afe194bae8ee5d2ad3710878ac803acdd4eb37898f82"
+}

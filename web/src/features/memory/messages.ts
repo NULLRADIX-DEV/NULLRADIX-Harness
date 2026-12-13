@@ -6,6 +6,10 @@ const MESSAGES: ProblemMessages = {
   'memory-state-conflict': 'The state of this entry does not allow that. It is up to date now.',
   'decision-needs-person': 'Only a person decides about memory.',
   'memory-gap-not-found': 'That search is already gone.',
+  'memory-link-loop':
+    'One of these entries already replaces the one that should stay, so they cannot be merged that way. Choose another entry to keep.',
+  'memory-duplicates-invalid':
+    'That is not a group the daemon can act on: name 2 to 20 different entries.',
   'memory-version-not-found':
     'That version is gone: versions older than 90 days are dropped, except the newest 50.',
   'memory-version-scope-gone': 'The project or board of that version no longer exists.',

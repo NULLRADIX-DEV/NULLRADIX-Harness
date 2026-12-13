@@ -1,0 +1,273 @@
+{
+  "title": "Near-duplicate entries are found, merged, lifted to General or dismissed",
+  "steps": [
+    {
+      "name": "project ARC",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      }
+    },
+    {
+      "name": "project BOX",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "BOX", "name": "Boxes" }
+      }
+    },
+    {
+      "name": "the lesson in ARC",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "project",
+          "project": "ARC",
+          "kind": "experience",
+          "title": "Heredoc escapes",
+          "body": "Heredocs unescape backslashes in the Bash tool, so write files that contain backslashes with the Write or Edit tools instead of a shell heredoc.",
+          "tags": ["shell"]
+        },
+        "keep": ["title", "version"]
+      },
+      "save": { "arc": "json.id" }
+    },
+    {
+      "name": "the same lesson in BOX, slightly reworded",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "project",
+          "project": "BOX",
+          "kind": "experience",
+          "title": "Heredoc and backslashes",
+          "body": "Heredocs unescape backslashes in the Bash tool, so write files that contain backslashes with the Write or Edit tool instead of a shell heredoc.",
+          "tags": ["shell"]
+        },
+        "keep": ["title", "version"]
+      },
+      "save": { "box": "json.id" }
+    },
+    {
+      "name": "another note with other words",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "project",
+          "project": "BOX",
+          "kind": "doc",
+          "title": "Release steps",
+          "body": "The release pipeline signs the installer, uploads it to the update feed and then announces the new version in the channel."
+        },
+        "keep": ["title", "version"]
+      }
+    },
+    {
+      "name": "the duplicates are one cluster of the two lessons",
+      "http": { "method": "GET", "path": "/api/v1/memory/duplicates" }
+    },
+    {
+      "name": "an agent cannot read the duplicates",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/duplicates",
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "an agent cannot merge",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/duplicates/merge",
+        "body": {
+          "keeper": { "id": "{{arc}}", "version": 1 },
+          "others": [{ "id": "{{box}}", "version": 1 }]
+        },
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "an agent cannot lift",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/duplicates/lift",
+        "body": {
+          "source": { "id": "{{arc}}", "version": 1 },
+          "others": [{ "id": "{{box}}", "version": 1 }]
+        },
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "an agent cannot dismiss",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/duplicates/dismiss",
+        "body": { "ids": ["{{arc}}", "{{box}}"] },
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "a stale version changes nothing",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/duplicates/lift",
+        "body": {
+          "source": { "id": "{{arc}}", "version": 1 },
+          "others": [{ "id": "{{box}}", "version": 7 }]
+        }
+      }
+    },
+    {
+      "name": "an entry named twice is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/duplicates/merge",
+        "body": {
+          "keeper": { "id": "{{arc}}", "version": 1 },
+          "others": [{ "id": "{{arc}}", "version": 1 }]
+        }
+      }
+    },
+    {
+      "name": "the person lifts the lesson to General",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/duplicates/lift",
+        "body": {
+          "source": { "id": "{{arc}}", "version": 1 },
+          "others": [{ "id": "{{box}}", "version": 1 }]
+        }
+      },
+      "save": { "general": "json.entryId" }
+    },
+    {
+      "name": "the General entry holds the text of the chosen entry",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{general}}",
+        "keep": ["scope", "state", "origin", "kind", "title", "tags"]
+      }
+    },
+    {
+      "name": "the ARC copy is archived",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{arc}}",
+        "keep": ["scope", "state", "title", "version"]
+      }
+    },
+    {
+      "name": "the BOX copy is archived",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{box}}",
+        "keep": ["scope", "state", "title", "version"]
+      }
+    },
+    {
+      "name": "nothing is left to find",
+      "http": { "method": "GET", "path": "/api/v1/memory/duplicates" }
+    },
+    {
+      "name": "a copy in ARC again, and the first one restored",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "project",
+          "project": "ARC",
+          "kind": "experience",
+          "title": "Heredoc escapes again",
+          "body": "Heredocs unescape backslashes in the Bash tool, so write files that contain backslashes with the Write or Edit tools instead of a shell heredoc.",
+          "tags": ["shell"]
+        },
+        "keep": ["title", "version"]
+      },
+      "save": { "again": "json.id" }
+    },
+    {
+      "name": "it is a cluster with the General entry",
+      "http": { "method": "GET", "path": "/api/v1/memory/duplicates" }
+    },
+    {
+      "name": "the person merges it into General",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/duplicates/merge",
+        "body": {
+          "keeper": { "id": "{{general}}", "version": 1 },
+          "others": [{ "id": "{{again}}", "version": 1 }]
+        }
+      }
+    },
+    {
+      "name": "the General entry stays as it was",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{general}}",
+        "keep": ["state", "version"]
+      }
+    },
+    {
+      "name": "the merged copy is archived",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{again}}",
+        "keep": ["state", "version"]
+      }
+    },
+    {
+      "name": "the merged copy comes back",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{again}}/restore",
+        "body": { "version": 2 },
+        "keep": ["state", "version"]
+      }
+    },
+    {
+      "name": "General cannot be merged into what it replaced",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/duplicates/merge",
+        "body": {
+          "keeper": { "id": "{{again}}", "version": 3 },
+          "others": [{ "id": "{{general}}", "version": 1 }]
+        }
+      }
+    },
+    {
+      "name": "the person says they are not duplicates",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/duplicates/dismiss",
+        "body": { "ids": ["{{general}}", "{{again}}"] }
+      }
+    },
+    {
+      "name": "they are not listed again",
+      "http": { "method": "GET", "path": "/api/v1/memory/duplicates" }
+    },
+    {
+      "name": "a dismissal needs two entries",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/duplicates/dismiss",
+        "body": { "ids": ["{{general}}"] }
+      }
+    },
+    {
+      "name": "the history of the archived copy keeps the change",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{box}}/versions",
+        "keep": ["items.0.change", "items.0.version"]
+      }
+    }
+  ]
+}

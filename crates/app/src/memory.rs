@@ -20,6 +20,7 @@ use crate::projects::ProjectRepository;
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
 mod context;
+mod duplicates;
 mod graph;
 mod history;
 mod journal;
@@ -29,6 +30,11 @@ mod usage;
 pub use context::{
     CONTEXT_BUDGET_FEED_ID, ContextBudget, ContextPreview, ContextText, LARGEST_PARTS,
     context_budget_value,
+};
+pub use duplicates::{
+    DUPLICATE_CLUSTERS_MAX, DUPLICATE_ENTRIES_MAX, DUPLICATE_MEMBERS_MAX, DUPLICATE_MIN_TRIGRAMS,
+    DUPLICATE_TEXT_MAX, DUPLICATE_THRESHOLD, DuplicateCandidate, DuplicateCandidates,
+    DuplicateCluster, DuplicateOutcome, DuplicateRef, DuplicateReport, find_clusters, similarity,
 };
 pub use graph::{GraphFilter, GraphLookup, GraphNode, GraphRows, MemoryGraph};
 pub use history::{
@@ -91,6 +97,15 @@ pub trait MemoryWrite: Send {
     ) -> Result<Option<MemoryEntry>, AppError>;
     /// Like `update`, but keeps no old state: a journal append would fill the history.
     async fn append(&mut self, entry: &MemoryEntry, previous: Version) -> Result<Change, AppError>;
+    /// Links `keeper` as replacing the archived `replaced`; a link closing a loop is refused.
+    async fn supersede(
+        &mut self,
+        _keeper: Id<MemoryEntry>,
+        _replaced: Id<MemoryEntry>,
+        _at: Timestamp,
+    ) -> Result<(), AppError> {
+        Ok(())
+    }
     async fn commit(self: Box<Self>) -> Result<(), AppError>;
 }
 
@@ -347,6 +362,28 @@ pub trait MemoryRepository: Send + Sync {
     /// Drops the gaps last seen before `older_than` and all but the newest `cap`; counts them.
     async fn prune_gaps(&self, _older_than: Timestamp, _cap: u32) -> Result<u64, AppError> {
         Ok(0)
+    }
+    /// The newest `limit` active entries but journal days, bodies cut to `text_max` characters.
+    async fn duplicate_candidates(
+        &self,
+        _limit: usize,
+        _text_max: usize,
+    ) -> Result<DuplicateCandidates, AppError> {
+        Ok(DuplicateCandidates::default())
+    }
+    /// Pairs of entries the person marked as not duplicates, the smaller id first.
+    async fn duplicate_dismissals(
+        &self,
+    ) -> Result<Vec<(Id<MemoryEntry>, Id<MemoryEntry>)>, AppError> {
+        Ok(Vec::new())
+    }
+    /// Remembers the pairs, the smaller id first; a pair already there stays.
+    async fn dismiss_duplicates(
+        &self,
+        _pairs: &[(Id<MemoryEntry>, Id<MemoryEntry>)],
+        _at: Timestamp,
+    ) -> Result<(), AppError> {
+        Ok(())
     }
 }
 
