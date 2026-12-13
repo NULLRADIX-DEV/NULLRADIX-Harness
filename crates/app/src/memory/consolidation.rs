@@ -363,7 +363,9 @@ impl MemoryService {
             if room == 0 {
                 break;
             }
-            filled += self.describe_batch(batch, room as usize).await?;
+            filled += self
+                .describe_batch(batch, usize::try_from(room).unwrap_or(usize::MAX))
+                .await?;
             reached = batch.last().map_or(reached, |candidate| candidate.seq);
         }
         // the whole walk was done when the batches ran out of candidates

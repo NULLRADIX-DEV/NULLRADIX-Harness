@@ -7343,7 +7343,7 @@ export interface components {
         ReviewMemory: {
             /**
              * Format: int64
-             * @description Unix milliseconds in the future, at most 10 years ahead; left out or null clears the date, so the entry is reviewed.
+             * @description Unix milliseconds, in the future and at most 10 years ahead; none clears the date.
              */
             reviewAt?: number | null;
             /**
