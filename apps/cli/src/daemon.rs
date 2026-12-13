@@ -462,6 +462,10 @@ async fn serve(
         clock: Arc::new(SystemClock),
         signal: signal.clone(),
         data_dir: config.paths.data.to_string_lossy().into_owned(),
+        host: std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .unwrap_or_default(),
+        ids: backup_ids(),
     }));
     let backup_schedule = memory_backup.spawn(shutdown.clone());
     let memory_usage = memory.clone();
@@ -1628,6 +1632,26 @@ pub(crate) fn lock_profile(data: &Path) -> anyhow::Result<File> {
         Err(TryLockError::Error(error)) => {
             Err(error).with_context(|| format!("cannot lock {}", path.display()))
         }
+    }
+}
+
+/// Hands out the id the environment names, for a backup branch that has to read the same twice.
+struct FixedId(uuid::Uuid);
+
+impl nullradix_app::IdGenerator for FixedId {
+    fn next_uuid(&self) -> uuid::Uuid {
+        self.0
+    }
+}
+
+/// The ids of the memory backup: random, or the one `NULLRADIX_BACKUP_ID` names (acceptance tests).
+fn backup_ids() -> Arc<dyn nullradix_app::IdGenerator> {
+    let fixed = std::env::var("NULLRADIX_BACKUP_ID")
+        .ok()
+        .and_then(|text| uuid::Uuid::parse_str(&text).ok());
+    match fixed {
+        Some(id) => Arc::new(FixedId(id)),
+        None => Arc::new(UuidV7Generator),
     }
 }
 

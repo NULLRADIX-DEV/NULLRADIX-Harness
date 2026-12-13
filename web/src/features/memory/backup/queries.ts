@@ -8,6 +8,7 @@ import { memoryKeys } from '../queries';
 export type MemoryBackup = components['schemas']['MemoryBackupDto'];
 export type MemoryBackupSettings = components['schemas']['MemoryBackupSettingsDto'];
 export type MemoryBackupStatus = components['schemas']['MemoryBackupStatusDto'];
+export type MemoryBackupBranches = components['schemas']['MemoryBackupBranchesDto'];
 
 export const memoryBackupKeys = {
   all: ['memory-backup'] as const,
@@ -27,6 +28,18 @@ export function memoryBackupQuery() {
     queryFn: async () => unwrap(await api.GET('/api/v1/memory/backup')),
     refetchInterval: (query) =>
       query.state.data?.status.pending || query.state.data?.status.running ? POLL_MS : false,
+  });
+}
+
+// Fetches the branches from the remote, so it only runs when the import dialog is open.
+export function memoryBackupBranchesQuery(enabled: boolean) {
+  return queryOptions({
+    queryKey: [...memoryBackupKeys.all, 'branches'] as const,
+    queryFn: async () => unwrap(await api.GET('/api/v1/memory/backup/branches')),
+    enabled,
+    retry: false,
+    gcTime: 0,
+    staleTime: 0,
   });
 }
 
@@ -52,7 +65,8 @@ export function useRunMemoryBackup() {
 export function useImportMemoryBackup() {
   const changed = useInvalidate(memoryKeys.all);
   return useMutation({
-    mutationFn: async () => unwrap(await api.POST('/api/v1/memory/backup/import')),
+    mutationFn: async (branch: string | null) =>
+      unwrap(await api.POST('/api/v1/memory/backup/import', { body: { branch } })),
     onSettled: changed,
   });
 }

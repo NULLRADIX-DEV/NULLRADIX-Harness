@@ -31,9 +31,11 @@ test('memory is backed up into a new git folder from the settings, also on a nar
   await expect(panel.getByText('Up to date')).toBeVisible();
   await expect(panel.getByText('Last commit')).toBeVisible();
 
-  const log = await daemon.git(folder, ['log', '--format=%an|%s', 'nullradix-memory']);
+  const branch = text(await daemon.api('GET', '/api/v1/memory/backup'), 'branch');
+  expect(branch).toMatch(/^nullradix-memory\/[a-z0-9-]+$/);
+  const log = await daemon.git(folder, ['log', '--format=%an|%s', branch]);
   expect(log.trim()).toBe('NULLRADIX|memory backup');
-  const files = await daemon.git(folder, ['ls-tree', '-r', '--name-only', 'nullradix-memory']);
+  const files = await daemon.git(folder, ['ls-tree', '-r', '--name-only', branch]);
   expect(files).toMatch(/^General\/answer-short-[0-9a-f-]+\.md$/m);
   // the checked-out branch and the working tree are not touched
   expect(await daemon.git(folder, ['status', '--short'])).toBe('');

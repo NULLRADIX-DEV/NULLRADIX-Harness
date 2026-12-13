@@ -211,6 +211,9 @@
           "remote": "origin"
         },
         "keep": ["settings", "status.pending", "status.lastCommit"]
+      },
+      "save": {
+        "own": "json.branch"
       }
     },
     {
@@ -251,7 +254,7 @@
             "grep",
             "--quiet",
             "memory",
-            "nullradix-memory",
+            "{{own}}",
             "--",
             ":(glob)General/answer-short-*.md"
           ],
@@ -279,7 +282,7 @@
         "body": {
           "label": "and the project file",
           "program": "git",
-          "args": ["grep", "--quiet", "memory", "nullradix-memory", "--", ":(glob)ARC/ports-*.md"],
+          "args": ["grep", "--quiet", "memory", "{{own}}", "--", ":(glob)ARC/ports-*.md"],
           "cwd": "{{WORK}}/backup",
           "timeoutSeconds": 30
         }
@@ -304,14 +307,7 @@
         "body": {
           "label": "the archived entry has no file",
           "program": "git",
-          "args": [
-            "grep",
-            "--quiet",
-            "memory",
-            "nullradix-memory",
-            "--",
-            ":(glob)ARC/old-idea-*.md"
-          ],
+          "args": ["grep", "--quiet", "memory", "{{own}}", "--", ":(glob)ARC/old-idea-*.md"],
           "cwd": "{{WORK}}/backup",
           "timeoutSeconds": 30
         }
@@ -354,6 +350,60 @@
       }
     },
     {
+      "name": "the state names the branch of this computer",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/backup",
+        "keep": []
+      }
+    },
+    {
+      "name": "no other computer has backed up: the default import has no branch to take",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/backup/import",
+        "body": {
+          "branch": null
+        }
+      }
+    },
+    {
+      "name": "another computer backed up its own branch",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "another computer backed up its own branch",
+          "program": "git",
+          "args": ["branch", "nullradix-memory/laptop-2222bbbb", "{{own}}"],
+          "cwd": "{{WORK}}/backup",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "g5": "json.id"
+      }
+    },
+    {
+      "name": "another computer backed up its own branch: done",
+      "wait": {
+        "path": "/api/v1/runs/{{g5}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "both branches are listed",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/backup/branches",
+        "keep": []
+      },
+      "save": {
+        "ownname": "json.own"
+      }
+    },
+    {
       "name": "delete the General entry",
       "http": {
         "method": "DELETE",
@@ -367,6 +417,9 @@
         "path": "/api/v1/memory/backup/import",
         "headers": {
           "X-Nullradix-Session": "s-1"
+        },
+        "body": {
+          "branch": null
         }
       }
     },
@@ -374,14 +427,40 @@
       "name": "import from the backup brings it back",
       "http": {
         "method": "POST",
-        "path": "/api/v1/memory/backup/import"
+        "path": "/api/v1/memory/backup/import",
+        "body": {
+          "branch": null
+        }
       }
     },
     {
       "name": "a second import changes nothing",
       "http": {
         "method": "POST",
-        "path": "/api/v1/memory/backup/import"
+        "path": "/api/v1/memory/backup/import",
+        "body": {
+          "branch": null
+        }
+      }
+    },
+    {
+      "name": "a branch that does not exist is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/backup/import",
+        "body": {
+          "branch": "gone-0000dead"
+        }
+      }
+    },
+    {
+      "name": "the own branch is imported only when it is chosen",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/backup/import",
+        "body": {
+          "branch": "{{ownname}}"
+        }
       }
     },
     {
@@ -423,7 +502,7 @@
         "body": {
           "label": "the file of the deleted entry is gone",
           "program": "git",
-          "args": ["grep", "--quiet", "memory", "nullradix-memory", "--", ":(glob)ARC/ports-*.md"],
+          "args": ["grep", "--quiet", "memory", "{{own}}", "--", ":(glob)ARC/ports-*.md"],
           "cwd": "{{WORK}}/backup",
           "timeoutSeconds": 30
         }
@@ -452,7 +531,7 @@
             "grep",
             "--quiet",
             "memory",
-            "nullradix-memory",
+            "{{own}}",
             "--",
             ":(glob)General/answer-short-*.md"
           ],

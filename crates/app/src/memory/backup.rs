@@ -20,9 +20,9 @@ use super::{
 };
 use crate::memory_secrets::{record_fields, scan_fields};
 use crate::memory_sources::MemorySourceRepository;
-use crate::{AppError, Change, ChangeFeed, ChangeSignal, Clock, Entity};
+use crate::{AppError, Change, ChangeFeed, ChangeSignal, Clock, Entity, IdGenerator};
 
-/// The branch that holds the backup; the person's branches, index and files are never touched.
+/// Prefix of the backup branches, one per computer; nothing of the person's is ever touched.
 pub const BACKUP_BRANCH: &str = "nullradix-memory";
 /// Message of every backup commit.
 pub const COMMIT_MESSAGE: &str = "memory backup";
@@ -51,6 +51,8 @@ pub const BACKUP_FEED_ID: Uuid = Uuid::from_u128(0x6e75_6c6c_7261_6469_7800_6d65
 /// Code of a push the remote refused because its branch holds commits this one lacks.
 pub const PUSH_REJECTED: &str = "memory-backup-push-rejected";
 const SETTINGS_KEY: &str = "memory-backup";
+const MACHINE_KEY: &str = "memory-backup-machine";
+const MACHINE_CHARS_MAX: usize = 40;
 const STATUS_KEY: &str = "memory-backup-status";
 const FOLDER_CHARS_MAX: usize = 1024;
 const REMOTE_CHARS_MAX: usize = 64;
@@ -155,11 +157,34 @@ pub struct BackupStatus {
     pub running: bool,
 }
 
-/// Settings and status together.
+/// Settings and status together, and the branch of this computer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupState {
     pub settings: BackupSettings,
     pub status: BackupStatus,
+    /// Full name of the branch only this computer writes.
+    pub branch: String,
+}
+
+/// A backup branch of one computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupBranch {
+    /// The computer: the part of the branch name after [`BACKUP_BRANCH`] and a slash.
+    pub name: String,
+    /// The reference the files are read from.
+    pub reference: String,
+    pub commit: String,
+    /// Time of the newest commit in milliseconds.
+    pub committed_at: i64,
+    /// Files of the branch, one per entry.
+    pub entries: u64,
+}
+
+/// The backup branches a folder knows, newest first, and which one is this computer's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupBranches {
+    pub own: String,
+    pub items: Vec<BackupBranch>,
 }
 
 /// One file of the backup: its path in the branch with `/`, and its text.
@@ -183,17 +208,19 @@ pub struct Synced {
 pub trait BackupFolder: Send + Sync {
     /// Refuses a folder that is neither a git work tree nor empty or new outside a repository.
     async fn check(&self, folder: &str) -> Result<(), AppError>;
-    /// Commits `files` as the tree of the backup branch; work tree and index stay untouched.
+    /// Commits `files` as the tree of `branch`; work tree and index stay untouched.
     async fn sync(
         &self,
         folder: &str,
-        remote: Option<&str>,
+        branch: &str,
         files: Vec<BackupFile>,
     ) -> Result<Synced, AppError>;
-    /// Pushes only the backup branch; returns the commit it reached.
-    async fn push(&self, folder: &str, remote: &str) -> Result<String, AppError>;
-    /// The Markdown files of the remote or else the local branch; files over [`FILE_MAX`] stay out.
-    async fn read(&self, folder: &str, remote: &str) -> Result<Vec<BackupFile>, AppError>;
+    /// Pushes only `branch`; returns the commit it reached.
+    async fn push(&self, folder: &str, remote: &str, branch: &str) -> Result<String, AppError>;
+    /// Fetches the backup branches of the remote, if it can, and lists them with the local ones.
+    async fn branches(&self, folder: &str, remote: &str) -> Result<Vec<BackupBranch>, AppError>;
+    /// The Markdown files below `reference`; files over [`FILE_MAX`] stay out.
+    async fn read(&self, folder: &str, reference: &str) -> Result<Vec<BackupFile>, AppError>;
 }
 
 /// Two rows of the settings table.
@@ -214,6 +241,9 @@ pub struct BackupParts {
     pub signal: ChangeSignal,
     /// The data folder of the daemon; a backup folder may not touch it.
     pub data_dir: String,
+    /// Name of this computer; it makes the name of its branch readable.
+    pub host: String,
+    pub ids: Arc<dyn IdGenerator>,
 }
 
 /// The waits of the backup; a test shortens them.
@@ -313,6 +343,32 @@ fn data_dir_refused() -> AppError {
         "path",
         "the folder is the NULLRADIX data folder or holds or lies in it",
     )
+}
+
+/// The name of a computer's branch: its host name in `[a-z0-9-]` and a short id.
+fn machine_label(host: &str, id: &str) -> String {
+    let mut name = String::new();
+    for c in host.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            name.push(c);
+        } else if !name.ends_with('-') {
+            name.push('-');
+        }
+    }
+    let name: String = name.trim_matches('-').chars().take(30).collect();
+    let name = name.trim_end_matches('-');
+    let name = if name.is_empty() { "pc" } else { name };
+    let label = format!("{name}-{}", id.chars().take(8).collect::<String>());
+    label.chars().take(MACHINE_CHARS_MAX).collect()
+}
+
+/// Whether text is a name [`machine_label`] could have made.
+fn is_machine_name(text: &str) -> bool {
+    (1..=MACHINE_CHARS_MAX).contains(&text.len())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !text.starts_with('-')
 }
 
 fn cut(text: &str) -> String {
@@ -472,6 +528,24 @@ impl MemoryBackupService {
             .unwrap_or_default())
     }
 
+    /// The name of this computer's branch; made on first use and kept.
+    async fn machine(&self) -> Result<String, AppError> {
+        let stored = self.parts.store.read(MACHINE_KEY).await?;
+        if let Some(name) = stored.and_then(|text| serde_json::from_str::<String>(&text).ok())
+            && is_machine_name(&name)
+        {
+            return Ok(name);
+        }
+        let id = self.parts.ids.next_uuid().simple().to_string();
+        let name = machine_label(&self.parts.host, &id);
+        self.save(
+            MACHINE_KEY,
+            serde_json::to_string(&name).map_err(AppError::internal)?,
+        )
+        .await?;
+        Ok(name)
+    }
+
     async fn stored_status(&self) -> Result<StoredStatus, AppError> {
         let text = self.parts.store.read(STATUS_KEY).await?;
         Ok(text
@@ -512,6 +586,7 @@ impl MemoryBackupService {
         Ok(BackupState {
             settings: self.settings().await?,
             status: self.status_of(self.stored_status().await?),
+            branch: format!("{BACKUP_BRANCH}/{}", self.machine().await?),
         })
     }
 
@@ -544,7 +619,7 @@ impl MemoryBackupService {
         self.state(actor).await
     }
 
-    /// The first field that sends memory elsewhere and needs a confirmation: folder, push, remote.
+    /// The first field that sends memory elsewhere and needs a confirmation.
     pub async fn guarded_change(
         &self,
         next: &BackupSettings,
@@ -557,6 +632,8 @@ impl MemoryBackupService {
             Some("push")
         } else if before.remote != next.remote {
             Some("remote")
+        } else if !before.enabled && next.enabled && next.push {
+            Some("enabled")
         } else {
             None
         })
@@ -586,13 +663,51 @@ impl MemoryBackupService {
         self.state(actor).await
     }
 
-    /// Imports the files of the backup folder through the normal import; the person only.
-    pub async fn import(&self, actor: &MemoryActor) -> Result<ImportReport, AppError> {
-        actor.require_person("importing the memory backup")?;
-        let path = self.settings().await?.path.ok_or_else(no_folder)?;
+    /// The backup branches of the folder, newest first; fetches them from the remote first.
+    pub async fn branches(&self, actor: &MemoryActor) -> Result<BackupBranches, AppError> {
+        actor.require_person("reading the memory backup branches")?;
+        let settings = self.settings().await?;
+        let path = settings.path.ok_or_else(no_folder)?;
         let _busy = self.busy.try_lock().map_err(|_| running())?;
-        let remote = self.settings().await?.remote;
-        let files = self.parts.folder.read(&path, &remote).await?;
+        let mut items = self.parts.folder.branches(&path, &settings.remote).await?;
+        items.sort_by(|a, b| {
+            b.committed_at
+                .cmp(&a.committed_at)
+                .then(a.name.cmp(&b.name))
+        });
+        Ok(BackupBranches {
+            own: self.machine().await?,
+            items,
+        })
+    }
+
+    /// Imports a backup branch through the normal import; default is the newest other computer.
+    pub async fn import(
+        &self,
+        actor: &MemoryActor,
+        choice: Option<&str>,
+    ) -> Result<ImportReport, AppError> {
+        actor.require_person("importing the memory backup")?;
+        let settings = self.settings().await?;
+        let path = settings.path.ok_or_else(no_folder)?;
+        let _busy = self.busy.try_lock().map_err(|_| running())?;
+        if choice.is_some_and(|name| !is_machine_name(name)) {
+            return Err(invalid("branch", "the branch name does not fit"));
+        }
+        let own = self.machine().await?;
+        let mut items = self.parts.folder.branches(&path, &settings.remote).await?;
+        items.sort_by_key(|a| std::cmp::Reverse(a.committed_at));
+        let picked = match choice {
+            Some(name) => items.into_iter().find(|branch| branch.name == name),
+            None => items.into_iter().find(|branch| branch.name != own),
+        };
+        let Some(picked) = picked else {
+            return Err(invalid(
+                "branch",
+                "no such backup branch; another computer has to back up and push first",
+            ));
+        };
+        let files = self.parts.folder.read(&path, &picked.reference).await?;
         let mut total = ImportReport::default();
         for file in files {
             if !file.text.trim_start().starts_with(TITLE.trim_end()) {
@@ -688,8 +803,8 @@ impl MemoryBackupService {
             .map_err(AppError::internal)??;
         status.entries = built.files.len() as u64;
         status.skipped_secrets = built.skipped_secrets;
-        let follow = settings.push.then_some(settings.remote.as_str());
-        let synced = self.parts.folder.sync(&path, follow, built.files).await?;
+        let branch = format!("{BACKUP_BRANCH}/{}", self.machine().await?);
+        let synced = self.parts.folder.sync(&path, &branch, built.files).await?;
         if synced.committed {
             status.last_commit_at = Some(self.parts.clock.now().as_millis());
         }
@@ -701,7 +816,7 @@ impl MemoryBackupService {
             let pushed = self
                 .parts
                 .folder
-                .push(&path, &settings.remote)
+                .push(&path, &settings.remote, &branch)
                 .await
                 .map_err(|error| {
                     let code = if error.code() == PUSH_REJECTED {
@@ -867,6 +982,26 @@ mod tests {
             project_folder("general").as_deref(),
             Some("project-general")
         );
+    }
+
+    #[test]
+    fn the_branch_of_a_computer_is_a_safe_name_from_its_host_and_an_id() {
+        let id = "0123456789abcdef0123456789abcdef";
+        assert_eq!(machine_label("My PC_\u{c4}rger", id), "my-pc-rger-01234567");
+        assert_eq!(machine_label("", id), "pc-01234567");
+        assert_eq!(machine_label("--", id), "pc-01234567");
+        let long = machine_label(&"x".repeat(200), id);
+        assert!(long.len() <= MACHINE_CHARS_MAX, "{long}");
+        for label in [
+            machine_label("a/b..c", id),
+            long,
+            machine_label("\u{dc}", id),
+        ] {
+            assert!(is_machine_name(&label), "{label}");
+        }
+        for bad in ["", "-a", "A", "a/b", "a.b", "a b", &"x".repeat(41)] {
+            assert!(!is_machine_name(bad), "{bad}");
+        }
     }
 
     #[test]

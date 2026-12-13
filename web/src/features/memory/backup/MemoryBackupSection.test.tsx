@@ -10,6 +10,7 @@ const BACKUP = '/api/v1/memory/backup';
 
 function backup(overrides: Partial<MemoryBackup['status']> = {}, path: string | null = null) {
   const value: MemoryBackup = {
+    branch: 'nullradix-memory/this-pc-1111aaaa',
     settings: { path, enabled: false, push: false, remote: 'origin' },
     status: {
       pending: false,
@@ -116,9 +117,18 @@ describe('MemoryBackupSection', () => {
     expect(api.requests(`POST ${BACKUP}/run`)).toHaveLength(1);
   });
 
-  it('imports from the backup and reports what happened', async () => {
+  it('imports the branch of another computer, by default the newest one, never its own', async () => {
     const api = fakeApi({
       [`GET ${BACKUP}`]: () => json(200, backup({}, '/work/mem')),
+      [`GET ${BACKUP}/branches`]: () =>
+        json(200, {
+          own: 'this-pc-1111aaaa',
+          items: [
+            { name: 'this-pc-1111aaaa', own: true, lastCommitAt: 1_764_411_500_000, entries: 9 },
+            { name: 'laptop-2222bbbb', own: false, lastCommitAt: 1_764_411_400_000, entries: 5 },
+            { name: 'desk-3333cccc', own: false, lastCommitAt: 1_764_411_300_000, entries: 4 },
+          ],
+        }),
       [`POST ${BACKUP}/import`]: () =>
         json(200, { added: 2, updated: 1, unchanged: 5, skipped: 0, skippedSecrets: 0 }),
     });
@@ -127,14 +137,39 @@ describe('MemoryBackupSection', () => {
     const panel = await section();
     await user.click(await panel.findByRole('button', { name: 'Import from backup' }));
     expect(api.requests(`POST ${BACKUP}/import`)).toHaveLength(0);
+    expect(await panel.findByText(/entries become active and reach prompts/)).toBeInTheDocument();
+    const radios = await panel.findAllByRole('radio');
+    expect(radios).toHaveLength(3);
+    expect(radios[1]).toBeChecked();
+    expect(radios[0]).not.toBeChecked();
     await user.click(await panel.findByRole('button', { name: 'Cancel' }));
     expect(panel.queryByRole('group', { name: 'Confirm the import' })).not.toBeInTheDocument();
     await user.click(panel.getByRole('button', { name: 'Import from backup' }));
+    await user.click(await panel.findByRole('radio', { name: /desk-3333cccc/ }));
     await user.click(await panel.findByRole('button', { name: 'Import now' }));
     expect(
       await panel.findByText('Imported: 2 added, 1 updated, 5 unchanged, 0 skipped.'),
     ).toBeInTheDocument();
-    expect(api.requests(`POST ${BACKUP}/import`)).toHaveLength(1);
+    const sent = api.requests(`POST ${BACKUP}/import`);
+    expect(sent).toHaveLength(1);
+    expect(await sent[0]?.clone().json()).toEqual({ branch: 'desk-3333cccc' });
+  });
+
+  it('cannot import while only this computer has a branch', async () => {
+    fakeApi({
+      [`GET ${BACKUP}`]: () => json(200, backup({}, '/work/mem')),
+      [`GET ${BACKUP}/branches`]: () =>
+        json(200, {
+          own: 'this-pc-1111aaaa',
+          items: [{ name: 'this-pc-1111aaaa', own: true, lastCommitAt: 1, entries: 1 }],
+        }),
+    });
+    const user = userEvent.setup();
+    renderApp('/settings#memory-backup');
+    const panel = await section();
+    await user.click(await panel.findByRole('button', { name: 'Import from backup' }));
+    expect(await panel.findByRole('radio')).not.toBeChecked();
+    expect(panel.getByRole('button', { name: 'Import now' })).toBeDisabled();
   });
 
   it('tells how to confirm when a new folder needs a confirmation', async () => {

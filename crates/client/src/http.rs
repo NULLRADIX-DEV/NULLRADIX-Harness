@@ -2204,6 +2204,8 @@ mod tests {
                 clock: Arc::new(SystemClock),
                 signal: signal.clone(),
                 data_dir: String::from("/nullradix-test-data"),
+                host: String::from("test-pc"),
+                ids: Arc::new(UuidV7Generator),
             },
         ));
         let prompts = Arc::new(

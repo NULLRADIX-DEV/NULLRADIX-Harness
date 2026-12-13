@@ -77,6 +77,39 @@ pub struct MemoryBackupStatusDto {
 pub struct MemoryBackupDto {
     pub settings: MemoryBackupSettingsDto,
     pub status: MemoryBackupStatusDto,
+    /// The branch only this computer writes: `nullradix-memory/` and the name of this computer.
+    pub branch: String,
+}
+
+/// The backup branch of one computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryBackupBranchDto {
+    /// The computer: the name of its branch after `nullradix-memory/`.
+    pub name: String,
+    /// This is the branch of this computer.
+    pub own: bool,
+    /// Unix milliseconds of its newest commit.
+    pub last_commit_at: i64,
+    /// Entry files in it.
+    pub entries: u64,
+}
+
+/// The backup branches of the folder, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryBackupBranchesDto {
+    /// The name of this computer.
+    pub own: String,
+    pub items: Vec<MemoryBackupBranchDto>,
+}
+
+/// Which branch to import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MemoryBackupImportDto {
+    /// The name of a computer; without it the newest branch of another computer.
+    pub branch: Option<String>,
 }
 
 impl From<BackupState> for MemoryBackupDto {
@@ -96,6 +129,7 @@ impl From<BackupState> for MemoryBackupDto {
                 entries: stored.entries,
                 skipped_secrets: stored.skipped_secrets,
             },
+            branch: state.branch,
         }
     }
 }
@@ -176,24 +210,66 @@ pub(crate) async fn run_memory_backup(
 }
 
 #[utoipa::path(
-    post,
-    path = "/memory/backup/import",
+    get,
+    path = "/memory/backup/branches",
     tag = "memory",
+    description = "Fetches the backup branches of the remote, which may take a while, and lists them with the local ones, newest first.",
     responses(
-        (status = 200, description = "The files of the branch nullradix-memory, from the remote branch when it can be fetched, are imported like any Markdown export: entries are updated by id and the others added. Each file is one unit: one that fails counts as skipped and the rest go on", body = MemoryImportDto),
+        (status = 200, body = MemoryBackupBranchesDto),
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent", body = Problem),
         (status = 409, description = "`memory-backup-running`: a backup or import is running right now", body = Problem),
-        (status = 422, description = "`memory-backup-invalid`: no folder is named, or the branch does not exist yet", body = Problem),
+        (status = 422, description = "`memory-backup-invalid`: no folder is named", body = Problem),
+    )
+)]
+pub(crate) async fn list_memory_backup_branches(
+    State(state): State<ApiState>,
+    Extension(context): Extension<AgentContext>,
+    headers: HeaderMap,
+) -> Result<Json<MemoryBackupBranchesDto>, ApiError> {
+    let person = actor(&state, context, &headers).await?;
+    let branches = state.memory_backup.branches(&person).await?;
+    let items = branches
+        .items
+        .into_iter()
+        .map(|branch| MemoryBackupBranchDto {
+            own: branch.name == branches.own,
+            name: branch.name,
+            last_commit_at: branch.committed_at,
+            entries: branch.entries,
+        })
+        .collect();
+    Ok(Json(MemoryBackupBranchesDto {
+        own: branches.own,
+        items,
+    }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/memory/backup/import",
+    tag = "memory",
+    request_body = MemoryBackupImportDto,
+    responses(
+        (status = 200, description = "The files of the chosen branch nullradix-memory/<computer> are imported like any Markdown export: entries are updated by id and the others added as active. Without a branch it is the newest of another computer, never this one's. Each file is one unit: one that fails counts as skipped and the rest go on", body = MemoryImportDto),
+        (status = 401, body = Problem),
+        (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent", body = Problem),
+        (status = 409, description = "`memory-backup-running`: a backup or import is running right now", body = Problem),
+        (status = 422, description = "`memory-backup-invalid`: no folder is named, or no such branch", body = Problem),
     )
 )]
 pub(crate) async fn import_memory_backup(
     State(state): State<ApiState>,
     Extension(context): Extension<AgentContext>,
     headers: HeaderMap,
+    ApiJson(input): ApiJson<MemoryBackupImportDto>,
 ) -> Result<Json<MemoryImportDto>, ApiError> {
     let person = actor(&state, context, &headers).await?;
-    Ok(Json(state.memory_backup.import(&person).await?.into()))
+    let report = state
+        .memory_backup
+        .import(&person, input.branch.as_deref())
+        .await?;
+    Ok(Json(report.into()))
 }
 
 #[cfg(test)]
@@ -277,5 +353,30 @@ mod tests {
             assert_eq!(put(&api, Some(&cookie), &body).await.0, 200);
             assert_eq!(put(&api, Some(&cookie), &named).await.0, 200);
         }
+        // switching the backup on while it pushes sends memory out as well
+        let mut pushing = settings(&path, true, "origin");
+        assert_eq!(put(&api, Some(&cookie), &pushing).await.0, 200);
+        assert_eq!(put(&api, Some(&cookie), &named).await.0, 200);
+        pushing["enabled"] = json!(true);
+        let (status, json) = put(&api, None, &pushing).await;
+        assert_eq!(
+            (status, json["code"].as_str()),
+            (403, Some("command-change-needs-person"))
+        );
+        assert_eq!(json["errors"][0]["field"], "push");
+        assert_eq!(put(&api, Some(&cookie), &pushing).await.0, 200);
+        assert_eq!(put(&api, Some(&cookie), &named).await.0, 200);
+    }
+
+    #[tokio::test]
+    async fn the_branch_of_this_computer_is_named_in_the_state() {
+        let api = test_api().await;
+        let folder = nullradix_testkit::tempdir();
+        let path = folder.path().join("backup").to_string_lossy().into_owned();
+        let cookie = confirmed(&api).await;
+        let (status, saved) = put(&api, Some(&cookie), &settings(&path, false, "origin")).await;
+        assert_eq!(status, 200);
+        let branch = saved["branch"].as_str().unwrap();
+        assert!(branch.starts_with("nullradix-memory/test-pc-"), "{branch}");
     }
 }

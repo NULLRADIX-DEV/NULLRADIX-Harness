@@ -251,7 +251,10 @@ pub use memory::{
     MemoryGraphDto, MemoryGraphEdge, MemoryGraphNode, MemoryKindDto, MemoryList, MemoryOriginDto,
     MemoryScopeDto, MemoryStateDto, MemorySummaryDto, MemoryVersion, UpdateMemory, ValidityDto,
 };
-pub use memory_backup::{MemoryBackupDto, MemoryBackupSettingsDto, MemoryBackupStatusDto};
+pub use memory_backup::{
+    MemoryBackupBranchDto, MemoryBackupBranchesDto, MemoryBackupDto, MemoryBackupImportDto,
+    MemoryBackupSettingsDto, MemoryBackupStatusDto,
+};
 pub use memory_context::{
     ContextBudgetDto, ContextFormDto, ContextPartDto, ContextPreviewDto, ContextTextDto,
     SetContextBudget,
@@ -611,6 +614,7 @@ fn memory_backup_routes() -> OpenApiRouter<ApiState> {
             memory_backup::put_memory_backup
         ))
         .routes(routes!(memory_backup::run_memory_backup))
+        .routes(routes!(memory_backup::list_memory_backup_branches))
         .routes(routes!(memory_backup::import_memory_backup))
 }
 
@@ -1707,6 +1711,8 @@ pub(crate) mod tests {
                 clock: Arc::new(SystemClock),
                 signal: signal.clone(),
                 data_dir: String::from("/nullradix-test-data"),
+                host: String::from("test-pc"),
+                ids: Arc::new(UuidV7Generator),
             },
         ));
         let prompts = Arc::new(DispatcherPromptService::new(

@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_app::memory::{
-    BackupFile, BackupFolder, BackupParts, BackupSettings, MemoryActor, MemoryBackupService,
-    MemoryInput, MemoryService, PUSH_REJECTED, ScopeInput, Synced, Timing,
+    BackupBranch, BackupFile, BackupFolder, BackupParts, BackupSettings, MemoryActor,
+    MemoryBackupService, MemoryInput, MemoryService, PUSH_REJECTED, ScopeInput, Synced, Timing,
 };
 use nullradix_app::memory_sources::{MemorySourceRepository, MemorySourceService, SourceInput};
 use nullradix_app::projects::ProjectService;
@@ -31,7 +31,9 @@ struct Fake {
     /// How long a sync takes, and how many ones ended.
     delay: Mutex<Duration>,
     finished: Mutex<u64>,
-    followed: Mutex<Vec<Option<String>>>,
+    /// The branches the backup wrote, and the ones of other computers.
+    written: Mutex<Vec<String>>,
+    others: Mutex<BTreeMap<String, BTreeMap<String, String>>>,
 }
 
 #[async_trait]
@@ -47,14 +49,11 @@ impl BackupFolder for Fake {
     async fn sync(
         &self,
         _folder: &str,
-        remote: Option<&str>,
+        branch: &str,
         files: Vec<BackupFile>,
     ) -> Result<Synced, AppError> {
         *self.syncs.lock().unwrap() += 1;
-        self.followed
-            .lock()
-            .unwrap()
-            .push(remote.map(str::to_owned));
+        self.written.lock().unwrap().push(branch.to_owned());
         let delay = *self.delay.lock().unwrap();
         tokio::time::sleep(delay).await;
         *self.finished.lock().unwrap() += 1;
@@ -78,7 +77,8 @@ impl BackupFolder for Fake {
         })
     }
 
-    async fn push(&self, _folder: &str, remote: &str) -> Result<String, AppError> {
+    async fn push(&self, _folder: &str, remote: &str, branch: &str) -> Result<String, AppError> {
+        assert!(branch.starts_with("nullradix-memory/"), "{branch}");
         self.pushes.lock().unwrap().push(remote.to_owned());
         if *self.reject_push.lock().unwrap() {
             return Err(AppError::bad_gateway(PUSH_REJECTED, "the remote is ahead"));
@@ -90,16 +90,43 @@ impl BackupFolder for Fake {
         Ok(format!("{:040x}", *self.commits.lock().unwrap()))
     }
 
-    async fn read(&self, _folder: &str, _remote: &str) -> Result<Vec<BackupFile>, AppError> {
-        Ok(self
-            .files
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(path, text)| BackupFile {
-                path: path.clone(),
-                text: text.clone(),
-            })
+    async fn branches(&self, _folder: &str, _remote: &str) -> Result<Vec<BackupBranch>, AppError> {
+        let mut found = Vec::new();
+        if let Some(own) = self.written.lock().unwrap().last() {
+            let files = self.files.lock().unwrap();
+            found.push(BackupBranch {
+                name: own.trim_start_matches("nullradix-memory/").to_owned(),
+                reference: own.clone(),
+                commit: format!("{:040x}", *self.commits.lock().unwrap()),
+                committed_at: 1_000,
+                entries: files.len() as u64,
+            });
+        }
+        for (name, files) in self.others.lock().unwrap().iter() {
+            found.push(BackupBranch {
+                name: name.clone(),
+                reference: format!("nullradix-memory/{name}"),
+                commit: String::from("f"),
+                committed_at: if name.starts_with("new") {
+                    3_000
+                } else {
+                    2_000
+                },
+                entries: files.len() as u64,
+            });
+        }
+        Ok(found)
+    }
+
+    async fn read(&self, _folder: &str, reference: &str) -> Result<Vec<BackupFile>, AppError> {
+        let others = self.others.lock().unwrap();
+        let files = match others.get(reference.trim_start_matches("nullradix-memory/")) {
+            Some(files) => files.clone(),
+            None => self.files.lock().unwrap().clone(),
+        };
+        Ok(files
+            .into_iter()
+            .map(|(path, text)| BackupFile { path, text })
             .collect())
     }
 }
@@ -152,6 +179,8 @@ async fn fixture(timing: Timing) -> Fixture {
             clock: Arc::new(SystemClock),
             signal,
             data_dir: dir.path().to_string_lossy().into_owned(),
+            host: String::from("Test PC_1"),
+            ids: Arc::new(UuidV7Generator),
         })
         .with_timing(timing),
     );
@@ -351,7 +380,8 @@ async fn the_settings_refuse_a_missing_folder_the_data_folder_and_agents() {
         fx.backup.set_settings(&agent, settings(false)).await.err(),
         fx.backup.state(&agent).await.err(),
         fx.backup.run_now(&agent).await.err(),
-        fx.backup.import(&agent).await.err(),
+        fx.backup.import(&agent, None).await.err(),
+        fx.backup.branches(&agent).await.err(),
     ] {
         assert_eq!(result.unwrap().code(), "decision-needs-person");
     }
@@ -431,9 +461,50 @@ async fn an_import_from_the_backup_restores_entries_and_a_second_one_changes_not
         .lock()
         .unwrap()
         .insert(String::from("notes.md"), String::from("# hello"));
-    let same = fx.backup.import(&PERSON).await.unwrap();
+    // nobody else has a branch: the default import never takes this computer's own
+    let error = fx.backup.import(&PERSON, None).await.unwrap_err();
+    assert_eq!(error.code(), "memory-backup-invalid");
+    let own = fx.backup.state(&PERSON).await.unwrap().branch;
+    let name = own.trim_start_matches("nullradix-memory/").to_owned();
+    assert!(name.starts_with("test-pc-1-"), "{name}");
+    let held = fx.fake.files.lock().unwrap().clone();
+    let stale: BTreeMap<String, String> = held
+        .iter()
+        .filter(|(path, _)| path.as_str() != "notes.md")
+        .map(|(path, text)| (path.clone(), text.clone()))
+        .collect();
+    // the files of two other computers: the newer one holds the entries, the older one nothing
+    fx.fake
+        .others
+        .lock()
+        .unwrap()
+        .insert(String::from("old-0000aaaa"), BTreeMap::new());
+    fx.fake
+        .others
+        .lock()
+        .unwrap()
+        .insert(String::from("new-0000bbbb"), held);
+    let listed = fx.backup.branches(&PERSON).await.unwrap();
+    assert_eq!(listed.own, name);
+    assert_eq!(listed.items.len(), 3);
+    assert_eq!(listed.items[0].name, "new-0000bbbb", "newest first");
+    let same = fx.backup.import(&PERSON, None).await.unwrap();
     assert_eq!((same.added, same.updated, same.unchanged), (0, 0, 2));
     assert_eq!(same.skipped, 1);
+    // a chosen branch is the one that is read, an empty one imports nothing
+    let nothing = fx
+        .backup
+        .import(&PERSON, Some("old-0000aaaa"))
+        .await
+        .unwrap();
+    assert_eq!(
+        (nothing.added, nothing.updated, nothing.unchanged),
+        (0, 0, 0)
+    );
+    let unknown = fx.backup.import(&PERSON, Some("gone-1")).await.unwrap_err();
+    assert_eq!(unknown.code(), "memory-backup-invalid");
+    let bad = fx.backup.import(&PERSON, Some("../x")).await.unwrap_err();
+    assert_eq!(bad.code(), "memory-backup-invalid");
     let version = fx
         .memory
         .get(&PERSON, &one)
@@ -443,7 +514,9 @@ async fn an_import_from_the_backup_restores_entries_and_a_second_one_changes_not
         .record()
         .version;
     fx.memory.delete(&PERSON, &one, version).await.unwrap();
-    let back = fx.backup.import(&PERSON).await.unwrap();
+    // the own branch is read only when it is asked for
+    *fx.fake.files.lock().unwrap() = stale;
+    let back = fx.backup.import(&PERSON, Some(&name)).await.unwrap();
     assert_eq!((back.added, back.updated, back.unchanged), (1, 0, 1));
     let restored = fx.memory.get(&PERSON, &one).await.unwrap();
     assert_eq!(restored.entry.record().title, "Rule one");
@@ -538,7 +611,8 @@ async fn a_running_backup_finishes_when_the_daemon_stops() {
 }
 
 #[tokio::test]
-async fn a_push_the_remote_rejected_is_not_tried_again_by_the_clock_and_follows_the_remote() {
+async fn a_push_the_remote_rejected_is_not_tried_again_by_the_clock_and_always_writes_the_same_branch()
+ {
     let timing = Timing {
         debounce: Duration::from_millis(100),
         debounce_max: Duration::from_secs(5),
@@ -579,10 +653,8 @@ async fn a_push_the_remote_rejected_is_not_tried_again_by_the_clock_and_follows_
     assert!(wait_for(|| *fx.fake.syncs.lock().unwrap() >= 3).await);
     stop.cancel();
     task.await.unwrap();
-    let followed = fx.fake.followed.lock().unwrap().clone();
-    assert!(
-        followed
-            .iter()
-            .all(|remote| remote.as_deref() == Some("origin"))
-    );
+    let written = fx.fake.written.lock().unwrap().clone();
+    // every backup went to the same branch of this computer
+    assert!(written.windows(2).all(|pair| pair[0] == pair[1]));
+    assert!(written[0].starts_with("nullradix-memory/test-pc-1-"));
 }

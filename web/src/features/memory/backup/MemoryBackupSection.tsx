@@ -16,11 +16,13 @@ import { useSectionLabel } from '../../settings/sectionContext';
 import { useUnsavedChanges } from '../../settings/unsaved';
 import { MEMORY_BACKUP_LABEL } from './labels';
 import {
+  memoryBackupBranchesQuery,
   memoryBackupQuery,
   useImportMemoryBackup,
   useRunMemoryBackup,
   useSaveMemoryBackup,
   type MemoryBackup,
+  type MemoryBackupBranches,
   type MemoryBackupSettings,
   type MemoryBackupStatus,
 } from './queries';
@@ -34,7 +36,7 @@ const MESSAGES = {
   'memory-backup-invalid': 'The settings do not fit.',
   'memory-backup-push-failed': 'The commit is made, but the push failed.',
   'memory-backup-push-rejected':
-    'The remote branch has commits from another computer. Import from the backup first.',
+    'The remote has a branch of the same name with other commits. Two computers share one name; remove that branch on the remote.',
 };
 
 function whenText(millis: number): string {
@@ -109,6 +111,58 @@ function Status({ status }: { status: MemoryBackupStatus }) {
   );
 }
 
+// The branch to import: the one picked, else the newest of another computer.
+function chosenBranch(branches: MemoryBackupBranches | undefined, picked: string | null) {
+  if (branches === undefined) return null;
+  if (picked !== null && branches.items.some((item) => item.name === picked)) return picked;
+  return branches.items.find((item) => !item.own)?.name ?? null;
+}
+
+function BranchChoice({
+  branches,
+  pending,
+  failed,
+  chosen,
+  onChoose,
+}: {
+  branches: MemoryBackupBranches | undefined;
+  pending: boolean;
+  failed: boolean;
+  chosen: string | null;
+  onChoose: (name: string) => void;
+}) {
+  if (pending) return <p className="muted">Fetching the branches from the remote.</p>;
+  if (failed || branches === undefined) {
+    return <p className="form-error">Could not list the branches.</p>;
+  }
+  if (branches.items.length === 0) {
+    return <p className="muted">No computer has a backup branch in this folder yet.</p>;
+  }
+  const picked = chosenBranch(branches, chosen);
+  return (
+    <fieldset className="memory-backup-branches">
+      <legend className="muted">Backup branches</legend>
+      {branches.items.map((item) => (
+        <label key={item.name}>
+          <input
+            type="radio"
+            name="memory-backup-branch"
+            checked={picked === item.name}
+            onChange={() => {
+              onChoose(item.name);
+            }}
+          />
+          <span className="mono">{item.name}</span>
+          <span className="muted">
+            {item.own ? 'this computer, ' : ''}
+            {`${String(item.entries)} entries, ${whenText(item.lastCommitAt)}`}
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 function Form({ backup }: { backup: MemoryBackup }) {
   const save = useSaveMemoryBackup();
   const run = useRunMemoryBackup();
@@ -116,6 +170,8 @@ function Form({ backup }: { backup: MemoryBackup }) {
   const stored = backup.settings;
   const [draft, setDraft] = useState(stored);
   const [asking, setAsking] = useState(false);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const branches = useQuery(memoryBackupBranchesQuery(asking));
   const dirty = !sameSettings(draft, stored);
   useUnsavedChanges(dirty);
   const path = draft.path ?? '';
@@ -142,7 +198,7 @@ function Form({ backup }: { backup: MemoryBackup }) {
         <SettingRow
           wide
           label={MEMORY_BACKUP_LABEL.folder}
-          hint="A git work tree, or an empty or new folder that NULLRADIX turns into one. Commits go to the branch nullradix-memory, one file per entry; your branches, index and working tree are not touched."
+          hint="A git work tree, or an empty or new folder that NULLRADIX turns into one. Commits go to the branch of this computer, nullradix-memory/<computer>, one file per entry; your branches, index and working tree are not touched."
           error={fieldError(save.error, 'path')}
         >
           {(control) => (
@@ -173,7 +229,7 @@ function Form({ backup }: { backup: MemoryBackup }) {
         </SettingRow>
         <SettingRow
           label={MEMORY_BACKUP_LABEL.push}
-          hint="Off: nothing leaves this computer. On: only the branch nullradix-memory is pushed to the remote, no hooks run. Two computers share that branch."
+          hint="Off: nothing leaves this computer. On: only the branch of this computer is pushed to the remote, no hooks run. Each computer pushes its own branch."
         >
           {(control) => (
             <Switch
@@ -227,17 +283,25 @@ function Form({ backup }: { backup: MemoryBackup }) {
       {asking && (
         <div role="group" aria-label="Confirm the import" className="memory-backup-confirm">
           <p>
-            Import the entries of the branch nullradix-memory? Entries with the same id are updated,
-            the others are added. A file that cannot be imported is skipped.
+            Choose the computer whose backup to import. The entries become active and reach prompts
+            like any import; entries with the same id are updated, the others are added. A file that
+            cannot be imported is skipped.
           </p>
+          <BranchChoice
+            branches={branches.data}
+            pending={branches.isPending}
+            failed={branches.isError}
+            chosen={chosen}
+            onChoose={setChosen}
+          />
           <div className="form-row">
             <Button
               type="button"
               variant="primary"
-              disabled={busy}
+              disabled={busy || chosenBranch(branches.data, chosen) === null}
               onClick={() => {
                 setAsking(false);
-                restore.mutate();
+                restore.mutate(chosenBranch(branches.data, chosen));
               }}
             >
               Import now
@@ -246,6 +310,7 @@ function Form({ backup }: { backup: MemoryBackup }) {
               type="button"
               onClick={() => {
                 setAsking(false);
+                setChosen(null);
               }}
             >
               Cancel
@@ -279,9 +344,10 @@ export function MemoryBackupSection() {
   return (
     <Panel as="section" className="panel page-section settings-card" {...label}>
       <p className="muted">
-        Commits your memory as Markdown files, one per entry, to the branch nullradix-memory of a
-        git repository you name. On another computer, name a clone of that repository and import; it
-        reads the branch from the remote, and the entries go through the normal import.
+        Commits your memory as Markdown files, one per entry, to a branch of this computer in a git
+        repository you name: {backup.data?.branch ?? 'nullradix-memory/<computer>'}. Each computer
+        has its own branch. On another computer, name a clone of that repository and import the
+        branch of the computer you want.
       </p>
       {backup.isPending && (
         <SkeletonGroup label="memory backup" className="skeleton-stack">

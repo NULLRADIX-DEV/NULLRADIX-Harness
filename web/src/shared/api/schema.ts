@@ -937,6 +937,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/memory/backup/branches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Fetches the backup branches of the remote, which may take a while, and lists them with the local ones, newest first. */
+        get: operations["list_memory_backup_branches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/memory/backup/import": {
         parameters: {
             query?: never;
@@ -5822,10 +5839,40 @@ export interface components {
             /** @description Key of the project; none for General. */
             projectKey?: string | null;
         };
+        /** @description The backup branch of one computer. */
+        MemoryBackupBranchDto: {
+            /**
+             * Format: int64
+             * @description Entry files in it.
+             */
+            entries: number;
+            /**
+             * Format: int64
+             * @description Unix milliseconds of its newest commit.
+             */
+            lastCommitAt: number;
+            /** @description The computer: the name of its branch after `nullradix-memory/`. */
+            name: string;
+            /** @description This is the branch of this computer. */
+            own: boolean;
+        };
+        /** @description The backup branches of the folder, newest first. */
+        MemoryBackupBranchesDto: {
+            items: components["schemas"]["MemoryBackupBranchDto"][];
+            /** @description The name of this computer. */
+            own: string;
+        };
         /** @description Settings and status of the backup. */
         MemoryBackupDto: {
+            /** @description The branch only this computer writes: `nullradix-memory/` and the name of this computer. */
+            branch: string;
             settings: components["schemas"]["MemoryBackupSettingsDto"];
             status: components["schemas"]["MemoryBackupStatusDto"];
+        };
+        /** @description Which branch to import. */
+        MemoryBackupImportDto: {
+            /** @description The name of a computer; without it the newest branch of another computer. */
+            branch?: string | null;
         };
         /** @description What the person set for the backup. */
         MemoryBackupSettingsDto: {
@@ -12569,7 +12616,7 @@ export interface operations {
             };
         };
     };
-    import_memory_backup: {
+    list_memory_backup_branches: {
         parameters: {
             query?: never;
             header?: never;
@@ -12578,7 +12625,65 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The files of the branch nullradix-memory, from the remote branch when it can be fetched, are imported like any Markdown export: entries are updated by id and the others added. Each file is one unit: one that fails counts as skipped and the rest go on */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryBackupBranchesDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-backup-running`: a backup or import is running right now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-backup-invalid`: no folder is named */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    import_memory_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryBackupImportDto"];
+            };
+        };
+        responses: {
+            /** @description The files of the chosen branch nullradix-memory/<computer> are imported like any Markdown export: entries are updated by id and the others added as active. Without a branch it is the newest of another computer, never this one's. Each file is one unit: one that fails counts as skipped and the rest go on */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12613,7 +12718,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `memory-backup-invalid`: no folder is named, or the branch does not exist yet */
+            /** @description `memory-backup-invalid`: no folder is named, or no such branch */
             422: {
                 headers: {
                     [name: string]: unknown;

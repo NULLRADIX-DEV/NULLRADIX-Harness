@@ -509,7 +509,7 @@
           "grep",
           "--quiet",
           "memory",
-          "nullradix-memory",
+          "nullradix-memory/test-pc-01234567",
           "--",
           ":(glob)General/answer-short-*.md"
         ],
@@ -553,7 +553,7 @@
           "grep",
           "--quiet",
           "memory",
-          "nullradix-memory",
+          "nullradix-memory/test-pc-01234567",
           "--",
           ":(glob)ARC/ports-*.md"
         ],
@@ -597,7 +597,7 @@
           "grep",
           "--quiet",
           "memory",
-          "nullradix-memory",
+          "nullradix-memory/test-pc-01234567",
           "--",
           ":(glob)ARC/old-idea-*.md"
         ],
@@ -676,6 +676,130 @@
     "wait": "/api/v1/runs/<ID-8>"
   },
   {
+    "name": "the state names the branch of this computer",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/backup"
+    },
+    "response": {
+      "json": {
+        "branch": "nullradix-memory/test-pc-01234567",
+        "settings": {
+          "enabled": false,
+          "path": "<WORK>/backup",
+          "push": false,
+          "remote": "origin"
+        },
+        "status": {
+          "entries": 2,
+          "lastCommit": "<COMMIT>",
+          "lastCommitAt": "<TIME>",
+          "lastError": null,
+          "lastPushAt": null,
+          "lastRunAt": "<TIME>",
+          "pending": false,
+          "running": false,
+          "skippedSecrets": 0
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "no other computer has backed up: the default import has no branch to take",
+    "request": {
+      "body": {
+        "branch": null
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/backup/import"
+    },
+    "response": {
+      "json": {
+        "code": "memory-backup-invalid",
+        "detail": "no such backup branch; another computer has to back up and push first",
+        "errors": [
+          {
+            "field": "branch",
+            "message": "no such backup branch; another computer has to back up and push first"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-backup-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "another computer backed up its own branch",
+    "request": {
+      "body": {
+        "args": [
+          "branch",
+          "nullradix-memory/laptop-2222bbbb",
+          "nullradix-memory/test-pc-01234567"
+        ],
+        "cwd": "<WORK>/backup",
+        "label": "another computer backed up its own branch",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-9>",
+        "label": "another computer backed up its own branch",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-9>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "another computer backed up its own branch: done",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-9>"
+  },
+  {
+    "name": "both branches are listed",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/backup/branches"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "entries": 2,
+            "lastCommitAt": "<TIME>",
+            "name": "laptop-2222bbbb",
+            "own": false
+          },
+          {
+            "entries": 2,
+            "lastCommitAt": "<TIME>",
+            "name": "test-pc-01234567",
+            "own": true
+          }
+        ],
+        "own": "test-pc-01234567"
+      },
+      "status": 200
+    }
+  },
+  {
     "name": "delete the General entry",
     "request": {
       "method": "DELETE",
@@ -688,6 +812,9 @@
   {
     "name": "an agent may not import",
     "request": {
+      "body": {
+        "branch": null
+      },
       "headers": {
         "X-Nullradix-Session": "s-1"
       },
@@ -708,6 +835,9 @@
   {
     "name": "import from the backup brings it back",
     "request": {
+      "body": {
+        "branch": null
+      },
       "method": "POST",
       "path": "/api/v1/memory/backup/import"
     },
@@ -725,6 +855,55 @@
   {
     "name": "a second import changes nothing",
     "request": {
+      "body": {
+        "branch": null
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/backup/import"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "skipped": 0,
+        "skippedSecrets": 0,
+        "unchanged": 2,
+        "updated": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a branch that does not exist is refused",
+    "request": {
+      "body": {
+        "branch": "gone-0000dead"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/backup/import"
+    },
+    "response": {
+      "json": {
+        "code": "memory-backup-invalid",
+        "detail": "no such backup branch; another computer has to back up and push first",
+        "errors": [
+          {
+            "field": "branch",
+            "message": "no such backup branch; another computer has to back up and push first"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-backup-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "the own branch is imported only when it is chosen",
+    "request": {
+      "body": {
+        "branch": "test-pc-01234567"
+      },
       "method": "POST",
       "path": "/api/v1/memory/backup/import"
     },
@@ -799,7 +978,7 @@
           "grep",
           "--quiet",
           "memory",
-          "nullradix-memory",
+          "nullradix-memory/test-pc-01234567",
           "--",
           ":(glob)ARC/ports-*.md"
         ],
@@ -818,14 +997,14 @@
         "error": null,
         "exitCode": null,
         "finishedAt": null,
-        "id": "<ID-9>",
+        "id": "<ID-10>",
         "label": "the file of the deleted entry is gone",
         "result": null,
         "startedAt": "<TIME>",
         "status": "running",
         "version": 2
       },
-      "location": "/api/v1/runs/<ID-9>",
+      "location": "/api/v1/runs/<ID-10>",
       "status": 201
     }
   },
@@ -833,7 +1012,7 @@
     "field": "status",
     "name": "the file of the deleted entry is gone: missing",
     "reached": "failed",
-    "wait": "/api/v1/runs/<ID-9>"
+    "wait": "/api/v1/runs/<ID-10>"
   },
   {
     "name": "the file of the restored entry is still there",
@@ -843,7 +1022,7 @@
           "grep",
           "--quiet",
           "memory",
-          "nullradix-memory",
+          "nullradix-memory/test-pc-01234567",
           "--",
           ":(glob)General/answer-short-*.md"
         ],
@@ -862,14 +1041,14 @@
         "error": null,
         "exitCode": null,
         "finishedAt": null,
-        "id": "<ID-10>",
+        "id": "<ID-11>",
         "label": "the file of the restored entry is still there",
         "result": null,
         "startedAt": "<TIME>",
         "status": "running",
         "version": 2
       },
-      "location": "/api/v1/runs/<ID-10>",
+      "location": "/api/v1/runs/<ID-11>",
       "status": 201
     }
   },
@@ -877,7 +1056,7 @@
     "field": "status",
     "name": "the file of the restored entry is still there: found",
     "reached": "succeeded",
-    "wait": "/api/v1/runs/<ID-10>"
+    "wait": "/api/v1/runs/<ID-11>"
   },
   {
     "name": "turn the push on for a remote that does not exist",
