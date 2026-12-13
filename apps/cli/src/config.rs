@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn the_web_ui_is_found_in_every_install_layout() {
-        let root = tempfile::tempdir().unwrap();
+        let root = nullradix_testkit::tempdir();
         let layouts = [
             ("archive", "web"),
             ("NULLRADIX.app/Contents/MacOS", "../Resources/web"),
@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn uses_profile_defaults_without_a_config_file() {
-        let home = tempfile::tempdir().unwrap();
+        let home = nullradix_testkit::tempdir();
         let release =
             Config::load(Profile::Release, Some(home.path()), Overrides::default()).unwrap();
         let dev = Config::load(Profile::Dev, Some(home.path()), Overrides::default()).unwrap();
@@ -337,7 +337,7 @@ mod tests {
 
     #[test]
     fn config_file_overrides_defaults_and_flags_override_the_file() {
-        let home = tempfile::tempdir().unwrap();
+        let home = nullradix_testkit::tempdir();
         write_config(
             home.path(),
             "[server]\nbind = \"0.0.0.0\"\nport = 9000\n[log]\nfilter = \"debug\"\n",
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn allows_configured_hosts_and_a_specific_bind_address() {
-        let home = tempfile::tempdir().unwrap();
+        let home = nullradix_testkit::tempdir();
         write_config(
             home.path(),
             "[server]
@@ -377,7 +377,7 @@ allowed_hosts = [\"workbench.lan\"]
 
     #[test]
     fn network_shares_are_read_from_the_server_section_and_empty_by_default() {
-        let home = tempfile::tempdir().unwrap();
+        let home = nullradix_testkit::tempdir();
         let load = || Config::load(Profile::Release, Some(home.path()), Overrides::default());
         assert_eq!(load().unwrap().network_shares, Vec::<String>::new());
         write_config(
@@ -394,7 +394,7 @@ network_shares = [\"fileserver\", \"NAS.lan\"]
 
     #[test]
     fn web_dir_comes_from_flags_then_file_then_bundle() {
-        let home = tempfile::tempdir().unwrap();
+        let home = nullradix_testkit::tempdir();
         let bundled = Some(PathBuf::from("bundle/web"));
         let merged = |file: &str, flag: Option<&str>| {
             let file: FileConfig = toml::from_str(file).unwrap();
@@ -428,7 +428,7 @@ dir = \"site\"
 
     #[test]
     fn rejects_unknown_keys() {
-        let home = tempfile::tempdir().unwrap();
+        let home = nullradix_testkit::tempdir();
         write_config(home.path(), "[server]\nprot = 1\n");
         let error =
             Config::load(Profile::Release, Some(home.path()), Overrides::default()).unwrap_err();

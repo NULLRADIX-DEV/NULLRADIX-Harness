@@ -22,11 +22,11 @@ struct Fixture {
     store: Arc<Store>,
     project: Id<Project>,
     board: Id<Board>,
-    _dir: tempfile::TempDir,
+    _dir: nullradix_testkit::TestDir,
 }
 
 async fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let store = Arc::new(Store::open(&dir.path().join("nullradix.db")).await.unwrap());
     let signal = ChangeSignal::new();
     let projects = ProjectService::new(
@@ -197,6 +197,7 @@ async fn bodies_with_marker_lines_and_backslashes_survive_export_and_import() {
     let again = fx.memory.import(&PERSON, text.into_bytes()).await.unwrap();
     assert_eq!(again.unchanged, TRICKY.len() as u64);
     assert_eq!(again.added + again.updated + again.skipped, 0);
+    fx.store.close().await;
 }
 
 #[tokio::test]

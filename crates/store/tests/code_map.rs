@@ -731,7 +731,7 @@ async fn a_repository_without_a_local_checkout_is_not_indexed() {
 
 #[tokio::test]
 async fn a_checkout_that_moved_is_indexed_from_nothing() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let database = dir.path().join("nullradix.db");
     let store = Arc::new(Store::open(&database).await.unwrap());
     let runner = local_runner(&store).await;
@@ -916,7 +916,7 @@ async fn requests_are_served_one_repository_at_a_time() {
 
 #[tokio::test]
 async fn the_real_walker_and_parser_index_a_checkout_on_disk() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let root = dir.path();
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
@@ -1023,7 +1023,7 @@ async fn this_repository_can_be_indexed() {
         .and_then(Path::parent)
         .unwrap()
         .to_path_buf();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let store = Arc::new(Store::open(&dir.path().join("nullradix.db")).await.unwrap());
     let runner = local_runner(&store).await;
     let service = CodeMapService::new(CodeMapParts {
@@ -1556,7 +1556,7 @@ async fn a_restart_walks_again_after_a_failed_run() {
 
 #[tokio::test]
 async fn a_restart_walks_again_when_the_checkout_lies_elsewhere() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let database = dir.path().join("nullradix.db");
     let store = Arc::new(Store::open(&database).await.unwrap());
     let mut h = harness_over(store, Duration::from_hours(1)).await;
@@ -1592,7 +1592,7 @@ async fn file_harness(dir: &Path) -> (Harness, std::path::PathBuf) {
 
 #[tokio::test]
 async fn an_index_moved_to_another_folder_drops_its_files_in_bounded_parts() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let (mut h, database) = file_harness(dir.path()).await;
     let flaky = with_flaky(&mut h);
     let repository = many_files(&h).await;
@@ -1612,7 +1612,7 @@ async fn an_index_moved_to_another_folder_drops_its_files_in_bounded_parts() {
 
 #[tokio::test]
 async fn a_stop_while_an_index_is_emptied_leaves_it_unfinished_and_the_next_run_completes_it() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let (mut h, database) = file_harness(dir.path()).await;
     let flaky = with_flaky(&mut h);
     let repository = many_files(&h).await;

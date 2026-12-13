@@ -321,8 +321,8 @@ mod tests {
     }
 
     /// A config folder with its transcripts and the reads possibly using them.
-    fn setup() -> (tempfile::TempDir, PathBuf, Arc<Transcripts>) {
-        let dir = tempfile::tempdir().unwrap();
+    fn setup() -> (nullradix_testkit::TestDir, PathBuf, Arc<Transcripts>) {
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("claude");
         let folder = root.join("projects").join("demo");
         fs::create_dir_all(&folder).unwrap();
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn a_growing_file_is_read_only_in_its_new_part() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let path = dir.path().join("s.jsonl");
         let content = fixtures::transcript();
         let middle = content.len() / 2;
@@ -356,7 +356,7 @@ mod tests {
 
     #[test]
     fn a_first_full_read_blocks_no_other_transcript() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (slow, quick) = (
             dir.path().join("slow.jsonl"),
             dir.path().join("quick.jsonl"),
@@ -386,7 +386,7 @@ mod tests {
 
     #[test]
     fn old_scans_make_room_and_a_vanished_file_starts_over() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let cache = ScanCache::default();
         for number in 0..=MAX_SCANS {
             let path = dir.path().join(format!("{number}.jsonl"));

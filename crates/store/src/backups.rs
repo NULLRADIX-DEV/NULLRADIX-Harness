@@ -644,7 +644,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_snapshot_is_a_checked_plain_copy_and_writers_go_on() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (store, _) = file_store(dir.path()).await;
         write_project(&store, "ARC").await;
         let folder = dir.path().join("backups");
@@ -685,7 +685,7 @@ mod tests {
 
     #[tokio::test]
     async fn checks_tell_damaged_foreign_unfinished_and_newer_files() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let text = dir.path().join("notes.db");
         fs::write(&text, b"just some text, no database").unwrap();
         assert!(matches!(
@@ -750,7 +750,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_damaged_page_fails_the_integrity_check() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (store, path) = file_store(dir.path()).await;
         for key in ["AAA", "BBB", "CCC"] {
             write_project(&store, key).await;
@@ -773,7 +773,7 @@ mod tests {
 
     #[tokio::test]
     async fn staging_copies_and_checks_the_copy() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (store, path) = file_store(dir.path()).await;
         store.checkpoint().await.unwrap();
         let staged = dir.path().join("restore").join("restore.db");
@@ -790,7 +790,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_log_that_cannot_be_looked_at_fails_the_stage() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (store, path) = file_store(dir.path()).await;
         store.checkpoint().await.unwrap();
         // the longest name a folder takes: the name of its log is one too long to look at
@@ -804,7 +804,7 @@ mod tests {
 
     #[tokio::test]
     async fn lists_only_backup_names_and_a_missing_folder_is_empty() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let store = Store::in_memory().await.unwrap();
         let folder = dir.path().join("backups");
         assert_eq!(store.list(&folder).await.unwrap(), Vec::new());
@@ -888,7 +888,7 @@ mod tests {
 
     #[tokio::test]
     async fn pending_migrations_are_seen_before_opening() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let path = dir.path().join("nullradix.db");
         assert!(Store::open_unmigrated(&path).await.unwrap().is_none());
         let pool = SqlitePoolOptions::new()
@@ -918,7 +918,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_restore_round_trip_brings_old_data_back_and_migrates_it() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let path = dir.path().join("nullradix.db");
         // an older release wrote the backup
         let pool = SqlitePoolOptions::new()
@@ -974,7 +974,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_swap_puts_the_old_database_back_with_its_unmerged_writes() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let path = dir.path().join("nullradix.db");
         let store = Store::open(&path).await.unwrap();
         write_project(&store, "KEEP").await;
@@ -1002,7 +1002,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_folder_is_marked_once_and_read_after() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let store = Store::in_memory().await.unwrap();
         let folder = dir.path().join("backups");
         assert_eq!(
@@ -1019,7 +1019,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_backup_before_migrating_is_remembered_per_schema() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let path = dir.path().join("nullradix.db");
         crate::testing::database_behind(&path).await.unwrap();
         let old = Store::open_unmigrated(&path).await.unwrap().unwrap();
@@ -1037,7 +1037,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_open_lets_go_of_the_file() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let path = dir.path().join("nullradix.db");
         crate::testing::database_behind(&path).await.unwrap();
         // a writer that holds the lock makes the pending migration fail, not the connect
@@ -1064,7 +1064,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_copy_cut_short_is_removed_by_the_next_backup() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (store, _) = file_store(dir.path()).await;
         let folder = dir.path().join("backups");
         fs::create_dir_all(&folder).unwrap();
@@ -1087,7 +1087,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_file_with_a_hot_log_is_staged_with_its_last_writes() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let source = dir.path().join("live").join("nullradix.db");
         fs::create_dir_all(source.parent().unwrap()).unwrap();
         let store = Store::open(&source).await.unwrap();
@@ -1115,7 +1115,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_symlink_is_no_backup_file() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let store = Store::in_memory().await.unwrap();
         let target = dir.path().join("target.db");
         fs::write(&target, b"x").unwrap();
@@ -1129,7 +1129,7 @@ mod tests {
     #[tokio::test]
     async fn copies_and_their_folder_are_private_to_the_owner() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (store, path) = file_store(dir.path()).await;
         let folder = dir.path().join("chosen").join("backups");
         let file = name(BackupReason::Manual);
@@ -1147,7 +1147,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_checkpoint_with_a_reader_in_the_way_fails() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (store, path) = file_store(dir.path()).await;
         write_project(&store, "AAA").await;
         let reader = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&path))
@@ -1173,7 +1173,7 @@ mod tests {
     async fn a_snapshot_leaves_the_code_map_out_and_a_restored_database_indexes_again() {
         use nullradix_app::code_map::CodeIndexRepository;
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (store, _) = file_store(dir.path()).await;
         write_project(&store, "ARC").await;
         let repository = uuid::Uuid::from_u128(1);
@@ -1254,7 +1254,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_copy_of_a_database_before_the_code_map_is_taken_as_it_is() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let path = dir.path().join("nullradix.db");
         let pool = SqlitePoolOptions::new()
             .max_connections(1)

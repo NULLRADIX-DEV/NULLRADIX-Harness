@@ -211,7 +211,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_detached_worktree_has_the_plugin_and_stays_clean() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = repository(dir.path());
         let at = git_sync(&root, &["rev-parse", "HEAD"]);
         let created = LocalDetached::new(Some(crate::plugin::tests::ID.to_owned()))
@@ -223,7 +223,7 @@ mod tests {
 
     #[tokio::test]
     async fn adds_a_detached_folder_beside_the_checkout_and_removes_only_it() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = repository(dir.path());
         let first = git_sync(&root, &["rev-parse", "HEAD"]);
         git_sync(&root, &["commit", "-q", "--allow-empty", "-m", "two"]);
@@ -266,7 +266,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_rest_of_an_earlier_run_is_replaced() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = repository(dir.path());
         let first = created_path(
             LocalDetached::new(None)
@@ -287,7 +287,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_folder_that_is_not_a_worktree_stays_and_is_reported_busy() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = repository(dir.path());
         let place = dir
             .path()
@@ -308,7 +308,7 @@ mod tests {
 
     #[tokio::test]
     async fn folders_outside_the_expected_place_are_never_removed() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = repository(dir.path());
         let remove = |path: String| DetachedRemove {
             root: text(&root),
@@ -337,7 +337,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_missing_folder_counts_as_removed_and_its_entry_is_pruned() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = repository(dir.path());
         let path = created_path(
             LocalDetached::new(None)
@@ -360,7 +360,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_ref_that_looks_like_an_option_is_refused_before_git_runs() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = repository(dir.path());
         let error = LocalDetached::new(None)
             .create(&create(&root, "ARC-Q0005", "--orphan"))
@@ -372,7 +372,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_ref_that_does_not_exist_fails_and_leaves_no_folder() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = repository(dir.path());
         let error = LocalDetached::new(None)
             .create(&create(&root, "ARC-Q0006", "nope"))
@@ -389,7 +389,7 @@ mod tests {
 
     #[tokio::test]
     async fn plan_and_research_folders_are_listed_apart() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = repository(dir.path());
         let research = created_path(
             LocalDetached::new(None)
@@ -438,7 +438,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_root_behind_a_link_lists_the_folders_in_the_spelling_of_the_runs() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let base = fs::canonicalize(dir.path()).unwrap();
         let base = PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
         let real = base.join("real");

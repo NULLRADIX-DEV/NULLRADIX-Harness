@@ -650,7 +650,7 @@ async fn tickets_in_a_repository(f: &Fixture, titles: &[&str]) -> uuid::Uuid {
 
 #[tokio::test]
 async fn sessions_in_the_worktree_of_an_in_progress_ticket_are_linked_to_it() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let path = dir.path().join("nullradix.db");
     let f = fixture_on(Arc::new(Store::open(&path).await.unwrap())).await;
     let raw = Raw::open(&path).await;

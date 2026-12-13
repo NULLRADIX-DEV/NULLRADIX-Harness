@@ -208,7 +208,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_image_is_written_once_and_read_back() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let images = FolderImages::new(dir.path().join("images"));
         let png = name(PNG);
         assert_eq!(images.get(&png).await.unwrap(), None);
@@ -224,7 +224,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_full_folder_refuses_by_count_and_by_bytes_but_keeps_what_it_has() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let by_count = FolderImages::with_budget(dir.path().join("count"), 1024, 1, DiskUsage);
         by_count.put(&name(PNG), PNG.to_vec()).await.unwrap();
         let refused = by_count.put(&name(JPEG), JPEG.to_vec()).await;
@@ -242,7 +242,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_part_left_by_a_broken_write_is_no_image_and_goes_with_the_next_write() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let folder = dir.path().join("images");
         std::fs::create_dir_all(&folder).unwrap();
         let png = name(PNG);
@@ -257,7 +257,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_file_larger_than_an_image_may_be_is_never_read() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let folder = dir.path().join("images");
         std::fs::create_dir_all(&folder).unwrap();
         let png = name(PNG);
@@ -285,7 +285,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn two_uploads_never_both_pass_the_budget_check() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (checked_tx, checked) = std::sync::mpsc::channel::<()>();
         let (release, release_rx) = std::sync::mpsc::channel::<()>();
         let held = HeldUsage {
@@ -331,7 +331,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_sweep_removes_only_old_images_no_text_names() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let folder = dir.path().join("images");
         let images = FolderImages::new(folder.clone());
         let (png, jpeg) = (name(PNG), name(JPEG));
@@ -362,7 +362,7 @@ mod tests {
 
     #[tokio::test]
     async fn pasting_an_old_image_again_starts_its_grace_anew() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let folder = dir.path().join("images");
         let images = FolderImages::new(folder.clone());
         let png = name(PNG);

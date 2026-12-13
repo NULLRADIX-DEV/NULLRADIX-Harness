@@ -55,6 +55,11 @@ const RULES: &[Rule] = &[
         forbidden: &["sqlx"],
     },
     Rule {
+        package: "nullradix-testkit",
+        internal: &[],
+        forbidden: &["sqlx", "axum", "tokio"],
+    },
+    Rule {
         package: OS,
         internal: &[],
         forbidden: &["sqlx", "axum"],

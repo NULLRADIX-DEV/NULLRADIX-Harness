@@ -597,7 +597,7 @@ mod tests {
     #[tokio::test]
     async fn the_detail_reads_the_transcript_the_hooks_named() {
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let cwd = dir.path().to_string_lossy().replace('\\', "/");
         let folder = transcript_root()
             .join("projects")

@@ -419,7 +419,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_main_checkout_on_main_has_no_scope() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = repository(dir.path());
         fs::write(root.join("old.txt"), "changed\n").unwrap();
         assert_eq!(scope(&root).await.unwrap(), None);
@@ -429,7 +429,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_worktree_compares_with_the_merge_base_with_new_files() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = repository(dir.path());
         let tree = worktree(&root, "wt-1");
         fs::write(tree.join("old.txt"), "a\nB\nc\n").unwrap();
@@ -483,7 +483,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_own_branch_in_the_main_checkout_counts_too() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = repository(dir.path());
         git(&root, &["checkout", "-q", "-b", "ticket/x"]);
         fs::write(root.join("t.txt"), "t").unwrap();
@@ -498,7 +498,7 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_paths_outside_and_files_not_changed() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = repository(dir.path());
         let tree = worktree(&root, "wt-2");
         let found = scope(&tree).await.unwrap().unwrap();
@@ -526,7 +526,7 @@ mod tests {
 
     #[tokio::test]
     async fn paths_are_taken_literally_not_as_patterns() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = repository(dir.path());
         fs::write(root.join("a[1].txt"), "x\n").unwrap();
         fs::write(root.join("a1.txt"), "y\n").unwrap();
@@ -553,7 +553,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_huge_new_file_is_read_only_up_to_the_cap() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = repository(dir.path());
         let tree = worktree(&root, "wt-big");
         let line = "0123456789abcdef0123456789abcdef\n";
@@ -578,7 +578,7 @@ mod tests {
 
     #[test]
     fn a_stopped_read_gives_up_and_files_that_are_no_files_read_nothing() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         fs::write(dir.path().join("a.txt"), "x\n").unwrap();
         fs::create_dir(dir.path().join("folder")).unwrap();
         let go = AtomicBool::new(false);

@@ -212,7 +212,7 @@ mod tests {
 
     #[tokio::test]
     async fn removes_a_clean_worktree_and_keeps_its_branch() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (root, path) = setup(dir.path());
         let harness = path.join(".claude");
         fs::create_dir_all(harness.join("rules")).unwrap();
@@ -227,7 +227,7 @@ mod tests {
 
     #[tokio::test]
     async fn keeps_a_worktree_with_changes() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (root, path) = setup(dir.path());
         fs::write(path.join("new.txt"), "x").unwrap();
         let removal = remove(&request(&root, &path, &root)).await.unwrap();
@@ -238,7 +238,7 @@ mod tests {
 
     #[tokio::test]
     async fn keeps_the_worktree_the_caller_is_in() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (root, path) = setup(dir.path());
         let inner = path.join("src");
         fs::create_dir_all(&inner).unwrap();
@@ -253,7 +253,7 @@ mod tests {
 
     #[tokio::test]
     async fn skips_a_missing_folder() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (root, path) = setup(dir.path());
         let gone = dir.path().join("arches-worktrees").join("ARC-0002");
         let removal = remove(&request(&root, &gone, &root)).await.unwrap();
@@ -281,7 +281,7 @@ mod tests {
 
     #[tokio::test]
     async fn removes_links_inside_but_never_their_targets() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (root, path) = setup(dir.path());
         let target = root.join("node_modules");
         fs::create_dir_all(target.join(".bin")).unwrap();
@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn a_folder_that_is_a_link_itself_is_never_touched() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let target = dir.path().join("target");
         fs::create_dir_all(&target).unwrap();
         fs::write(target.join("keep.txt"), "x").unwrap();
@@ -313,7 +313,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_locked_worktree_stays_with_the_git_error() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (root, path) = setup(dir.path());
         git_sync(&root, &["worktree", "lock", &text(&path)]);
         let removal = remove(&request(&root, &path, &root)).await.unwrap();
@@ -329,7 +329,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failure_on_a_folder_git_does_not_list_counts_as_removed() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (root, _) = setup(dir.path());
         let foreign = dir.path().join("foreign");
         fs::create_dir_all(&foreign).unwrap();

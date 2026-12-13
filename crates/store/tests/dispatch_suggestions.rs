@@ -89,7 +89,7 @@ struct Fixture {
     signal: ChangeSignal,
     raw: sqlx::SqlitePool,
     author: Uuid,
-    _dir: tempfile::TempDir,
+    _dir: nullradix_testkit::TestDir,
 }
 
 struct Seed<'a> {
@@ -182,7 +182,7 @@ impl Fixture {
 }
 
 async fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let path = dir.path().join("nullradix.db");
     let store = Arc::new(Store::open(&path).await.unwrap());
     let options = sqlx::sqlite::SqliteConnectOptions::new()

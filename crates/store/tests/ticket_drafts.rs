@@ -1681,7 +1681,7 @@ async fn a_board_deleted_after_the_draft_was_read_makes_the_draft_not_found() {
 
 #[tokio::test]
 async fn a_failure_in_the_third_insert_leaves_no_ticket_and_takes_no_number() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let path = dir.path().join("nullradix.db");
     let store = Arc::new(Store::open(&path).await.unwrap());
     let fx = fixture_over(store).await;
@@ -1778,7 +1778,7 @@ impl DocFiles for Mapped {
 struct DocFixture {
     fx: Fixture,
     docs: Arc<DocsService>,
-    dir: tempfile::TempDir,
+    dir: nullradix_testkit::TestDir,
 }
 
 async fn doc_fixture() -> DocFixture {
@@ -1795,7 +1795,7 @@ async fn doc_fixture() -> DocFixture {
             .await
             .unwrap();
     }
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let docs = Arc::new(DocsService::new(
         fx.boards.clone(),
         fx.runners.clone(),

@@ -474,7 +474,7 @@ mod tests {
             .create(project.id(), "Main", &api.person)
             .await
             .unwrap();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let repo = dir.path().join("Arches");
         std::fs::create_dir_all(repo.join("src")).unwrap();
         let folder = git_repo(&repo);

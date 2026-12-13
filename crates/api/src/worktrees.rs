@@ -357,8 +357,8 @@ mod tests {
     }
 
     /// A repository with a bound board and the ticket ARC-1; returns its folder and runner.
-    async fn bound_repository(api: &TestApi) -> (tempfile::TempDir, String, uuid::Uuid) {
-        let dir = tempfile::tempdir().unwrap();
+    async fn bound_repository(api: &TestApi) -> (nullradix_testkit::TestDir, String, uuid::Uuid) {
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("arches");
         std::fs::create_dir_all(&root).unwrap();
         git(&root, &["init", "-q"]);

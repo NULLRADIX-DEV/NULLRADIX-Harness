@@ -665,7 +665,7 @@ mod tests {
     #[tokio::test]
     async fn refused_removals_leave_the_running_login_alone() {
         let api = test_api().await;
-        let foreign = tempfile::tempdir().unwrap();
+        let foreign = nullradix_testkit::tempdir();
         let (_, list) = call(&api, Request::get("/api/v1/accounts"), None).await;
         let default = list["items"][0]["id"].as_str().unwrap().to_owned();
         let cookie = confirmed(&api).await;
@@ -715,7 +715,7 @@ mod tests {
     #[tokio::test]
     async fn a_folder_outside_the_accounts_folder_needs_the_person_and_a_confirmation() {
         let api = test_api().await;
-        let foreign = tempfile::tempdir().unwrap();
+        let foreign = nullradix_testkit::tempdir();
         let body = json!({ "name": "Work", "configDir": foreign.path().to_string_lossy() });
         let (status, json) =
             call(&api, Request::post("/api/v1/accounts"), Some(body.clone())).await;
@@ -1466,5 +1466,7 @@ mod tests {
         .await;
         assert_eq!(status, 200, "{json}");
         assert_eq!(json["hasRunToken"], true);
+        copied.store.close().await;
+        api.store.close().await;
     }
 }

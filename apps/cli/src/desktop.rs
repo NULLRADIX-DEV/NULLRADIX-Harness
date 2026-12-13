@@ -635,7 +635,7 @@ mod tests {
 
     #[test]
     fn a_missing_image_is_written_an_equal_one_left_alone_and_a_different_one_replaced() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let toast = dir.path().join("toast");
         write_assets(&toast, &files()).unwrap();
         assert_eq!(fs::read(toast.join("a.png")).unwrap(), b"first");
@@ -676,7 +676,7 @@ mod tests {
 
     #[test]
     fn the_images_and_the_sender_are_prepared_and_each_failure_costs_only_its_part() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let registered = std::sync::Mutex::new(Vec::new());
         let ok = |id: &str, name: &str, icon: &Path| {
             registered
@@ -912,7 +912,7 @@ mod tests {
 
     #[test]
     fn an_upgrade_in_place_is_found_through_another_spelling_of_the_folder() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let bin = dir.path().join("bin");
         fs::create_dir(&bin).unwrap();
         let old = bin.join("nullradix-desktop");
@@ -924,7 +924,7 @@ mod tests {
 
     #[test]
     fn folders_are_the_same_however_they_are_spelled() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let real = dir.path().join("bin");
         fs::create_dir(&real).unwrap();
         assert!(same_folder(&real, &real));
@@ -944,7 +944,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_folders_ignore_case_and_the_verbatim_prefix() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let real = dir.path().join("Bin");
         fs::create_dir(&real).unwrap();
         let shouted = PathBuf::from(real.to_string_lossy().to_uppercase());
@@ -974,7 +974,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "shows a real toast and registers a test sender on this desktop"]
     async fn a_real_toast_shows_the_images_the_button_and_the_sound() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let toast = dir.path().join(TOAST_DIR);
         write_assets(&toast, &ASSETS).unwrap();
         let id = format!("NULLRADIX.Test.{}", std::process::id());

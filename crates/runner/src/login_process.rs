@@ -348,7 +348,7 @@ mod tests {
 
     #[test]
     fn an_isolated_home_serves_tilde_folders_and_the_default_account_alike() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let home = temp.path().join("data");
         let runner = LocalLoginRunner::with_launcher(String::from("claude"), Vec::new())
             .with_home(Some(home.clone()))
@@ -375,7 +375,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_default_folder_exists_when_the_login_starts() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folder = temp.path().join("data/.claude");
         let runner = shell("echo hi").with_default_folder(Some(folder.clone()));
         let mut process = runner.start(&spec()).await.unwrap();

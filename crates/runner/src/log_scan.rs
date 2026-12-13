@@ -156,8 +156,8 @@ mod tests {
         read.hits.iter().map(|hit| hit.seq).collect()
     }
 
-    fn files() -> (tempfile::TempDir, RunFiles) {
-        let dir = tempfile::tempdir().unwrap();
+    fn files() -> (nullradix_testkit::TestDir, RunFiles) {
+        let dir = nullradix_testkit::tempdir();
         let files = RunFiles::at(dir.path());
         (dir, files)
     }

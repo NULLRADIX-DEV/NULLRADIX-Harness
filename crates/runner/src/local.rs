@@ -362,7 +362,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_bad_specs_before_touching_the_disk() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let runner = runner(dir.path());
         let id = Id::from_uuid(uuid::Uuid::from_u128(1));
         let mut empty = spec(dir.path().to_path_buf());
@@ -385,7 +385,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_supervisor_that_cannot_start_is_reported() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let runner = runner(dir.path());
         let error = runner
             .start(
@@ -399,7 +399,7 @@ mod tests {
 
     #[tokio::test]
     async fn progress_of_an_unknown_run_is_empty_and_dead() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let progress = runner(dir.path())
             .progress(Id::from_uuid(uuid::Uuid::from_u128(3)), 0, 10)
             .await
@@ -415,7 +415,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let mode_of =
             |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let runs = dir.path().join("runs");
         fs::create_dir(&runs).unwrap();
         fs::set_permissions(&runs, fs::Permissions::from_mode(0o755)).unwrap();
@@ -430,7 +430,7 @@ mod tests {
 
     #[tokio::test]
     async fn network_working_folders_are_refused_before_any_check() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let runner = runner(dir.path());
         let id = Id::from_uuid(uuid::Uuid::from_u128(5));
         for cwd in ["//server/share", "\\\\server\\share", "\\\\?\\C:\\work"] {
@@ -461,7 +461,7 @@ mod tests {
             .next()
             .unwrap()
             .to_owned();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let spec = spec(doubled);
         assert_eq!(
             runner(dir.path()).check(&spec).await.unwrap_err().code(),
@@ -476,7 +476,7 @@ mod tests {
         use nullradix_app::review::ReviewRequest;
         use nullradix_app::session_detail::{ChangeRequest, DiffRequest};
         use nullradix_app::worktrees::{EnsureWorktree, NewWorktree, RemoveWorktree};
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let runner = runner(dir.path());
         let share = String::from("//srv/share/arches");
         let local = text_of(dir.path());
@@ -563,7 +563,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_stored_share_is_reported_missing_without_looking_unless_its_host_is_listed() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         // two leading slashes name a host to the check and the first folder to this system
         let doubled = format!("/{}", dir.path().display());
         let host = doubled
@@ -581,7 +581,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_stored_network_account_folder_in_the_environment_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let runner = runner(dir.path());
         let id = Id::from_uuid(uuid::Uuid::from_u128(6));
         for (set, folder) in [(true, "//srv/share/claude"), (false, "~/\\\\srv\\share")] {
@@ -615,7 +615,7 @@ mod tests {
     #[tokio::test]
     async fn the_checks_of_a_run_are_kept_beside_it_and_read_back() {
         use nullradix_domain::{CheckResult, CheckStatus};
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let runner = runner(dir.path());
         let id = Id::from_uuid(uuid::Uuid::from_u128(7));
         assert_eq!(runner.read_checks(id).await.unwrap(), None);
@@ -651,7 +651,7 @@ mod tests {
 
     #[tokio::test]
     async fn checks_of_a_run_without_its_folder_are_not_written() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let runner = runner(dir.path());
         let id = Id::from_uuid(uuid::Uuid::from_u128(8));
         let error = runner

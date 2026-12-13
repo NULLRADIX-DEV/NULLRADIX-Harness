@@ -129,7 +129,7 @@ fn sessions_seen(home: &Path) -> Vec<String> {
 
 #[test]
 fn hooks_reach_a_running_daemon_within_the_budget() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let _daemon = Daemon::start(home.path());
     let mut durations = Vec::new();
     for n in 0..REPORTS {
@@ -154,7 +154,7 @@ fn hooks_reach_a_running_daemon_within_the_budget() {
 
 #[test]
 fn hooks_spool_while_the_daemon_is_down_and_arrive_after_its_start() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let mut durations = Vec::new();
     for n in 0..REPORTS {
         let (output, took) = hook(
@@ -187,7 +187,7 @@ fn hooks_spool_while_the_daemon_is_down_and_arrive_after_its_start() {
 fn a_hook_tightens_an_open_data_folder_before_it_spools() {
     use std::os::unix::fs::PermissionsExt;
     let mode_of = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let data = home.path().join("data");
     std::fs::create_dir_all(&data).unwrap();
     std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -218,7 +218,7 @@ fn silent_daemon(home: &Path) -> TcpListener {
 
 #[test]
 fn hooks_give_up_on_a_daemon_that_does_not_answer() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let silent = silent_daemon(home.path());
     let start = plain_start(home.path());
     for (n, event) in ["stop", "user-prompt"].into_iter().enumerate() {
@@ -235,7 +235,7 @@ fn hooks_give_up_on_a_daemon_that_does_not_answer() {
 
 #[test]
 fn a_hook_short_of_time_spools_without_asking() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let silent = silent_daemon(home.path());
     silent.set_nonblocking(true).unwrap();
     let mut short = hook_command(home.path(), &["hook", "user-prompt"]);
@@ -255,7 +255,7 @@ fn a_hook_short_of_time_spools_without_asking() {
 
 #[test]
 fn hooks_stay_silent_whatever_they_are_given() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     for (event, input) in [
         ("stop", b"not json".as_slice()),
         ("stop", b"{}".as_slice()),
@@ -291,7 +291,7 @@ fn hooks_stay_silent_whatever_they_are_given() {
 
 #[test]
 fn a_hook_whose_input_never_ends_still_ends_in_time() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let (output, took) = finish(hook_command(home.path(), &["hook", "stop"]), None);
     assert_silent_success(&output);
     assert!(took < CEILING + plain_start(home.path()), "took {took:?}");
@@ -368,7 +368,7 @@ fn failing_daemon(home: &Path, status: u16, code: &str) -> thread::JoinHandle<()
 
 #[test]
 fn a_session_start_without_a_daemon_prints_nothing_and_does_not_fail() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let start = plain_start(home.path());
     let (output, took) = hook(
         home.path(),
@@ -386,7 +386,7 @@ fn a_session_start_without_a_daemon_prints_nothing_and_does_not_fail() {
 fn a_session_start_the_daemon_answers_with_an_error_prints_nothing_and_does_not_fail() {
     // a server error may pass, so the event is kept; a refusal is final
     for (status, code, kept) in [(500, "internal-error", 1), (422, "hook-cwd-invalid", 0)] {
-        let home = tempfile::tempdir().unwrap();
+        let home = nullradix_testkit::tempdir();
         let _daemon = failing_daemon(home.path(), status, code);
         let start = plain_start(home.path());
         let (output, took) = hook(
@@ -402,7 +402,7 @@ fn a_session_start_the_daemon_answers_with_an_error_prints_nothing_and_does_not_
 
 #[test]
 fn a_session_start_with_a_daemon_hands_claude_code_the_memory_hints() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let _daemon = Daemon::start(home.path());
     let (output, took) = hook(
         home.path(),

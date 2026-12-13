@@ -91,7 +91,7 @@ mod tests {
 
     #[tokio::test]
     async fn stores_through_the_backend_on_blocking_threads() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let store = file_in(dir.path());
         assert_eq!(store.get("a").await.unwrap(), None);
         store
@@ -108,7 +108,7 @@ mod tests {
 
     #[tokio::test]
     async fn backend_failures_become_a_stable_error_without_details() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         std::fs::create_dir_all(dir.path().join("secrets")).unwrap();
         std::fs::write(dir.path().join("secrets").join("secrets.json"), "{ damaged").unwrap();
         let store = file_in(dir.path());

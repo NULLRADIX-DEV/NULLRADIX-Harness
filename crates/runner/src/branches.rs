@@ -139,7 +139,7 @@ mod tests {
 
     #[tokio::test]
     async fn lists_at_most_the_cap_of_branches() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         run(dir.path(), &["init", "-q", "-b", "main"]).await;
         run(dir.path(), &["commit", "-q", "--allow-empty", "-m", "base"]).await;
         add_branches(dir.path(), &numbered(MAX_BRANCHES)).await;
@@ -150,7 +150,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_clash_sorting_after_the_cap_is_still_found() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         repository(dir.path()).await;
         let mut many = numbered(MAX_BRANCHES + 5);
         many.push(String::from("z/1"));
@@ -166,7 +166,7 @@ mod tests {
 
     #[tokio::test]
     async fn lists_local_and_remote_branches_once_without_the_remote_head() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let origin = dir.path().join("origin");
         std::fs::create_dir_all(&origin).unwrap();
         run(&origin, &["init", "-q", "-b", "main"]).await;
@@ -183,7 +183,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_fresh_repository_has_no_branch_yet() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         run(dir.path(), &["init", "-q", "-b", "main"]).await;
         let listed = branches(&dir.path().to_string_lossy()).await.unwrap();
         assert_eq!(listed, Vec::<String>::new());
@@ -191,7 +191,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_folder_outside_git_fails() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let missing = dir.path().join("gone");
         assert!(branches(&missing.to_string_lossy()).await.is_err());
     }
@@ -201,13 +201,13 @@ mod tests {
         run(dir, &["commit", "-q", "--allow-empty", "-m", "base"]).await;
     }
 
-    fn at(dir: &tempfile::TempDir) -> String {
+    fn at(dir: &nullradix_testkit::TestDir) -> String {
         dir.path().to_string_lossy().into_owned()
     }
 
     #[tokio::test]
     async fn a_branch_starts_from_the_checked_out_one_and_stays_local() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         repository(dir.path()).await;
         run(dir.path(), &["checkout", "-q", "-b", "work"]).await;
         let made = create(&at(&dir), "release/1").await.unwrap();
@@ -227,7 +227,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_detached_head_names_its_short_hash() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         repository(dir.path()).await;
         run(dir.path(), &["checkout", "-q", "--detach"]).await;
         let short = git(dir.path(), &["rev-parse", "--short", "HEAD"])
@@ -239,7 +239,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_branch_of_the_origin_follows_it_without_an_upstream() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let origin = dir.path().join("origin");
         std::fs::create_dir_all(&origin).unwrap();
         repository(&origin).await;
@@ -268,7 +268,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_existing_branch_is_left_alone() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         repository(dir.path()).await;
         assert_eq!(
             create(&at(&dir), "main").await.unwrap(),
@@ -278,7 +278,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_name_that_differs_only_in_case_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         repository(dir.path()).await;
         run(dir.path(), &["branch", "release/1"]).await;
         assert_eq!(
@@ -292,7 +292,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_folder_in_another_case_is_refused_before_git_writes_into_it() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         repository(dir.path()).await;
         run(dir.path(), &["branch", "release/1"]).await;
         assert_eq!(
@@ -312,7 +312,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_remote_branch_in_another_case_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let origin = dir.path().join("origin");
         std::fs::create_dir_all(&origin).unwrap();
         repository(&origin).await;
@@ -393,7 +393,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_folder_packed_in_one_case_and_loose_in_another_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         repository(dir.path()).await;
         run(dir.path(), &["branch", "release/x"]).await;
         run(dir.path(), &["pack-refs", "--all"]).await;
@@ -448,7 +448,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_repository_without_a_commit_has_nothing_to_branch_from() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         run(dir.path(), &["init", "-q", "-b", "main"]).await;
         assert_eq!(
             create(&at(&dir), "release/1").await.unwrap(),
@@ -459,7 +459,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_name_git_could_read_as_an_option_never_reaches_git() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         repository(dir.path()).await;
         for name in ["-x", "a b", "x..y", "ticket/x"] {
             let error = create(&at(&dir), name).await.unwrap_err();
@@ -477,7 +477,7 @@ mod tests {
         let wide = "\u{e4}".repeat(201);
         assert_eq!(wide.len(), 402);
         assert_eq!(target(&wide).unwrap().as_str(), wide);
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         repository(dir.path()).await;
         let made = create(&at(&dir), spaced).await.unwrap();
         assert_eq!(
@@ -489,7 +489,7 @@ mod tests {
     }
     #[tokio::test]
     async fn a_folder_outside_git_cannot_get_a_branch() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let missing = dir.path().join("gone");
         let error = create(&missing.to_string_lossy(), "next")
             .await

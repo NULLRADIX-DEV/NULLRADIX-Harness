@@ -54,7 +54,7 @@ struct Fixture {
     vault: Arc<SecretVault>,
     signal: ChangeSignal,
     raw: SqlitePool,
-    _dir: tempfile::TempDir,
+    _dir: nullradix_testkit::TestDir,
 }
 
 fn service_over(
@@ -71,7 +71,7 @@ fn service_over(
 }
 
 async fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let path = dir.path().join("nullradix.db");
     let store = Arc::new(Store::open(&path).await.unwrap());
     let raw = SqlitePoolOptions::new()

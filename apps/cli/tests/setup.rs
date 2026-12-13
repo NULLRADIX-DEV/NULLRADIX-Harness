@@ -38,7 +38,7 @@ fn repository(parent: &Path) -> PathBuf {
 
 #[test]
 fn init_sets_up_the_repository_without_a_daemon_and_repeats_cleanly() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = nullradix_testkit::tempdir();
     let home = temp.path().join("home");
     let repo = repository(temp.path());
 
@@ -66,7 +66,7 @@ fn init_sets_up_the_repository_without_a_daemon_and_repeats_cleanly() {
 
 #[test]
 fn init_outside_a_repository_fails_and_writes_nothing() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = nullradix_testkit::tempdir();
     let plain = temp.path().join("plain");
     fs::create_dir_all(&plain).unwrap();
 
@@ -79,7 +79,7 @@ fn init_outside_a_repository_fails_and_writes_nothing() {
 
 #[test]
 fn init_binds_a_board_to_the_repository_and_names_it_afterwards() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = nullradix_testkit::tempdir();
     let home = temp.path().join("home");
     let repo = repository(temp.path());
     let _daemon = Daemon::start(&home);
@@ -119,7 +119,7 @@ fn init_binds_a_board_to_the_repository_and_names_it_afterwards() {
 
 #[test]
 fn init_checks_the_board_before_it_writes_anything() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = nullradix_testkit::tempdir();
     let home = temp.path().join("home");
     let repo = repository(temp.path());
     let unknown = "018f0000-0000-7000-8000-000000000001";
@@ -137,7 +137,7 @@ fn init_checks_the_board_before_it_writes_anything() {
 
 #[test]
 fn install_dry_run_without_a_daemon_names_the_default_folder_and_writes_nothing() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = nullradix_testkit::tempdir();
     let home = temp.path().join("home");
 
     let output = run(&home, &["install", "--dry-run"]);
@@ -158,7 +158,7 @@ fn install_dry_run_without_a_daemon_names_the_default_folder_and_writes_nothing(
 
 #[test]
 fn a_token_cannot_add_an_account_with_a_folder_of_its_own() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = nullradix_testkit::tempdir();
     let home = temp.path().join("home");
     let work = temp.path().join("claude-work");
     fs::create_dir_all(&work).unwrap();
@@ -176,7 +176,7 @@ fn a_token_cannot_add_an_account_with_a_folder_of_its_own() {
 
 #[test]
 fn confirm_turn_off_prints_a_code_and_no_link_and_no_agent_may_ask() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = nullradix_testkit::tempdir();
     let home = temp.path().join("home");
     let _daemon = Daemon::start(&home);
 
@@ -206,7 +206,7 @@ fn confirm_turn_off_prints_a_code_and_no_link_and_no_agent_may_ask() {
 
 #[test]
 fn install_dry_run_lists_the_folder_of_every_account() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = nullradix_testkit::tempdir();
     let home = temp.path().join("home");
     let _daemon = Daemon::start(&home);
     let added = run(&home, &["account", "add", "Work"]);

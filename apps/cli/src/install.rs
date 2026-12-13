@@ -605,8 +605,8 @@ pub(crate) mod testing {
         }
     }
 
-    pub(crate) fn setup() -> (tempfile::TempDir, Paths, PathBuf) {
-        let temp = tempfile::tempdir().unwrap();
+    pub(crate) fn setup() -> (nullradix_testkit::TestDir, Paths, PathBuf) {
+        let temp = nullradix_testkit::tempdir();
         let paths = Paths::below(temp.path());
         let binary = temp.path().join("binary");
         fs::write(&binary, b"binary").unwrap();
@@ -682,7 +682,7 @@ mod tests {
 
     #[test]
     fn every_account_folder_counts_once_after_expanding_home() {
-        let base = tempfile::tempdir().unwrap();
+        let base = nullradix_testkit::tempdir();
         let home = base.path().join("h");
         let at = |name: &str| format!("{}/{name}", home.display());
         let accounts = [
@@ -703,7 +703,7 @@ mod tests {
 
     #[test]
     fn an_isolated_home_means_the_data_folder_for_tilde_and_the_default_folder() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let paths = Paths::below(temp.path());
 
         let base = claude_base(Some(temp.path()), &paths).unwrap();
@@ -727,7 +727,7 @@ mod tests {
             account("Default", None),
         ];
 
-        let home = tempfile::tempdir().unwrap();
+        let home = nullradix_testkit::tempdir();
         let default = home.path().join(".claude");
 
         let all = targets(&accounts, Some(&default), Some(home.path()));
@@ -945,7 +945,7 @@ mod tests {
 
     #[test]
     fn a_data_path_with_shell_characters_reaches_claude_unchanged() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let odd = temp.path().join("a&b %PATH% ^c");
         let paths = Paths::below(&odd);
         let binary = temp.path().join("binary");
@@ -1032,7 +1032,7 @@ mod tests {
 
     #[test]
     fn without_a_daemon_only_the_shipped_files_are_staged_and_the_note_says_so() {
-        let home = tempfile::tempdir().unwrap();
+        let home = nullradix_testkit::tempdir();
         let (customs, note) = collect_customs(Profile::Release, Some(home.path())).unwrap();
         assert_eq!(customs.len(), 0);
         let note = note.unwrap();

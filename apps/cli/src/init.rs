@@ -368,8 +368,8 @@ mod tests {
 
     const ID: &str = "nullradix@nullradix-local";
 
-    fn project() -> (tempfile::TempDir, PathBuf, PathBuf) {
-        let temp = tempfile::tempdir().unwrap();
+    fn project() -> (nullradix_testkit::TestDir, PathBuf, PathBuf) {
+        let temp = nullradix_testkit::tempdir();
         let root = temp.path().join("repo");
         let common = root.join(".git");
         fs::create_dir_all(&common).unwrap();
@@ -529,7 +529,7 @@ mod tests {
 
     #[test]
     fn finds_the_repository_root_from_a_subfolder() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let init = Command::new("git")
             .arg("init")
             .arg(temp.path())
@@ -546,7 +546,7 @@ mod tests {
             fs::canonicalize(temp.path()).unwrap()
         );
         assert!(common.ends_with(".git"));
-        let plain = tempfile::tempdir().unwrap();
+        let plain = nullradix_testkit::tempdir();
         assert!(repository_of(plain.path()).is_err());
     }
 }

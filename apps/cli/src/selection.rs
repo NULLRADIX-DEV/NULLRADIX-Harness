@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn the_active_board_survives_a_round_trip_and_can_be_cleared() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let choice = BoardChoice::in_dir(&dir.path().join("config"));
         assert_eq!(choice.active().unwrap(), None);
         choice.set_active(Some(Uuid::from_u128(7))).unwrap();
@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn keys_of_other_versions_are_kept_and_a_broken_file_is_replaced() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let choice = BoardChoice::in_dir(dir.path());
         fs::write(dir.path().join("client.toml"), "theme = \"dark\"\n").unwrap();
         assert_eq!(choice.active().unwrap(), None);

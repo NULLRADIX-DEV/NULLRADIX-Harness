@@ -147,7 +147,7 @@ mod tests {
 
     #[test]
     fn a_file_of_an_older_daemon_reads_without_serve_args() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let file = DiscoveryFile::in_dir(dir.path());
         fs::write(
             file.path(),
@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn only_a_living_process_counts_and_its_end_is_seen() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let file = DiscoveryFile::in_dir(dir.path());
         let gone = Discovery {
             pid: u32::MAX - 1,
@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_overwrites() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let file = DiscoveryFile::in_dir(dir.path());
         assert_eq!(file.read().unwrap(), None);
         file.write(&sample()).unwrap();
@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn remove_is_idempotent() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let file = DiscoveryFile::in_dir(dir.path());
         file.write(&sample()).unwrap();
         file.remove().unwrap();
@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn rejects_garbage() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let file = DiscoveryFile::in_dir(dir.path());
         fs::write(file.path(), "{ nope").unwrap();
         assert!(matches!(file.read(), Err(DiscoveryError::Invalid { .. })));

@@ -18,7 +18,7 @@ fn status(home: &Path) -> Output {
 
 #[test]
 fn status_follows_the_daemon_and_only_one_daemon_runs_per_profile() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let before = status(home.path());
     assert!(!before.status.success());
     assert!(String::from_utf8_lossy(&before.stdout).contains("not running"));
@@ -43,7 +43,7 @@ fn status_follows_the_daemon_and_only_one_daemon_runs_per_profile() {
 
 #[test]
 fn the_daemon_refuses_to_listen_beyond_loopback() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let output = nullradix(home.path())
         .args(["serve", "--bind", "0.0.0.0", "--port", "0"])
         .output()
@@ -58,7 +58,7 @@ fn run(home: &Path, args: &[&str]) -> Output {
 
 #[test]
 fn manages_projects_through_the_daemon() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let _daemon = Daemon::start(home.path());
 
     let created = run(home.path(), &["project", "create", "ARC", "Arches"]);
@@ -116,7 +116,7 @@ const LONG: &str = if cfg!(windows) {
 
 #[test]
 fn runs_commands_and_exits_like_them() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let _daemon = Daemon::start(home.path());
 
     let script = if cfg!(windows) {
@@ -152,7 +152,7 @@ fn runs_commands_and_exits_like_them() {
 
 #[test]
 fn cancels_runs_and_stops_them_at_the_timeout() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let _daemon = Daemon::start(home.path());
 
     let detached = start_run(home.path(), &["--detach"], LONG);
@@ -175,10 +175,7 @@ fn cancels_runs_and_stops_them_at_the_timeout() {
 #[test]
 fn a_run_outlives_a_daemon_restart() {
     // the space checks the supervisor gets its run dir intact
-    let home = tempfile::Builder::new()
-        .prefix("nullradix home")
-        .tempdir()
-        .unwrap();
+    let home = nullradix_testkit::tempdir_with_prefix("nullradix home");
     let daemon = Daemon::start(home.path());
     let script = if cfg!(windows) {
         "ping -n 4 127.0.0.1 > NUL & echo done"
@@ -205,7 +202,7 @@ fn discovered(home: &Path) -> serde_json::Value {
 
 #[test]
 fn stop_ends_the_daemon_and_says_so_when_none_runs() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let idle = run(home.path(), &["stop"]);
     assert!(idle.status.success());
     assert_eq!(stdout(&idle).trim(), "daemon is not running");
@@ -222,7 +219,7 @@ fn stop_ends_the_daemon_and_says_so_when_none_runs() {
 
 #[test]
 fn stop_restart_starts_a_new_daemon_on_the_same_port() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let ended = Daemon::start_with(home.path(), &["--theme-catalog-local"]).reaped();
     let before = discovered(home.path());
     let restarted = run(home.path(), &["stop", "--restart"]);
@@ -246,7 +243,7 @@ fn stop_restart_starts_a_new_daemon_on_the_same_port() {
 
 #[test]
 fn no_restart_while_the_desktop_app_installs_an_update() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let _daemon = Daemon::start(home.path());
     // the updater's hold, held by a living process: this test
     let hold = nullradix_client::StartHold::in_dir(&home.path().join("data"));
@@ -271,12 +268,28 @@ const REFUSED: &[u8] = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnecti
 /// A daemon an update left behind: it speaks another API version and answers only the stop.
 struct OldDaemon {
     requests: mpsc::Receiver<String>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for OldDaemon {
+    fn drop(&mut self) {
+        // the thread owns the other home and process; they must end before the test does
+        let end = Instant::now() + Duration::from_secs(10);
+        if let Some(thread) = self.thread.take() {
+            while !thread.is_finished() && Instant::now() < end {
+                thread::sleep(Duration::from_millis(20));
+            }
+            if thread.is_finished() {
+                let _ = thread.join();
+            }
+        }
+    }
 }
 
 impl OldDaemon {
     /// Takes over the discovery of `home`; on the stop it runs `on_stop`, then its process ends.
     fn start(home: &Path, on_stop: impl FnOnce() + Send + 'static) -> Self {
-        let other = tempfile::tempdir().unwrap();
+        let other = nullradix_testkit::tempdir();
         // a process living until the stop: a real daemon of another home
         let process = Daemon::start(other.path());
         let pid = discovered(other.path())["pid"].as_u64().unwrap();
@@ -295,7 +308,7 @@ impl OldDaemon {
         std::fs::write(home.join("data").join("daemon.json"), record.to_string()).unwrap();
         let (sent, requests) = mpsc::channel();
         let bearer = format!("authorization: bearer {}", token.trim());
-        thread::spawn(move || {
+        let thread = thread::spawn(move || {
             let _other = other;
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
@@ -318,7 +331,10 @@ impl OldDaemon {
                 stream.write_all(REFUSED).unwrap();
             }
         });
-        Self { requests }
+        Self {
+            requests,
+            thread: Some(thread),
+        }
     }
 
     fn requests(&self) -> Vec<String> {
@@ -328,7 +344,7 @@ impl OldDaemon {
 
 #[test]
 fn stop_ends_a_daemon_of_another_api_version() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let old = OldDaemon::start(home.path(), || {});
     let stopped = run(home.path(), &["stop"]);
     assert!(stopped.status.success(), "{}", stderr(&stopped));
@@ -339,7 +355,7 @@ fn stop_ends_a_daemon_of_another_api_version() {
 
 #[test]
 fn no_restart_when_an_update_begins_while_the_daemon_stops() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let data = home.path().join("data");
     let hold = nullradix_client::StartHold::in_dir(&data);
     let updater = nullradix_client::StartHold::in_dir(&data);
@@ -360,7 +376,7 @@ fn no_restart_when_an_update_begins_while_the_daemon_stops() {
 
 #[test]
 fn stop_with_a_pid_ends_only_that_daemon() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let ended = Daemon::start(home.path()).reaped();
     let pid = discovered(home.path())["pid"].as_u64().unwrap();
     let other = run(home.path(), &["stop", "--pid", &(pid + 1).to_string()]);
@@ -389,7 +405,7 @@ fn stop_with_a_pid_ends_only_that_daemon() {
 
 #[test]
 fn an_agent_cannot_stop_the_daemon() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let _daemon = Daemon::start(home.path());
     let refused = nullradix(home.path())
         .args(["stop"])
@@ -403,7 +419,7 @@ fn an_agent_cannot_stop_the_daemon() {
 
 #[test]
 fn the_stop_route_ends_the_daemon_and_removes_its_discovery_file() {
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let mut daemon = Daemon::start(home.path());
     let discovery = home.path().join("data").join("daemon.json");
     assert!(discovery.is_file());

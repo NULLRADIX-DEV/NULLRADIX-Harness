@@ -59,7 +59,7 @@ struct Fixture {
     side: Board,
     other: Board,
     raw: sqlx::SqlitePool,
-    _dir: tempfile::TempDir,
+    _dir: nullradix_testkit::TestDir,
 }
 
 const PERSON: Author<'static> = Author {
@@ -69,7 +69,7 @@ const PERSON: Author<'static> = Author {
 };
 
 async fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let path = dir.path().join("nullradix.db");
     let store = Arc::new(Store::open(&path).await.unwrap());
     let raw = sqlx::sqlite::SqlitePoolOptions::new()

@@ -32,7 +32,7 @@ struct Fixture {
     memory: MemoryService,
     store: Arc<Store>,
     clock: Arc<AtomicI64>,
-    _dir: tempfile::TempDir,
+    _dir: nullradix_testkit::TestDir,
 }
 
 impl Fixture {
@@ -57,7 +57,7 @@ fn service(
 }
 
 async fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let store = Arc::new(Store::open(&dir.path().join("nullradix.db")).await.unwrap());
     let clock = Arc::new(AtomicI64::new(START));
     Fixture {

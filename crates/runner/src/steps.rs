@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn a_configured_git_bash_that_is_missing_is_an_error() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let gone = temp.path().join("no-bash.exe");
         let gone = gone.to_string_lossy().into_owned();
         let error = configured_bash(Some(&gone)).unwrap_err();
@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn errors_and_output_stay_in_the_order_they_were_printed() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let step = StepCommand {
             root: temp.path(),
             cwd: ".",
@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn a_passing_step_keeps_its_output() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let step = StepCommand {
             root: temp.path(),
             cwd: ".",

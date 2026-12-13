@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn a_worktree_checkout_reports_the_origin_of_its_main_repository() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let main = dir.path().join("main");
         fs::create_dir(&main).unwrap();
         git(&main, &["init", "-q"]);
@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn the_origin_url_is_read_as_git_stores_it() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         git(dir.path(), &["init", "-q"]);
         assert_eq!(run(remote_url(&text(dir.path()))), None);
         git(
@@ -357,7 +357,7 @@ mod tests {
 
     #[test]
     fn the_main_folder_a_subfolder_and_a_worktree_share_root_and_key() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let main = dir.path().join("Arches");
         repository(&main);
         fs::create_dir_all(main.join("src/deep")).unwrap();
@@ -379,7 +379,7 @@ mod tests {
 
     #[test]
     fn a_submodule_is_its_own_repository() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let library = dir.path().join("library");
         let outer = dir.path().join("outer");
         repository(&library);
@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn refuses_blank_relative_and_foreign_paths() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let code = |path: &str| run(locate(path, &open())).unwrap_err().code();
         assert_eq!(code(" "), "path-missing");
         assert_eq!(code("relative/path"), "path-relative");
@@ -425,7 +425,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_share_is_refused_before_the_folder_is_touched_unless_its_host_is_listed() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let main = dir.path().join("Arches");
         repository(&main);
         // two leading slashes name a host to the check and the first folder to this system
@@ -471,7 +471,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_git_file_that_leads_to_a_share_is_refused_unless_its_host_is_listed() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (_, tree, git_dir) = linked_worktree(dir.path());
         let shared = doubled(&git_dir);
         fs::write(tree.join(".git"), format!("gitdir: {shared}\n")).unwrap();
@@ -485,7 +485,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_commondir_file_that_leads_to_a_share_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (main, tree, git_dir) = linked_worktree(dir.path());
         let shared = doubled(&main.join(".git"));
         fs::write(git_dir.join("commondir"), format!("{shared}\n")).unwrap();
@@ -498,7 +498,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_configured_worktree_that_leads_to_a_share_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (main, tree, _) = linked_worktree(dir.path());
         let shared = doubled(&main);
         let config = main.join(".git").join("config");

@@ -463,8 +463,8 @@ mod tests {
     }
 
     /// A repository with a bound board and the ticket ARC-1; returns its folder and runner.
-    async fn bound_repository(api: &TestApi) -> (tempfile::TempDir, String, uuid::Uuid) {
-        let dir = tempfile::tempdir().unwrap();
+    async fn bound_repository(api: &TestApi) -> (nullradix_testkit::TestDir, String, uuid::Uuid) {
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("arches");
         std::fs::create_dir_all(&root).unwrap();
         git(&root, &["init", "-q"]);
@@ -544,7 +544,7 @@ mod tests {
     }
 
     /// The ticket ARC-1 started on a branch and blocked for a person; returns its version.
-    async fn held(api: &TestApi) -> (tempfile::TempDir, i64) {
+    async fn held(api: &TestApi) -> (nullradix_testkit::TestDir, i64) {
         let (dir, cwd, runner) = bound_repository(api).await;
         let body = json!({ "runnerId": runner, "cwd": cwd });
         let (status, started) = post(api, "/api/v1/tickets/arc-1/start", &body).await;

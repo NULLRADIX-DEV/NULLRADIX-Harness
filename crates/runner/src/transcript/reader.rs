@@ -625,7 +625,7 @@ mod tests {
 
     #[test]
     fn a_page_of_a_large_file_reads_only_its_part_and_a_short_look_ahead() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let path = dir.path().join("big.jsonl");
         let content = fixtures::repeated(5000);
         std::fs::write(&path, &content).unwrap();
@@ -646,7 +646,7 @@ mod tests {
 
     #[test]
     fn the_search_for_a_missing_result_stops_after_a_bound() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let path = dir.path().join("open.jsonl");
         let filler = fixtures::line(&json!({ "type": "queue-operation", "pad": "x".repeat(1000) }));
         let first = fixtures::line(&fixtures::user("u-first", json!("Hi"), json!({})));

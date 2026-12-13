@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn a_file_gives_context_and_options_and_the_call_names_the_author() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let file = dir.path().join("research.json");
         let json = r#"{"context":"Today.","options":[{"title":"A","text":"x","recommended":true}],"author":"someone"}"#;
         std::fs::write(&file, json).unwrap();
@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn bad_files_are_refused_with_a_reason() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let broken = dir.path().join("broken.json");
         std::fs::write(&broken, "no json").unwrap();
         let error = input(&args(Some(&broken), None), None).unwrap_err();
@@ -158,7 +158,7 @@ mod tests {
 
     #[test]
     fn a_file_just_above_the_limit_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let exact = dir.path().join("exact.json");
         let pad = " ".repeat(usize::try_from(FILE_MAX_BYTES).unwrap() - 2);
         std::fs::write(&exact, format!("{{{pad}}}")).unwrap();
