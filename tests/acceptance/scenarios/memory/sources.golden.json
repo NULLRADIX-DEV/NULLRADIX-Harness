@@ -119,11 +119,11 @@
     "response": {
       "json": {
         "code": "memory-source-kind-invalid",
-        "detail": "source kind zip is invalid; allowed: claude-md, doc-repo, claude-memory, skills",
+        "detail": "source kind zip is invalid; allowed: claude-md, doc-repo, claude-memory, skills, scripts",
         "errors": [
           {
             "field": "kind",
-            "message": "source kind zip is invalid; allowed: claude-md, doc-repo, claude-memory, skills"
+            "message": "source kind zip is invalid; allowed: claude-md, doc-repo, claude-memory, skills, scripts"
           }
         ],
         "status": 422,

@@ -1158,6 +1158,8 @@ impl MemoryRepository for Store {
         let always = sqlx::query_scalar!(
             r#"SELECT seq AS "seq!: i64" FROM memory_entries
                WHERE state = 'active' AND always = 1 AND kind <> 'journal'
+                 AND NOT EXISTS (SELECT 1 FROM memory_sources s
+                     WHERE s.id = memory_entries.source_id AND s.kind IN ('skills', 'scripts'))
                  AND (valid_from IS NULL OR valid_from <= ?3)
                  AND (valid_until IS NULL OR valid_until > ?3)
                  AND (scope = 'global'
@@ -1186,6 +1188,8 @@ impl MemoryRepository for Store {
                FROM memory_entries m
                LEFT JOIN projects p ON p.id = m.project_id
                WHERE m.state = 'active' AND m.always = 0 AND m.kind <> 'journal'
+                 AND NOT EXISTS (SELECT 1 FROM memory_sources s
+                     WHERE s.id = m.source_id AND s.kind IN ('skills', 'scripts'))
                  AND (m.valid_from IS NULL OR m.valid_from <= ?3)
                  AND (m.valid_until IS NULL OR m.valid_until > ?3)
                  AND (m.scope = 'global'

@@ -5725,7 +5725,7 @@ export interface components {
          * @description Where a discovered source comes from.
          * @enum {string}
          */
-        MemoryDiscoveryOriginDto: "user-claude-md" | "repository-claude-md" | "import" | "claude-memory" | "remember";
+        MemoryDiscoveryOriginDto: "user-claude-md" | "repository-claude-md" | "import" | "claude-memory" | "remember" | "skills";
         /** @description What a search for sources found. */
         MemoryDiscoveryReportDto: {
             /**
@@ -5954,7 +5954,7 @@ export interface components {
             archived: number;
         };
         /** @enum {string} */
-        MemorySourceKindDto: "claude-md" | "doc-repo" | "claude-memory" | "skills";
+        MemorySourceKindDto: "claude-md" | "doc-repo" | "claude-memory" | "skills" | "scripts";
         MemorySourceList: {
             /** @description The saved switches of discovered sources cannot be read; reset them to search again. */
             discoveryDamaged: boolean;

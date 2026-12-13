@@ -11,6 +11,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 
 const MIGRATION: i64 = 20_261_212_000_000;
+// the scripts source kind, which rebuilds memory_sources again
+const SCRIPTS_MIGRATION: i64 = 20_261_212_000_200;
 const HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 async fn pool() -> SqlitePool {
@@ -459,8 +461,17 @@ async fn the_new_kinds_and_fields_are_accepted_and_their_limits_hold() {
         &pool,
         &format!(
             "INSERT INTO memory_sources (id, kind, path, scope, created_at, updated_at) \
-         VALUES ({}, 'scripts', '/scripts', 'global', 1, 1)",
+         VALUES ({}, 'zip', '/zip', 'global', 1, 1)",
             id(0x13)
+        ),
+    )
+    .await;
+    run(
+        &pool,
+        &format!(
+            "INSERT INTO memory_sources (id, kind, path, scope, created_at, updated_at) \
+         VALUES ({}, 'scripts', '/scripts', 'global', 1, 1)",
+            id(0x14)
         ),
     )
     .await;
@@ -752,7 +763,9 @@ async fn a_crash_before_sqlx_records_the_migration_makes_a_rerun_that_loses_noth
         // the script ran and committed, but the record of it never reached the table
         run(
             &pool,
-            &format!("DELETE FROM _sqlx_migrations WHERE version = {MIGRATION}"),
+            &format!(
+                "DELETE FROM _sqlx_migrations WHERE version IN ({MIGRATION}, {SCRIPTS_MIGRATION})"
+            ),
         )
         .await;
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
@@ -929,6 +942,67 @@ async fn a_dangling_source_reference_stops_the_upgrade_and_a_retry_after_the_fix
             "INSERT INTO memory_sources (id, kind, path, scope, created_at, updated_at) \
              VALUES ({}, 'skills', '/skills', 'global', 1, 1)",
             id(0x12)
+        ),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn the_scripts_migration_reruns_without_losing_a_source_or_the_link_of_its_entry() {
+    let pool = old_database().await;
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    run(
+        &pool,
+        &format!(
+            "INSERT INTO memory_sources (id, kind, path, scope, created_at, updated_at) \
+             VALUES ({}, 'scripts', '/scripts', 'global', 1, 1)",
+            id(0x41)
+        ),
+    )
+    .await;
+    run(
+        &pool,
+        &format!(
+            "UPDATE memory_entries SET source_id = {}, source_path = 'a.sh', source_hash = '{HASH}' \
+             WHERE seq = 1",
+            id(0x41)
+        ),
+    )
+    .await;
+    let sources = source_snapshot(&pool).await;
+    let linked = number(
+        &pool,
+        "SELECT count(*) FROM memory_entries WHERE source_id IS NOT NULL",
+    )
+    .await;
+    for _ in 0..2 {
+        run(
+            &pool,
+            &format!("DELETE FROM _sqlx_migrations WHERE version = {SCRIPTS_MIGRATION}"),
+        )
+        .await;
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        assert_eq!(source_snapshot(&pool).await, sources);
+        assert_eq!(
+            number(
+                &pool,
+                "SELECT count(*) FROM memory_entries WHERE source_id IS NOT NULL"
+            )
+            .await,
+            linked
+        );
+        assert_eq!(
+            number(&pool, "SELECT count(*) FROM pragma_foreign_key_check").await,
+            0
+        );
+        assert_eq!(number(&pool, "PRAGMA foreign_keys").await, 1);
+    }
+    refused(
+        &pool,
+        &format!(
+            "INSERT INTO memory_sources (id, kind, path, scope, created_at, updated_at) \
+             VALUES ({}, 'zip', '/zip', 'global', 1, 1)",
+            id(0x42)
         ),
     )
     .await;

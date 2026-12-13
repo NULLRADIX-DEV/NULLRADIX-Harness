@@ -54,9 +54,9 @@ pub use project_settings::{
 };
 pub use secrets::{FileSecrets, SecretBackend, SecretError, system_secrets};
 pub use source_walk::{
-    FindRules, FolderFile, FolderFiles, Found, ReadText, WalkError, WalkRules, Walked, find_named,
-    folder_named, is_link, plain_file, plain_files, read_file, read_markdown, read_markdown_head,
-    replace_markdown, walk_markdown,
+    FindRules, FolderFile, FolderFiles, Found, ReadText, WalkError, WalkFiles, WalkRules, Walked,
+    find_named, folder_named, is_link, plain_file, plain_files, read_file, read_markdown,
+    read_markdown_head, replace_markdown, walk_markdown,
 };
 #[cfg(windows)]
 pub use toast::register_toast_app;

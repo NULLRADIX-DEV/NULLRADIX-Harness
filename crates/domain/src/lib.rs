@@ -39,6 +39,7 @@ mod memory_details;
 mod memory_discovery;
 mod memory_graph;
 mod memory_history;
+mod memory_skills;
 mod memory_source;
 mod memory_summary;
 mod merge;
@@ -232,11 +233,11 @@ pub use memory_history::{
     MemorySnapshot, Revision, VersionActor, Via,
 };
 pub use memory_source::{
-    EntrySource, FolderRules, MemorySource, MemorySourceChanges, MemorySourceKind,
-    MemorySourceRecord, SOURCE_ERROR_MAX, SOURCE_FILE_BYTES_MAX, SOURCE_FILES_MAX,
-    SOURCE_GONE_NOTE, SOURCE_KEPT_NOTE, SOURCE_PATH_MAX, SourceEntry, SourceError,
-    SourceFrontMatter, content_hash, parse_source_file, source_error_text, source_path,
-    source_path_key,
+    EntrySource, FilePick, FolderRules, MemorySource, MemorySourceChanges, MemorySourceKind,
+    MemorySourceRecord, SCRIPT_BYTES_MAX, SCRIPT_EXTENSIONS, SOURCE_ERROR_MAX,
+    SOURCE_FILE_BYTES_MAX, SOURCE_FILES_MAX, SOURCE_GONE_NOTE, SOURCE_KEPT_NOTE, SOURCE_PATH_MAX,
+    SourceEntry, SourceError, SourceFrontMatter, content_hash, parse_source_file,
+    parse_source_file_in, source_error_text, source_path, source_path_key,
 };
 pub use memory_summary::{MEMORY_SUMMARY_MAX, memory_summary};
 pub use merge::{

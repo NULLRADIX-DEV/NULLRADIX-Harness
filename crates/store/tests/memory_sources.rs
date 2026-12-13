@@ -375,10 +375,28 @@ async fn a_doc_repo_becomes_doc_entries_without_git_and_node_modules() {
 }
 
 #[tokio::test]
-async fn a_skills_source_is_stored_read_back_and_makes_doc_entries() {
+async fn a_skills_source_makes_one_doc_per_skill_folder_and_follows_its_file() {
     let fx = fixture().await;
     let dir = tempfile::tempdir().unwrap();
-    write(dir.path(), "review/SKILL.md", "# Review\nSteps\n");
+    write(
+        dir.path(),
+        "review/SKILL.md",
+        "---\nname: Code review\ndescription: Use when asked to review a diff\n---\n# Steps\nLong text\n",
+    );
+    write(dir.path(), "review/references/guide.md", "# Guide\n");
+    write(
+        dir.path(),
+        "review/scripts/run.sh",
+        "# not a script entry\n",
+    );
+    write(
+        dir.path(),
+        "plain/SKILL.md",
+        "# Plain\n\nDoes plain things.\n",
+    );
+    write(dir.path(), "loose.md", "# Loose\n");
+    write(dir.path(), "tool.sh", "# loose script\n");
+    write(dir.path(), "node_modules/pkg/SKILL.md", "# Pkg\n");
     let source = add(&fx, "skills", dir.path()).await;
     assert_eq!(source.source.record().kind, MemorySourceKind::Skills);
     let stored: String = sqlx::query_scalar("SELECT kind FROM memory_sources")
@@ -386,10 +404,138 @@ async fn a_skills_source_is_stored_read_back_and_makes_doc_entries() {
         .await
         .unwrap();
     assert_eq!(stored, "skills");
-    assert_eq!(sync(&fx, &source).await.report.added, 1);
+    let outcome = sync(&fx, &source).await;
+    assert_eq!((outcome.report.added, outcome.report.skipped), (2, 0));
+    assert_eq!(files(&fx).await, 2);
     let skill = entry(&fx, &source, "review/SKILL.md").await;
     assert_eq!(skill.kind, MemoryKind::Doc);
     assert_eq!(skill.origin, MemoryOrigin::File);
+    assert_eq!(skill.title, "Code review");
+    assert_eq!(skill.tags, ["skill"]);
+    assert_eq!(
+        skill.details.description.as_deref(),
+        Some("Use when asked to review a diff")
+    );
+    let root = source.source.record().path.clone();
+    assert_eq!(
+        skill.body,
+        format!(
+            "Use when asked to review a diff\n\n- Folder: {root}\n- Skill file: review/SKILL.md"
+        )
+    );
+    assert_eq!(entry(&fx, &source, "plain/SKILL.md").await.title, "plain");
+    // the person's tags stay, the file's changes come in
+    let edited = patch(
+        &fx,
+        &skill,
+        MemoryPatch {
+            tags: Some(vec![String::from("skill"), String::from("mine")]),
+            ..MemoryPatch::default()
+        },
+    )
+    .await;
+    write(
+        dir.path(),
+        "review/SKILL.md",
+        "---\nname: Code review\ndescription: Use for pull requests\n---\n",
+    );
+    assert_eq!(sync(&fx, &source).await.report.updated, 1);
+    let after = entry(&fx, &source, "review/SKILL.md").await;
+    assert_eq!(after.tags, edited.tags);
+    assert!(after.body.starts_with("Use for pull requests\n"));
+    // a removed folder archives its entry; a returning one makes it active again
+    fs::remove_dir_all(dir.path().join("plain")).unwrap();
+    let gone = sync(&fx, &source).await;
+    assert_eq!(gone.report.archived, 1);
+    let archived = entry(&fx, &source, "plain/SKILL.md").await;
+    assert_eq!(archived.state, MemoryState::Archived);
+    assert_eq!(archived.decision_note.as_deref(), Some(SOURCE_GONE_NOTE));
+    write(
+        dir.path(),
+        "plain/SKILL.md",
+        "# Plain\n\nDoes plain things.\n",
+    );
+    assert_eq!(sync(&fx, &source).await.report.restored, 1);
+    assert_eq!(
+        entry(&fx, &source, "plain/SKILL.md").await.state,
+        MemoryState::Active
+    );
+}
+
+#[tokio::test]
+async fn a_scripts_source_makes_one_doc_per_script_with_its_usage_and_command() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "ci/deploy.sh",
+        "#!/bin/bash\n# Usage: deploy.sh <env>\n# Ships the build.\nset -e\n",
+    );
+    write(dir.path(), "clean.ps1", "<#\nRemoves build output\n#>\n");
+    write(dir.path(), "tool.py", "print('hi')\n");
+    write(dir.path(), "go.cmd", "@echo off\nREM Starts it\n");
+    write(dir.path(), "notes.md", "# Notes\n");
+    write(dir.path(), "data.txt", "text\n");
+    write(dir.path(), "node_modules/dep/x.js", "// dep\n");
+    write(dir.path(), ".git/hooks/pre.sh", "# hook\n");
+    write(dir.path(), "big.sh", &format!("# {}\n", "x".repeat(70_000)));
+    fs::write(dir.path().join("blob.sh"), [0xff, 0xfe, 0x00, 0x80]).unwrap();
+    let source = add(&fx, "scripts", dir.path()).await;
+    let stored: String = sqlx::query_scalar("SELECT kind FROM memory_sources")
+        .fetch_one(&fx.raw)
+        .await
+        .unwrap();
+    assert_eq!(stored, "scripts");
+    let outcome = sync(&fx, &source).await;
+    // the big one and the binary are skipped and counted
+    assert_eq!((outcome.report.added, outcome.report.skipped), (4, 2));
+    assert_eq!(files(&fx).await, 4);
+    let deploy = entry(&fx, &source, "ci/deploy.sh").await;
+    assert_eq!(deploy.kind, MemoryKind::Doc);
+    assert_eq!(deploy.title, "ci/deploy.sh");
+    assert_eq!(deploy.tags, ["script"]);
+    let root = source.source.record().path.clone();
+    assert_eq!(
+        deploy.body,
+        format!(
+            "Usage: deploy.sh <env>\nShips the build.\n\n- Folder: {root}\n- Run from the folder: `bash ci/deploy.sh`"
+        )
+    );
+    assert_eq!(
+        deploy.details.description.as_deref(),
+        Some("Usage: deploy.sh <env>")
+    );
+    assert!(
+        entry(&fx, &source, "tool.py")
+            .await
+            .body
+            .contains("No usage comment in the script.")
+    );
+    // a removed script archives its entry
+    fs::remove_file(dir.path().join("tool.py")).unwrap();
+    assert_eq!(sync(&fx, &source).await.report.archived, 1);
+    assert_eq!(
+        entry(&fx, &source, "tool.py").await.state,
+        MemoryState::Archived
+    );
+}
+
+#[tokio::test]
+async fn a_script_comment_with_a_secret_is_skipped_and_counted() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    let secret = ["ghp", "_", "R7kP2mXq9LzV4nB8tWc1YdF6hJsA3eGu0oIx"].concat();
+    write(
+        dir.path(),
+        "leak.sh",
+        &format!("# token {secret}\necho hi\n"),
+    );
+    write(dir.path(), "fine.sh", "# fine\n");
+    let source = add(&fx, "scripts", dir.path()).await;
+    let outcome = sync(&fx, &source).await;
+    assert_eq!(outcome.report.added, 1);
+    assert_eq!(outcome.report.skipped_secrets, 1);
+    assert_eq!(files(&fx).await, 1);
 }
 
 #[tokio::test]
@@ -1825,4 +1971,75 @@ async fn a_file_with_a_secret_in_its_why_is_skipped_and_counted() {
     let outcome = sync(&fx, &source).await;
     assert_eq!(outcome.report.added, 1);
     assert_eq!(outcome.report.skipped_secrets, 1);
+}
+
+#[tokio::test]
+async fn skill_and_script_entries_stay_out_of_prompts_even_marked_always_or_retagged() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "review/SKILL.md", "# Review\n\nUse it.\n");
+    let skills = add(&fx, "skills", dir.path()).await;
+    let scripts_dir = tempfile::tempdir().unwrap();
+    write(scripts_dir.path(), "run.sh", "# Runs\n");
+    let scripts = add(&fx, "scripts", scripts_dir.path()).await;
+    let docs_dir = tempfile::tempdir().unwrap();
+    write(docs_dir.path(), "a.md", "# Alpha\nText\n");
+    let docs = add(&fx, "doc-repo", docs_dir.path()).await;
+    for source in [&skills, &scripts, &docs] {
+        sync(&fx, source).await;
+    }
+    let skill = entry(&fx, &skills, "review/SKILL.md").await;
+    patch(
+        &fx,
+        &skill,
+        MemoryPatch {
+            always: Some(true),
+            tags: Some(vec![String::from("mine")]),
+            ..MemoryPatch::default()
+        },
+    )
+    .await;
+    let titles: Vec<String> =
+        MemoryRepository::prompt_entries(fx.store.as_ref(), None, None, SystemClock.now())
+            .await
+            .unwrap()
+            .iter()
+            .map(|view| view.entry.record().title.clone())
+            .collect();
+    assert_eq!(titles, ["Alpha"]);
+    // still found by search and read
+    assert_eq!(files(&fx).await, 3);
+}
+
+#[tokio::test]
+async fn an_unchanged_second_sync_writes_nothing() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "review/SKILL.md", "# Review\n\nUse it.\n");
+    let source = add(&fx, "skills", dir.path()).await;
+    sync(&fx, &source).await;
+    let before = entry(&fx, &source, "review/SKILL.md").await;
+    let versions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memory_versions")
+        .fetch_one(&fx.raw)
+        .await
+        .unwrap();
+    let again = sync(&fx, &source).await;
+    assert_eq!(
+        (
+            again.report.added,
+            again.report.updated,
+            again.report.unchanged
+        ),
+        (0, 0, 1)
+    );
+    let after = entry(&fx, &source, "review/SKILL.md").await;
+    assert_eq!(
+        (after.version, after.updated_at),
+        (before.version, before.updated_at)
+    );
+    let now: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memory_versions")
+        .fetch_one(&fx.raw)
+        .await
+        .unwrap();
+    assert_eq!(now, versions);
 }
