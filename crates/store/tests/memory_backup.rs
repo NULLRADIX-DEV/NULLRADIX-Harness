@@ -585,7 +585,8 @@ async fn changes_start_one_debounced_backup_and_nothing_else_does() {
         "still within the quiet time"
     );
     assert!(wait_for(|| *fx.fake.syncs.lock().unwrap() == 2).await);
-    assert_eq!(fx.fake.files.lock().unwrap().len(), 4);
+    // the fake counts a sync before it stores the files, so wait for those too
+    assert!(wait_for(|| fx.fake.files.lock().unwrap().len() == 4).await);
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(*fx.fake.syncs.lock().unwrap(), 2, "no change, no backup");
     // a change outside memory starts nothing
