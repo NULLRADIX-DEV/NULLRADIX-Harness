@@ -5,7 +5,7 @@ use std::ops::Deref;
 use nullradix_app::code_map::CodeIndexRepository;
 use nullradix_domain::{
     CodeIndex, CodeIndexId, CodeLanguage, EdgeKind, Id, IndexState, IndexedFile, ParsedEdge,
-    ParsedFile, ParsedSymbol, Repository, Resolver, SymbolKind, Timestamp,
+    ParsedFile, ParsedSymbol, Repository, Resolver, SymbolKind, Timestamp, symbol_body_hash,
 };
 
 use crate::tests::{TestApi, test_api};
@@ -28,6 +28,7 @@ pub(crate) fn sym(
         end_line: lines.1,
         signature: format!("{} {name}()", kind.as_str()),
         doc: String::new(),
+        body_hash: symbol_body_hash(qualified.as_bytes()),
     }
 }
 

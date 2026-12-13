@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT f.hash AS \"hash!\" FROM code_files f\n               JOIN code_indexes i ON i.id = f.index_id\n               WHERE i.repository_id = ? AND f.path = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "hash!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_files",
+            "name": "hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fef4399118e35ae87d1776ce38ea674d66d8443335e3029f69bc96b8aa482a14"
+}

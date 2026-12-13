@@ -1,5 +1,8 @@
 //! The code map: what a repository's files define and how the definitions refer to each other.
 
+use std::fmt::Write as _;
+
+use sha2::{Digest, Sha256};
 use strum::{EnumIter, EnumString, IntoStaticStr};
 
 use crate::{Id, Repository, TextError, Timestamp, Version, required_text, utf16_prefix};
@@ -496,6 +499,23 @@ pub fn clamp_chars(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
 
+/// Hex SHA-256 of the source bytes of a symbol, the fingerprint of a code link to it.
+#[must_use]
+pub fn symbol_body_hash(source: &[u8]) -> String {
+    Sha256::digest(source)
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+}
+
+/// Whether the text is a hash as [`symbol_body_hash`] writes it.
+#[must_use]
+pub fn is_hex_hash(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 /// One definition found in a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedSymbol {
@@ -508,6 +528,8 @@ pub struct ParsedSymbol {
     pub end_line: u32,
     pub signature: String,
     pub doc: String,
+    /// Hex SHA-256 of the source bytes of the whole definition.
+    pub body_hash: String,
 }
 
 /// One reference found in a file, still unresolved.
@@ -551,6 +573,9 @@ impl ParsedFile {
             {
                 return Err(CodeMapError::Invalid("signature or doc out of bounds"));
             }
+            if !is_hex_hash(&symbol.body_hash) {
+                return Err(CodeMapError::Invalid("body hash is not a SHA-256"));
+            }
             if symbol.start_line == 0 || symbol.end_line < symbol.start_line {
                 return Err(CodeMapError::Invalid("symbol lines out of order"));
             }
@@ -593,7 +618,7 @@ impl IndexedFile {
         if self.path.is_empty() || self.path.chars().count() > CODE_PATH_MAX {
             return Err(CodeMapError::Invalid("path out of bounds"));
         }
-        if self.hash.len() != 64 || !self.hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        if !is_hex_hash(&self.hash) {
             return Err(CodeMapError::Invalid("hash is not a SHA-256"));
         }
         self.parsed.validate()
@@ -768,6 +793,7 @@ mod tests {
             end_line: 2,
             signature: String::new(),
             doc: String::new(),
+            body_hash: symbol_body_hash(name.as_bytes()),
         }
     }
 
@@ -1049,6 +1075,27 @@ mod tests {
         assert!(bad.validate().is_err());
         bad.path = "p".repeat(1001);
         assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn a_symbol_needs_the_sha256_of_its_source_as_body_hash() {
+        assert_eq!(
+            symbol_body_hash(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_ne!(
+            symbol_body_hash(b"fn a() {}"),
+            symbol_body_hash(b"fn a() { }")
+        );
+        let mut file = ParsedFile {
+            symbols: vec![symbol("a")],
+            ..ParsedFile::default()
+        };
+        assert_eq!(file.validate(), Ok(()));
+        for bad in ["", "g".repeat(64).as_str(), "a".repeat(63).as_str()] {
+            bad.clone_into(&mut file.symbols[0].body_hash);
+            assert!(file.validate().is_err(), "{bad:?}");
+        }
     }
 
     #[test]

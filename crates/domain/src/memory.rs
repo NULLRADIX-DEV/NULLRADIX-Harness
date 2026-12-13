@@ -3,17 +3,22 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt::Write;
+use std::time::Duration;
 
 use strum::{EnumString, IntoStaticStr, VariantArray};
 use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
+use crate::memory_code_links::CODE_LINKS_MAX;
 use crate::memory_details::MemoryDetails;
 use crate::memory_source::{EntrySource, SOURCE_GONE_NOTE, SOURCE_KEPT_NOTE, SourceEntry};
 use crate::search::{
     SEARCH_QUERY_MAX, SEARCH_SHORT_TERMS_MAX, SEARCH_TERMS_MAX, SearchQuery, SearchQueryError,
 };
-use crate::{Board, DEFAULT_ALLOWED_TOOLS, Id, Project, RunKind, Timestamp, Version, utf16_len};
+use crate::{
+    Board, CODE_PATH_MAX, DEFAULT_ALLOWED_TOOLS, Id, Project, QUALIFIED_NAME_MAX, RunKind,
+    Timestamp, Version, utf16_len,
+};
 
 const MEMORY_TITLE_MAX: usize = 200;
 /// Largest body in bytes.
@@ -32,6 +37,10 @@ pub const MEMORY_DESCRIPTION_MAX: usize = 300;
 pub const MEMORY_ORIGIN_REF_MAX: usize = MEMORY_WRITER_MAX;
 /// Longest link target in characters.
 pub const MEMORY_LINK_TARGET_MAX: usize = 4096;
+/// Days after its creation an entry that holds a state is to be looked at again.
+pub const STATE_REVIEW_DAYS: u64 = 30;
+/// Tags of entries that hold a state, such as a resume point; they get a review date at once.
+pub const STATE_TAGS: [&str; 4] = ["resume", "release", "status", "state"];
 /// Largest memory section of a run prompt in bytes.
 const MEMORY_SECTION_MAX: usize = 32 * 1024;
 
@@ -212,6 +221,20 @@ pub enum MemoryError {
         "the link target is empty, holds a control character or has more than {MEMORY_LINK_TARGET_MAX} characters"
     )]
     InvalidLinkTarget,
+    #[error(
+        "the path is empty, holds a control character or has more than {CODE_PATH_MAX} characters"
+    )]
+    InvalidCodeLinkPath,
+    #[error(
+        "a symbol link names the symbol, one line of at most {QUALIFIED_NAME_MAX} characters; a file link names none"
+    )]
+    InvalidCodeLinkSymbol,
+    #[error("code link kind {0} is invalid; allowed: symbol, file")]
+    NotACodeLinkKind(String),
+    #[error("an entry of General takes no code links; give it a project first")]
+    CodeLinkGeneral,
+    #[error("an entry has at most {CODE_LINKS_MAX} code links")]
+    TooManyCodeLinks,
     #[error("an entry has at most {MEMORY_TAGS_MAX} tags")]
     TooManyTags,
     #[error(
@@ -451,6 +474,15 @@ impl Validity {
     }
 }
 
+/// The review date of a new entry that holds a state, such as a resume point; none for others.
+fn default_review_at(tags: &[String], now: Timestamp) -> Option<Timestamp> {
+    let holds_state = tags.iter().any(|tag| STATE_TAGS.contains(&tag.as_str()));
+    if !holds_state {
+        return None;
+    }
+    now.checked_add(Duration::from_secs(STATE_REVIEW_DAYS * 24 * 60 * 60))
+}
+
 /// The checked fields of a new entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryDraft {
@@ -544,6 +576,10 @@ impl MemoryEntry {
         origin: MemoryOrigin,
         now: Timestamp,
     ) -> Self {
+        let mut details = draft.details;
+        if details.review_at.is_none() {
+            details.review_at = default_review_at(&draft.tags, now);
+        }
         Self(MemoryRecord {
             id,
             scope: draft.scope,
@@ -557,7 +593,7 @@ impl MemoryEntry {
             proposed_by: None,
             source: None,
             validity: draft.validity,
-            details: draft.details,
+            details,
             decided_at: None,
             decision_note: None,
             created_at: now,
@@ -618,6 +654,28 @@ impl MemoryEntry {
         record.updated_at = now;
         record.version = record.version.next();
         Self(record)
+    }
+
+    /// The entry after a code link was added to the `held` it has: only version and time move.
+    pub fn code_linked(&self, held: usize, now: Timestamp) -> Result<Self, MemoryError> {
+        if self.0.state == MemoryState::Rejected {
+            return Err(MemoryError::Rejected);
+        }
+        if self.0.scope == MemoryScope::Global {
+            return Err(MemoryError::CodeLinkGeneral);
+        }
+        if held >= CODE_LINKS_MAX {
+            return Err(MemoryError::TooManyCodeLinks);
+        }
+        Ok(Self::touched(self.0.clone(), now))
+    }
+
+    /// The entry after one of its code links was removed: only version and time move.
+    pub fn code_unlinked(&self, now: Timestamp) -> Result<Self, MemoryError> {
+        if self.0.state == MemoryState::Rejected {
+            return Err(MemoryError::Rejected);
+        }
+        Ok(Self::touched(self.0.clone(), now))
     }
 
     /// The entry with the person's changes; unchanged fields leave it as it is.
@@ -1238,6 +1296,116 @@ mod tests {
         .clone();
         record.state = MemoryState::Proposed;
         MemoryEntry::restore(record)
+    }
+
+    fn tagged(tags: &[&str]) -> MemoryDraft {
+        MemoryDraft::new(
+            MemoryScope::Global,
+            MemoryKind::Knowledge,
+            "Where we stand",
+            "Body text",
+            tags,
+            false,
+            Validity::default(),
+        )
+        .unwrap()
+    }
+
+    const THIRTY_DAYS: i64 = 30 * 24 * 60 * 60 * 1000;
+
+    #[test]
+    fn an_entry_that_holds_a_state_is_to_be_reviewed_thirty_days_after_its_creation() {
+        let now = at(1_000);
+        for tag in STATE_TAGS {
+            let entry = MemoryEntry::by_person(id(1), tagged(&["other", tag]), now);
+            assert_eq!(
+                entry.record().details.review_at,
+                Some(at(1_000 + THIRTY_DAYS)),
+                "{tag}"
+            );
+            assert!(!entry.is_stale(now));
+            assert!(entry.is_stale(at(1_000 + THIRTY_DAYS)));
+        }
+        // every way an entry is created
+        let agent = MemoryEntry::by_agent(id(2), tagged(&["Resume"]), String::from("run:1"), now);
+        let imported = MemoryEntry::imported(id(3), tagged(&["status"]), now);
+        for entry in [agent, imported] {
+            assert_eq!(
+                entry.record().details.review_at,
+                Some(at(1_000 + THIRTY_DAYS))
+            );
+        }
+    }
+
+    #[test]
+    fn other_entries_and_entries_with_a_review_date_keep_what_they_have() {
+        let now = at(1_000);
+        let plain = MemoryEntry::by_person(id(1), tagged(&["statement", "resumed"]), now);
+        assert_eq!(plain.record().details.review_at, None);
+        let dated = MemoryDraft {
+            details: MemoryDetails {
+                review_at: Some(at(5_000)),
+                ..MemoryDetails::default()
+            },
+            ..tagged(&["state"])
+        };
+        let kept = MemoryEntry::by_person(id(2), dated, now);
+        assert_eq!(kept.record().details.review_at, Some(at(5_000)));
+        // a later change of tags sets nothing: only a new entry gets the default
+        let retagged = plain
+            .edited(
+                MemoryChanges {
+                    tags: Some(vec![String::from("state")]),
+                    ..MemoryChanges::default()
+                },
+                at(2_000),
+            )
+            .unwrap();
+        assert_eq!(retagged.record().details.review_at, None);
+    }
+
+    fn project_entry() -> MemoryEntry {
+        let draft = MemoryDraft {
+            scope: MemoryScope::Project(id(9)),
+            ..tagged(&[])
+        };
+        MemoryEntry::by_person(id(1), draft, at(1))
+    }
+
+    #[test]
+    fn a_code_link_moves_version_and_time_and_nothing_else() {
+        let entry = project_entry();
+        let linked = entry.code_linked(0, at(5)).unwrap();
+        assert_eq!(linked.record().version, entry.record().version.next());
+        assert_eq!(linked.record().updated_at, at(5));
+        let mut same = linked.record().clone();
+        same.version = entry.record().version;
+        same.updated_at = entry.record().updated_at;
+        assert_eq!(&same, entry.record());
+        let unlinked = linked.code_unlinked(at(6)).unwrap();
+        assert_eq!(unlinked.record().version, linked.record().version.next());
+    }
+
+    #[test]
+    fn code_links_need_a_project_a_live_entry_and_room() {
+        let general = MemoryEntry::by_person(id(1), tagged(&[]), at(1));
+        assert_eq!(
+            general.code_linked(0, at(2)),
+            Err(MemoryError::CodeLinkGeneral)
+        );
+        let entry = project_entry();
+        assert!(entry.code_linked(CODE_LINKS_MAX - 1, at(2)).is_ok());
+        assert_eq!(
+            entry.code_linked(CODE_LINKS_MAX, at(2)),
+            Err(MemoryError::TooManyCodeLinks)
+        );
+        // an entry at the cap can still lose a link
+        assert!(entry.code_unlinked(at(2)).is_ok());
+        let rejected = proposal(2, MemoryKind::Rule, "No", false)
+            .rejected(None, at(2))
+            .unwrap();
+        assert_eq!(rejected.code_linked(0, at(3)), Err(MemoryError::Rejected));
+        assert_eq!(rejected.code_unlinked(at(3)), Err(MemoryError::Rejected));
     }
 
     #[test]

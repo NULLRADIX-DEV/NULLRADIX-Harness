@@ -1,0 +1,256 @@
+//! Code links of memory entries: the rows of `memory_links` that end in the code map.
+
+use nullradix_app::AppError;
+use nullradix_app::memory::CodeTarget;
+use nullradix_domain::{
+    CodeLink, CodeLinkId, CodeLinkTarget, Id, MemoryEntry, MemoryLinkKind, NewCodeLink, Project,
+    Repository, Timestamp,
+};
+use sqlx::SqliteConnection;
+use uuid::Uuid;
+
+use crate::error::database;
+
+fn corrupt(what: &str) -> AppError {
+    AppError::internal(std::io::Error::other(format!(
+        "a stored code link has {what}"
+    )))
+}
+
+/// How many code links the entry holds.
+pub(crate) async fn count(
+    connection: &mut SqliteConnection,
+    entry: Id<MemoryEntry>,
+) -> Result<usize, AppError> {
+    let entry = entry.as_uuid();
+    let held = sqlx::query_scalar!(
+        r#"SELECT COUNT(*) AS "count!: i64" FROM memory_links
+           WHERE from_entry = ? AND kind <> 'supersedes'"#,
+        entry,
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(database)?;
+    usize::try_from(held).map_err(|_| corrupt("a negative count"))
+}
+
+/// The code links of the entry, oldest first.
+pub(crate) async fn list(
+    connection: &mut SqliteConnection,
+    entry: Id<MemoryEntry>,
+) -> Result<Vec<CodeLink>, AppError> {
+    let entry = entry.as_uuid();
+    let rows = sqlx::query!(
+        r#"SELECT id AS "id!: i64", repository_id AS "repository!: Uuid", kind,
+                  target AS "target!", symbol_name, fingerprint AS "fingerprint!",
+                  missing_at, created_at
+           FROM memory_links WHERE from_entry = ? AND kind <> 'supersedes'
+           ORDER BY id"#,
+        entry,
+    )
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(database)?;
+    rows.into_iter()
+        .map(|row| {
+            let kind = MemoryLinkKind::parse(&row.kind).map_err(|_| corrupt("an unknown kind"))?;
+            let target = CodeLinkTarget::new(kind, &row.target, row.symbol_name.as_deref())
+                .map_err(|_| corrupt("a target that is not one"))?;
+            Ok(CodeLink {
+                id: CodeLinkId::new(row.id),
+                repository: Id::from_uuid(row.repository),
+                target,
+                fingerprint: row.fingerprint,
+                missing_at: row.missing_at.map(Timestamp::from_millis),
+                created_at: Timestamp::from_millis(row.created_at),
+            })
+        })
+        .collect()
+}
+
+/// What the code map holds for the target, and whether a board of the project uses the repository.
+pub(crate) async fn target(
+    connection: &mut SqliteConnection,
+    project: Id<Project>,
+    repository: Id<Repository>,
+    target: &CodeLinkTarget,
+) -> Result<CodeTarget, AppError> {
+    let (project, repository) = (project.as_uuid(), repository.as_uuid());
+    let used = sqlx::query_scalar!(
+        r#"SELECT COUNT(*) AS "count!: i64" FROM boards
+           WHERE project_id = ? AND repository_id = ?"#,
+        project,
+        repository,
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(database)?;
+    if used == 0 {
+        return Ok(CodeTarget::NotInProject);
+    }
+    let path = target.path();
+    let Some(name) = target.symbol() else {
+        let hash = sqlx::query_scalar!(
+            r#"SELECT f.hash AS "hash!" FROM code_files f
+               JOIN code_indexes i ON i.id = f.index_id
+               WHERE i.repository_id = ? AND f.path = ?"#,
+            repository,
+            path,
+        )
+        .fetch_optional(&mut *connection)
+        .await
+        .map_err(database)?;
+        return Ok(
+            hash.map_or(CodeTarget::Missing, |fingerprint| CodeTarget::Found {
+                fingerprint,
+            }),
+        );
+    };
+    // names repeat in a file; the first definition by line is the one a link follows
+    let found = sqlx::query!(
+        r#"SELECT s.body_hash FROM code_symbols s
+           JOIN code_files f ON f.id = s.file_id
+           JOIN code_indexes i ON i.id = f.index_id
+           WHERE i.repository_id = ? AND f.path = ? AND s.qualified_name = ?
+           ORDER BY s.start_line, s.id LIMIT 1"#,
+        repository,
+        path,
+        name,
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database)?;
+    Ok(match found {
+        None => CodeTarget::Missing,
+        Some(row) => match row.body_hash {
+            Some(fingerprint) => CodeTarget::Found { fingerprint },
+            None => CodeTarget::NotHashed,
+        },
+    })
+}
+
+/// Stores the link; none when the entry links to that target already.
+pub(crate) async fn insert(
+    connection: &mut SqliteConnection,
+    entry: Id<MemoryEntry>,
+    link: &NewCodeLink,
+) -> Result<Option<CodeLink>, AppError> {
+    let (from, repository) = (entry.as_uuid(), link.repository.as_uuid());
+    let kind = link.target.kind().as_str();
+    let (path, symbol) = (link.target.path(), link.target.symbol());
+    let created = link.created_at.as_millis();
+    let present = sqlx::query_scalar!(
+        r#"SELECT COUNT(*) AS "count!: i64" FROM memory_links
+           WHERE from_entry = ? AND kind = ? AND repository_id = ? AND target = ?
+             AND coalesce(symbol_name, '') = coalesce(?, '')"#,
+        from,
+        kind,
+        repository,
+        path,
+        symbol,
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(database)?;
+    if present > 0 {
+        return Ok(None);
+    }
+    let id = sqlx::query!(
+        "INSERT INTO memory_links (from_entry, kind, target, created_at, repository_id,
+                                   symbol_name, fingerprint)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        from,
+        kind,
+        path,
+        created,
+        repository,
+        symbol,
+        link.fingerprint,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(database)?
+    .last_insert_rowid();
+    Ok(Some(CodeLink {
+        id: CodeLinkId::new(id),
+        repository: link.repository,
+        target: link.target.clone(),
+        fingerprint: link.fingerprint.clone(),
+        missing_at: None,
+        created_at: link.created_at,
+    }))
+}
+
+/// Drops the link of the entry; false when it has none with that id.
+pub(crate) async fn remove(
+    connection: &mut SqliteConnection,
+    entry: Id<MemoryEntry>,
+    link: CodeLinkId,
+) -> Result<bool, AppError> {
+    let (entry, link) = (entry.as_uuid(), link.value());
+    let removed = sqlx::query!(
+        "DELETE FROM memory_links WHERE id = ? AND from_entry = ? AND kind <> 'supersedes'",
+        link,
+        entry,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(database)?;
+    Ok(removed.rows_affected() > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use nullradix_domain::MemoryLinkKind;
+
+    use super::*;
+    use crate::Store;
+
+    async fn store_with_symbol() -> (Store, Id<Project>, Id<Repository>) {
+        let store = Store::in_memory().await.unwrap();
+        let (project, repository) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        for sql in [
+            "INSERT INTO projects (id, key, name, created_at, updated_at) VALUES (?1, 'ARC', 'Arc', 1, 1)",
+            "INSERT INTO repositories (id, name, created_at, updated_at) VALUES (?2, 'arches', 1, 1)",
+            "INSERT INTO actors (id, kind, name, created_at) VALUES (X'04040404040404040404040404040404', 'human', 'anna', 1)",
+            "INSERT INTO boards (id, project_id, name, owner_id, repository_id, created_at, updated_at) \
+             VALUES (X'03030303030303030303030303030303', ?1, 'Main', X'04040404040404040404040404040404', ?2, 1, 1)",
+            "INSERT INTO code_indexes (id, repository_id, root, state, created_at, updated_at) \
+             VALUES (1, ?2, '/work/arches', 'idle', 1, 1)",
+            "INSERT INTO code_files (id, index_id, path, language, hash, size) \
+             VALUES (1, 1, 'src/lib.rs', 'rust', '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 1)",
+            "INSERT INTO code_symbols (file_id, kind, name, qualified_name, start_line, end_line, \
+             signature, doc) VALUES (1, 'function', 'a', 'arches::a', 1, 2, 'fn a()', '')",
+        ] {
+            sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()))
+                .bind(project)
+                .bind(repository)
+                .execute(&store.writer)
+                .await
+                .unwrap();
+        }
+        (store, Id::from_uuid(project), Id::from_uuid(repository))
+    }
+
+    #[tokio::test]
+    async fn a_symbol_read_before_body_hashes_cannot_be_linked_yet() {
+        let (store, project, repository) = store_with_symbol().await;
+        let mut connection = store.writer.acquire().await.unwrap();
+        let symbol =
+            CodeLinkTarget::new(MemoryLinkKind::Symbol, "src/lib.rs", Some("arches::a")).unwrap();
+        assert_eq!(
+            target(&mut connection, project, repository, &symbol)
+                .await
+                .unwrap(),
+            CodeTarget::NotHashed
+        );
+        // its file has a hash, so a file link works
+        let file = CodeLinkTarget::new(MemoryLinkKind::File, "src/lib.rs", None).unwrap();
+        assert!(matches!(
+            target(&mut connection, project, repository, &file)
+                .await
+                .unwrap(),
+            CodeTarget::Found { .. }
+        ));
+    }
+}

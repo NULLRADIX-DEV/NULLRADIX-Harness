@@ -35,6 +35,7 @@ mod image;
 mod inbox;
 mod interface_settings;
 mod memory;
+mod memory_code_links;
 mod memory_details;
 mod memory_discovery;
 mod memory_graph;
@@ -107,7 +108,7 @@ pub use code_map::{
     EDGES_PER_FILE_MAX, EdgeEnd, EdgeId, EdgeKind, FoundSymbol, IndexCounts, IndexStamp,
     IndexState, IndexedFile, NewCodeIndex, ParsedEdge, ParsedFile, ParsedSymbol,
     QUALIFIED_NAME_MAX, Resolution, SIGNATURE_MAX, SYMBOL_NAME_MAX, SYMBOLS_PER_FILE_MAX, SymbolId,
-    SymbolKind, SymbolQuery, SymbolRef, SymbolSite, clamp_chars,
+    SymbolKind, SymbolQuery, SymbolRef, SymbolSite, clamp_chars, is_hex_hash, symbol_body_hash,
 };
 pub use code_paths::{
     CodePackage, CodeRename, CodeWorkspace, NpmPackage, PythonRoots, RustModule, crate_ident,
@@ -209,10 +210,11 @@ pub use memory::{
     MEMORY_DESCRIPTION_MAX, MEMORY_HOW_TO_APPLY_MAX, MEMORY_LINK_TARGET_MAX, MEMORY_ORIGIN_REF_MAX,
     MEMORY_WHY_MAX, MemoryChanges, MemoryContext, MemoryDraft, MemoryEntry, MemoryError,
     MemoryKind, MemoryOrigin, MemoryQuery, MemoryRecord, MemoryScope, MemoryState, PartForm,
-    SectionEntry, SectionLimit, Validity, claude_code_writer, estimate_tokens, memory_body,
-    memory_context, memory_denied_tools, memory_note, memory_section, memory_tags, memory_title,
-    memory_tools, memory_writer,
+    STATE_REVIEW_DAYS, STATE_TAGS, SectionEntry, SectionLimit, Validity, claude_code_writer,
+    estimate_tokens, memory_body, memory_context, memory_denied_tools, memory_note, memory_section,
+    memory_tags, memory_title, memory_tools, memory_writer,
 };
+pub use memory_code_links::{CODE_LINKS_MAX, CodeLink, CodeLinkId, CodeLinkTarget, NewCodeLink};
 pub use memory_details::{
     MemoryDetails, MemoryLinkKind, OriginRef, OriginRefKind, SplitBody, memory_description,
     memory_how_to_apply, memory_link_target, memory_why, split_why_how,

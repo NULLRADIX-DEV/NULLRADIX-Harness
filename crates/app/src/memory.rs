@@ -4,11 +4,12 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    Board, CONTEXT_BUDGET_DEFAULT, Id, MemoryChanges, MemoryContext, MemoryDetails, MemoryDraft,
-    MemoryEntry, MemoryError, MemoryKind, MemoryOrigin, MemoryQuery, MemoryScope, MemorySource,
-    MemoryState, OriginRef, Project, Revision, SectionEntry, SectionLimit, Timestamp, Validity,
-    Version, memory_body, memory_context, memory_description, memory_how_to_apply, memory_note,
-    memory_tags, memory_title, memory_why,
+    Board, CONTEXT_BUDGET_DEFAULT, CodeLink, CodeLinkId, CodeLinkTarget, Id, MemoryChanges,
+    MemoryContext, MemoryDetails, MemoryDraft, MemoryEntry, MemoryError, MemoryKind, MemoryOrigin,
+    MemoryQuery, MemoryScope, MemorySource, MemoryState, NewCodeLink, OriginRef, Project,
+    Repository, Revision, SectionEntry, SectionLimit, Timestamp, Validity, Version, memory_body,
+    memory_context, memory_description, memory_how_to_apply, memory_note, memory_tags,
+    memory_title, memory_why,
 };
 use uuid::Uuid;
 
@@ -20,6 +21,7 @@ use crate::projects::ProjectRepository;
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
 mod backup;
+mod code_links;
 mod consolidation;
 mod context;
 mod duplicates;
@@ -36,6 +38,7 @@ pub use backup::{
     MIN_GAP, MemoryBackupService, PUSH_REJECTED, Pushed, REMOTE_DEFAULT, RETRY_AFTER, STOP_GRACE,
     StoredStatus, Synced, Timing, due,
 };
+pub use code_links::{CodeLinkInput, CodeLinked, CodeTarget};
 pub use consolidation::{
     CONSOLIDATION_ACTOR, CONSOLIDATION_FEED_ID, CONSOLIDATION_KEY, CONSOLIDATION_QUIET_MINUTE,
     ConsolidationReport, ConsolidationState, ConsolidationStatus, DESCRIBE_BATCH, DESCRIBE_MAX,
@@ -121,6 +124,35 @@ pub trait MemoryWrite: Send {
         _at: Timestamp,
     ) -> Result<(), AppError> {
         Ok(())
+    }
+    /// How many code links the entry holds.
+    async fn code_link_count(&mut self, _entry: Id<MemoryEntry>) -> Result<usize, AppError> {
+        Ok(0)
+    }
+    /// What the code map of `repository` holds for the target, for an entry of `project`.
+    async fn code_target(
+        &mut self,
+        _project: Id<Project>,
+        _repository: Id<Repository>,
+        _target: &CodeLinkTarget,
+    ) -> Result<CodeTarget, AppError> {
+        Ok(CodeTarget::NotInProject)
+    }
+    /// Stores the link; none when the entry has a link to that target already.
+    async fn add_code_link(
+        &mut self,
+        _entry: Id<MemoryEntry>,
+        _link: &NewCodeLink,
+    ) -> Result<Option<CodeLink>, AppError> {
+        Ok(None)
+    }
+    /// Drops the link of the entry; false when it has none with that id.
+    async fn remove_code_link(
+        &mut self,
+        _entry: Id<MemoryEntry>,
+        _link: CodeLinkId,
+    ) -> Result<bool, AppError> {
+        Ok(false)
     }
     async fn commit(self: Box<Self>) -> Result<(), AppError>;
 }
@@ -351,6 +383,10 @@ pub trait MemoryRepository: Send + Sync {
     ) -> Result<Option<VersionDetail>, AppError>;
     /// Drops the versions the keep rules no longer hold, for every entry; counts them.
     async fn prune_history(&self, now: Timestamp) -> Result<u64, AppError>;
+    /// The code links of the entry, oldest first.
+    async fn code_links(&self, _id: Id<MemoryEntry>) -> Result<Vec<CodeLink>, AppError> {
+        Ok(Vec::new())
+    }
     /// Adds the counts to the use of their entries; entries that are gone are skipped.
     async fn add_usage(&self, _rows: &[UsageRow]) -> Result<(), AppError> {
         Ok(())
@@ -561,6 +597,11 @@ pub fn memory_invalid(error: &MemoryError) -> AppError {
         MemoryError::InvalidLinkKind(_) | MemoryError::InvalidLinkTarget => {
             field("memory-link-invalid", "link", message)
         }
+        MemoryError::InvalidCodeLinkPath => field("memory-code-link-invalid", "path", message),
+        MemoryError::InvalidCodeLinkSymbol => field("memory-code-link-invalid", "symbol", message),
+        MemoryError::NotACodeLinkKind(_) => field("memory-code-link-invalid", "kind", message),
+        MemoryError::CodeLinkGeneral => field("memory-code-link-scope", "scope", message),
+        MemoryError::TooManyCodeLinks => field("memory-code-links-full", "entry", message),
         MemoryError::WriterUnknown => AppError::forbidden("memory-writer-unknown", message),
         MemoryError::NotProposed(_)
         | MemoryError::NotActive(_)

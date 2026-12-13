@@ -6,12 +6,16 @@ use std::time::Instant;
 use nullradix_domain::{
     DOC_LINE_MAX, EDGES_PER_FILE_MAX, EdgeKind, PATH_ALTERNATIVES_SEPARATOR, PATH_CHAIN_LINKS_MAX,
     PATH_CHAIN_MARK, ParsedEdge, ParsedFile, ParsedSymbol, QUALIFIED_NAME_MAX, SIGNATURE_MAX,
-    SYMBOL_NAME_MAX, SYMBOLS_PER_FILE_MAX, SymbolKind, clamp_chars,
+    SYMBOL_NAME_MAX, SYMBOLS_PER_FILE_MAX, SymbolKind, clamp_chars, symbol_body_hash,
 };
 use tree_sitter::Node;
 
 /// Bytes of a header looked at when a signature is cut out of the source.
 const HEADER_SCAN: usize = 2000;
+/// Bytes of source hashed for the definitions of one file; nested ones count again.
+const HASH_BUDGET: usize = 64 * 1024 * 1024;
+/// Bytes at each end of a definition hashed, with its length, once the budget is spent.
+const HASH_ENDS: usize = 4096;
 
 type EdgeKey = (usize, EdgeKind, String, Option<String>);
 
@@ -27,6 +31,19 @@ pub(crate) struct NewSymbol<'a, 't> {
     pub doc: String,
 }
 
+/// The hash of a definition's source; one past the budget is hashed by its ends and length.
+fn hash_span(span: &[u8], hashed: &mut usize, budget: usize) -> String {
+    if hashed.saturating_add(span.len()) <= budget {
+        *hashed += span.len();
+        return symbol_body_hash(span);
+    }
+    let ends = span.len().min(HASH_ENDS);
+    let mut cut = span[..ends].to_vec();
+    cut.extend_from_slice(&u64::try_from(span.len()).unwrap_or(u64::MAX).to_be_bytes());
+    cut.extend_from_slice(&span[span.len() - ends..]);
+    symbol_body_hash(&cut)
+}
+
 /// Collects the symbols and references of one file within the limits of a file.
 pub(crate) struct Sink<'s> {
     source: &'s str,
@@ -34,6 +51,8 @@ pub(crate) struct Sink<'s> {
     edges: Vec<ParsedEdge>,
     seen: HashSet<EdgeKey>,
     truncated: bool,
+    /// Bytes of source hashed so far.
+    hashed: usize,
 }
 
 impl<'s> Sink<'s> {
@@ -44,6 +63,7 @@ impl<'s> Sink<'s> {
             edges: Vec::new(),
             seen: HashSet::new(),
             truncated: false,
+            hashed: 0,
         }
     }
 
@@ -75,6 +95,12 @@ impl<'s> Sink<'s> {
         let start = node.start_byte();
         let end = header_end.unwrap_or_else(|| node.end_byte()).max(start);
         let signature = self.header(start, end);
+        let span = self
+            .source
+            .as_bytes()
+            .get(node.byte_range())
+            .unwrap_or_default();
+        let body_hash = hash_span(span, &mut self.hashed, HASH_BUDGET);
         let start_line = line_of(node.start_position().row);
         let end_line = line_of(node.end_position().row).max(start_line);
         self.symbols.push(ParsedSymbol {
@@ -86,6 +112,7 @@ impl<'s> Sink<'s> {
             end_line,
             signature,
             doc: clamp_chars(doc.trim(), DOC_LINE_MAX),
+            body_hash,
         });
         Some(self.symbols.len() - 1)
     }
@@ -390,6 +417,7 @@ pub(crate) fn walk<'t, V: Visit<'t>>(
 
 #[cfg(test)]
 mod tests {
+    use nullradix_domain::is_hex_hash;
     use tree_sitter::Parser;
 
     use super::*;
@@ -451,6 +479,29 @@ mod tests {
         assert_eq!(file.edges.len(), EDGES_PER_FILE_MAX);
         assert_eq!(file.edges[0].line, 1);
         assert_eq!(file.edges[1].target_path.as_deref(), Some("m::a"));
+    }
+
+    #[test]
+    fn a_definition_is_hashed_by_its_bytes_until_the_budget_is_spent() {
+        let mut hashed = 0;
+        let first = hash_span(b"fn a() {}", &mut hashed, 20);
+        assert_eq!(first, symbol_body_hash(b"fn a() {}"));
+        assert_eq!(hashed, 9);
+        // one more of that size passes the budget, so it is hashed by its ends and length
+        let long = format!("{}x{}", "a".repeat(HASH_ENDS), "b".repeat(HASH_ENDS));
+        let cut = hash_span(long.as_bytes(), &mut hashed, 20);
+        assert_eq!(hashed, 9, "a cut hash spends nothing");
+        assert_ne!(cut, symbol_body_hash(long.as_bytes()));
+        assert!(is_hex_hash(&cut));
+        // the same bytes give the same hash, and a change at an end or in the length shows
+        let again = hash_span(long.as_bytes(), &mut hashed, 20);
+        assert_eq!(cut, again);
+        let ended = format!("{}x{}", "a".repeat(HASH_ENDS), "c".repeat(HASH_ENDS));
+        assert_ne!(cut, hash_span(ended.as_bytes(), &mut hashed, 20));
+        let longer = format!("{}xx{}", "a".repeat(HASH_ENDS), "b".repeat(HASH_ENDS));
+        assert_ne!(cut, hash_span(longer.as_bytes(), &mut hashed, 20));
+        // short text past the budget is still hashed whole through its ends
+        assert!(is_hex_hash(&hash_span(b"ab", &mut hashed, 1)));
     }
 
     #[test]

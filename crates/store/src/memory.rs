@@ -2,24 +2,27 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use nullradix_app::memory::{
-    AreaCount, CONTEXT_BUDGET_FEED_ID, DuplicateCandidates, GapRow, GraphFilter, GraphLookup,
-    GraphNode, GraphRows, MATCH_END, MATCH_START, MemoryCursor, MemoryFilter, MemoryPage,
-    MemoryRepository, MemorySummary, MemoryView, MemoryWrite, ScopeFilter, SourceFileState,
-    Undescribed, UpkeepList, UsageRow, VersionDetail, VersionPage, WriteTotals, missing,
+    AreaCount, CONTEXT_BUDGET_FEED_ID, CodeTarget, DuplicateCandidates, GapRow, GraphFilter,
+    GraphLookup, GraphNode, GraphRows, MATCH_END, MATCH_START, MemoryCursor, MemoryFilter,
+    MemoryPage, MemoryRepository, MemorySummary, MemoryView, MemoryWrite, ScopeFilter,
+    SourceFileState, Undescribed, UpkeepList, UsageRow, VersionDetail, VersionPage, WriteTotals,
+    missing,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
-    Board, BodyReferences, CONTEXT_BUDGET_MAX, CONTEXT_BUDGET_MIN, EntrySource, GraphEntry,
-    GraphSource, Id, MemoryDetails, MemoryEntry, MemoryKind, MemoryOrigin, MemoryRecord,
-    MemoryScope, MemorySource, MemoryState, OriginRef, Project, Revision, SOURCE_KEPT_NOTE,
-    SourceFrontMatter, Timestamp, Validity, Version, memory_summary,
+    Board, BodyReferences, CONTEXT_BUDGET_MAX, CONTEXT_BUDGET_MIN, CodeLink, CodeLinkId,
+    CodeLinkTarget, EntrySource, GraphEntry, GraphSource, Id, MemoryDetails, MemoryEntry,
+    MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope, MemorySource, MemoryState, NewCodeLink,
+    OriginRef, Project, Repository, Revision, SOURCE_KEPT_NOTE, SourceFrontMatter, Timestamp,
+    Validity, Version, memory_summary,
 };
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection, Transaction};
 use uuid::Uuid;
 
 use crate::error::{database, missed_guard};
 use crate::{
-    Store, StoreError, change_feed, memory_duplicates, memory_history, memory_upkeep, memory_usage,
+    Store, StoreError, change_feed, memory_code_links, memory_duplicates, memory_history,
+    memory_upkeep, memory_usage,
 };
 
 /// Key of the row in the settings table that holds the context budgets of the projects.
@@ -912,6 +915,35 @@ impl MemoryWrite for Write {
         memory_duplicates::supersede(&mut self.0, keeper, replaced, at).await
     }
 
+    async fn code_link_count(&mut self, entry: Id<MemoryEntry>) -> Result<usize, AppError> {
+        memory_code_links::count(&mut self.0, entry).await
+    }
+
+    async fn code_target(
+        &mut self,
+        project: Id<Project>,
+        repository: Id<Repository>,
+        target: &CodeLinkTarget,
+    ) -> Result<CodeTarget, AppError> {
+        memory_code_links::target(&mut self.0, project, repository, target).await
+    }
+
+    async fn add_code_link(
+        &mut self,
+        entry: Id<MemoryEntry>,
+        link: &NewCodeLink,
+    ) -> Result<Option<CodeLink>, AppError> {
+        memory_code_links::insert(&mut self.0, entry, link).await
+    }
+
+    async fn remove_code_link(
+        &mut self,
+        entry: Id<MemoryEntry>,
+        link: CodeLinkId,
+    ) -> Result<bool, AppError> {
+        memory_code_links::remove(&mut self.0, entry, link).await
+    }
+
     async fn commit(self: Box<Self>) -> Result<(), AppError> {
         self.0.commit().await.map_err(database)
     }
@@ -1502,6 +1534,13 @@ impl MemoryRepository for Store {
         let found = memory_duplicates::candidates(&mut read, limit, text_max).await?;
         read.commit().await.map_err(database)?;
         Ok(found)
+    }
+
+    async fn code_links(&self, id: Id<MemoryEntry>) -> Result<Vec<CodeLink>, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let links = memory_code_links::list(&mut read, id).await?;
+        read.commit().await.map_err(database)?;
+        Ok(links)
     }
 
     async fn duplicate_dismissals(

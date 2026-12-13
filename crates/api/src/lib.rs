@@ -40,6 +40,7 @@ mod mcp_code;
 mod mcp_docs;
 mod memory;
 mod memory_backup;
+mod memory_code_links;
 mod memory_consolidation;
 mod memory_context;
 mod memory_duplicates;
@@ -255,6 +256,10 @@ pub use memory::{
 pub use memory_backup::{
     MemoryBackupBranchDto, MemoryBackupBranchesDto, MemoryBackupDto, MemoryBackupImportDto,
     MemoryBackupSettingsDto, MemoryBackupStatusDto,
+};
+pub use memory_code_links::{
+    AddMemoryCodeLink, MemoryCodeLinkAdded, MemoryCodeLinkDto, MemoryCodeLinkKindDto,
+    MemoryCodeLinkList,
 };
 pub use memory_consolidation::{
     MemoryConsolidation, MemoryConsolidationReport, MemoryConsolidationSettings, MemoryUpkeepEntry,
@@ -639,11 +644,21 @@ fn memory_usage_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(memory_usage::clear_memory_gaps))
 }
 
+fn memory_code_link_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(
+            memory_code_links::list_memory_code_links,
+            memory_code_links::add_memory_code_link
+        ))
+        .routes(routes!(memory_code_links::remove_memory_code_link))
+}
+
 fn memory_history_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(memory_history::list_memory_versions))
         .routes(routes!(memory_history::get_memory_version))
         .routes(routes!(memory_history::restore_memory_version))
+        .merge(memory_code_link_routes())
 }
 
 // Merged in routes(): one more chain of routes in memory_routes overflows a Windows debug stack.

@@ -31,6 +31,7 @@ mod interface_settings;
 mod known_values;
 mod memory;
 mod memory_backup;
+mod memory_code_links;
 mod memory_duplicates;
 mod memory_history;
 mod memory_sources;

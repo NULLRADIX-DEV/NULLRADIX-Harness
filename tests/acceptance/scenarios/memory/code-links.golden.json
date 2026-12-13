@@ -1,0 +1,696 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "field": "items.0.local",
+    "name": "the local runner",
+    "reached": true,
+    "wait": "/api/v1/runners"
+  },
+  {
+    "name": "init a repository",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "git init",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-4>",
+        "label": "git init",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "initialized",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-4>"
+  },
+  {
+    "file": "<WORK>/arches/src/lib.rs",
+    "lines": 0,
+    "name": "the entry of the crate"
+  },
+  {
+    "file": "<WORK>/arches/src/store.rs",
+    "lines": 0,
+    "name": "the store"
+  },
+  {
+    "name": "the board points to the repository",
+    "request": {
+      "body": {
+        "path": "<WORK>/arches",
+        "runnerId": "<ID-5>",
+        "version": 1
+      },
+      "method": "PUT",
+      "path": "/api/v1/projects/<ID-1>/boards/<ID-2>/repository"
+    },
+    "response": {
+      "json": {
+        "repositoryName": "arches"
+      },
+      "status": 200
+    }
+  },
+  {
+    "field": "repositories.0.map.indexedAt",
+    "name": "the daemon maps the repository",
+    "reached": null,
+    "wait": "/api/v1/projects/<ID-1>/code-map"
+  },
+  {
+    "name": "an entry of the project",
+    "request": {
+      "body": {
+        "body": "Requests are answered by Store::lookup.",
+        "kind": "knowledge",
+        "project": "ARC",
+        "scope": "project",
+        "title": "Lookups go through the store"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "Requests are answered by Store::lookup.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-6>",
+        "kind": "knowledge",
+        "origin": "person",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "proposedBy": null,
+        "scope": "project",
+        "state": "active",
+        "tags": [],
+        "title": "Lookups go through the store",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-6>",
+      "status": 201
+    }
+  },
+  {
+    "name": "an entry of General",
+    "request": {
+      "body": {
+        "body": "Every request fits one line.",
+        "kind": "knowledge",
+        "title": "Keep requests short"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "Every request fits one line.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-7>",
+        "kind": "knowledge",
+        "origin": "person",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": null,
+        "scope": "global",
+        "state": "active",
+        "tags": [],
+        "title": "Keep requests short",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-7>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a new entry has no links",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-6>/code-links"
+    },
+    "response": {
+      "json": {
+        "items": []
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "link a file",
+    "request": {
+      "body": {
+        "kind": "file",
+        "path": "src/store.rs",
+        "repositoryId": "<ID-8>",
+        "version": 1
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-6>/code-links"
+    },
+    "response": {
+      "json": {
+        "entry": {
+          "title": "Lookups go through the store",
+          "version": 2
+        },
+        "link": {
+          "kind": "file",
+          "missingAt": null,
+          "path": "src/store.rs",
+          "symbol": null
+        }
+      },
+      "location": "/api/v1/memory/<ID-6>/code-links",
+      "status": 201
+    }
+  },
+  {
+    "name": "link a symbol",
+    "request": {
+      "body": {
+        "kind": "symbol",
+        "path": "src/store.rs",
+        "repositoryId": "<ID-8>",
+        "symbol": "crate::store::Store::lookup",
+        "version": 2
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-6>/code-links"
+    },
+    "response": {
+      "json": {
+        "entry": {
+          "version": 3
+        },
+        "link": {
+          "kind": "symbol",
+          "missingAt": null,
+          "path": "src/store.rs",
+          "symbol": "crate::store::Store::lookup"
+        }
+      },
+      "location": "/api/v1/memory/<ID-6>/code-links",
+      "status": 201
+    }
+  },
+  {
+    "name": "the links of the entry",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-6>/code-links"
+    },
+    "response": {
+      "json": {
+        "items": {
+          "0": {
+            "kind": "file",
+            "path": "src/store.rs"
+          },
+          "1": {
+            "kind": "symbol",
+            "symbol": "crate::store::Store::lookup"
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the same target twice is refused",
+    "request": {
+      "body": {
+        "kind": "file",
+        "path": "src/store.rs",
+        "repositoryId": "<ID-8>",
+        "version": 3
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-6>/code-links"
+    },
+    "response": {
+      "json": {
+        "code": "memory-code-link-exists",
+        "detail": "the entry is linked to this target already",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:memory-code-link-exists"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "a file the map does not hold is refused",
+    "request": {
+      "body": {
+        "kind": "file",
+        "path": "src/gone.rs",
+        "repositoryId": "<ID-8>",
+        "version": 3
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-6>/code-links"
+    },
+    "response": {
+      "json": {
+        "code": "memory-code-link-target-missing",
+        "detail": "is not in the code map of the repository",
+        "errors": [
+          {
+            "field": "path",
+            "message": "is not in the code map of the repository"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-code-link-target-missing"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a symbol the map does not hold is refused",
+    "request": {
+      "body": {
+        "kind": "symbol",
+        "path": "src/store.rs",
+        "repositoryId": "<ID-8>",
+        "symbol": "crate::store::Store::gone",
+        "version": 3
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-6>/code-links"
+    },
+    "response": {
+      "json": {
+        "code": "memory-code-link-target-missing",
+        "detail": "is not in the code map of the repository; check path and qualified name",
+        "errors": [
+          {
+            "field": "symbol",
+            "message": "is not in the code map of the repository; check path and qualified name"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-code-link-target-missing"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a repository the project does not use is refused",
+    "request": {
+      "body": {
+        "kind": "file",
+        "path": "src/store.rs",
+        "repositoryId": "<ID-9>",
+        "version": 3
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-6>/code-links"
+    },
+    "response": {
+      "json": {
+        "code": "memory-code-link-repository",
+        "detail": "is not a repository of the project of the entry",
+        "errors": [
+          {
+            "field": "repository",
+            "message": "is not a repository of the project of the entry"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-code-link-repository"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a symbol link without a symbol is refused",
+    "request": {
+      "body": {
+        "kind": "symbol",
+        "path": "src/store.rs",
+        "repositoryId": "<ID-8>",
+        "version": 3
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-6>/code-links"
+    },
+    "response": {
+      "json": {
+        "code": "memory-code-link-invalid",
+        "detail": "a symbol link names the symbol, one line of at most 1000 characters; a file link names none",
+        "errors": [
+          {
+            "field": "symbol",
+            "message": "a symbol link names the symbol, one line of at most 1000 characters; a file link names none"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-code-link-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a path past the limit is refused",
+    "request": {
+      "body": {
+        "kind": "file",
+        "path": "src/pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp.rs",
+        "repositoryId": "<ID-8>",
+        "version": 3
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-6>/code-links"
+    },
+    "response": {
+      "json": {
+        "code": "memory-code-link-invalid",
+        "detail": "the path is empty, holds a control character or has more than 1000 characters",
+        "errors": [
+          {
+            "field": "path",
+            "message": "the path is empty, holds a control character or has more than 1000 characters"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-code-link-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an entry of General takes no links",
+    "request": {
+      "body": {
+        "kind": "file",
+        "path": "src/store.rs",
+        "repositoryId": "<ID-8>",
+        "version": 1
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-7>/code-links"
+    },
+    "response": {
+      "json": {
+        "code": "memory-code-link-scope",
+        "detail": "an entry of General takes no code links; give it a project first",
+        "errors": [
+          {
+            "field": "scope",
+            "message": "an entry of General takes no code links; give it a project first"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-code-link-scope"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a stale version is refused",
+    "request": {
+      "body": {
+        "kind": "file",
+        "path": "src/lib.rs",
+        "repositoryId": "<ID-8>",
+        "version": 1
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-6>/code-links"
+    },
+    "response": {
+      "json": {
+        "code": "version-conflict",
+        "detail": "memory entry <ID-6> was changed by someone else, reload and try again",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:version-conflict"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "a session links nothing",
+    "request": {
+      "body": {
+        "kind": "file",
+        "path": "src/lib.rs",
+        "repositoryId": "<ID-8>",
+        "version": 3
+      },
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-6>/code-links"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "linking a memory entry to code stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a session reads the links",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-6>/code-links"
+    },
+    "response": {
+      "json": {
+        "items": {
+          "0": {
+            "kind": "file"
+          },
+          "1": {
+            "kind": "symbol"
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a session removes nothing",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "DELETE",
+      "path": "/api/v1/memory/<ID-6>/code-links/1?version=3"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "removing a code link of a memory entry stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a link of nobody is not found",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/memory/<ID-6>/code-links/999999?version=3"
+    },
+    "response": {
+      "json": {
+        "code": "memory-code-link-not-found",
+        "detail": "the entry has no code link 999999",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:memory-code-link-not-found"
+      },
+      "status": 404
+    }
+  },
+  {
+    "name": "remove the file link",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/memory/<ID-6>/code-links/1?version=3"
+    },
+    "response": {
+      "json": {
+        "title": "Lookups go through the store",
+        "version": 4
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "one link is left",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-6>/code-links"
+    },
+    "response": {
+      "json": {
+        "items": {
+          "0": {
+            "kind": "symbol",
+            "symbol": "crate::store::Store::lookup"
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the changes are in the history",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-6>/versions"
+    },
+    "response": {
+      "json": {
+        "items": {
+          "0": {
+            "change": "edit",
+            "version": 3
+          },
+          "1": {
+            "version": 2
+          },
+          "2": {
+            "version": 1
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "delete the entry",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/memory/<ID-6>?version=4"
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "its links go with it",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-6>/code-links"
+    },
+    "response": {
+      "json": {
+        "code": "memory-not-found",
+        "detail": "there is no memory entry <ID-6>",
+        "status": 404,
+        "title": "Not Found",
+        "type": "urn:nullradix:problem:memory-not-found"
+      },
+      "status": 404
+    }
+  }
+]
