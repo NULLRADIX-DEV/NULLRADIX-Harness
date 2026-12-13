@@ -10,6 +10,7 @@ mod claude_keychain;
 mod claude_slot;
 mod command;
 mod files;
+mod host;
 #[cfg(target_os = "linux")]
 mod linux;
 mod local_time;
@@ -44,6 +45,7 @@ pub use files::{
     create_data_dir, create_private_dir, ensure_private_file, retry_transient,
     tighten_private_file, write_atomic, write_private,
 };
+pub use host::host_name;
 pub use local_time::{LocalZone, local_utc_offset_minutes};
 pub use paths::{Paths, PathsError, claude_config_dir, claude_config_dirs, home_dir, user_home};
 pub use process::{

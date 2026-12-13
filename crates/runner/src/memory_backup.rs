@@ -202,7 +202,7 @@ async fn fetch(cwd: &Path, remote: &str) -> Result<(), AppError> {
     .map(|_| ())
 }
 
-/// The tip of one branch of the remote; none when the remote has no such branch.
+/// The remote tip of a computer's branch; an earlier fetch stands in when it is out of reach.
 async fn fetch_own(cwd: &Path, remote: &str, branch: &str) -> Result<Option<String>, AppError> {
     let tracking = format!("{}{branch}", tracking_prefix(remote));
     let spec = format!("+{}:{tracking}", branch_ref(branch));
@@ -222,7 +222,121 @@ async fn fetch_own(cwd: &Path, remote: &str, branch: &str) -> Result<Option<Stri
     if text_of(&output.stderr).contains("couldn't find remote ref") {
         return Ok(None);
     }
-    Err(failure(&args, &output))
+    tracing::warn!(error = %failure(&args, &output), "cannot fetch the backup branch of this computer");
+    commit_of(cwd, &tracking).await
+}
+
+fn rejected(branch: &str, error: &AppError) -> AppError {
+    AppError::bad_gateway(
+        PUSH_REJECTED,
+        format!(
+            "the remote branch {branch} holds commits this computer lacks and merging them failed: {}",
+            error.message()
+        ),
+    )
+}
+
+/// Makes the local branch a merge of the remote one and itself, with the local tree.
+async fn heal(cwd: &Path, remote: &str, branch: &str) -> Result<bool, AppError> {
+    let reference = branch_ref(branch);
+    let (Some(local), Some(theirs)) = (
+        commit_of(cwd, &reference).await?,
+        fetch_own(cwd, remote, branch).await?,
+    ) else {
+        return Ok(false);
+    };
+    // a remote tip the local branch holds already is no reason to merge
+    let holds = git_output(
+        cwd,
+        &["merge-base", "--is-ancestor", &theirs, &local],
+        LOCAL_LIMIT,
+        &[],
+    )
+    .await?;
+    if holds.status.success() {
+        return Ok(false);
+    }
+    let tree = git(cwd, &["rev-parse", &format!("{local}^{{tree}}")]).await?;
+    let env = [
+        ("GIT_AUTHOR_NAME", COMMIT_NAME),
+        ("GIT_AUTHOR_EMAIL", COMMIT_EMAIL),
+        ("GIT_COMMITTER_NAME", COMMIT_NAME),
+        ("GIT_COMMITTER_EMAIL", COMMIT_EMAIL),
+    ];
+    let args = [
+        "commit-tree",
+        tree.as_str(),
+        "-p",
+        theirs.as_str(),
+        "-p",
+        local.as_str(),
+        "-m",
+        COMMIT_MESSAGE,
+    ];
+    let merged = git_with(cwd, &args, LOCAL_LIMIT, &env).await?;
+    git(cwd, &["update-ref", &reference, &merged, &local]).await?;
+    Ok(true)
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// The backup branches the patterns name, one per computer, the newest first.
+async fn collect(
+    cwd: &Path,
+    remote: &str,
+    patterns: &[String],
+    limit: usize,
+) -> Result<Vec<BackupBranch>, AppError> {
+    let (local, tracked) = (local_prefix(), tracking_prefix(remote));
+    let mut args = vec![
+        "for-each-ref",
+        "--sort=-committerdate",
+        "--format=%(refname)%09%(objectname)%09%(committerdate:unix)",
+    ];
+    args.extend(patterns.iter().map(String::as_str));
+    let listing = git_with(cwd, &args, LOCAL_LIMIT, &[]).await?;
+    let mut found: Vec<BackupBranch> = Vec::new();
+    for line in listing.lines() {
+        let mut parts = line.split('\t');
+        let (Some(reference), Some(commit), Some(time)) =
+            (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let name = reference
+            .strip_prefix(local.as_str())
+            .or_else(|| reference.strip_prefix(tracked.as_str()))
+            .unwrap_or_default();
+        if !valid_name(name) {
+            continue;
+        }
+        let seconds: i64 = time.parse().unwrap_or(0);
+        // newest first, so the first of a computer is its newest of local and fetched
+        if found.iter().any(|known| known.name == name) {
+            continue;
+        }
+        found.push(BackupBranch {
+            name: name.to_owned(),
+            reference: reference.to_owned(),
+            commit: commit.to_owned(),
+            committed_at: seconds * 1000,
+            entries: 0,
+        });
+        if found.len() >= limit {
+            break;
+        }
+    }
+    for branch in &mut found {
+        let names = git(cwd, &["ls-tree", "-r", "--name-only", &branch.reference]).await?;
+        let markdown = names.lines().filter(|name| is_markdown(name));
+        branch.entries = markdown.take(FILES_MAX).count() as u64;
+    }
+    Ok(found)
 }
 
 /// The top of the work tree `cwd` lies in; none outside one.
@@ -430,22 +544,22 @@ impl BackupFolder for LocalMemoryBackup {
         let spec = format!("{reference}:{reference}");
         let args = ["push", "--no-verify", "--", remote, spec.as_str()];
         let output = git_output(&path, &args, PUSH_LIMIT, &[]).await?;
+        if output.status.success() {
+            return git(&path, &["rev-parse", &reference]).await;
+        }
+        let error = failure(&args, &output);
+        let stderr = text_of(&output.stderr);
+        if !(stderr.contains("non-fast-forward") || stderr.contains("fetch first")) {
+            return Err(error);
+        }
+        // the remote holds commits of this branch the folder lacks: merge them, keep this tree
+        let healed = heal(&path, remote, branch).await?;
+        if !healed {
+            return Err(rejected(branch, &error));
+        }
+        let output = git_output(&path, &args, PUSH_LIMIT, &[]).await?;
         if !output.status.success() {
-            let error = failure(&args, &output);
-            let stderr = text_of(&output.stderr);
-            let rejected = stderr.contains("non-fast-forward") || stderr.contains("fetch first");
-            return Err(if rejected {
-                AppError::bad_gateway(
-                    PUSH_REJECTED,
-                    format!(
-                        "the remote branch {branch} holds commits this computer lacks; the name of \
-                         this computer is used twice: {}",
-                        error.message()
-                    ),
-                )
-            } else {
-                error
-            });
+            return Err(rejected(branch, &failure(&args, &output)));
         }
         git(&path, &["rev-parse", &reference]).await
     }
@@ -456,62 +570,33 @@ impl BackupFolder for LocalMemoryBackup {
         if let Err(error) = fetch(&path, remote).await {
             tracing::warn!(%error, "cannot fetch the memory backup branches");
         }
-        let local = local_prefix();
-        let tracked = tracking_prefix(remote);
-        let listing = git_with(
+        collect(
             &path,
-            &[
-                "for-each-ref",
-                "--sort=-committerdate",
-                "--format=%(refname)%09%(objectname)%09%(committerdate:unix)",
-                &local,
-                &tracked,
-            ],
-            LOCAL_LIMIT,
-            &[],
+            remote,
+            &[local_prefix(), tracking_prefix(remote)],
+            BRANCHES_MAX,
         )
-        .await?;
-        let mut found: Vec<BackupBranch> = Vec::new();
-        for line in listing.lines() {
-            let mut parts = line.split('\t');
-            let (Some(reference), Some(commit), Some(time)) =
-                (parts.next(), parts.next(), parts.next())
-            else {
-                continue;
-            };
-            let name = reference
-                .strip_prefix(local.as_str())
-                .or_else(|| reference.strip_prefix(tracked.as_str()))
-                .unwrap_or_default();
-            let seconds: i64 = time.parse().unwrap_or(0);
-            let valid = !name.is_empty()
-                && name
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-            if !valid {
-                continue;
-            }
-            let branch = BackupBranch {
-                name: name.to_owned(),
-                reference: reference.to_owned(),
-                commit: commit.to_owned(),
-                committed_at: seconds * 1000,
-                entries: 0,
-            };
-            // newest first, so the first of a computer is its newest of local and fetched
-            if !found.iter().any(|known| known.name == branch.name) {
-                found.push(branch);
-            }
-            if found.len() >= BRANCHES_MAX {
-                break;
-            }
+        .await
+    }
+
+    async fn branch(
+        &self,
+        folder: &str,
+        remote: &str,
+        name: &str,
+    ) -> Result<Option<BackupBranch>, AppError> {
+        if !valid_name(name) {
+            return Ok(None);
         }
-        for branch in &mut found {
-            let names = git(&path, &["ls-tree", "-r", "--name-only", &branch.reference]).await?;
-            let markdown = names.lines().filter(|name| is_markdown(name));
-            branch.entries = markdown.take(FILES_MAX).count() as u64;
+        let path = PathBuf::from(folder);
+        if let Err(error) = fetch(&path, remote).await {
+            tracing::warn!(%error, "cannot fetch the memory backup branches");
         }
-        Ok(found)
+        let exact = [
+            format!("{}{name}", local_prefix()),
+            format!("{}{name}", tracking_prefix(remote)),
+        ];
+        Ok(collect(&path, remote, &exact, 1).await?.pop())
     }
 
     async fn read(&self, folder: &str, reference: &str) -> Result<Vec<BackupFile>, AppError> {
@@ -933,6 +1018,31 @@ mod tests {
             vec![file("General/a-1.md", "from a")]
         );
         assert!(!two.join("General").exists());
+        let direct = backup
+            .branch(&two_name, "origin", "pc-a-1111aaaa")
+            .await
+            .unwrap();
+        assert_eq!(
+            direct
+                .map(|branch| (branch.entries, branch.reference))
+                .unwrap()
+                .0,
+            1
+        );
+        assert!(
+            backup
+                .branch(&two_name, "origin", "pc-z-0000")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            backup
+                .branch(&two_name, "origin", "../x")
+                .await
+                .unwrap()
+                .is_none()
+        );
         // its own backups never change the branch of the other one, nor the other way round
         backup
             .sync(
@@ -950,7 +1060,7 @@ mod tests {
         assert_eq!(names(&remote, A), ["General/a-1.md"]);
         assert_eq!(names(&remote, B), ["General/b-2.md", "General/c-3.md"]);
         assert_eq!(names(&two, B), ["General/b-2.md", "General/c-3.md"]);
-        // a branch of the same name that diverged is told apart from other failures
+        // a branch of the same name that diverged is merged, keeping this computer's tree
         let three = temp.path().join("three");
         let three_name = three.to_string_lossy().into_owned();
         backup
@@ -958,8 +1068,17 @@ mod tests {
             .await
             .unwrap();
         git_ok(&three, &["remote", "add", "origin", &url]);
-        let error = backup.push(&three_name, "origin", B).await.unwrap_err();
-        assert_eq!(error.code(), PUSH_REJECTED);
+        let pushed = backup.push(&three_name, "origin", B).await.unwrap();
+        assert_eq!(pushed, git_ok(&three, &["rev-parse", B]));
+        assert_eq!(names(&remote, B), ["General/x-9.md"]);
+        assert_eq!(
+            git_ok(&three, &["rev-list", "--parents", "-n1", B])
+                .split(' ')
+                .count(),
+            3
+        );
+        let two_tip = git_ok(&two, &["rev-parse", B]);
+        git_ok(&three, &["merge-base", "--is-ancestor", &two_tip, B]);
         // only branches of the backup can be read
         assert!(backup.read(&two_name, "refs/heads/work").await.is_err());
     }
@@ -971,7 +1090,7 @@ mod tests {
         let backup = LocalMemoryBackup;
         let old = temp.path().join("old");
         let old_name = old.to_string_lossy().into_owned();
-        // a computer without a remote branch starts a root commit
+        // a remote that is not there leaves the local backup, as a root commit
         let first = backup
             .sync(
                 &old_name,
@@ -979,15 +1098,9 @@ mod tests {
                 Some("origin"),
                 vec![file("General/a-1.md", "one")],
             )
-            .await;
-        assert!(
-            first.is_err(),
-            "a remote that is not there is no silent root commit"
-        );
-        let first = backup
-            .sync(&old_name, A, None, vec![file("General/a-1.md", "one")])
             .await
             .unwrap();
+        assert!(first.committed);
         git_ok(&old, &["remote", "add", "origin", &url]);
         backup.push(&old_name, "origin", A).await.unwrap();
         // a fresh folder of the same computer has no local branch, but the remote has one
@@ -1052,5 +1165,54 @@ mod tests {
             .unwrap();
         assert!(root.committed);
         assert_eq!(git_ok(&other, &["rev-list", "--count", B]), "1");
+    }
+    #[tokio::test]
+    async fn a_rejected_push_of_the_own_branch_merges_the_remote_and_goes_through() {
+        let temp = nullradix_testkit::tempdir();
+        let remote = bare(temp.path());
+        let url = remote.to_string_lossy().into_owned();
+        let backup = LocalMemoryBackup;
+        let old = temp.path().join("old");
+        let old_name = old.to_string_lossy().into_owned();
+        let before = backup
+            .sync(&old_name, A, None, vec![file("General/a-1.md", "one")])
+            .await
+            .unwrap();
+        git_ok(&old, &["remote", "add", "origin", &url]);
+        backup.push(&old_name, "origin", A).await.unwrap();
+        // a restored computer backed up while push was off: its branch is a new root
+        let fresh = temp.path().join("fresh");
+        let fresh_name = fresh.to_string_lossy().into_owned();
+        let local = backup
+            .sync(&fresh_name, A, None, vec![file("General/a-9.md", "nine")])
+            .await
+            .unwrap();
+        git_ok(&fresh, &["remote", "add", "origin", &url]);
+        let pushed = backup.push(&fresh_name, "origin", A).await.unwrap();
+        assert_ne!(Some(pushed.clone()), local.commit);
+        assert_eq!(names(&remote, A), ["General/a-9.md"]);
+        let parents = git_ok(&fresh, &["rev-list", "--parents", "-n1", A]);
+        let parents: Vec<&str> = parents.split(' ').collect();
+        assert_eq!(
+            parents,
+            [
+                pushed.as_str(),
+                &before.commit.clone().unwrap(),
+                &local.commit.clone().unwrap()
+            ]
+        );
+        // the next backup goes on from the merge
+        let next = backup
+            .sync(
+                &fresh_name,
+                A,
+                Some("origin"),
+                vec![file("General/a-9.md", "ten")],
+            )
+            .await
+            .unwrap();
+        assert!(next.committed);
+        assert_eq!(git_ok(&fresh, &["rev-parse", &format!("{A}~1")]), pushed);
+        backup.push(&fresh_name, "origin", A).await.unwrap();
     }
 }

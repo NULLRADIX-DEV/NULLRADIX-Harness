@@ -220,6 +220,13 @@ pub trait BackupFolder: Send + Sync {
     async fn push(&self, folder: &str, remote: &str, branch: &str) -> Result<String, AppError>;
     /// Fetches the backup branches of the remote, if it can, and lists them with the local ones.
     async fn branches(&self, folder: &str, remote: &str) -> Result<Vec<BackupBranch>, AppError>;
+    /// One backup branch by its computer name, local or fetched, whichever is newer.
+    async fn branch(
+        &self,
+        folder: &str,
+        remote: &str,
+        name: &str,
+    ) -> Result<Option<BackupBranch>, AppError>;
     /// The Markdown files below `reference`; files over [`FILE_MAX`] stay out.
     async fn read(&self, folder: &str, reference: &str) -> Result<Vec<BackupFile>, AppError>;
 }
@@ -542,12 +549,23 @@ impl MemoryBackupService {
         let stored = self.parts.store.read(MACHINE_KEY).await?;
         let host = self.parts.host.trim().to_lowercase();
         let known = stored.and_then(|text| serde_json::from_str::<Machine>(&text).ok());
-        // another host than the stored one: restored or copied, so this computer starts anew
         if let Some(known) = known
-            && known.host == host
             && is_machine_name(&known.name)
         {
-            return Ok(known.name);
+            // no host name known now, or none stored before: the name stays
+            if host.is_empty() || known.host == host {
+                return Ok(known.name);
+            }
+            if known.host.is_empty() {
+                let value = serde_json::to_string(&Machine {
+                    name: known.name.clone(),
+                    host,
+                })
+                .map_err(AppError::internal)?;
+                self.save(MACHINE_KEY, value).await?;
+                return Ok(known.name);
+            }
+            // another host than the stored one: restored or copied, so this computer starts anew
         }
         let id = self.parts.ids.next_uuid().simple().to_string();
         let name = machine_label(&host, &id);
@@ -708,12 +726,16 @@ impl MemoryBackupService {
         if choice.is_some_and(|name| !is_machine_name(name)) {
             return Err(invalid("branch", "the branch name does not fit"));
         }
-        let own = self.machine().await?;
-        let mut items = self.parts.folder.branches(&path, &settings.remote).await?;
-        items.sort_by_key(|a| std::cmp::Reverse(a.committed_at));
-        let picked = match choice {
-            Some(name) => items.into_iter().find(|branch| branch.name == name),
-            None => items.into_iter().find(|branch| branch.name != own),
+        let picked = if let Some(name) = choice {
+            self.parts
+                .folder
+                .branch(&path, &settings.remote, name)
+                .await?
+        } else {
+            let own = self.machine().await?;
+            let mut items = self.parts.folder.branches(&path, &settings.remote).await?;
+            items.sort_by_key(|a| std::cmp::Reverse(a.committed_at));
+            items.into_iter().find(|branch| branch.name != own)
         };
         let Some(picked) = picked else {
             return Err(invalid(
@@ -855,6 +877,11 @@ impl MemoryBackupService {
                         ),
                     )
                 })?;
+            // a push that had to merge the remote branch of this computer made a newer commit
+            if status.last_commit.as_ref() != Some(&pushed) {
+                status.last_commit = Some(pushed.clone());
+                status.last_commit_at = Some(self.parts.clock.now().as_millis());
+            }
             status.pushed_commit = Some(pushed);
             status.last_push_at = Some(self.parts.clock.now().as_millis());
         }

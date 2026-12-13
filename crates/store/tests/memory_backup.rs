@@ -119,6 +119,16 @@ impl BackupFolder for Fake {
         Ok(found)
     }
 
+    async fn branch(
+        &self,
+        folder: &str,
+        remote: &str,
+        name: &str,
+    ) -> Result<Option<BackupBranch>, AppError> {
+        let all = self.branches(folder, remote).await?;
+        Ok(all.into_iter().find(|branch| branch.name == name))
+    }
+
     async fn read(&self, _folder: &str, reference: &str) -> Result<Vec<BackupFile>, AppError> {
         let others = self.others.lock().unwrap();
         let files = match others.get(reference.trim_start_matches("nullradix-memory/")) {
@@ -708,4 +718,33 @@ async fn a_restored_database_on_another_host_starts_a_new_branch_and_leaves_the_
         .branch;
     assert_ne!(back, second);
     assert_ne!(back, first);
+}
+
+#[tokio::test]
+async fn an_unknown_host_name_keeps_the_name_of_the_branch() {
+    let fx = fixture(slow()).await;
+    fx.backup
+        .set_settings(&PERSON, settings(false))
+        .await
+        .unwrap();
+    let first = fx.backup.state(&PERSON).await.unwrap().branch;
+    // a system that says nothing about the host names it no other computer
+    let silent = service_on(&fx, "");
+    assert_eq!(silent.state(&PERSON).await.unwrap().branch, first);
+    assert_eq!(
+        service_on(&fx, "TEST PC_1")
+            .state(&PERSON)
+            .await
+            .unwrap()
+            .branch,
+        first
+    );
+    // and the host named later is still the one stored
+    assert_eq!(silent.state(&PERSON).await.unwrap().branch, first);
+    let other = service_on(&fx, "elsewhere")
+        .state(&PERSON)
+        .await
+        .unwrap()
+        .branch;
+    assert_ne!(other, first);
 }

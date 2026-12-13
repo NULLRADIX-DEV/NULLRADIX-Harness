@@ -462,9 +462,7 @@ async fn serve(
         clock: Arc::new(SystemClock),
         signal: signal.clone(),
         data_dir: config.paths.data.to_string_lossy().into_owned(),
-        host: std::env::var("COMPUTERNAME")
-            .or_else(|_| std::env::var("HOSTNAME"))
-            .unwrap_or_default(),
+        host: backup_host(),
         ids: backup_ids(),
     }));
     let backup_schedule = memory_backup.spawn(shutdown.clone());
@@ -1642,6 +1640,14 @@ impl nullradix_app::IdGenerator for FixedId {
     fn next_uuid(&self) -> uuid::Uuid {
         self.0
     }
+}
+
+/// The computer name of the memory backup; debug builds take `NULLRADIX_BACKUP_HOST` (tests).
+fn backup_host() -> String {
+    std::env::var("NULLRADIX_BACKUP_HOST")
+        .ok()
+        .filter(|_| cfg!(debug_assertions))
+        .unwrap_or_else(nullradix_os::host_name)
 }
 
 /// The ids of the memory backup: random; debug builds take `NULLRADIX_BACKUP_ID` (tests).
