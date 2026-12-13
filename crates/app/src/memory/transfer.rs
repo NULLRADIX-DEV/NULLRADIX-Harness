@@ -24,7 +24,7 @@ pub const IMPORT_NAME_MAX: usize = 1024;
 const EXPORT_MAX: usize = 64 * 1024 * 1024;
 const OPEN: &str = "<!-- memory";
 const CLOSE: &str = "<!-- /memory";
-const TITLE: &str = "# NULLRADIX memory\n\n";
+pub(super) const TITLE: &str = "# NULLRADIX memory\n\n";
 
 /// What an import did, entry by entry.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

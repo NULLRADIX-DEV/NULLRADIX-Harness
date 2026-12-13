@@ -1,0 +1,455 @@
+{
+  "title": "Memory is backed up into a git repository and imported from it",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": {
+          "key": "ARC",
+          "name": "Arches"
+        }
+      },
+      "save": {
+        "project": "json.id"
+      }
+    },
+    {
+      "name": "a General rule",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "Answer short",
+          "body": "No filler."
+        }
+      },
+      "save": {
+        "general": "json.id"
+      }
+    },
+    {
+      "name": "a project fact",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "project",
+          "project": "ARC",
+          "kind": "knowledge",
+          "title": "Ports",
+          "body": "The daemon picks a free port."
+        }
+      },
+      "save": {
+        "ports": "json.id"
+      }
+    },
+    {
+      "name": "a project fact that is archived later",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "project",
+          "project": "ARC",
+          "kind": "knowledge",
+          "title": "Old idea",
+          "body": "Dropped."
+        }
+      },
+      "save": {
+        "old": "json.id"
+      }
+    },
+    {
+      "name": "archive it",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{old}}/archive",
+        "body": {
+          "version": 1
+        }
+      }
+    },
+    {
+      "name": "nothing is set up yet",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/backup",
+        "keep": ["settings", "status.pending", "status.lastRunAt", "status.lastCommit"]
+      }
+    },
+    {
+      "name": "a backup without a folder is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/backup/run"
+      }
+    },
+    {
+      "name": "a relative folder is refused",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/memory/backup",
+        "body": {
+          "path": "backup",
+          "enabled": false,
+          "push": false,
+          "remote": "origin"
+        }
+      }
+    },
+    {
+      "name": "a folder with other files",
+      "file": {
+        "path": "{{WORK}}/full/x.txt",
+        "text": "mine\n"
+      }
+    },
+    {
+      "name": "a folder that is neither a work tree nor empty is refused",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/memory/backup",
+        "body": {
+          "path": "{{WORK}}/full",
+          "enabled": false,
+          "push": false,
+          "remote": "origin"
+        }
+      }
+    },
+    {
+      "name": "a bad remote name is refused",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/memory/backup",
+        "body": {
+          "path": "{{WORK}}/backup",
+          "enabled": false,
+          "push": false,
+          "remote": "-x"
+        }
+      }
+    },
+    {
+      "name": "an agent may not change it",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/memory/backup",
+        "body": {
+          "path": "{{WORK}}/backup",
+          "enabled": false,
+          "push": false,
+          "remote": "origin"
+        },
+        "headers": {
+          "X-Nullradix-Session": "s-1"
+        }
+      }
+    },
+    {
+      "name": "an agent may not read it",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/backup",
+        "headers": {
+          "X-Nullradix-Session": "s-1"
+        }
+      }
+    },
+    {
+      "name": "a new folder is accepted, switched off",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/memory/backup",
+        "body": {
+          "path": "{{WORK}}/backup",
+          "enabled": false,
+          "push": false,
+          "remote": "origin"
+        },
+        "keep": ["settings", "status.pending", "status.lastCommit"]
+      }
+    },
+    {
+      "name": "an agent may not run a backup",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/backup/run",
+        "headers": {
+          "X-Nullradix-Session": "s-1"
+        }
+      }
+    },
+    {
+      "name": "back up now",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/backup/run",
+        "keep": [
+          "settings",
+          "status.pending",
+          "status.running",
+          "status.entries",
+          "status.skippedSecrets",
+          "status.lastError",
+          "status.lastCommit"
+        ]
+      }
+    },
+    {
+      "name": "the folder is a repository with the General file",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "the folder is a repository with the General file",
+          "program": "git",
+          "args": [
+            "ls-files",
+            "--error-unmatch",
+            ":(glob)nullradix-memory/General/answer-short-*.md"
+          ],
+          "cwd": "{{WORK}}/backup",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "g1": "json.id"
+      }
+    },
+    {
+      "name": "the folder is a repository with the General file: found",
+      "wait": {
+        "path": "/api/v1/runs/{{g1}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "and the project file",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "and the project file",
+          "program": "git",
+          "args": ["ls-files", "--error-unmatch", ":(glob)nullradix-memory/ARC/ports-*.md"],
+          "cwd": "{{WORK}}/backup",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "g2": "json.id"
+      }
+    },
+    {
+      "name": "and the project file: found",
+      "wait": {
+        "path": "/api/v1/runs/{{g2}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "the archived entry has no file",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "the archived entry has no file",
+          "program": "git",
+          "args": ["ls-files", "--error-unmatch", ":(glob)nullradix-memory/ARC/old-idea-*.md"],
+          "cwd": "{{WORK}}/backup",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "g3": "json.id"
+      }
+    },
+    {
+      "name": "the archived entry has no file: missing",
+      "wait": {
+        "path": "/api/v1/runs/{{g3}}",
+        "field": "status",
+        "equals": "failed"
+      }
+    },
+    {
+      "name": "everything is committed",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "everything is committed",
+          "program": "git",
+          "args": ["diff", "--quiet", "HEAD"],
+          "cwd": "{{WORK}}/backup",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "g4": "json.id"
+      }
+    },
+    {
+      "name": "everything is committed: found",
+      "wait": {
+        "path": "/api/v1/runs/{{g4}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "delete the General entry",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/memory/{{general}}?version=1"
+      }
+    },
+    {
+      "name": "an agent may not import",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/backup/import",
+        "headers": {
+          "X-Nullradix-Session": "s-1"
+        }
+      }
+    },
+    {
+      "name": "import from the backup brings it back",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/backup/import"
+      }
+    },
+    {
+      "name": "a second import changes nothing",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/backup/import"
+      }
+    },
+    {
+      "name": "the entry is back under its id",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{general}}",
+        "keep": ["title", "state", "scope", "origin"]
+      }
+    },
+    {
+      "name": "delete the project fact",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/memory/{{ports}}?version=1"
+      }
+    },
+    {
+      "name": "back up again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/backup/run",
+        "keep": [
+          "settings",
+          "status.pending",
+          "status.running",
+          "status.entries",
+          "status.skippedSecrets",
+          "status.lastError",
+          "status.lastCommit"
+        ]
+      }
+    },
+    {
+      "name": "the file of the deleted entry is gone",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "the file of the deleted entry is gone",
+          "program": "git",
+          "args": ["ls-files", "--error-unmatch", ":(glob)nullradix-memory/ARC/ports-*.md"],
+          "cwd": "{{WORK}}/backup",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "g5": "json.id"
+      }
+    },
+    {
+      "name": "the file of the deleted entry is gone: missing",
+      "wait": {
+        "path": "/api/v1/runs/{{g5}}",
+        "field": "status",
+        "equals": "failed"
+      }
+    },
+    {
+      "name": "the file of the restored entry is still there",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "the file of the restored entry is still there",
+          "program": "git",
+          "args": [
+            "ls-files",
+            "--error-unmatch",
+            ":(glob)nullradix-memory/General/answer-short-*.md"
+          ],
+          "cwd": "{{WORK}}/backup",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "g6": "json.id"
+      }
+    },
+    {
+      "name": "the file of the restored entry is still there: found",
+      "wait": {
+        "path": "/api/v1/runs/{{g6}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "turn the push on for a remote that does not exist",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/memory/backup",
+        "body": {
+          "path": "{{WORK}}/backup",
+          "enabled": false,
+          "push": true,
+          "remote": "origin"
+        },
+        "keep": ["settings"]
+      }
+    },
+    {
+      "name": "the push fails and says so, the commit stays",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/backup/run",
+        "keep": ["code", "status"]
+      }
+    },
+    {
+      "name": "the push never reached the remote",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/backup",
+        "keep": ["settings", "status.lastPushAt", "status.pending"]
+      }
+    }
+  ]
+}

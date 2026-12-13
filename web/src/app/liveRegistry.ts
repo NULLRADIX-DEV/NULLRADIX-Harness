@@ -30,6 +30,7 @@ import { sessionsLive } from '../features/sessions/queries';
 import { stepUpLive } from '../features/stepUp/queries';
 import { backupsLive } from '../features/backups/queries';
 import { pluginLive } from '../shared/query/plugin';
+import { memoryBackupLive } from '../features/memory/backup/queries';
 import { memorySourcesLive } from '../features/memory/sources/queries';
 import { ticketDraftsLive } from '../features/ticketDrafts/queries';
 import { ticketsLive } from '../features/tickets/queries';
@@ -65,6 +66,7 @@ export const liveRegistry = defineChangeRegistry(
   backupsLive,
   pluginLive,
   memorySourcesLive,
+  memoryBackupLive,
   docsLive,
   progressLive,
   searchLive,

@@ -2189,6 +2189,18 @@ mod tests {
             Arc::new(UuidV7Generator),
             signal.clone(),
         ));
+        let memory_backup = Arc::new(nullradix_app::memory::MemoryBackupService::new(
+            nullradix_app::memory::BackupParts {
+                memory: memory.clone(),
+                sources: store.clone(),
+                folder: Arc::new(nullradix_runner::LocalMemoryBackup),
+                store: store.clone(),
+                feed: store.clone(),
+                clock: Arc::new(SystemClock),
+                signal: signal.clone(),
+                data_dir: String::from("/nullradix-test-data"),
+            },
+        ));
         let prompts = Arc::new(
             nullradix_app::dispatcher_prompts::DispatcherPromptService::new(
                 dispatcher_config.clone(),
@@ -2447,6 +2459,7 @@ mod tests {
             ),
             memory,
             memory_sources,
+            memory_backup,
             code_query,
             search: Arc::new(nullradix_app::search::SearchService::new(
                 store.clone(),

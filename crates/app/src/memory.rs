@@ -19,6 +19,7 @@ use crate::memory_secrets::{changes_fields, draft_fields, record_fields, refuse_
 use crate::projects::ProjectRepository;
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
+mod backup;
 mod context;
 mod duplicates;
 mod graph;
@@ -27,6 +28,12 @@ mod journal;
 mod transfer;
 mod usage;
 
+pub use backup::{
+    BACKUP_FEED_ID, BACKUP_ROOT, BackupFile, BackupFolder, BackupParts, BackupSettings,
+    BackupSettingsStore, BackupState, BackupStatus, COMMIT_EMAIL, COMMIT_MESSAGE, COMMIT_NAME,
+    DEBOUNCE, DEBOUNCE_MAX, FILE_MAX, FILES_MAX, MIN_GAP, MemoryBackupService, REMOTE_DEFAULT,
+    RETRY_AFTER, StoredStatus, Synced, Timing, due,
+};
 pub use context::{
     CONTEXT_BUDGET_FEED_ID, ContextBudget, ContextPreview, ContextText, LARGEST_PARTS,
     context_budget_value,

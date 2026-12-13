@@ -921,6 +921,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/memory/backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_memory_backup"];
+        put: operations["put_memory_backup"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/backup/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["import_memory_backup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/backup/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["run_memory_backup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/memory/context/{project}": {
         parameters: {
             query?: never;
@@ -5773,6 +5821,51 @@ export interface components {
             count: number;
             /** @description Key of the project; none for General. */
             projectKey?: string | null;
+        };
+        /** @description Settings and status of the backup. */
+        MemoryBackupDto: {
+            settings: components["schemas"]["MemoryBackupSettingsDto"];
+            status: components["schemas"]["MemoryBackupStatusDto"];
+        };
+        /** @description What the person set for the backup. */
+        MemoryBackupSettingsDto: {
+            /** @description Write the backup after memory changes. */
+            enabled: boolean;
+            /** @description Absolute path of a git work tree or of an empty or new folder; none until set. */
+            path?: string | null;
+            /** @description Push to `remote` after a commit; off until turned on. */
+            push: boolean;
+            /** @description Name of the git remote a push goes to; `origin` by default. */
+            remote: string;
+        };
+        /** @description How the backups went. */
+        MemoryBackupStatusDto: {
+            /**
+             * Format: int64
+             * @description Entry files the last run held.
+             */
+            entries: number;
+            /** @description The last commit the backup made, or the last commit touching its folder. */
+            lastCommit?: string | null;
+            /** Format: int64 */
+            lastCommitAt?: number | null;
+            /** @description Why the last run failed; none when it worked. */
+            lastError?: string | null;
+            /** Format: int64 */
+            lastPushAt?: number | null;
+            /**
+             * Format: int64
+             * @description Unix milliseconds of the last backup run.
+             */
+            lastRunAt?: number | null;
+            /** @description A change waits for its backup (started 30 seconds after the last change). */
+            pending: boolean;
+            running: boolean;
+            /**
+             * Format: int64
+             * @description Entries the last run left out because they seem to hold a secret.
+             */
+            skippedSecrets: number;
         };
         /**
          * @description What a change did to the entry.
@@ -12381,6 +12474,211 @@ export interface operations {
             };
             /** @description Bad field or scope, or `memory-secret`: the title, body, why, how to apply, description or tags seem to hold a key, token, private key or password */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_memory_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryBackupDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_memory_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryBackupSettingsDto"];
+            };
+        };
+        responses: {
+            /** @description The settings are stored; turning the backup on starts one */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryBackupDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-backup-invalid`: a field does not fit, or the folder is the data folder, a file, not empty without being a git work tree, or inside another repository */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    import_memory_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The files below the backup folder are imported like any Markdown export: entries are updated by id and the others added */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryImportDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-backup-running`: a backup or import is running right now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-backup-invalid`: no folder is named */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_memory_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The backup ran now; its outcome is in the status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryBackupDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-backup-running`: a backup or import is running right now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-backup-invalid`: no folder is named */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-backup-push-failed`: the commit is made but the push failed */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

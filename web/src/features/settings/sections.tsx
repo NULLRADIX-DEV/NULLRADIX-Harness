@@ -17,6 +17,8 @@ import {
 } from '../notifications/labels';
 import { NotificationsSection } from '../notifications/NotificationsSection';
 import { MEMORY_SOURCE_LABEL } from '../memory/sources/labels';
+import { MEMORY_BACKUP_LABEL } from '../memory/backup/labels';
+import { MemoryBackupSection } from '../memory/backup/MemoryBackupSection';
 import { MemorySourcesSection } from '../memory/sources/MemorySourcesSection';
 import { PROJECT_LABEL } from '../projects/labels';
 import { ProjectsSection } from '../projects/ProjectsSection';
@@ -253,6 +255,15 @@ export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = 
     icon: 'M4 5h16M4 12h10M4 19h16M18 9l3 3-3 3',
     keywords: Object.values(MEMORY_SOURCE_LABEL),
     Component: MemorySourcesSection,
+  },
+  {
+    id: 'memory-backup',
+    group: 'workspace',
+    title: 'Memory backup',
+    hint: 'Memory as Markdown files in a git repository, committed after changes.',
+    icon: 'M6 3v12M18 9a3 3 0 100-6 3 3 0 000 6zM6 21a3 3 0 100-6 3 3 0 000 6zM18 9a9 9 0 01-9 9',
+    keywords: Object.values(MEMORY_BACKUP_LABEL),
+    Component: MemoryBackupSection,
   },
   {
     id: 'customizations',

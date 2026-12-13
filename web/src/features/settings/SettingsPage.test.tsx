@@ -36,6 +36,7 @@ const PANELS: Record<string, string[]> = {
   plugin: ['Claude plugin'],
   backups: ['Backups'],
   'memory-sources': ['Memory sources'],
+  'memory-backup': ['Memory backup'],
   customizations: ['Customizations'],
   dispatcher: ['Dispatcher'],
   security: ['Security'],

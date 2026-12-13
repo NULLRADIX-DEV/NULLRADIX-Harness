@@ -4650,6 +4650,229 @@
         }
       }
     },
+    "/api/v1/memory/backup": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "get_memory_backup",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryBackupDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "put_memory_backup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryBackupSettingsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The settings are stored; turning the backup on starts one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryBackupDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`memory-backup-invalid`: a field does not fit, or the folder is the data folder, a file, not empty without being a git work tree, or inside another repository",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/backup/import": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "import_memory_backup",
+        "responses": {
+          "200": {
+            "description": "The files below the backup folder are imported like any Markdown export: entries are updated by id and the others added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryImportDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`memory-backup-running`: a backup or import is running right now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`memory-backup-invalid`: no folder is named",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/backup/run": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "run_memory_backup",
+        "responses": {
+          "200": {
+            "description": "The backup ran now; its outcome is in the status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryBackupDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`memory-backup-running`: a backup or import is running right now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`memory-backup-invalid`: no folder is named",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "`memory-backup-push-failed`: the commit is made but the push failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/memory/context/{project}": {
       "get": {
         "tags": [
@@ -26519,6 +26742,120 @@
               "null"
             ],
             "description": "Key of the project; none for General."
+          }
+        }
+      },
+      "MemoryBackupDto": {
+        "type": "object",
+        "description": "Settings and status of the backup.",
+        "required": [
+          "settings",
+          "status"
+        ],
+        "properties": {
+          "settings": {
+            "$ref": "#/components/schemas/MemoryBackupSettingsDto"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MemoryBackupStatusDto"
+          }
+        }
+      },
+      "MemoryBackupSettingsDto": {
+        "type": "object",
+        "description": "What the person set for the backup.",
+        "required": [
+          "enabled",
+          "push",
+          "remote"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Write the backup after memory changes."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absolute path of a git work tree or of an empty or new folder; none until set."
+          },
+          "push": {
+            "type": "boolean",
+            "description": "Push to `remote` after a commit; off until turned on."
+          },
+          "remote": {
+            "type": "string",
+            "description": "Name of the git remote a push goes to; `origin` by default."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MemoryBackupStatusDto": {
+        "type": "object",
+        "description": "How the backups went.",
+        "required": [
+          "pending",
+          "running",
+          "entries",
+          "skippedSecrets"
+        ],
+        "properties": {
+          "entries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entry files the last run held.",
+            "minimum": 0
+          },
+          "lastCommit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last commit the backup made, or the last commit touching its folder."
+          },
+          "lastCommitAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last run failed; none when it worked."
+          },
+          "lastPushAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "lastRunAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix milliseconds of the last backup run."
+          },
+          "pending": {
+            "type": "boolean",
+            "description": "A change waits for its backup (started 30 seconds after the last change)."
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "skippedSecrets": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries the last run left out because they seem to hold a secret.",
+            "minimum": 0
           }
         }
       },

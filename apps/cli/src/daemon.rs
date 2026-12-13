@@ -38,7 +38,9 @@ use nullradix_app::images::ImageService;
 use nullradix_app::inbox::InboxService;
 use nullradix_app::known_values::KnownValueService;
 use nullradix_app::login::LoginService;
-use nullradix_app::memory::{MemoryService, SyncAndPrune, USAGE_FLUSH_INTERVAL};
+use nullradix_app::memory::{
+    BackupParts, MemoryBackupService, MemoryService, SyncAndPrune, USAGE_FLUSH_INTERVAL,
+};
 use nullradix_app::memory_sources::{
     BoardTargets, Discovery as SourceDiscovery, DiscoveryEnvironment, MemorySourceService,
     SYNC_INTERVAL, spawn_schedule as spawn_source_schedule,
@@ -451,6 +453,17 @@ async fn serve(
         SYNC_INTERVAL,
     );
     let usage_flush = memory.spawn_usage_flush(shutdown.clone(), USAGE_FLUSH_INTERVAL);
+    let memory_backup = Arc::new(MemoryBackupService::new(BackupParts {
+        memory: memory.clone(),
+        sources: Arc::new(store.clone()),
+        folder: Arc::new(nullradix_runner::LocalMemoryBackup),
+        store: Arc::new(store.clone()),
+        feed: Arc::new(store.clone()),
+        clock: Arc::new(SystemClock),
+        signal: signal.clone(),
+        data_dir: config.paths.data.to_string_lossy().into_owned(),
+    }));
+    let backup_schedule = memory_backup.spawn(shutdown.clone());
     let memory_usage = memory.clone();
     let docs = Arc::new(nullradix_app::docs::DocsService::new(
         board.boards.clone(),
@@ -570,6 +583,7 @@ async fn serve(
         backups: backups.clone(),
         memory: memory.clone(),
         memory_sources,
+        memory_backup,
         code_query,
         search: Arc::new(nullradix_app::search::SearchService::new(
             Arc::new(store.clone()),
@@ -624,6 +638,9 @@ async fn serve(
     }
     if source_schedule.await.is_err() {
         tracing::warn!("the memory source schedule ended badly");
+    }
+    if backup_schedule.await.is_err() {
+        tracing::warn!("the memory backup ended badly");
     }
     // writes the counted use once more, so it must end before the store closes
     if usage_flush.await.is_err() {
