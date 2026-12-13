@@ -12892,7 +12892,10 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                /** @description Skip the check for remote entries the memory lacks, this once; the person in the app only. */
+                anyway: boolean;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -12914,7 +12917,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent; `anyway` needs the person in the app: `command-change-needs-person` for tokens, `step-up-required` without a confirmation */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -12923,7 +12926,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `memory-backup-running`: a backup or import is running right now */
+            /** @description `memory-backup-running`: a backup or import is running right now; `memory-backup-import-first`: the remote branch of this computer has entries the memory does not know, import it or run with `anyway` */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -223,16 +223,23 @@ pub struct Pushed {
 pub trait BackupFolder: Send + Sync {
     /// Refuses a folder that is neither a git work tree nor empty or new outside a repository.
     async fn check(&self, folder: &str) -> Result<(), AppError>;
-    /// Commits `files` as the tree of `branch`, continuing the `remote` one if none is local.
+    /// Commits `files` to `branch`, continuing the `remote` one; `known` ids guard its entries.
     async fn sync(
         &self,
         folder: &str,
         branch: &str,
         remote: Option<&str>,
+        known: Option<&HashSet<String>>,
         files: Vec<BackupFile>,
     ) -> Result<Synced, AppError>;
-    /// Pushes only `branch`.
-    async fn push(&self, folder: &str, remote: &str, branch: &str) -> Result<Pushed, AppError>;
+    /// Pushes only `branch`; `known` is the memory's entry ids as for `sync`.
+    async fn push(
+        &self,
+        folder: &str,
+        remote: &str,
+        branch: &str,
+        known: Option<&HashSet<String>>,
+    ) -> Result<Pushed, AppError>;
     /// Fetches the backup branches of the remote, if it can, and lists them with the local ones.
     async fn branches(&self, folder: &str, remote: &str) -> Result<Vec<BackupBranch>, AppError>;
     /// One backup branch by its computer name, local or fetched, whichever is newer.
@@ -251,6 +258,8 @@ pub trait BackupFolder: Send + Sync {
 pub trait BackupSettingsStore: Send + Sync {
     async fn read(&self, key: &str) -> Result<Option<String>, AppError>;
     async fn write(&self, key: &str, value: &str, at: Timestamp) -> Result<Change, AppError>;
+    /// The ids of every entry the memory holds, in any state.
+    async fn entry_ids(&self) -> Result<HashSet<String>, AppError>;
 }
 
 /// Everything the backup needs from outside.
@@ -700,13 +709,17 @@ impl MemoryBackupService {
             .map(|(first, last)| due(&self.timing, first, last, runtime.not_before))
     }
 
-    /// Writes the backup now, whatever the debounce says; the person only.
-    pub async fn run_now(&self, actor: &MemoryActor) -> Result<BackupState, AppError> {
+    /// Writes the backup now, the person only; `anyway` skips the remote entry check once.
+    pub async fn run_now(
+        &self,
+        actor: &MemoryActor,
+        anyway: bool,
+    ) -> Result<BackupState, AppError> {
         actor.require_person("backing up memory")?;
         if self.settings().await?.path.is_none() {
             return Err(no_folder());
         }
-        self.execute(true).await?;
+        self.execute(true, anyway).await?;
         self.state(actor).await
     }
 
@@ -789,7 +802,7 @@ impl MemoryBackupService {
     }
 
     /// One backup, recorded in the status whether it worked or not.
-    async fn execute(&self, manual: bool) -> Result<(), AppError> {
+    async fn execute(&self, manual: bool, anyway: bool) -> Result<(), AppError> {
         let _busy = self.busy.try_lock().map_err(|_| running())?;
         {
             let mut runtime = self.runtime.lock();
@@ -798,7 +811,7 @@ impl MemoryBackupService {
         }
         self.wake.notify_one();
         let mut status = self.stored_status().await.unwrap_or_default();
-        let outcome = self.backup(manual, &mut status).await;
+        let outcome = self.backup(manual, anyway, &mut status).await;
         status.last_run_at = Some(self.parts.clock.now().as_millis());
         status.last_error = outcome.as_ref().err().map(|error| cut(error.message()));
         status.import_first = outcome
@@ -830,7 +843,12 @@ impl MemoryBackupService {
         outcome
     }
 
-    async fn backup(&self, manual: bool, status: &mut StoredStatus) -> Result<(), AppError> {
+    async fn backup(
+        &self,
+        manual: bool,
+        anyway: bool,
+        status: &mut StoredStatus,
+    ) -> Result<(), AppError> {
         let settings = self.settings().await?;
         let path = settings.path.clone().ok_or_else(no_folder)?;
         let views = self
@@ -859,6 +877,11 @@ impl MemoryBackupService {
         status.entries = built.files.len() as u64;
         status.skipped_secrets = built.skipped_secrets;
         let branch = format!("{BACKUP_BRANCH}/{}", self.machine().await?);
+        let known = if anyway {
+            None
+        } else {
+            Some(self.parts.store.entry_ids().await?)
+        };
         let synced = self
             .parts
             .folder
@@ -866,6 +889,7 @@ impl MemoryBackupService {
                 &path,
                 &branch,
                 settings.push.then_some(settings.remote.as_str()),
+                known.as_ref(),
                 built.files,
             )
             .await?;
@@ -880,7 +904,7 @@ impl MemoryBackupService {
             let pushed = self
                 .parts
                 .folder
-                .push(&path, &settings.remote, &branch)
+                .push(&path, &settings.remote, &branch, known.as_ref())
                 .await
                 .map_err(|error| {
                     if error.code() == IMPORT_FIRST {
@@ -1001,7 +1025,7 @@ impl MemoryBackupService {
             self.runtime.lock().waiting = None;
             return;
         }
-        if let Err(error) = self.execute(false).await
+        if let Err(error) = self.execute(false, false).await
             && error.code() != "memory-backup-running"
         {
             tracing::warn!(%error, "the memory backup failed");

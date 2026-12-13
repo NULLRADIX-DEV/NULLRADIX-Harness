@@ -16,14 +16,26 @@ fn short_name(name: &str) -> String {
 #[cfg(target_os = "macos")]
 fn raw_name() -> String {
     // the host name of a Mac follows the network; this name is the one it keeps
-    let local = std::process::Command::new("scutil")
-        .args(["--get", "LocalHostName"])
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-        .filter(|name| !name.is_empty());
-    local.unwrap_or_else(unix_name)
+    local_host_name().unwrap_or_else(unix_name)
+}
+
+/// `scutil` may hang when the system is busy; it gets two seconds.
+#[cfg(target_os = "macos")]
+fn local_host_name() -> Option<String> {
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let output = std::process::Command::new("scutil")
+            .args(["--get", "LocalHostName"])
+            .output();
+        // nobody waits any more when the receiver is gone
+        let _ = send.send(output);
+    });
+    let output = receive
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .ok()?
+        .ok()?;
+    let name = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (output.status.success() && !name.is_empty()).then_some(name)
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]

@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, reason = "integration tests fail loudly")]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,6 +29,8 @@ struct Fake {
     fail_push: Mutex<bool>,
     reject_push: Mutex<bool>,
     import_first: Mutex<bool>,
+    /// The ids the last sync was told the memory holds; none when the check was skipped.
+    known: Mutex<Option<HashSet<String>>>,
     merged: Mutex<Option<String>>,
     commits: Mutex<u64>,
     /// How long a sync takes, and how many ones ended.
@@ -54,9 +56,11 @@ impl BackupFolder for Fake {
         _folder: &str,
         branch: &str,
         _remote: Option<&str>,
+        known: Option<&HashSet<String>>,
         files: Vec<BackupFile>,
     ) -> Result<Synced, AppError> {
         *self.syncs.lock().unwrap() += 1;
+        *self.known.lock().unwrap() = known.cloned();
         if *self.import_first.lock().unwrap() {
             return Err(AppError::invalid(
                 IMPORT_FIRST,
@@ -87,7 +91,13 @@ impl BackupFolder for Fake {
         })
     }
 
-    async fn push(&self, _folder: &str, remote: &str, branch: &str) -> Result<Pushed, AppError> {
+    async fn push(
+        &self,
+        _folder: &str,
+        remote: &str,
+        branch: &str,
+        _known: Option<&HashSet<String>>,
+    ) -> Result<Pushed, AppError> {
         assert!(branch.starts_with("nullradix-memory/"), "{branch}");
         self.pushes.lock().unwrap().push(remote.to_owned());
         if *self.reject_push.lock().unwrap() {
@@ -284,7 +294,7 @@ async fn a_backup_holds_the_active_entries_of_general_and_each_project() {
         .set_settings(&PERSON, settings(false))
         .await
         .unwrap();
-    let state = fx.backup.run_now(&PERSON).await.unwrap();
+    let state = fx.backup.run_now(&PERSON, false).await.unwrap();
     let files: Vec<String> = fx.fake.files.lock().unwrap().keys().cloned().collect();
     assert_eq!(files.len(), 3, "{files:?}");
     assert!(
@@ -346,7 +356,7 @@ async fn secrets_and_skills_stay_out_and_a_deleted_entry_loses_its_file() {
         .set_settings(&PERSON, settings(false))
         .await
         .unwrap();
-    fx.backup.run_now(&PERSON).await.unwrap();
+    fx.backup.run_now(&PERSON, false).await.unwrap();
     let files: Vec<String> = fx.fake.files.lock().unwrap().keys().cloned().collect();
     assert_eq!(files.len(), 2, "{files:?}");
     let version = fx
@@ -358,7 +368,7 @@ async fn secrets_and_skills_stay_out_and_a_deleted_entry_loses_its_file() {
         .record()
         .version;
     fx.memory.delete(&PERSON, &doomed, version).await.unwrap();
-    let state = fx.backup.run_now(&PERSON).await.unwrap();
+    let state = fx.backup.run_now(&PERSON, false).await.unwrap();
     assert_eq!(fx.fake.files.lock().unwrap().len(), 1);
     assert_eq!(state.status.stored.entries, 1);
 }
@@ -402,7 +412,7 @@ async fn the_settings_refuse_a_missing_folder_the_data_folder_and_agents() {
     for result in [
         fx.backup.set_settings(&agent, settings(false)).await.err(),
         fx.backup.state(&agent).await.err(),
-        fx.backup.run_now(&agent).await.err(),
+        fx.backup.run_now(&agent, false).await.err(),
         fx.backup.import(&agent, None).await.err(),
         fx.backup.branches(&agent).await.err(),
     ] {
@@ -434,7 +444,7 @@ async fn a_failed_backup_is_reported_in_the_status_and_a_push_failure_keeps_the_
     };
     fx.backup.set_settings(&PERSON, backup).await.unwrap();
     *fx.fake.fail_sync.lock().unwrap() = Some(String::from("disk full"));
-    let error = fx.backup.run_now(&PERSON).await.unwrap_err();
+    let error = fx.backup.run_now(&PERSON, false).await.unwrap_err();
     assert!(error.message().contains("disk full"));
     let state = fx.backup.state(&PERSON).await.unwrap();
     assert!(
@@ -448,7 +458,7 @@ async fn a_failed_backup_is_reported_in_the_status_and_a_push_failure_keeps_the_
     assert!(state.status.pending, "a failed backup waits for its retry");
     *fx.fake.fail_sync.lock().unwrap() = None;
     *fx.fake.fail_push.lock().unwrap() = true;
-    let error = fx.backup.run_now(&PERSON).await.unwrap_err();
+    let error = fx.backup.run_now(&PERSON, false).await.unwrap_err();
     assert_eq!(error.code(), "memory-backup-push-failed");
     let state = fx.backup.state(&PERSON).await.unwrap();
     assert!(state.status.stored.last_commit.is_some());
@@ -462,7 +472,7 @@ async fn a_failed_backup_is_reported_in_the_status_and_a_push_failure_keeps_the_
             .contains("push failed")
     );
     *fx.fake.fail_push.lock().unwrap() = false;
-    let state = fx.backup.run_now(&PERSON).await.unwrap();
+    let state = fx.backup.run_now(&PERSON, false).await.unwrap();
     assert_eq!(state.status.stored.last_error, None);
     assert!(state.status.stored.last_push_at.is_some());
     assert_eq!(fx.fake.pushes.lock().unwrap().as_slice(), ["origin"]);
@@ -477,7 +487,7 @@ async fn an_import_from_the_backup_restores_entries_and_a_second_one_changes_not
         .set_settings(&PERSON, settings(false))
         .await
         .unwrap();
-    fx.backup.run_now(&PERSON).await.unwrap();
+    fx.backup.run_now(&PERSON, false).await.unwrap();
     // a stray Markdown file is not an entry
     fx.fake
         .files
@@ -705,14 +715,14 @@ async fn a_restored_database_on_another_host_starts_a_new_branch_and_leaves_the_
         .set_settings(&PERSON, settings(false))
         .await
         .unwrap();
-    fx.backup.run_now(&PERSON).await.unwrap();
+    fx.backup.run_now(&PERSON, false).await.unwrap();
     let first = fx.backup.state(&PERSON).await.unwrap().branch;
     // the same host in other letters is the same computer
     let same = service_on(&fx, " TEST PC_1 ");
     assert_eq!(same.state(&PERSON).await.unwrap().branch, first);
     // another host means the database was restored or copied: a new branch, the old one stays
     let moved = service_on(&fx, "New Laptop");
-    moved.run_now(&PERSON).await.unwrap();
+    moved.run_now(&PERSON, false).await.unwrap();
     let second = moved.state(&PERSON).await.unwrap().branch;
     assert_ne!(second, first);
     assert!(
@@ -771,21 +781,46 @@ async fn a_backup_that_needs_an_import_first_says_so_and_a_merge_of_a_writer_war
     };
     fx.backup.set_settings(&PERSON, pushing).await.unwrap();
     *fx.fake.import_first.lock().unwrap() = true;
-    assert!(fx.backup.run_now(&PERSON).await.is_err());
+    assert!(fx.backup.run_now(&PERSON, false).await.is_err());
     let status = fx.backup.state(&PERSON).await.unwrap().status.stored;
     assert!(status.import_first);
     assert!(status.last_error.unwrap().contains("import"));
     *fx.fake.import_first.lock().unwrap() = false;
-    fx.backup.run_now(&PERSON).await.unwrap();
+    fx.backup.run_now(&PERSON, false).await.unwrap();
     let status = fx.backup.state(&PERSON).await.unwrap().status.stored;
     assert!(!status.import_first);
     assert_eq!(status.warning, None);
     // a remote tip that is not the one this computer pushed last: somebody else writes there
     *fx.fake.merged.lock().unwrap() = Some(String::from("f"));
-    fx.backup.run_now(&PERSON).await.unwrap();
+    fx.backup.run_now(&PERSON, false).await.unwrap();
     let status = fx.backup.state(&PERSON).await.unwrap().status.stored;
     assert!(status.warning.unwrap().contains("Another computer"));
-    fx.backup.run_now(&PERSON).await.unwrap();
+    fx.backup.run_now(&PERSON, false).await.unwrap();
     let status = fx.backup.state(&PERSON).await.unwrap().status.stored;
     assert_eq!(status.warning, None);
+}
+
+#[tokio::test]
+async fn the_backup_names_every_entry_id_of_the_memory_and_anyway_names_none() {
+    let fx = fixture(slow()).await;
+    let active = add(&fx, "global", "Active", "text").await;
+    let archived = add(&fx, "global", "Archived", "text").await;
+    let version = || AppError::client_version(1).unwrap();
+    fx.memory
+        .archive(&PERSON, &archived, version())
+        .await
+        .unwrap();
+    fx.backup
+        .set_settings(&PERSON, settings(false))
+        .await
+        .unwrap();
+    fx.backup.run_now(&PERSON, false).await.unwrap();
+    let told = fx.fake.known.lock().unwrap().clone().unwrap();
+    let all: HashSet<String> = [active, archived].into_iter().collect();
+    assert_eq!(told, all);
+    fx.backup.run_now(&PERSON, true).await.unwrap();
+    assert_eq!(*fx.fake.known.lock().unwrap(), None);
+    // the next run checks again
+    fx.backup.run_now(&PERSON, false).await.unwrap();
+    assert!(fx.fake.known.lock().unwrap().is_some());
 }

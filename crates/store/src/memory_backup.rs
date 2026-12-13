@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use async_trait::async_trait;
 use nullradix_app::memory::{BACKUP_FEED_ID, BackupSettingsStore};
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
@@ -9,6 +11,14 @@ use crate::error::database;
 
 #[async_trait]
 impl BackupSettingsStore for Store {
+    async fn entry_ids(&self) -> Result<HashSet<String>, AppError> {
+        let ids = sqlx::query_scalar!(r#"SELECT id AS "id: uuid::Uuid" FROM memory_entries"#)
+            .fetch_all(&self.reader)
+            .await
+            .map_err(database)?;
+        Ok(ids.into_iter().map(|id| id.to_string()).collect())
+    }
+
     async fn read(&self, key: &str) -> Result<Option<String>, AppError> {
         sqlx::query_scalar!("SELECT value FROM settings WHERE key = ?", key)
             .fetch_optional(&self.reader)

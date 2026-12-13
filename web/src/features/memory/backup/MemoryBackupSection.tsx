@@ -34,6 +34,8 @@ const MESSAGES = {
   'step-up-required': `A new folder, push turned on or a new remote need a confirmation. ${STEP_UP_HOW}`,
   'memory-backup-running': 'A backup or import is running right now. Try again in a moment.',
   'memory-backup-invalid': 'The settings do not fit.',
+  'memory-backup-import-first':
+    'The branch of this computer on the remote has entries this memory does not know. Import it first, or back up anyway.',
   'memory-backup-push-failed': 'The commit is made, but the push failed.',
   'memory-backup-push-rejected':
     'The branch of this computer on the remote moved on elsewhere. Was this computer restored or copied? Only if its older backup is not needed, remove that branch on the remote.',
@@ -171,6 +173,7 @@ function Form({ backup }: { backup: MemoryBackup }) {
   const stored = backup.settings;
   const [draft, setDraft] = useState(stored);
   const [asking, setAsking] = useState(false);
+  const [forcing, setForcing] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
   const branches = useQuery(memoryBackupBranchesQuery(asking));
   const dirty = !sameSettings(draft, stored);
@@ -265,7 +268,7 @@ function Form({ backup }: { backup: MemoryBackup }) {
             type="button"
             disabled={busy || dirty || stored.path === null}
             onClick={() => {
-              run.mutate();
+              run.mutate(false);
             }}
           >
             {MEMORY_BACKUP_LABEL.now}
@@ -297,7 +300,45 @@ function Form({ backup }: { backup: MemoryBackup }) {
             }}
           >
             Import the backup of this computer
+          </Button>{' '}
+          <Button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setForcing(true);
+            }}
+          >
+            Back up anyway
           </Button>
+        </div>
+      )}
+      {forcing && (
+        <div role="group" aria-label="Confirm backing up anyway" className="memory-backup-confirm">
+          <p>
+            The backup goes on without the entries only the remote branch holds. They stay in the
+            history of the branch, but not in its newest state, which the import reads.
+          </p>
+          <div className="form-row">
+            <Button
+              type="button"
+              variant="primary"
+              disabled={busy}
+              onClick={() => {
+                setForcing(false);
+                run.mutate(true);
+              }}
+            >
+              Back up anyway
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                setForcing(false);
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
         </div>
       )}
       {asking && (
@@ -341,7 +382,7 @@ function Form({ backup }: { backup: MemoryBackup }) {
       <FormError
         message={problemMessage(save.error, MESSAGES, 'Could not save the backup settings.')}
       />
-      {askedForConfirmation(save.error) && <StepUpConfirm />}
+      {(askedForConfirmation(save.error) || askedForConfirmation(run.error)) && <StepUpConfirm />}
       <FormError message={problemMessage(run.error, MESSAGES, 'The backup failed.')} />
       <FormError message={problemMessage(restore.error, MESSAGES, 'Could not import.')} />
       {restore.data && (

@@ -4879,6 +4879,17 @@
           "memory"
         ],
         "operationId": "run_memory_backup",
+        "parameters": [
+          {
+            "name": "anyway",
+            "in": "path",
+            "description": "Skip the check for remote entries the memory lacks, this once; the person in the app only.",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The backup ran now; its outcome is in the status",
@@ -4900,7 +4911,7 @@
             }
           },
           "403": {
-            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent; `anyway` needs the person in the app: `command-change-needs-person` for tokens, `step-up-required` without a confirmation",
             "content": {
               "application/json": {
                 "schema": {
@@ -4910,7 +4921,7 @@
             }
           },
           "409": {
-            "description": "`memory-backup-running`: a backup or import is running right now",
+            "description": "`memory-backup-running`: a backup or import is running right now; `memory-backup-import-first`: the remote branch of this computer has entries the memory does not know, import it or run with `anyway`",
             "content": {
               "application/json": {
                 "schema": {

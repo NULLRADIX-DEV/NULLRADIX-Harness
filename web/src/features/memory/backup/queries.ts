@@ -57,7 +57,12 @@ export function useSaveMemoryBackup() {
 export function useRunMemoryBackup() {
   const changed = useInvalidate(memoryBackupKeys.all);
   return useMutation({
-    mutationFn: async () => unwrap(await api.POST('/api/v1/memory/backup/run')),
+    mutationFn: async (anyway: boolean) =>
+      unwrap(
+        await api.POST('/api/v1/memory/backup/run', {
+          params: { query: anyway ? { anyway: true } : {} },
+        }),
+      ),
     onSettled: changed,
   });
 }

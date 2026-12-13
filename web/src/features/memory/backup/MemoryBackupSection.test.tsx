@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { fakeApi, json, problem } from '../../../test/fakeApi';
@@ -190,6 +190,25 @@ describe('MemoryBackupSection', () => {
     await panel.findByText(/Imported: 1 added/);
     const sent = api.requests(`POST ${BACKUP}/import`);
     expect(await sent[0]?.clone().json()).toEqual({ branch: 'this-pc-1111aaaa' });
+  });
+
+  it('backs up anyway only after a confirmation that names what stays behind', async () => {
+    const api = fakeApi({
+      [`GET ${BACKUP}`]: () => json(200, backup({ importFirst: true }, '/work/mem')),
+      [`POST ${BACKUP}/run`]: () => json(200, backup({}, '/work/mem')),
+    });
+    const user = userEvent.setup();
+    renderApp('/settings#memory-backup');
+    const panel = await section();
+    await user.click(await panel.findByRole('button', { name: 'Back up anyway' }));
+    expect(api.requests(`POST ${BACKUP}/run`)).toHaveLength(0);
+    expect(await panel.findByText(/stay in the\s+history of the branch/)).toBeInTheDocument();
+    const dialog = within(await panel.findByRole('group', { name: 'Confirm backing up anyway' }));
+    await user.click(dialog.getByRole('button', { name: 'Back up anyway' }));
+    await waitFor(() => {
+      expect(api.requests(`POST ${BACKUP}/run`)).toHaveLength(1);
+    });
+    expect(new URL(api.requests(`POST ${BACKUP}/run`)[0]?.url ?? '').search).toBe('?anyway=true');
   });
 
   it('cannot import while only this computer has a branch', async () => {

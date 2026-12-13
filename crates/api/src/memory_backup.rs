@@ -1,11 +1,11 @@
 //! The git backup of memory: settings, status, a backup now and an import from the folder.
 
 use axum::Json;
-use axum::extract::{Extension, State};
+use axum::extract::{Extension, Query, State};
 use axum::http::HeaderMap;
 use nullradix_app::memory::{BackupSettings, BackupState};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use nullradix_app::auth::Principal;
 
@@ -193,26 +193,47 @@ pub(crate) async fn put_memory_backup(
     Ok(Json(backup.into()))
 }
 
+/// What a run may be told.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct MemoryBackupRunQuery {
+    /// Skip the check for remote entries the memory lacks, this once; the person in the app only.
+    anyway: bool,
+}
+
 #[utoipa::path(
     post,
     path = "/memory/backup/run",
     tag = "memory",
+    params(MemoryBackupRunQuery),
     responses(
         (status = 200, description = "The backup ran now; its outcome is in the status", body = MemoryBackupDto),
         (status = 401, body = Problem),
-        (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent", body = Problem),
-        (status = 409, description = "`memory-backup-running`: a backup or import is running right now", body = Problem),
+        (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent; `anyway` needs the person in the app: `command-change-needs-person` for tokens, `step-up-required` without a confirmation", body = Problem),
+        (status = 409, description = "`memory-backup-running`: a backup or import is running right now; `memory-backup-import-first`: the remote branch of this computer has entries the memory does not know, import it or run with `anyway`", body = Problem),
         (status = 422, description = "`memory-backup-invalid`: no folder is named", body = Problem),
         (status = 502, description = "`memory-backup-push-failed`: the commit is made but the push failed; `memory-backup-push-rejected`: the remote branch holds commits of another PC", body = Problem),
     )
 )]
 pub(crate) async fn run_memory_backup(
     State(state): State<ApiState>,
+    Extension(principal): Extension<Principal>,
     Extension(context): Extension<AgentContext>,
     headers: HeaderMap,
+    Query(query): Query<MemoryBackupRunQuery>,
 ) -> Result<Json<MemoryBackupDto>, ApiError> {
     let person = actor(&state, context, &headers).await?;
-    Ok(Json(state.memory_backup.run_now(&person).await?.into()))
+    // writing over remote entries the memory lacks needs the person in the app, like a new remote
+    if query.anyway
+        && let Some(refusal) = state
+            .auth
+            .command_refusal(command_writer(&principal, context))
+            .await?
+    {
+        return Err(refusal.error(&["anyway"]).into());
+    }
+    let state = state.memory_backup.run_now(&person, query.anyway).await?;
+    Ok(Json(state.into()))
 }
 
 #[utoipa::path(
@@ -384,5 +405,40 @@ mod tests {
         assert_eq!(status, 200);
         let branch = saved["branch"].as_str().unwrap();
         assert!(branch.starts_with("nullradix-memory/test-pc-"), "{branch}");
+    }
+    #[tokio::test]
+    async fn backing_up_anyway_needs_a_confirmed_person_but_a_plain_run_does_not() {
+        let api = test_api().await;
+        let folder = nullradix_testkit::tempdir();
+        let path = folder.path().join("backup").to_string_lossy().into_owned();
+        let cookie = confirmed(&api).await;
+        assert_eq!(
+            put(&api, Some(&cookie), &settings(&path, false, "origin"))
+                .await
+                .0,
+            200
+        );
+        let run = |cookie: Option<&str>, query: &str| {
+            let request = Request::post(format!("/api/v1/memory/backup/run{query}"));
+            let request = match cookie {
+                Some(cookie) => as_person(request, cookie),
+                None => bearer(request, &api.token),
+            };
+            send(&api.router, request.body(Body::empty()).unwrap())
+        };
+        let (status, _, json) = run(None, "?anyway=true").await;
+        assert_eq!(
+            (status.as_u16(), json["code"].as_str()),
+            (403, Some("command-change-needs-person"))
+        );
+        assert_eq!(json["errors"][0]["field"], "anyway");
+        let plain = open_session(&api).await;
+        let (status, _, json) = run(Some(&plain), "?anyway=true").await;
+        assert_eq!(
+            (status.as_u16(), json["code"].as_str()),
+            (403, Some("step-up-required"))
+        );
+        assert_eq!(run(Some(&plain), "").await.0.as_u16(), 200);
+        assert_eq!(run(Some(&cookie), "?anyway=true").await.0.as_u16(), 200);
     }
 }
