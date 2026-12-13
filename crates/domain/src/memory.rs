@@ -2185,6 +2185,7 @@ mod tests {
             body: body.to_owned(),
             always: false,
             details: MemoryDetails::default(),
+            tags: Vec::new(),
         }
     }
 

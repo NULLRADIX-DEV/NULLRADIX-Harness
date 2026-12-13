@@ -8,8 +8,8 @@ use async_trait::async_trait;
 use nullradix_domain::{
     DiscoveredSource, FolderRules, Id, MemoryChanges, MemoryDraft, MemoryEntry, MemoryScope,
     MemorySource, MemorySourceChanges, MemorySourceKind, MemoryState, Revision, SOURCE_FILES_MAX,
-    SourceError, Timestamp, Validity, Version, content_hash, parse_source_file, source_error_text,
-    source_path, source_path_key,
+    SourceError, Timestamp, Validity, Version, content_hash, parse_source_file_in,
+    source_error_text, source_path, source_path_key,
 };
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -812,7 +812,7 @@ impl MemorySourceService {
             return Ok(false);
         }
         let record = source.record();
-        let Ok(file) = parse_source_file(record.kind, relative, text) else {
+        let Ok(file) = parse_source_file_in(record.kind, &record.path, relative, text) else {
             report.skipped += 1;
             self.follow_again(record.id, relative, known).await?;
             return Ok(false);
@@ -964,12 +964,12 @@ fn draft_of(
     scope: MemoryScope,
     file: &nullradix_domain::SourceEntry,
 ) -> Result<MemoryDraft, AppError> {
-    MemoryDraft::new::<&str>(
+    MemoryDraft::new::<String>(
         scope,
         file.kind,
         &file.title,
         &file.body,
-        &[],
+        &file.tags,
         file.always,
         Validity::default(),
     )

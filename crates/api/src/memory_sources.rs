@@ -34,6 +34,8 @@ pub enum MemorySourceKindDto {
     ClaudeMemory,
     /// Skill folders; each skill is a doc entry.
     Skills,
+    /// Script files; each script is a doc entry.
+    Scripts,
 }
 
 impl From<MemorySourceKind> for MemorySourceKindDto {
@@ -43,6 +45,7 @@ impl From<MemorySourceKind> for MemorySourceKindDto {
             MemorySourceKind::DocRepo => Self::DocRepo,
             MemorySourceKind::ClaudeMemory => Self::ClaudeMemory,
             MemorySourceKind::Skills => Self::Skills,
+            MemorySourceKind::Scripts => Self::Scripts,
         }
     }
 }
@@ -61,6 +64,8 @@ pub enum MemoryDiscoveryOriginDto {
     ClaudeMemory,
     /// The `.remember` folder of a repository.
     Remember,
+    /// The `skills` folder of the Claude Code folder or of a repository.
+    Skills,
 }
 
 impl From<DiscoveryOrigin> for MemoryDiscoveryOriginDto {
@@ -71,6 +76,7 @@ impl From<DiscoveryOrigin> for MemoryDiscoveryOriginDto {
             DiscoveryOrigin::Import => Self::Import,
             DiscoveryOrigin::ClaudeMemory => Self::ClaudeMemory,
             DiscoveryOrigin::Remember => Self::Remember,
+            DiscoveryOrigin::Skills => Self::Skills,
         }
     }
 }

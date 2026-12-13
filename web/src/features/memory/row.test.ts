@@ -30,6 +30,10 @@ describe('sourceLabel', () => {
     expect(sourceLabel({ origin: 'person' })).toBe('Person');
     expect(sourceLabel({ origin: 'import' })).toBe('Import');
     expect(sourceLabel({ origin: 'file', sourcePath: 'docs/RULES.md' })).toBe('File (RULES.md)');
+    expect(sourceLabel({ origin: 'file', sourcePath: 'deploy/SKILL.md' })).toBe(
+      'File (deploy/SKILL.md)',
+    );
+    expect(sourceLabel({ origin: 'file', sourcePath: 'SKILL.md' })).toBe('File (SKILL.md)');
     expect(sourceLabel({ origin: 'agent' })).toBe('Agent');
     expect(sourceLabel({ origin: 'agent', proposedBy: 'run:abc' })).toBe('Agent (run:abc)');
   });

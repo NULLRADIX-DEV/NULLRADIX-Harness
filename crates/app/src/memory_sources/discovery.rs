@@ -725,6 +725,15 @@ impl Discovery {
             plan.incomplete.insert(GENERAL.to_owned());
             return;
         };
+        let skills = join(config, "skills");
+        self.plan_folder(
+            plan,
+            GENERAL,
+            &skills,
+            MemorySourceKind::Skills,
+            DiscoveryOrigin::Skills,
+        )
+        .await;
         let Ok(path) = source_path(&join(config, "CLAUDE.md")) else {
             plan.incomplete.insert(GENERAL.to_owned());
             return;
@@ -771,6 +780,15 @@ impl Discovery {
                 &remember,
                 MemorySourceKind::DocRepo,
                 DiscoveryOrigin::Remember,
+            )
+            .await;
+            let skills = join(&root, ".claude/skills");
+            self.plan_folder(
+                plan,
+                area,
+                &skills,
+                MemorySourceKind::Skills,
+                DiscoveryOrigin::Skills,
             )
             .await;
             self.plan_claude_memory(plan, area, given).await;
