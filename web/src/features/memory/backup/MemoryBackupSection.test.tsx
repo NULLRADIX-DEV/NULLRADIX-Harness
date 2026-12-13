@@ -20,6 +20,8 @@ function backup(overrides: Partial<MemoryBackup['status']> = {}, path: string | 
       lastCommitAt: null,
       lastPushAt: null,
       lastError: null,
+      importFirst: false,
+      warning: null,
       entries: 0,
       skippedSecrets: 0,
       ...overrides,
@@ -153,6 +155,41 @@ describe('MemoryBackupSection', () => {
     const sent = api.requests(`POST ${BACKUP}/import`);
     expect(sent).toHaveLength(1);
     expect(await sent[0]?.clone().json()).toEqual({ branch: 'desk-3333cccc' });
+  });
+
+  it('offers the import of its own branch first and preselects it', async () => {
+    const api = fakeApi({
+      [`GET ${BACKUP}`]: () =>
+        json(
+          200,
+          backup(
+            { importFirst: true, lastError: 'import it first', warning: 'Another writes.' },
+            '/work/mem',
+          ),
+        ),
+      [`GET ${BACKUP}/branches`]: () =>
+        json(200, {
+          own: 'this-pc-1111aaaa',
+          items: [
+            { name: 'this-pc-1111aaaa', own: true, lastCommitAt: 1_764_411_500_000, entries: 9 },
+            { name: 'laptop-2222bbbb', own: false, lastCommitAt: 1_764_411_600_000, entries: 5 },
+          ],
+        }),
+      [`POST ${BACKUP}/import`]: () =>
+        json(200, { added: 1, updated: 0, unchanged: 8, skipped: 0, skippedSecrets: 0 }),
+    });
+    const user = userEvent.setup();
+    renderApp('/settings#memory-backup');
+    const panel = await section();
+    expect(await panel.findByText('Another writes.')).toBeInTheDocument();
+    await user.click(
+      await panel.findByRole('button', { name: 'Import the backup of this computer' }),
+    );
+    expect(await panel.findByRole('radio', { name: /this-pc-1111aaaa/ })).toBeChecked();
+    await user.click(await panel.findByRole('button', { name: 'Import now' }));
+    await panel.findByText(/Imported: 1 added/);
+    const sent = api.requests(`POST ${BACKUP}/import`);
+    expect(await sent[0]?.clone().json()).toEqual({ branch: 'this-pc-1111aaaa' });
   });
 
   it('cannot import while only this computer has a branch', async () => {

@@ -107,6 +107,7 @@ function Status({ status }: { status: MemoryBackupStatus }) {
         )}
       </dl>
       {status.lastError && <p className="form-error memory-backup-error">{status.lastError}</p>}
+      {status.warning && <p className="muted">{status.warning}</p>}
     </div>
   );
 }
@@ -280,6 +281,25 @@ function Form({ backup }: { backup: MemoryBackup }) {
           </Button>
         </div>
       </form>
+      {backup.status.importFirst && !asking && (
+        <div role="group" aria-label="Import first" className="memory-backup-confirm">
+          <p>
+            The backup of this computer on the remote has entries this memory lacks, as after a
+            restore. Import it first; the backups go on afterwards and keep those entries.
+          </p>
+          <Button
+            type="button"
+            variant="primary"
+            disabled={busy}
+            onClick={() => {
+              setChosen(backup.branch.replace(/^nullradix-memory\//, ''));
+              setAsking(true);
+            }}
+          >
+            Import the backup of this computer
+          </Button>
+        </div>
+      )}
       {asking && (
         <div role="group" aria-label="Confirm the import" className="memory-backup-confirm">
           <p>

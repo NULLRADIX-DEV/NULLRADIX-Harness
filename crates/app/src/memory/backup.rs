@@ -50,6 +50,8 @@ pub const FILES_MAX: usize = 50_000;
 pub const BACKUP_FEED_ID: Uuid = Uuid::from_u128(0x6e75_6c6c_7261_6469_7800_6d65_6d62_616b);
 /// Code of a push the remote refused because its branch holds commits this one lacks.
 pub const PUSH_REJECTED: &str = "memory-backup-push-rejected";
+/// The remote branch of this computer holds entries the memory lacks; import it first.
+pub const IMPORT_FIRST: &str = "memory-backup-import-first";
 const SETTINGS_KEY: &str = "memory-backup";
 const MACHINE_KEY: &str = "memory-backup-machine";
 const MACHINE_CHARS_MAX: usize = 40;
@@ -142,6 +144,10 @@ pub struct StoredStatus {
     /// The commit the last push reached.
     pub pushed_commit: Option<String>,
     pub last_error: Option<String>,
+    /// The remote branch of this computer has entries the memory lacks; they come in by import.
+    pub import_first: bool,
+    /// Something to know that is no failure.
+    pub warning: Option<String>,
     /// Files the last run held, one per entry.
     pub entries: u64,
     /// Entries the last run left out because they seem to hold a secret.
@@ -203,6 +209,15 @@ pub struct Synced {
     pub commit: Option<String>,
 }
 
+/// What a push reached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pushed {
+    /// The commit the remote branch has now.
+    pub commit: String,
+    /// The remote tip the push had to merge first, when the remote was ahead.
+    pub merged: Option<String>,
+}
+
 /// The folder and its git; the runner implements it with the git of this machine.
 #[async_trait]
 pub trait BackupFolder: Send + Sync {
@@ -216,8 +231,8 @@ pub trait BackupFolder: Send + Sync {
         remote: Option<&str>,
         files: Vec<BackupFile>,
     ) -> Result<Synced, AppError>;
-    /// Pushes only `branch`; returns the commit it reached.
-    async fn push(&self, folder: &str, remote: &str, branch: &str) -> Result<String, AppError>;
+    /// Pushes only `branch`.
+    async fn push(&self, folder: &str, remote: &str, branch: &str) -> Result<Pushed, AppError>;
     /// Fetches the backup branches of the remote, if it can, and lists them with the local ones.
     async fn branches(&self, folder: &str, remote: &str) -> Result<Vec<BackupBranch>, AppError>;
     /// One backup branch by its computer name, local or fetched, whichever is newer.
@@ -786,6 +801,10 @@ impl MemoryBackupService {
         let outcome = self.backup(manual, &mut status).await;
         status.last_run_at = Some(self.parts.clock.now().as_millis());
         status.last_error = outcome.as_ref().err().map(|error| cut(error.message()));
+        status.import_first = outcome
+            .as_ref()
+            .err()
+            .is_some_and(|error| error.code() == IMPORT_FIRST);
         {
             let mut runtime = self.runtime.lock();
             let now = Instant::now();
@@ -796,11 +815,11 @@ impl MemoryBackupService {
                 self.timing.retry_after
             };
             runtime.not_before = Some(now + wait);
-            // a rejected push waits for the next change, a retry would change nothing
+            // these wait for the next change, a retry would change nothing
             let rejected = outcome
                 .as_ref()
                 .err()
-                .is_some_and(|error| error.code() == PUSH_REJECTED);
+                .is_some_and(|error| [PUSH_REJECTED, IMPORT_FIRST].contains(&error.code()));
             if outcome.is_err() && !rejected {
                 runtime.waiting = Some((now, now));
             }
@@ -864,6 +883,9 @@ impl MemoryBackupService {
                 .push(&path, &settings.remote, &branch)
                 .await
                 .map_err(|error| {
+                    if error.code() == IMPORT_FIRST {
+                        return error;
+                    }
                     let code = if error.code() == PUSH_REJECTED {
                         PUSH_REJECTED
                     } else {
@@ -878,11 +900,20 @@ impl MemoryBackupService {
                     )
                 })?;
             // a push that had to merge the remote branch of this computer made a newer commit
-            if status.last_commit.as_ref() != Some(&pushed) {
-                status.last_commit = Some(pushed.clone());
+            if status.last_commit.as_ref() != Some(&pushed.commit) {
+                status.last_commit = Some(pushed.commit.clone());
                 status.last_commit_at = Some(self.parts.clock.now().as_millis());
             }
-            status.pushed_commit = Some(pushed);
+            status.warning = pushed
+                .merged
+                .filter(|tip| {
+                    status
+                        .pushed_commit
+                        .as_ref()
+                        .is_some_and(|last| last != tip)
+                })
+                .map(|_| String::from("Another computer writes the branch of this computer."));
+            status.pushed_commit = Some(pushed.commit);
             status.last_push_at = Some(self.parts.clock.now().as_millis());
         }
         Ok(())

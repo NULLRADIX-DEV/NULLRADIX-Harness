@@ -692,6 +692,7 @@
         },
         "status": {
           "entries": 2,
+          "importFirst": false,
           "lastCommit": "<COMMIT>",
           "lastCommitAt": "<TIME>",
           "lastError": null,
@@ -699,7 +700,8 @@
           "lastRunAt": "<TIME>",
           "pending": false,
           "running": false,
-          "skippedSecrets": 0
+          "skippedSecrets": 0,
+          "warning": null
         }
       },
       "status": 200

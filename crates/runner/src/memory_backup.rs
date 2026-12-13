@@ -1,5 +1,6 @@
 //! The folder of the memory backup and its git, on this machine; the backup is a branch of its own.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
@@ -11,7 +12,7 @@ use async_trait::async_trait;
 use nullradix_app::AppError;
 use nullradix_app::memory::{
     BACKUP_BRANCH, BackupBranch, BackupFile, BackupFolder, COMMIT_EMAIL, COMMIT_MESSAGE,
-    COMMIT_NAME, FILE_MAX, FILES_MAX, PUSH_REJECTED, Synced,
+    COMMIT_NAME, FILE_MAX, FILES_MAX, IMPORT_FIRST, PUSH_REJECTED, Pushed, Synced,
 };
 use nullradix_app::worktrees::git_failed;
 
@@ -236,26 +237,58 @@ fn rejected(branch: &str, error: &AppError) -> AppError {
     )
 }
 
-/// Makes the local branch a merge of the remote one and itself, with the local tree.
-async fn heal(cwd: &Path, remote: &str, branch: &str) -> Result<bool, AppError> {
+/// Whether `old` is `new` or one of its ancestors.
+async fn is_ancestor(cwd: &Path, old: &str, new: &str) -> Result<bool, AppError> {
+    let args = ["merge-base", "--is-ancestor", old, new];
+    let output = git_output(cwd, &args, LOCAL_LIMIT, &[]).await?;
+    Ok(output.status.success())
+}
+
+/// The Markdown files of a commit.
+async fn entry_files(cwd: &Path, commit: &str) -> Result<HashSet<String>, AppError> {
+    let args = ["ls-tree", "-r", "--name-only", "-z", commit];
+    let output = git_output(cwd, &args, LOCAL_LIMIT, &[]).await?;
+    if !output.status.success() {
+        return Err(failure(&args, &output));
+    }
+    let listing = String::from_utf8_lossy(&output.stdout).into_owned();
+    Ok(listing
+        .split('\0')
+        .filter(|name| is_markdown(name))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Refuses to put a tree over a remote tip that holds entries the tree lacks.
+async fn keep_entries(cwd: &Path, tip: &str, have: &HashSet<String>) -> Result<(), AppError> {
+    if entry_files(cwd, tip)
+        .await?
+        .iter()
+        .any(|name| !have.contains(name))
+    {
+        return Err(AppError::invalid(
+            IMPORT_FIRST,
+            "the remote branch of this computer has entries the memory lacks; import it first",
+        ));
+    }
+    Ok(())
+}
+
+/// Merges the remote branch into the local one with the local tree; returns the tip merged.
+async fn heal(cwd: &Path, remote: &str, branch: &str) -> Result<Option<String>, AppError> {
     let reference = branch_ref(branch);
     let (Some(local), Some(theirs)) = (
         commit_of(cwd, &reference).await?,
         fetch_own(cwd, remote, branch).await?,
     ) else {
-        return Ok(false);
+        return Ok(None);
     };
     // a remote tip the local branch holds already is no reason to merge
-    let holds = git_output(
-        cwd,
-        &["merge-base", "--is-ancestor", &theirs, &local],
-        LOCAL_LIMIT,
-        &[],
-    )
-    .await?;
-    if holds.status.success() {
-        return Ok(false);
+    if is_ancestor(cwd, &theirs, &local).await? {
+        return Ok(None);
     }
+    // entries only the remote has would be lost from its tip
+    keep_entries(cwd, &theirs, &entry_files(cwd, &local).await?).await?;
     let tree = git(cwd, &["rev-parse", &format!("{local}^{{tree}}")]).await?;
     let env = [
         ("GIT_AUTHOR_NAME", COMMIT_NAME),
@@ -275,7 +308,7 @@ async fn heal(cwd: &Path, remote: &str, branch: &str) -> Result<bool, AppError> 
     ];
     let merged = git_with(cwd, &args, LOCAL_LIMIT, &env).await?;
     git(cwd, &["update-ref", &reference, &merged, &local]).await?;
-    Ok(true)
+    Ok(Some(theirs))
 }
 
 fn valid_name(name: &str) -> bool {
@@ -506,6 +539,13 @@ impl BackupFolder for LocalMemoryBackup {
         if base.is_none() && files.is_empty() {
             return Ok(Synced::default());
         }
+        // a restored memory may be older than the remote branch: its entries are not to be lost
+        if local.is_none()
+            && let Some(tip) = &base
+        {
+            let have: HashSet<String> = files.iter().map(|file| file.path.clone()).collect();
+            keep_entries(&path, tip, &have).await?;
+        }
         let tree = write_tree_object(&gitdir, files).await?;
         if let Some(parent) = &base {
             let same = git(&path, &["rev-parse", &format!("{parent}^{{tree}}")]).await? == tree;
@@ -538,14 +578,18 @@ impl BackupFolder for LocalMemoryBackup {
         })
     }
 
-    async fn push(&self, folder: &str, remote: &str, branch: &str) -> Result<String, AppError> {
+    async fn push(&self, folder: &str, remote: &str, branch: &str) -> Result<Pushed, AppError> {
         let path = PathBuf::from(folder);
         let reference = branch_ref(branch);
         let spec = format!("{reference}:{reference}");
         let args = ["push", "--no-verify", "--", remote, spec.as_str()];
         let output = git_output(&path, &args, PUSH_LIMIT, &[]).await?;
         if output.status.success() {
-            return git(&path, &["rev-parse", &reference]).await;
+            let commit = git(&path, &["rev-parse", &reference]).await?;
+            return Ok(Pushed {
+                commit,
+                merged: None,
+            });
         }
         let error = failure(&args, &output);
         let stderr = text_of(&output.stderr);
@@ -553,15 +597,18 @@ impl BackupFolder for LocalMemoryBackup {
             return Err(error);
         }
         // the remote holds commits of this branch the folder lacks: merge them, keep this tree
-        let healed = heal(&path, remote, branch).await?;
-        if !healed {
+        let Some(merged) = heal(&path, remote, branch).await? else {
             return Err(rejected(branch, &error));
-        }
+        };
         let output = git_output(&path, &args, PUSH_LIMIT, &[]).await?;
         if !output.status.success() {
             return Err(rejected(branch, &failure(&args, &output)));
         }
-        git(&path, &["rev-parse", &reference]).await
+        let commit = git(&path, &["rev-parse", &reference]).await?;
+        Ok(Pushed {
+            commit,
+            merged: Some(merged),
+        })
     }
 
     async fn branches(&self, folder: &str, remote: &str) -> Result<Vec<BackupBranch>, AppError> {
@@ -592,11 +639,26 @@ impl BackupFolder for LocalMemoryBackup {
         if let Err(error) = fetch(&path, remote).await {
             tracing::warn!(%error, "cannot fetch the memory backup branches");
         }
-        let exact = [
-            format!("{}{name}", local_prefix()),
-            format!("{}{name}", tracking_prefix(remote)),
-        ];
-        Ok(collect(&path, remote, &exact, 1).await?.pop())
+        let local = collect(&path, remote, &[format!("{}{name}", local_prefix())], 1).await?;
+        let fetched = collect(
+            &path,
+            remote,
+            &[format!("{}{name}", tracking_prefix(remote))],
+            1,
+        )
+        .await?;
+        let (Some(mine), Some(theirs)) = (local.first(), fetched.first()) else {
+            return Ok(local.into_iter().chain(fetched).next());
+        };
+        // two lines that went apart: the fetched one holds what this folder lacks
+        let into_theirs = is_ancestor(&path, &mine.commit, &theirs.commit).await?;
+        let into_mine = is_ancestor(&path, &theirs.commit, &mine.commit).await?;
+        let newest = if into_mine && !into_theirs {
+            mine
+        } else {
+            theirs
+        };
+        Ok(Some(newest.clone()))
     }
 
     async fn read(&self, folder: &str, reference: &str) -> Result<Vec<BackupFile>, AppError> {
@@ -976,7 +1038,7 @@ mod tests {
             &folder,
             &["remote", "add", "origin", &remote.to_string_lossy()],
         );
-        let pushed = backup.push(&name, "origin", A).await.unwrap();
+        let pushed = backup.push(&name, "origin", A).await.unwrap().commit;
         assert_eq!(Some(pushed), synced.commit);
         assert_eq!(names(&remote, A), ["General/a-1.md"]);
     }
@@ -1060,25 +1122,6 @@ mod tests {
         assert_eq!(names(&remote, A), ["General/a-1.md"]);
         assert_eq!(names(&remote, B), ["General/b-2.md", "General/c-3.md"]);
         assert_eq!(names(&two, B), ["General/b-2.md", "General/c-3.md"]);
-        // a branch of the same name that diverged is merged, keeping this computer's tree
-        let three = temp.path().join("three");
-        let three_name = three.to_string_lossy().into_owned();
-        backup
-            .sync(&three_name, B, None, vec![file("General/x-9.md", "x")])
-            .await
-            .unwrap();
-        git_ok(&three, &["remote", "add", "origin", &url]);
-        let pushed = backup.push(&three_name, "origin", B).await.unwrap();
-        assert_eq!(pushed, git_ok(&three, &["rev-parse", B]));
-        assert_eq!(names(&remote, B), ["General/x-9.md"]);
-        assert_eq!(
-            git_ok(&three, &["rev-list", "--parents", "-n1", B])
-                .split(' ')
-                .count(),
-            3
-        );
-        let two_tip = git_ok(&two, &["rev-parse", B]);
-        git_ok(&three, &["merge-base", "--is-ancestor", &two_tip, B]);
         // only branches of the backup can be read
         assert!(backup.read(&two_name, "refs/heads/work").await.is_err());
     }
@@ -1142,7 +1185,7 @@ mod tests {
             git_ok(&fresh, &["rev-parse", &format!("{A}~1")]),
             first.commit.unwrap()
         );
-        let pushed = backup.push(&fresh_name, "origin", A).await.unwrap();
+        let pushed = backup.push(&fresh_name, "origin", A).await.unwrap().commit;
         assert_eq!(Some(pushed), more.commit);
         assert_eq!(names(&remote, A), ["General/a-1.md", "General/a-2.md"]);
         // a remote without the branch of this computer leaves it a new root
@@ -1184,13 +1227,21 @@ mod tests {
         let fresh = temp.path().join("fresh");
         let fresh_name = fresh.to_string_lossy().into_owned();
         let local = backup
-            .sync(&fresh_name, A, None, vec![file("General/a-9.md", "nine")])
+            .sync(
+                &fresh_name,
+                A,
+                None,
+                vec![
+                    file("General/a-1.md", "one"),
+                    file("General/a-9.md", "nine"),
+                ],
+            )
             .await
             .unwrap();
         git_ok(&fresh, &["remote", "add", "origin", &url]);
-        let pushed = backup.push(&fresh_name, "origin", A).await.unwrap();
+        let pushed = backup.push(&fresh_name, "origin", A).await.unwrap().commit;
         assert_ne!(Some(pushed.clone()), local.commit);
-        assert_eq!(names(&remote, A), ["General/a-9.md"]);
+        assert_eq!(names(&remote, A), ["General/a-1.md", "General/a-9.md"]);
         let parents = git_ok(&fresh, &["rev-list", "--parents", "-n1", A]);
         let parents: Vec<&str> = parents.split(' ').collect();
         assert_eq!(
@@ -1214,5 +1265,112 @@ mod tests {
         assert!(next.committed);
         assert_eq!(git_ok(&fresh, &["rev-parse", &format!("{A}~1")]), pushed);
         backup.push(&fresh_name, "origin", A).await.unwrap();
+    }
+    #[tokio::test]
+    async fn a_restored_memory_older_than_the_remote_branch_is_not_committed_over_it() {
+        let temp = nullradix_testkit::tempdir();
+        let remote = bare(temp.path());
+        let url = remote.to_string_lossy().into_owned();
+        let backup = LocalMemoryBackup;
+        let old = temp.path().join("old");
+        let old_name = old.to_string_lossy().into_owned();
+        backup
+            .sync(
+                &old_name,
+                A,
+                None,
+                vec![file("General/a-1.md", "one"), file("General/a-2.md", "two")],
+            )
+            .await
+            .unwrap();
+        git_ok(&old, &["remote", "add", "origin", &url]);
+        let tip = backup.push(&old_name, "origin", A).await.unwrap().commit;
+        // a restored snapshot made before a-2: no commit, and the remote tip stays
+        let fresh = temp.path().join("fresh");
+        let fresh_name = fresh.to_string_lossy().into_owned();
+        backup
+            .sync(&fresh_name, B, None, vec![file("General/z-0.md", "z")])
+            .await
+            .unwrap();
+        git_ok(&fresh, &["remote", "add", "origin", &url]);
+        let older = vec![file("General/a-1.md", "one")];
+        let error = backup
+            .sync(&fresh_name, A, Some("origin"), older.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), IMPORT_FIRST);
+        assert!(!git_ok(&fresh, &["branch", "--list", A]).contains("pc-a"));
+        assert_eq!(names(&remote, A), ["General/a-1.md", "General/a-2.md"]);
+        // the own branch is there to import, from the fetched line
+        let own = backup
+            .branch(&fresh_name, "origin", "pc-a-1111aaaa")
+            .await
+            .unwrap();
+        assert_eq!(own.unwrap().commit, tip);
+        // once the memory holds a-2 too, the backup goes on from the remote tip
+        let both = vec![file("General/a-1.md", "one"), file("General/a-2.md", "two")];
+        let next = backup
+            .sync(&fresh_name, A, Some("origin"), both)
+            .await
+            .unwrap();
+        assert!(!next.committed);
+        assert_eq!(next.commit.as_deref(), Some(tip.as_str()));
+        // with a local line already (push was off), a push meets the same check
+        let other = temp.path().join("other");
+        let other_name = other.to_string_lossy().into_owned();
+        backup.sync(&other_name, A, None, older).await.unwrap();
+        git_ok(&other, &["remote", "add", "origin", &url]);
+        let local = git_ok(&other, &["rev-parse", A]);
+        let error = backup.push(&other_name, "origin", A).await.unwrap_err();
+        assert_eq!(error.code(), IMPORT_FIRST);
+        assert_eq!(git_ok(&other, &["rev-parse", A]), local);
+        let own = backup
+            .branch(&other_name, "origin", "pc-a-1111aaaa")
+            .await
+            .unwrap();
+        assert_eq!(own.unwrap().commit, tip);
+    }
+    #[tokio::test]
+    async fn a_diverged_branch_of_the_same_name_is_merged_keeping_this_computers_tree() {
+        let temp = nullradix_testkit::tempdir();
+        let remote = bare(temp.path());
+        let url = remote.to_string_lossy().into_owned();
+        let backup = LocalMemoryBackup;
+        let two = temp.path().join("two");
+        let two_name = two.to_string_lossy().into_owned();
+        let both = vec![file("General/b-2.md", "b"), file("General/c-3.md", "c")];
+        backup.sync(&two_name, B, None, both).await.unwrap();
+        git_ok(&two, &["remote", "add", "origin", &url]);
+        backup.push(&two_name, "origin", B).await.unwrap();
+        let three = temp.path().join("three");
+        let three_name = three.to_string_lossy().into_owned();
+        backup
+            .sync(
+                &three_name,
+                B,
+                None,
+                vec![
+                    file("General/b-2.md", "b"),
+                    file("General/c-3.md", "c"),
+                    file("General/x-9.md", "x"),
+                ],
+            )
+            .await
+            .unwrap();
+        git_ok(&three, &["remote", "add", "origin", &url]);
+        let pushed = backup.push(&three_name, "origin", B).await.unwrap().commit;
+        assert_eq!(pushed, git_ok(&three, &["rev-parse", B]));
+        assert_eq!(
+            names(&remote, B),
+            ["General/b-2.md", "General/c-3.md", "General/x-9.md"]
+        );
+        assert_eq!(
+            git_ok(&three, &["rev-list", "--parents", "-n1", B])
+                .split(' ')
+                .count(),
+            3
+        );
+        let two_tip = git_ok(&two, &["rev-parse", B]);
+        git_ok(&three, &["merge-base", "--is-ancestor", &two_tip, B]);
     }
 }

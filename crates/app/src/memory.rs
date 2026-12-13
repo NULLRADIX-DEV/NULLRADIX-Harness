@@ -32,9 +32,9 @@ mod usage;
 pub use backup::{
     BACKUP_BRANCH, BACKUP_FEED_ID, BackupBranch, BackupBranches, BackupFile, BackupFolder,
     BackupParts, BackupSettings, BackupSettingsStore, BackupState, BackupStatus, COMMIT_EMAIL,
-    COMMIT_MESSAGE, COMMIT_NAME, DEBOUNCE, DEBOUNCE_MAX, FILE_MAX, FILES_MAX, MIN_GAP,
-    MemoryBackupService, PUSH_REJECTED, REMOTE_DEFAULT, RETRY_AFTER, STOP_GRACE, StoredStatus,
-    Synced, Timing, due,
+    COMMIT_MESSAGE, COMMIT_NAME, DEBOUNCE, DEBOUNCE_MAX, FILE_MAX, FILES_MAX, IMPORT_FIRST,
+    MIN_GAP, MemoryBackupService, PUSH_REJECTED, Pushed, REMOTE_DEFAULT, RETRY_AFTER, STOP_GRACE,
+    StoredStatus, Synced, Timing, due,
 };
 pub use consolidation::{
     CONSOLIDATION_ACTOR, CONSOLIDATION_FEED_ID, CONSOLIDATION_KEY, CONSOLIDATION_QUIET_MINUTE,

@@ -65,6 +65,10 @@ pub struct MemoryBackupStatusDto {
     pub last_push_at: Option<i64>,
     /// Why the last run failed; none when it worked.
     pub last_error: Option<String>,
+    /// The remote branch of this computer has entries the memory lacks; import it first.
+    pub import_first: bool,
+    /// Something to know that is no failure.
+    pub warning: Option<String>,
     /// Entry files the last run held.
     pub entries: u64,
     /// Entries the last run left out because they seem to hold a secret.
@@ -126,6 +130,8 @@ impl From<BackupState> for MemoryBackupDto {
                 last_commit_at: stored.last_commit_at,
                 last_push_at: stored.last_push_at,
                 last_error: stored.last_error,
+                import_first: stored.import_first,
+                warning: stored.warning,
                 entries: stored.entries,
                 skipped_secrets: stored.skipped_secrets,
             },

@@ -5956,6 +5956,8 @@ export interface components {
              * @description Entry files the last run held.
              */
             entries: number;
+            /** @description The remote branch of this computer has entries the memory lacks; import it first. */
+            importFirst: boolean;
             /** @description The last commit the backup made, or the last commit touching its folder. */
             lastCommit?: string | null;
             /** Format: int64 */
@@ -5977,6 +5979,8 @@ export interface components {
              * @description Entries the last run left out because they seem to hold a secret.
              */
             skippedSecrets: number;
+            /** @description Something to know that is no failure. */
+            warning?: string | null;
         };
         /**
          * @description What a change did to the entry.

@@ -27163,6 +27163,7 @@
         "required": [
           "pending",
           "running",
+          "importFirst",
           "entries",
           "skippedSecrets"
         ],
@@ -27172,6 +27173,10 @@
             "format": "int64",
             "description": "Entry files the last run held.",
             "minimum": 0
+          },
+          "importFirst": {
+            "type": "boolean",
+            "description": "The remote branch of this computer has entries the memory lacks; import it first."
           },
           "lastCommit": {
             "type": [
@@ -27221,6 +27226,13 @@
             "format": "int64",
             "description": "Entries the last run left out because they seem to hold a secret.",
             "minimum": 0
+          },
+          "warning": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Something to know that is no failure."
           }
         }
       },

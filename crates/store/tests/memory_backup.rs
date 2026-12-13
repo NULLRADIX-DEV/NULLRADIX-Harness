@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_app::memory::{
-    BackupBranch, BackupFile, BackupFolder, BackupParts, BackupSettings, MemoryActor,
-    MemoryBackupService, MemoryInput, MemoryService, PUSH_REJECTED, ScopeInput, Synced, Timing,
+    BackupBranch, BackupFile, BackupFolder, BackupParts, BackupSettings, IMPORT_FIRST, MemoryActor,
+    MemoryBackupService, MemoryInput, MemoryService, PUSH_REJECTED, Pushed, ScopeInput, Synced,
+    Timing,
 };
 use nullradix_app::memory_sources::{MemorySourceRepository, MemorySourceService, SourceInput};
 use nullradix_app::projects::ProjectService;
@@ -27,6 +28,8 @@ struct Fake {
     fail_sync: Mutex<Option<String>>,
     fail_push: Mutex<bool>,
     reject_push: Mutex<bool>,
+    import_first: Mutex<bool>,
+    merged: Mutex<Option<String>>,
     commits: Mutex<u64>,
     /// How long a sync takes, and how many ones ended.
     delay: Mutex<Duration>,
@@ -54,6 +57,12 @@ impl BackupFolder for Fake {
         files: Vec<BackupFile>,
     ) -> Result<Synced, AppError> {
         *self.syncs.lock().unwrap() += 1;
+        if *self.import_first.lock().unwrap() {
+            return Err(AppError::invalid(
+                IMPORT_FIRST,
+                "import the own branch first",
+            ));
+        }
         self.written.lock().unwrap().push(branch.to_owned());
         let delay = *self.delay.lock().unwrap();
         tokio::time::sleep(delay).await;
@@ -78,7 +87,7 @@ impl BackupFolder for Fake {
         })
     }
 
-    async fn push(&self, _folder: &str, remote: &str, branch: &str) -> Result<String, AppError> {
+    async fn push(&self, _folder: &str, remote: &str, branch: &str) -> Result<Pushed, AppError> {
         assert!(branch.starts_with("nullradix-memory/"), "{branch}");
         self.pushes.lock().unwrap().push(remote.to_owned());
         if *self.reject_push.lock().unwrap() {
@@ -88,7 +97,10 @@ impl BackupFolder for Fake {
             self.pushes.lock().unwrap().pop();
             return Err(AppError::invalid("git-failed", "no such remote"));
         }
-        Ok(format!("{:040x}", *self.commits.lock().unwrap()))
+        Ok(Pushed {
+            commit: format!("{:040x}", *self.commits.lock().unwrap()),
+            merged: self.merged.lock().unwrap().take(),
+        })
     }
 
     async fn branches(&self, _folder: &str, _remote: &str) -> Result<Vec<BackupBranch>, AppError> {
@@ -747,4 +759,33 @@ async fn an_unknown_host_name_keeps_the_name_of_the_branch() {
         .unwrap()
         .branch;
     assert_ne!(other, first);
+}
+
+#[tokio::test]
+async fn a_backup_that_needs_an_import_first_says_so_and_a_merge_of_a_writer_warns() {
+    let fx = fixture(slow()).await;
+    add(&fx, "global", "Rule", "text").await;
+    let pushing = BackupSettings {
+        push: true,
+        ..settings(false)
+    };
+    fx.backup.set_settings(&PERSON, pushing).await.unwrap();
+    *fx.fake.import_first.lock().unwrap() = true;
+    assert!(fx.backup.run_now(&PERSON).await.is_err());
+    let status = fx.backup.state(&PERSON).await.unwrap().status.stored;
+    assert!(status.import_first);
+    assert!(status.last_error.unwrap().contains("import"));
+    *fx.fake.import_first.lock().unwrap() = false;
+    fx.backup.run_now(&PERSON).await.unwrap();
+    let status = fx.backup.state(&PERSON).await.unwrap().status.stored;
+    assert!(!status.import_first);
+    assert_eq!(status.warning, None);
+    // a remote tip that is not the one this computer pushed last: somebody else writes there
+    *fx.fake.merged.lock().unwrap() = Some(String::from("f"));
+    fx.backup.run_now(&PERSON).await.unwrap();
+    let status = fx.backup.state(&PERSON).await.unwrap().status.stored;
+    assert!(status.warning.unwrap().contains("Another computer"));
+    fx.backup.run_now(&PERSON).await.unwrap();
+    let status = fx.backup.state(&PERSON).await.unwrap().status.stored;
+    assert_eq!(status.warning, None);
 }
