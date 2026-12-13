@@ -6,6 +6,7 @@ import { IconButton } from '../../shared/ui/IconButton';
 import { Tabs, type TabItem } from '../../shared/ui/Tabs';
 import { CodePanel } from '../codemap/CodePanel';
 import { ContextPanel } from './context/ContextPanel';
+import { GapsPanel } from './usage/GapsPanel';
 import { Segmented, type SegmentedOption } from '../../shared/ui/Segmented';
 import { projectsQuery } from '../projects/queries';
 import { CreateMemoryDialog } from './CreateMemoryDialog';
@@ -32,6 +33,11 @@ import './memory.css';
 const VIEWS: readonly SegmentedOption<MemoryView>[] = [
   { value: 'entries', label: 'Entries' },
   { value: 'graph', label: 'Graph' },
+];
+// the searches without a hit are no project's, so they sit in General; a project needs the room
+const VIEWS_OF_GENERAL: readonly SegmentedOption<MemoryView>[] = [
+  ...VIEWS,
+  { value: 'gaps', label: 'Gaps' },
 ];
 // only a project has a code map, a journal and a context
 const VIEWS_OF_PROJECT: readonly SegmentedOption<MemoryView>[] = [
@@ -159,7 +165,7 @@ export function MemoryPage() {
         <Segmented
           label="Memory view"
           value={view}
-          options={project === undefined ? VIEWS : VIEWS_OF_PROJECT}
+          options={project === undefined ? VIEWS_OF_GENERAL : VIEWS_OF_PROJECT}
           onChange={setView}
         />
         <IconButton
@@ -167,21 +173,25 @@ export function MemoryPage() {
           label="New entry"
           type="button"
           variant="primary"
-          disabled={!canCreate || ['code', 'journal', 'context'].includes(view)}
+          disabled={!canCreate || view === 'gaps' || ['code', 'journal', 'context'].includes(view)}
           onClick={() => {
             setCreating(true);
           }}
         />
       </div>
-      <div className="mem-body">
-        <MemoryAreas
-          // the graph has no search over every area
-          project={view !== 'graph' && searchesAllAreas(filter) ? null : filter.project}
-          state={filter.state}
-          onChoose={chooseArea}
-        />
+      <div className={view === 'gaps' ? 'mem-body is-gaps' : 'mem-body'}>
+        {view !== 'gaps' && (
+          <MemoryAreas
+            // the graph has no search over every area
+            project={view !== 'graph' && searchesAllAreas(filter) ? null : filter.project}
+            state={filter.state}
+            onChoose={chooseArea}
+          />
+        )}
         <div className="mem-main">
-          {view === 'code' && project !== undefined ? (
+          {view === 'gaps' ? (
+            <GapsPanel />
+          ) : view === 'code' && project !== undefined ? (
             <CodePanel key={project.id} project={project} />
           ) : view === 'context' && project !== undefined ? (
             <ContextPanel key={project.id} project={project} />

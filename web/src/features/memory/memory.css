@@ -154,6 +154,13 @@
   font-weight: 600;
 }
 
+.mem-row-use {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
 .mem-row-source {
   min-width: 0;
   max-width: 14rem;
@@ -258,6 +265,11 @@
   grid-template-columns: 200px minmax(0, 1fr);
   gap: var(--space-5);
   align-items: start;
+}
+
+/* the searches without a hit belong to no area */
+.mem-body.is-gaps {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .mem-main {

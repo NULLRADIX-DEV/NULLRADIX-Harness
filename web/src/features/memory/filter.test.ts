@@ -19,6 +19,7 @@ describe('memory filter in the address', () => {
       tag: 'ci',
       agents: false,
       all: false,
+      sort: '',
     });
     expect(readFilter(new URLSearchParams('state=gone&kind=nonsense'))).toEqual(NO_FILTER);
   });
@@ -37,7 +38,9 @@ describe('memory filter in the address', () => {
       tag: 'ci',
       agents: false,
       all: false,
+      sort: 'least',
     });
+    expect(written.get('sort')).toBe('least');
     expect(written.get('entry')).toBe('e1');
     expect(written.get('q')).toBe('a b');
     expect(written.get('state')).toBe('archived');
@@ -69,6 +72,16 @@ describe('memory filter in the address', () => {
     expect(written.get('agents')).toBe('1');
     expect(written.get('entry')).toBe('e1');
     expect(writeFilter(written, NO_FILTER).has('agents')).toBe(false);
+  });
+
+  it('round-trips the sort and reads an unknown one as the default', () => {
+    expect(readFilter(new URLSearchParams('sort=unused')).sort).toBe('unused');
+    expect(readFilter(new URLSearchParams('sort=least')).sort).toBe('least');
+    expect(readFilter(new URLSearchParams('sort=newest')).sort).toBe('');
+    const written = writeFilter(new URLSearchParams('entry=e1'), { ...NO_FILTER, sort: 'unused' });
+    expect(written.get('sort')).toBe('unused');
+    expect(written.get('entry')).toBe('e1');
+    expect(writeFilter(written, NO_FILTER).has('sort')).toBe(false);
   });
 
   it('counts anything but the area and the state as filtering', () => {

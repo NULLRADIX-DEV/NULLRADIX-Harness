@@ -9,6 +9,8 @@ import { useShortcut } from '../palette/shortcuts';
 import {
   KIND_LABELS,
   KINDS,
+  SORT_LABELS,
+  SORTS,
   NO_FILTER,
   isFiltering,
   sameKey,
@@ -116,6 +118,16 @@ export function MemoryFilters({
           onChange({ ...filter, kind: KINDS.find((known) => known === kind) ?? '' });
         }}
       />
+      {searchable && (
+        <Select
+          aria-label="Sort"
+          value={filter.sort}
+          options={SORTS.map((sort) => ({ value: sort, label: SORT_LABELS[sort] }))}
+          onChange={(sort) => {
+            onChange({ ...filter, sort: SORTS.find((known) => known === sort) ?? '' });
+          }}
+        />
+      )}
       {filter.project !== '' && (
         <Select
           aria-label="Board"

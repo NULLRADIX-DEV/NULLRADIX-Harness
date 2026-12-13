@@ -776,13 +776,30 @@ impl MemoryEntry {
 }
 
 /// Words every hit must contain, in any case.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MemoryQuery(SearchQuery);
+#[derive(Clone, Default)]
+pub struct MemoryQuery(SearchQuery, String);
+
+/// Leaves the typed text out, so a logged filter cannot carry a secret.
+impl std::fmt::Debug for MemoryQuery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("MemoryQuery")
+            .field(&self.0)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for MemoryQuery {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for MemoryQuery {}
 
 impl MemoryQuery {
     pub fn parse(text: &str) -> Result<Self, MemoryError> {
         SearchQuery::parse(text)
-            .map(Self)
+            .map(|query| Self(query, text.to_owned()))
             .map_err(|error| match error {
                 SearchQueryError::TooLong => MemoryError::QueryTooLong,
                 SearchQueryError::TooManyTerms => MemoryError::QueryTooManyTerms,
@@ -794,6 +811,18 @@ impl MemoryQuery {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// The text as it was typed, before words were lowercased.
+    #[must_use]
+    pub fn raw(&self) -> &str {
+        &self.1
+    }
+
+    /// The lowercase words, each once.
+    #[must_use]
+    pub fn terms(&self) -> &[String] {
+        self.0.terms()
     }
 
     /// The FTS5 match expression of the words long enough for trigrams.

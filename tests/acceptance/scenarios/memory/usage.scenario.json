@@ -1,0 +1,283 @@
+{
+  "title": "Agents' use of entries is counted and their searches without a hit are kept as gaps",
+  "env": { "NULLRADIX_HOOK_DEADLINE_MS": "4500" },
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      },
+      "save": { "project": "json.id" }
+    },
+    {
+      "name": "a note",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "knowledge",
+          "title": "Ports",
+          "body": "The daemon picks a free loopback port.",
+          "tags": ["daemon"]
+        },
+        "keep": ["title"]
+      },
+      "save": { "ports": "json.id" }
+    },
+    {
+      "name": "an always rule",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "rule",
+          "title": "Commit with hooks on",
+          "body": "Never skip hooks.",
+          "always": true
+        },
+        "keep": ["title"]
+      }
+    },
+    {
+      "name": "a doc that nobody reads",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "doc",
+          "title": "Release steps",
+          "body": "Run the gates, then tag."
+        },
+        "keep": ["title"]
+      }
+    },
+    {
+      "name": "nothing is used yet",
+      "http": { "method": "GET", "path": "/api/v1/memory/usage" }
+    },
+    {
+      "name": "the person reads and searches without counting",
+      "http": { "method": "GET", "path": "/api/v1/memory/{{ports}}", "keep": ["title"] }
+    },
+    {
+      "name": "the person's search with a hit",
+      "http": { "method": "GET", "path": "/api/v1/memory?q=daemon", "keep": ["items.0.title"] }
+    },
+    {
+      "name": "the person's search without a hit",
+      "http": { "method": "GET", "path": "/api/v1/memory?q=nothing%20matches", "keep": ["items"] }
+    },
+    {
+      "name": "the person's reads left no trace",
+      "http": { "method": "GET", "path": "/api/v1/memory/usage" }
+    },
+    {
+      "name": "an agent reads the note twice",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": { "name": "memory_get", "arguments": { "id": "{{ports}}" } }
+        },
+        "keep": ["result.isError"]
+      }
+    },
+    {
+      "name": "the second read",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "method": "tools/call",
+          "params": { "name": "memory_get", "arguments": { "id": "{{ports}}" } }
+        },
+        "keep": ["result.isError"]
+      }
+    },
+    {
+      "name": "an agent search with a hit",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 3,
+          "method": "tools/call",
+          "params": { "name": "memory_search", "arguments": { "query": "daemon port" } }
+        },
+        "keep": ["result.isError", "result.structuredContent.items.0.title"]
+      }
+    },
+    {
+      "name": "an agent search without a hit",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 4,
+          "method": "tools/call",
+          "params": { "name": "memory_search", "arguments": { "query": "Kubernetes  ingress" } }
+        },
+        "keep": ["result.isError", "result.structuredContent.items"]
+      }
+    },
+    {
+      "name": "the same words in another order and case",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 5,
+          "method": "tools/call",
+          "params": { "name": "memory_search", "arguments": { "query": "ingress kubernetes" } }
+        },
+        "keep": ["result.isError", "result.structuredContent.items"]
+      }
+    },
+    {
+      "name": "a search that holds a token is not kept",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 6,
+          "method": "tools/call",
+          "params": {
+            "name": "memory_search",
+            "arguments": { "query": "ghp_R7kP2mXq9LzV4nB8tWc1YdF6hJsA3eGu0oIx" }
+          }
+        },
+        "keep": ["result.isError", "result.structuredContent.items"]
+      }
+    },
+    {
+      "name": "a session starts and is told the memory",
+      "cli": {
+        "args": ["hook", "session-start"],
+        "stdin": {
+          "session_id": "s-1",
+          "cwd": "{{WORK}}",
+          "source": "startup",
+          "hook_event_name": "SessionStart"
+        },
+        "keep": ["hookSpecificOutput.hookEventName"]
+      }
+    },
+    {
+      "name": "the counts: reads, a hit and the start of a session",
+      "http": { "method": "GET", "path": "/api/v1/memory/usage" }
+    },
+    {
+      "name": "the preview of a project counts nothing",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/context/{{project}}",
+        "keep": ["session.full", "session.lines"]
+      }
+    },
+    {
+      "name": "the counts did not move",
+      "http": { "method": "GET", "path": "/api/v1/memory/usage" }
+    },
+    {
+      "name": "the gap holds the words once, counted twice, and no token",
+      "http": { "method": "GET", "path": "/api/v1/memory/gaps" }
+    },
+    {
+      "name": "an agent cannot read the statistics",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/usage",
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "an agent cannot read the gaps",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/gaps",
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "an agent cannot dismiss a gap",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/gaps/dismiss",
+        "body": { "query": "ingress kubernetes", "scope": "any" },
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "the person dismisses the gap",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/gaps/dismiss",
+        "body": { "query": "ingress kubernetes", "scope": "any" }
+      }
+    },
+    {
+      "name": "dismissing it again finds nothing",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/gaps/dismiss",
+        "body": { "query": "ingress kubernetes", "scope": "any" }
+      }
+    },
+    {
+      "name": "a search inside the project without a hit",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 7,
+          "method": "tools/call",
+          "params": {
+            "name": "memory_search",
+            "arguments": { "query": "terraform", "project": "ARC" }
+          }
+        },
+        "keep": ["result.isError"]
+      }
+    },
+    {
+      "name": "the gap names its scope",
+      "http": { "method": "GET", "path": "/api/v1/memory/gaps" }
+    },
+    {
+      "name": "an agent cannot clear the gaps",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/gaps/clear",
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "the person clears them",
+      "http": { "method": "POST", "path": "/api/v1/memory/gaps/clear" }
+    },
+    {
+      "name": "no gap is left",
+      "http": { "method": "GET", "path": "/api/v1/memory/gaps" }
+    },
+    {
+      "name": "deleting an entry drops its counts",
+      "http": { "method": "DELETE", "path": "/api/v1/memory/{{ports}}?version=1" }
+    },
+    {
+      "name": "the other counts stay",
+      "http": { "method": "GET", "path": "/api/v1/memory/usage" }
+    }
+  ]
+}

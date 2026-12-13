@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM memory_search_gaps WHERE rowid IN (\n           SELECT rowid FROM memory_search_gaps\n           ORDER BY last_seen_at DESC, rowid DESC LIMIT -1 OFFSET ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "79abe3b2e54d25e19ed144d1ed895e56e43ce7812ba63074c4ae77e046ff2497"
+}

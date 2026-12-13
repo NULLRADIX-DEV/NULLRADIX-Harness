@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO memory_search_gaps (query, scope, count, last_seen_at)\n             VALUES (?1, ?2, ?3, ?4)\n             ON CONFLICT (query, scope) DO UPDATE SET\n               count = count + excluded.count,\n               last_seen_at = max(last_seen_at, excluded.last_seen_at)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "e947807998c046fe71dc6a9c2e21957a8486689244cdb55f47d1ba47f303404a"
+}

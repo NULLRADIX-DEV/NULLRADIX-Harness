@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM memory_search_gaps WHERE last_seen_at < ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "ed4932e1676d28f0537e110213aca90d1e2e1ac7f44287a8bbb927d998cdb938"
+}
