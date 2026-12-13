@@ -237,7 +237,7 @@ mod tests {
     #[tokio::test]
     async fn where_memory_goes_needs_a_confirmed_person_but_the_rest_does_not() {
         let api = test_api().await;
-        let folder = tempfile::tempdir().unwrap();
+        let folder = nullradix_testkit::tempdir();
         let path = folder.path().join("backup").to_string_lossy().into_owned();
         let named = settings(&path, false, "origin");
         let (status, json) = put(&api, None, &named).await;

@@ -613,7 +613,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_new_folder_becomes_a_repository_with_one_commit_per_change() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folder = temp.path().join("backup");
         let name = folder.to_string_lossy().into_owned();
         let backup = LocalMemoryBackup;
@@ -672,7 +672,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_branch_of_the_person_their_index_and_files_and_their_hooks_stay_as_they_are() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folder = temp.path().to_path_buf();
         let name = folder.to_string_lossy().into_owned();
         person_repo(&folder);
@@ -715,7 +715,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_branch_cannot_be_written_while_it_is_checked_out() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folder = temp.path().to_path_buf();
         let name = folder.to_string_lossy().into_owned();
         git_ok(&folder, &["init", "-b", BACKUP_BRANCH]);
@@ -728,7 +728,7 @@ mod tests {
 
     #[tokio::test]
     async fn folders_that_cannot_hold_a_backup_are_refused() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let backup = LocalMemoryBackup;
         let full = temp.path().join("full");
         fs::create_dir_all(&full).unwrap();
@@ -760,7 +760,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_push_sends_the_backup_branch_and_a_missing_remote_fails() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let remote = bare(temp.path());
         let folder = temp.path().join("work");
         let name = folder.to_string_lossy().into_owned();
@@ -781,7 +781,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_second_pc_builds_on_the_remote_and_a_diverged_push_is_told_apart() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let remote = bare(temp.path());
         let url = remote.to_string_lossy().into_owned();
         let backup = LocalMemoryBackup;

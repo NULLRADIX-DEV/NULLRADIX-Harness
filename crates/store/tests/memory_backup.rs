@@ -110,11 +110,11 @@ struct Fixture {
     store: Arc<Store>,
     backup: Arc<MemoryBackupService>,
     fake: Arc<Fake>,
-    dir: tempfile::TempDir,
+    dir: nullradix_testkit::TestDir,
 }
 
 async fn fixture(timing: Timing) -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let store = Arc::new(Store::open(&dir.path().join("nullradix.db")).await.unwrap());
     let signal = ChangeSignal::new();
     let projects = ProjectService::new(
@@ -260,7 +260,7 @@ async fn secrets_and_skills_stay_out_and_a_deleted_entry_loses_its_file() {
     let fx = fixture(slow()).await;
     let doomed = add(&fx, "global", "Doomed", "text").await;
     add(&fx, "global", "Fine", "text").await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     std::fs::create_dir_all(dir.path().join("review")).unwrap();
     std::fs::write(
         dir.path().join("review").join("SKILL.md"),
