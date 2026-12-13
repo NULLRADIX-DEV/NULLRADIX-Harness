@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use nullradix_app::memory::{MemoryActor, MemoryInput, MemoryService, ScopeInput};
 use nullradix_app::{ChangeSignal, Clock, ErrorKind, UuidV7Generator};
-use nullradix_domain::{Id, MemoryEntry, Timestamp, VersionActor};
+use nullradix_domain::{Id, MemoryEntry, Timestamp, Version, VersionActor};
 use nullradix_store::Store;
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -292,6 +292,54 @@ async fn fills_keep_updated_at_walk_on_after_entries_without_text_and_review_dat
         )
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_fill_on_an_old_entry_leaves_a_history_row_dated_now() {
+    let fx = fixture().await;
+    fx.at(START - 200 * DAY);
+    let old = create(&fx, "Old", "Some usable text of the entry.", None).await;
+    fx.at(START);
+    fx.memory
+        .run_consolidation(&MemoryActor::Person)
+        .await
+        .unwrap();
+    let id = old.to_string();
+    let page = fx
+        .memory
+        .versions(&MemoryActor::Person, &id, None, None)
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].at, Timestamp::from_millis(START));
+    // the row is not older than the age cut, so a prune keeps it
+    fx.at(START + 80 * DAY);
+    fx.memory.prune_history().await.unwrap();
+    let kept = fx
+        .memory
+        .version(&MemoryActor::Person, &id, Version::parse(1).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        kept.stored
+            .before
+            .content()
+            .details
+            .and_then(|d| d.description),
+        None
+    );
+    let current = fx.memory.get(&MemoryActor::Person, &id).await.unwrap();
+    let restored = fx
+        .memory
+        .restore_version(
+            &MemoryActor::Person,
+            &id,
+            Version::parse(1).unwrap(),
+            current.entry.record().version,
+        )
+        .await
+        .unwrap();
+    assert_eq!(restored.entry.record().details.description, None);
 }
 
 #[tokio::test]

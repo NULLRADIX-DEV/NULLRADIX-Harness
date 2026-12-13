@@ -359,10 +359,11 @@ impl MemoryService {
         let mut filled = 0;
         let mut reached = cursor;
         for batch in candidates.chunks(DESCRIBE_BATCH) {
-            if filled >= DESCRIBE_MAX as u64 {
+            let room = (DESCRIBE_MAX as u64).saturating_sub(filled);
+            if room == 0 {
                 break;
             }
-            filled += self.describe_batch(batch).await?;
+            filled += self.describe_batch(batch, room as usize).await?;
             reached = batch.last().map_or(reached, |candidate| candidate.seq);
         }
         // the whole walk was done when the batches ran out of candidates
@@ -374,14 +375,20 @@ impl MemoryService {
         Ok((filled, next))
     }
 
-    async fn describe_batch(&self, batch: &[Undescribed]) -> Result<u64, AppError> {
+    async fn describe_batch(&self, batch: &[Undescribed], room: usize) -> Result<u64, AppError> {
+        let now = self.clock.now();
+        // the history row is dated now, though the fill keeps the entry's `updated_at`
         let revision = Revision::new(
             VersionActor::Agent(CONSOLIDATION_ACTOR.to_owned()),
             Via::Direct,
-        );
+        )
+        .at(now);
         let mut write = self.repository.begin(&revision).await?;
         let mut changes: Vec<Change> = Vec::new();
         for candidate in batch {
+            if changes.len() >= room {
+                break;
+            }
             let Some(entry) = write.entry(candidate.id).await? else {
                 continue;
             };

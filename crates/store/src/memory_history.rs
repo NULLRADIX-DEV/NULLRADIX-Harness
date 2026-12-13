@@ -140,7 +140,8 @@ pub(crate) async fn keep(
     let version = old.version.value();
     let by_kind = revision.by.kind();
     let by_id = revision.by.id();
-    let at = new.updated_at.as_millis();
+    let when = revision.at.unwrap_or(new.updated_at);
+    let at = when.as_millis();
     sqlx::query!(
         "INSERT INTO memory_versions (entry_id, version, state_json, by_kind, by_id, created_at)
          VALUES (?, ?, ?, ?, ?, ?)",
@@ -154,7 +155,7 @@ pub(crate) async fn keep(
     .execute(&mut *connection)
     .await
     .map_err(database)?;
-    prune_entry(connection, entry, new.updated_at).await?;
+    prune_entry(connection, entry, when).await?;
     Ok(())
 }
 
