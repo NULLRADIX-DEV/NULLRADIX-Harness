@@ -7,6 +7,7 @@ use strum::{EnumString, IntoStaticStr, VariantArray};
 
 use crate::memory::hidden;
 use crate::memory_details::{MemoryDetails, OriginRef, memory_description, split_why_how};
+use crate::memory_skills::{parse_script, parse_skill};
 use crate::{
     Id, MemoryError, MemoryKind, MemoryScope, Timestamp, Version, classify_path, memory_body,
     memory_title, utf16_prefix,
@@ -24,9 +25,20 @@ pub const SOURCE_ERROR_MAX: usize = 2000;
 pub const SOURCE_GONE_NOTE: &str = "The file is gone from its source.";
 /// Why an active entry stays although its file is gone: the person restored it.
 pub const SOURCE_KEPT_NOTE: &str = "The person kept this entry although its file is gone.";
+/// Script files are read up to this size; bigger ones are skipped.
+pub const SCRIPT_BYTES_MAX: usize = 64 * 1024;
+/// Endings of the files a scripts source takes, in any letter case.
+pub const SCRIPT_EXTENSIONS: &[&str] = &[".sh", ".ps1", ".py", ".js", ".ts", ".cmd", ".bat"];
+/// Folders a skills or scripts walk never enters, in any letter case.
+const SKILL_SKIP_DIRS: &[&str] = &[".git", "node_modules", "__pycache__", ".venv", "venv"];
 const TITLE_UNITS: usize = 200;
 const FRONT_MATTER_LINES_MAX: usize = 100;
 const TITLE_FALLBACK: &str = "Untitled";
+
+/// The title of a file that gives none.
+pub(crate) fn title_fallback() -> String {
+    String::from(TITLE_FALLBACK)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumString, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -39,6 +51,8 @@ pub enum MemorySourceKind {
     ClaudeMemory,
     /// Skill folders; each skill is a doc entry.
     Skills,
+    /// Script files; each script is a doc entry.
+    Scripts,
 }
 
 impl MemorySourceKind {
@@ -57,27 +71,53 @@ impl MemorySourceKind {
     pub const fn folder_rules(self) -> Option<FolderRules> {
         match self {
             Self::ClaudeMd => None,
-            Self::DocRepo | Self::Skills => Some(FolderRules {
+            Self::DocRepo => Some(FolderRules {
                 skip_dirs: &[".git", "node_modules"],
                 skip_files: &[],
                 only_in_dir: None,
+                files: FilePick::Markdown,
+            }),
+            Self::Skills => Some(FolderRules {
+                skip_dirs: SKILL_SKIP_DIRS,
+                skip_files: &[],
+                only_in_dir: None,
+                files: FilePick::Skills,
+            }),
+            Self::Scripts => Some(FolderRules {
+                skip_dirs: SKILL_SKIP_DIRS,
+                skip_files: &[],
+                only_in_dir: None,
+                files: FilePick::Scripts,
             }),
             Self::ClaudeMemory => Some(FolderRules {
                 skip_dirs: &[".git", "node_modules"],
                 skip_files: &["MEMORY.md"],
                 only_in_dir: Some("memory"),
+                files: FilePick::Markdown,
             }),
         }
     }
 }
 
-/// Which `*.md` files below a folder a source reads; names match in any letter case.
+/// Which files a folder walk of a source picks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilePick {
+    /// Every `*.md` file.
+    Markdown,
+    /// The `SKILL.md` of each skill folder.
+    Skills,
+    /// The files with a script extension.
+    Scripts,
+}
+
+/// Which files below a folder a source reads; names match in any letter case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FolderRules {
     pub skip_dirs: &'static [&'static str],
     pub skip_files: &'static [&'static str],
     /// Only files below a folder of this name, the walked folder included.
     pub only_in_dir: Option<&'static str>,
+    pub files: FilePick,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -94,7 +134,9 @@ pub enum SourceError {
     PathNetwork,
     #[error("device paths are refused; use a plain folder or file path")]
     PathDevice,
-    #[error("source kind {0} is invalid; allowed: claude-md, doc-repo, claude-memory, skills")]
+    #[error(
+        "source kind {0} is invalid; allowed: claude-md, doc-repo, claude-memory, skills, scripts"
+    )]
     InvalidKind(String),
 }
 
@@ -305,6 +347,8 @@ pub struct SourceEntry {
     pub always: bool,
     /// What the file says beside its text: why, how to apply, description and origin session.
     pub details: MemoryDetails,
+    /// Tags a new entry starts with; the person edits them later and a sync keeps them.
+    pub tags: Vec<String>,
 }
 
 /// The top level `key: value` lines of a file's front matter block.
@@ -439,9 +483,15 @@ fn clean_value(value: &str) -> Option<String> {
 }
 
 /// A title line made of the printable characters of `raw`, cut to the title limit.
-fn clean_title(raw: &str) -> Option<String> {
-    let kept: String = raw
-        .chars()
+pub(crate) fn clean_title(raw: &str) -> Option<String> {
+    let kept = printable_line(raw);
+    let cut = utf16_prefix(kept.trim(), TITLE_UNITS);
+    memory_title(&cut).ok()
+}
+
+/// `raw` on one line without control or invisible characters; tabs become spaces.
+pub(crate) fn printable_line(raw: &str) -> String {
+    raw.chars()
         .filter_map(|letter| {
             if letter == '\t' {
                 Some(' ')
@@ -451,13 +501,11 @@ fn clean_title(raw: &str) -> Option<String> {
                 Some(letter)
             }
         })
-        .collect();
-    let cut = utf16_prefix(kept.trim(), TITLE_UNITS);
-    memory_title(&cut).ok()
+        .collect()
 }
 
 /// The text of the first heading outside code fences.
-fn first_heading(text: &str) -> Option<&str> {
+pub(crate) fn first_heading(text: &str) -> Option<&str> {
     let mut fence = false;
     for line in text.lines() {
         let line = line.trim_start_matches(' ');
@@ -521,12 +569,27 @@ pub fn parse_source_file(
     relative: &str,
     text: &str,
 ) -> Result<SourceEntry, MemoryError> {
+    parse_source_file_in(kind, "", relative, text)
+}
+
+/// [`parse_source_file`] for a file below the folder `root`, which skills and scripts name.
+pub fn parse_source_file_in(
+    kind: MemorySourceKind,
+    root: &str,
+    relative: &str,
+    text: &str,
+) -> Result<SourceEntry, MemoryError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    match kind {
+        MemorySourceKind::Skills => return parse_skill(root, relative, text),
+        MemorySourceKind::Scripts => return parse_script(root, relative, text),
+        _ => {}
+    }
     let (front, after) = SourceFrontMatter::split(text);
     let entry_kind = match kind {
         MemorySourceKind::ClaudeMd => MemoryKind::Rule,
-        MemorySourceKind::DocRepo | MemorySourceKind::Skills => MemoryKind::Doc,
         MemorySourceKind::ClaudeMemory => memory_file_kind(&front),
+        _ => MemoryKind::Doc,
     };
     // a memory file holds one fact; the other files hold many, so a Why there is not the file's
     let one_fact = kind == MemorySourceKind::ClaudeMemory;
@@ -549,6 +612,7 @@ pub fn parse_source_file(
         body: memory_body(&split.body)?,
         always: kind == MemorySourceKind::ClaudeMd,
         details,
+        tags: Vec::new(),
     })
 }
 
@@ -654,6 +718,7 @@ mod tests {
         assert_eq!(MemorySourceKind::DocRepo.as_str(), "doc-repo");
         assert_eq!(MemorySourceKind::ClaudeMemory.as_str(), "claude-memory");
         assert_eq!(MemorySourceKind::Skills.as_str(), "skills");
+        assert_eq!(MemorySourceKind::Scripts.as_str(), "scripts");
         assert_eq!(
             MemorySourceKind::parse("skills"),
             Ok(MemorySourceKind::Skills)
@@ -868,11 +933,7 @@ mod tests {
     #[test]
     fn only_a_memory_file_gives_up_its_why_and_a_file_with_two_stays_whole() {
         let rules = "# Rules\n\nUse WAL.\n\n**Why:** speed.\n\nUse CI.\n";
-        for kind in [
-            MemorySourceKind::ClaudeMd,
-            MemorySourceKind::DocRepo,
-            MemorySourceKind::Skills,
-        ] {
+        for kind in [MemorySourceKind::ClaudeMd, MemorySourceKind::DocRepo] {
             let entry = parse(kind, "CLAUDE.md", rules);
             assert_eq!(entry.body, rules);
             assert_eq!(entry.details.why, None);

@@ -1,0 +1,900 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "file": "<WORK>/skills/review/SKILL.md",
+    "lines": 0,
+    "name": "a skill with front matter"
+  },
+  {
+    "file": "<WORK>/skills/deploy/SKILL.md",
+    "lines": 0,
+    "name": "a skill without front matter"
+  },
+  {
+    "file": "<WORK>/skills/deploy/notes.md",
+    "lines": 0,
+    "name": "other files of a skill are no entries"
+  },
+  {
+    "file": "<WORK>/skills/deploy/run.sh",
+    "lines": 0,
+    "name": "scripts inside a skill belong to the skill"
+  },
+  {
+    "file": "<WORK>/skills2/review/SKILL.md",
+    "lines": 0,
+    "name": "a skills folder with one skill only"
+  },
+  {
+    "file": "<WORK>/scripts/ci/build.sh",
+    "lines": 0,
+    "name": "a shell script with a usage comment"
+  },
+  {
+    "file": "<WORK>/scripts/clean.ps1",
+    "lines": 0,
+    "name": "a PowerShell script with a comment block"
+  },
+  {
+    "file": "<WORK>/scripts/tool.py",
+    "lines": 0,
+    "name": "a script without a comment"
+  },
+  {
+    "file": "<WORK>/scripts/leak.sh",
+    "lines": 0,
+    "name": "a script whose comment holds a secret is skipped"
+  },
+  {
+    "file": "<WORK>/scripts/README.md",
+    "lines": 0,
+    "name": "files that are no scripts are left out"
+  },
+  {
+    "file": "<WORK>/scripts/node_modules/dep/index.js",
+    "lines": 0,
+    "name": "a script below a skipped folder is left out"
+  },
+  {
+    "name": "a skills folder for the project",
+    "request": {
+      "body": {
+        "kind": "skills",
+        "path": "<WORK>/skills",
+        "project": "arc",
+        "scope": "project"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "boardId": null,
+        "createdAt": "<TIME>",
+        "discovery": null,
+        "entries": {
+          "active": 0,
+          "archived": 0
+        },
+        "id": "<ID-2>",
+        "kind": "skills",
+        "lastError": null,
+        "lastSyncedAt": null,
+        "path": "<WORK>/skills",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "scope": "project",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/memory/sources/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "field": "items.0.lastSyncedAt",
+    "name": "it finishes its first sync",
+    "reached": null,
+    "wait": "/api/v1/memory/sources"
+  },
+  {
+    "name": "a scripts folder for General",
+    "request": {
+      "body": {
+        "kind": "scripts",
+        "path": "<WORK>/scripts"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "boardId": null,
+        "createdAt": "<TIME>",
+        "discovery": null,
+        "entries": {
+          "active": 0,
+          "archived": 0
+        },
+        "id": "<ID-3>",
+        "kind": "scripts",
+        "lastError": null,
+        "lastSyncedAt": null,
+        "path": "<WORK>/scripts",
+        "projectId": null,
+        "projectKey": null,
+        "scope": "global",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/memory/sources/<ID-3>",
+      "status": 201
+    }
+  },
+  {
+    "field": "items.1.lastSyncedAt",
+    "name": "it finishes its first sync too",
+    "reached": null,
+    "wait": "/api/v1/memory/sources"
+  },
+  {
+    "name": "the sources, with the secret named by path only",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "discoveryDamaged": false,
+        "items": [
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": null,
+            "entries": {
+              "active": 2,
+              "archived": 0
+            },
+            "id": "<ID-2>",
+            "kind": "skills",
+            "lastError": null,
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/skills",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "scope": "project",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "boardId": null,
+            "createdAt": "<TIME>",
+            "discovery": null,
+            "entries": {
+              "active": 3,
+              "archived": 0
+            },
+            "id": "<ID-3>",
+            "kind": "scripts",
+            "lastError": "1 files skipped, they look like they hold a secret: leak.sh.",
+            "lastSyncedAt": "<TIME>",
+            "path": "<WORK>/scripts",
+            "projectId": null,
+            "projectKey": null,
+            "scope": "global",
+            "updatedAt": "<TIME>",
+            "version": 1
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "skills are docs tagged skill",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?tag=skill&sort=title"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "always": false,
+            "boardId": null,
+            "excerpt": "Use when asked to review a diff or a pull request\n\nFolder: <WORK>/skills\nSkill file: review/SKILL.md",
+            "id": "<ID-4>",
+            "kind": "doc",
+            "origin": "file",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "proposedBy": null,
+            "scope": "project",
+            "sourcePath": "review/SKILL.md",
+            "state": "active",
+            "summary": "Use when asked to review a diff or a pull request",
+            "tags": [
+              "skill"
+            ],
+            "title": "Code review",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          },
+          {
+            "always": false,
+            "boardId": null,
+            "excerpt": "Ship a release to the test stage.\n\nFolder: <WORK>/skills\nSkill file: deploy/SKILL.md",
+            "id": "<ID-5>",
+            "kind": "doc",
+            "origin": "file",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "proposedBy": null,
+            "scope": "project",
+            "sourcePath": "deploy/SKILL.md",
+            "state": "active",
+            "summary": "Ship a release to the test stage.",
+            "tags": [
+              "skill"
+            ],
+            "title": "deploy",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          }
+        ],
+        "more": false,
+        "next": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "scripts are docs tagged script",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?tag=script&sort=title"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "always": false,
+            "boardId": null,
+            "excerpt": "No usage comment in the script.\n\nFolder: <WORK>/scripts\nRun: `python tool.py`",
+            "id": "<ID-6>",
+            "kind": "doc",
+            "origin": "file",
+            "projectId": null,
+            "projectKey": null,
+            "proposedBy": null,
+            "scope": "global",
+            "sourcePath": "tool.py",
+            "state": "active",
+            "summary": "No usage comment in the script.",
+            "tags": [
+              "script"
+            ],
+            "title": "tool.py",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          },
+          {
+            "always": false,
+            "boardId": null,
+            "excerpt": "Removes build output.\n\nFolder: <WORK>/scripts\nRun: `pwsh -File clean.ps1`",
+            "id": "<ID-7>",
+            "kind": "doc",
+            "origin": "file",
+            "projectId": null,
+            "projectKey": null,
+            "proposedBy": null,
+            "scope": "global",
+            "sourcePath": "clean.ps1",
+            "state": "active",
+            "summary": "Removes build output.",
+            "tags": [
+              "script"
+            ],
+            "title": "clean.ps1",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          },
+          {
+            "always": false,
+            "boardId": null,
+            "excerpt": "Usage: build.sh <target>\nBuilds the project for one target.\n\nFolder: <WORK>/scripts\nRun: `bash ci/build.sh`",
+            "id": "<ID-8>",
+            "kind": "doc",
+            "origin": "file",
+            "projectId": null,
+            "projectKey": null,
+            "proposedBy": null,
+            "scope": "global",
+            "sourcePath": "ci/build.sh",
+            "state": "active",
+            "summary": "Usage: build.sh <target>",
+            "tags": [
+              "script"
+            ],
+            "title": "ci/build.sh",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          }
+        ],
+        "more": false,
+        "next": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "find a skill by its trigger",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?q=pull%20request"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "always": false,
+            "boardId": null,
+            "excerpt": "Use when asked to review a diff or a pull request\n\nFolder: <WORK>/skills\nSkill file: review/SKILL.md",
+            "id": "<ID-4>",
+            "kind": "doc",
+            "origin": "file",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "proposedBy": null,
+            "scope": "project",
+            "snippet": "...f or a \u0002pull\u0003 \u0002reques\u0003...",
+            "sourcePath": "review/SKILL.md",
+            "state": "active",
+            "summary": "Use when asked to review a diff or a pull request",
+            "tags": [
+              "skill"
+            ],
+            "title": "Code review",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 1
+          }
+        ],
+        "more": false,
+        "next": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the skill entry holds the trigger and the file, not the whole file",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-4>"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "Use when asked to review a diff or a pull request\n\nFolder: <WORK>/skills\nSkill file: review/SKILL.md",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "description": "Use when asked to review a diff or a pull request",
+        "id": "<ID-4>",
+        "kind": "doc",
+        "origin": "file",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "proposedBy": null,
+        "scope": "project",
+        "sourcePath": "review/SKILL.md",
+        "state": "active",
+        "tags": [
+          "skill"
+        ],
+        "title": "Code review",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an agent finds skills and scripts through the memory tools",
+    "request": {
+      "body": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {
+          "arguments": {
+            "query": "build",
+            "tag": "script"
+          },
+          "name": "memory_search"
+        }
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/rpc"
+    },
+    "response": {
+      "json": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "- <ID-8> [doc, global] ci/build.sh\n  ...sage: [build].sh <ta...\n- <ID-7> [doc, global] clean.ps1\n  ...moves [build] output...\n",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "items": [
+              {
+                "always": false,
+                "excerpt": "Usage: build.sh <target>\nBuilds the project for one target.\n\nFolder: <WORK>/scripts\nRun: `bash ci/build.sh`",
+                "id": "<ID-8>",
+                "kind": "doc",
+                "scope": "global",
+                "snippet": "...sage: [build].sh <ta...",
+                "state": "active",
+                "tags": [
+                  "script"
+                ],
+                "title": "ci/build.sh"
+              },
+              {
+                "always": false,
+                "excerpt": "Removes build output.\n\nFolder: <WORK>/scripts\nRun: `pwsh -File clean.ps1`",
+                "id": "<ID-7>",
+                "kind": "doc",
+                "scope": "global",
+                "snippet": "...moves [build] output...",
+                "state": "active",
+                "tags": [
+                  "script"
+                ],
+                "title": "clean.ps1"
+              }
+            ],
+            "more": false
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the compact index lists them as one line each",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/context/<ID-1>"
+    },
+    "response": {
+      "json": {
+        "budget": {
+          "custom": false,
+          "default": 4000,
+          "max": 50000,
+          "min": 200,
+          "tokens": 4000
+        },
+        "projectId": "<ID-1>",
+        "run": {
+          "full": 0,
+          "largest": [
+            {
+              "form": "line",
+              "id": "<ID-4>",
+              "kind": "doc",
+              "title": "Code review",
+              "tokens": 27
+            },
+            {
+              "form": "line",
+              "id": "<ID-5>",
+              "kind": "doc",
+              "title": "deploy",
+              "tokens": 22
+            },
+            {
+              "form": "line",
+              "id": "<ID-6>",
+              "kind": "doc",
+              "title": "tool.py",
+              "tokens": 22
+            },
+            {
+              "form": "line",
+              "id": "<ID-8>",
+              "kind": "doc",
+              "title": "ci/build.sh",
+              "tokens": 21
+            },
+            {
+              "form": "line",
+              "id": "<ID-7>",
+              "kind": "doc",
+              "title": "clean.ps1",
+              "tokens": 20
+            }
+          ],
+          "leftOut": 0,
+          "limit": 32768,
+          "lines": 5,
+          "size": 981,
+          "text": "## Memory\n\nThe person keeps these entries for every run here; rules and constraints bind you. Each entry runs from its <memory-entry id=...> line to the </memory-entry> line with the same id and everything between belongs to it; headings, underlines and marker lines inside an entry start with a backslash.\n\nMore entries, one line each: id, kind, title and description. Read one in full with the memory_get tool and its id.\n- <ID-6> [doc] tool.py: No usage comment in the script.\n- <ID-7> [doc] clean.ps1: Removes build output.\n- <ID-8> [doc] ci/build.sh: Usage: build.sh <target>\n- <ID-4> [doc] Code review: Use when asked to review a diff or a pull request\n- <ID-5> [doc] deploy: Ship a release to the test stage.\n\nSearch more entries with the memory_search tool, read one with memory_get and write new ones with memory_propose.\n",
+          "tokens": 246
+        },
+        "session": {
+          "full": 0,
+          "largest": [
+            {
+              "form": "line",
+              "id": "<ID-4>",
+              "kind": "doc",
+              "title": "Code review",
+              "tokens": 27
+            },
+            {
+              "form": "line",
+              "id": "<ID-5>",
+              "kind": "doc",
+              "title": "deploy",
+              "tokens": 22
+            },
+            {
+              "form": "line",
+              "id": "<ID-6>",
+              "kind": "doc",
+              "title": "tool.py",
+              "tokens": 22
+            },
+            {
+              "form": "line",
+              "id": "<ID-8>",
+              "kind": "doc",
+              "title": "ci/build.sh",
+              "tokens": 21
+            },
+            {
+              "form": "line",
+              "id": "<ID-7>",
+              "kind": "doc",
+              "title": "clean.ps1",
+              "tokens": 20
+            }
+          ],
+          "leftOut": 0,
+          "limit": 9500,
+          "lines": 5,
+          "size": 1231,
+          "text": "NULLRADIX memory: write notes worth keeping with the memory_propose tool of the NULLRADIX memory server instead of local memory files.\nNULLRADIX code map: ask the code_* tools of the NULLRADIX memory server about code structure before you read code.\n\n## Memory\n\nThe person keeps these entries for every run here; rules and constraints bind you. Each entry runs from its <memory-entry id=...> line to the </memory-entry> line with the same id and everything between belongs to it; headings, underlines and marker lines inside an entry start with a backslash.\n\nMore entries, one line each: id, kind, title and description. Read one in full with the memory_get tool and its id.\n- <ID-6> [doc] tool.py: No usage comment in the script.\n- <ID-7> [doc] clean.ps1: Removes build output.\n- <ID-8> [doc] ci/build.sh: Usage: build.sh <target>\n- <ID-4> [doc] Code review: Use when asked to review a diff or a pull request\n- <ID-5> [doc] deploy: Ship a release to the test stage.\n\nSearch more entries with the memory_search tool, read one with memory_get and write new ones with memory_propose.",
+          "tokens": 308
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the person tags a skill",
+    "request": {
+      "body": {
+        "tags": [
+          "mine",
+          "skill"
+        ],
+        "version": 1
+      },
+      "method": "PATCH",
+      "path": "/api/v1/memory/<ID-4>"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "Use when asked to review a diff or a pull request\n\nFolder: <WORK>/skills\nSkill file: review/SKILL.md",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "description": "Use when asked to review a diff or a pull request",
+        "id": "<ID-4>",
+        "kind": "doc",
+        "origin": "file",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "proposedBy": null,
+        "scope": "project",
+        "sourcePath": "review/SKILL.md",
+        "state": "active",
+        "tags": [
+          "mine",
+          "skill"
+        ],
+        "title": "Code review",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "file": "<WORK>/skills/review/SKILL.md",
+    "lines": 0,
+    "name": "the skill file changes"
+  },
+  {
+    "name": "the next sync follows the file and keeps the person's tags",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/<ID-2>/sync"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "archived": 0,
+        "restored": 0,
+        "skipped": 0,
+        "skippedSecrets": 0,
+        "source": {
+          "boardId": null,
+          "createdAt": "<TIME>",
+          "discovery": null,
+          "entries": {
+            "active": 2,
+            "archived": 0
+          },
+          "id": "<ID-2>",
+          "kind": "skills",
+          "lastError": null,
+          "lastSyncedAt": "<TIME>",
+          "path": "<WORK>/skills",
+          "projectId": "<ID-1>",
+          "projectKey": "ARC",
+          "scope": "project",
+          "updatedAt": "<TIME>",
+          "version": 1
+        },
+        "truncated": false,
+        "unchanged": 1,
+        "updated": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the entry after the change",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-4>"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "Use when asked to review a diff, a branch or a pull request\n\nFolder: <WORK>/skills\nSkill file: review/SKILL.md",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "description": "Use when asked to review a diff, a branch or a pull request",
+        "id": "<ID-4>",
+        "kind": "doc",
+        "origin": "file",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "proposedBy": null,
+        "scope": "project",
+        "sourcePath": "review/SKILL.md",
+        "state": "active",
+        "tags": [
+          "mine",
+          "skill"
+        ],
+        "title": "Code review",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 3
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an agent may not add a skills source",
+    "request": {
+      "body": {
+        "kind": "skills",
+        "path": "<WORK>/skills2"
+      },
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/sources"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "adding a memory source stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an agent may not change what a source reads",
+    "request": {
+      "body": {
+        "path": "<WORK>/skills2",
+        "version": 1
+      },
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "PATCH",
+      "path": "/api/v1/memory/sources/<ID-2>"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "editing a memory source stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "the source moves to a folder without the deploy skill",
+    "request": {
+      "body": {
+        "path": "<WORK>/skills2",
+        "version": 1
+      },
+      "method": "PATCH",
+      "path": "/api/v1/memory/sources/<ID-2>"
+    },
+    "response": {
+      "json": {
+        "boardId": null,
+        "createdAt": "<TIME>",
+        "discovery": null,
+        "entries": {
+          "active": 2,
+          "archived": 0
+        },
+        "id": "<ID-2>",
+        "kind": "skills",
+        "lastError": null,
+        "lastSyncedAt": "<TIME>",
+        "path": "<WORK>/skills2",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "scope": "project",
+        "updatedAt": "<TIME>",
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the sync archives the entry of the vanished skill",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/sources/<ID-2>/sync"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "archived": 1,
+        "restored": 0,
+        "skipped": 0,
+        "skippedSecrets": 0,
+        "source": {
+          "boardId": null,
+          "createdAt": "<TIME>",
+          "discovery": null,
+          "entries": {
+            "active": 1,
+            "archived": 1
+          },
+          "id": "<ID-2>",
+          "kind": "skills",
+          "lastError": null,
+          "lastSyncedAt": "<TIME>",
+          "path": "<WORK>/skills2",
+          "projectId": "<ID-1>",
+          "projectKey": "ARC",
+          "scope": "project",
+          "updatedAt": "<TIME>",
+          "version": 2
+        },
+        "truncated": false,
+        "unchanged": 0,
+        "updated": 1
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the entries of both sources",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?origin=file&sort=title&state=archived"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "always": false,
+            "boardId": null,
+            "excerpt": "Ship a release to the test stage.\n\nFolder: <WORK>/skills\nSkill file: deploy/SKILL.md",
+            "id": "<ID-5>",
+            "kind": "doc",
+            "origin": "file",
+            "projectId": "<ID-1>",
+            "projectKey": "ARC",
+            "proposedBy": null,
+            "scope": "project",
+            "sourcePath": "deploy/SKILL.md",
+            "state": "archived",
+            "summary": "Ship a release to the test stage.",
+            "tags": [
+              "skill"
+            ],
+            "title": "deploy",
+            "updatedAt": "<TIME>",
+            "validFrom": null,
+            "validUntil": null,
+            "version": 2
+          }
+        ],
+        "more": false,
+        "next": null
+      },
+      "status": 200
+    }
+  }
+]

@@ -26123,7 +26123,8 @@
           "repository-claude-md",
           "import",
           "claude-memory",
-          "remember"
+          "remember",
+          "skills"
         ]
       },
       "MemoryDiscoveryReportDto": {
@@ -26773,7 +26774,8 @@
           "claude-md",
           "doc-repo",
           "claude-memory",
-          "skills"
+          "skills",
+          "scripts"
         ]
       },
       "MemorySourceList": {

@@ -8,14 +8,12 @@ export const STATE_TONES: Readonly<Record<MemoryState, BadgeTone>> = {
   rejected: 'blocked',
 };
 
-// The last name of a path, whatever separator it uses.
+// The last name of a path, whatever separator it uses; a SKILL.md comes with its folder.
 function fileName(path: string): string {
-  return (
-    path
-      .split(/[/\\]/)
-      .filter((part) => part !== '')
-      .pop() ?? path
-  );
+  const parts = path.split(/[/\\]/).filter((part) => part !== '');
+  const last = parts.pop() ?? path;
+  const folder = parts.pop();
+  return folder !== undefined && last.toLowerCase() === 'skill.md' ? `${folder}/${last}` : last;
 }
 
 // An interactive Claude Code session writes as claude-code:KEY, KEY being its project or none.

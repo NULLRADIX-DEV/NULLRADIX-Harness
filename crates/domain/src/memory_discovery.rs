@@ -53,6 +53,8 @@ pub enum DiscoveryOrigin {
     ClaudeMemory,
     /// The `.remember` folder of a repository.
     Remember,
+    /// The `skills` folder of the Claude Code folder or of a repository.
+    Skills,
 }
 
 impl DiscoveryOrigin {

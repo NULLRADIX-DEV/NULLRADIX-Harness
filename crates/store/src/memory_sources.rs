@@ -13,10 +13,11 @@ use nullradix_domain::{
     FIND_DEPTH_MAX, FIND_ENTRIES_MAX, FIND_FILES_MAX, FIND_SKIP_DIRS, FIND_SKIP_PATHS, MemoryState,
 };
 use nullradix_domain::{
-    FolderRules, Id, MemorySource, MemorySourceKind, MemorySourceRecord, SOURCE_FILE_BYTES_MAX,
-    SOURCE_FILES_MAX, Timestamp, Version,
+    FilePick, FolderRules, Id, MemorySource, MemorySourceKind, MemorySourceRecord,
+    SCRIPT_BYTES_MAX, SCRIPT_EXTENSIONS, SOURCE_FILE_BYTES_MAX, SOURCE_FILES_MAX, Timestamp,
+    Version,
 };
-use nullradix_os::{FindRules, ReadText, WalkError, WalkRules, Walked};
+use nullradix_os::{FindRules, ReadText, WalkError, WalkFiles, WalkRules, Walked};
 use uuid::Uuid;
 
 use crate::error::{database, missed_guard, unique_violation};
@@ -307,6 +308,13 @@ impl MemorySourceRepository for Store {
 
 fn rules_of(rules: &FolderRules) -> WalkRules<'_> {
     WalkRules {
+        files: match rules.files {
+            FilePick::Markdown => WalkFiles::Markdown,
+            FilePick::Skills => WalkFiles::Skills,
+            FilePick::Scripts => WalkFiles::Scripts,
+        },
+        script_extensions: SCRIPT_EXTENSIONS,
+        script_bytes: SCRIPT_BYTES_MAX as u64,
         skip_dirs: rules.skip_dirs,
         skip_files: rules.skip_files,
         only_in_dir: rules.only_in_dir,

@@ -46,6 +46,7 @@ const KIND_TEXT: Record<MemorySourceKind, string> = {
   'doc-repo': MEMORY_SOURCE_LABEL.docRepo,
   'claude-memory': MEMORY_SOURCE_LABEL.claudeMemory,
   skills: 'Skill folders',
+  scripts: 'Script folders',
 };
 
 const KIND_HINT: Record<MemorySourceKind, string> = {
@@ -54,7 +55,10 @@ const KIND_HINT: Record<MemorySourceKind, string> = {
     'Path of a folder. Every .md file below it becomes a doc; .git and node_modules are skipped.',
   'claude-memory':
     'Path of a ~/.claude/projects folder or of one memory folder. MEMORY.md indexes are skipped.',
-  skills: 'Path of a folder of skills. Every .md file below it becomes a doc.',
+  skills:
+    'Path of a folder of skills. Each subfolder with a SKILL.md becomes a doc tagged skill, with its trigger and the path of the file.',
+  scripts:
+    'Path of a folder of scripts (.sh, .ps1, .py, .js, .ts, .cmd, .bat). Each file becomes a doc tagged script, with its usage comment and the command to run it.',
 };
 
 const ORIGIN_TEXT: Record<MemoryDiscoveryOrigin, string> = {
@@ -63,10 +67,10 @@ const ORIGIN_TEXT: Record<MemoryDiscoveryOrigin, string> = {
   import: 'Imported by another file',
   'claude-memory': 'Claude Code memory folder',
   remember: '.remember folder',
+  skills: 'Claude Code skills folder',
 };
 
-// skills are not offered until the skills source is built
-const KINDS: MemorySourceKind[] = ['claude-md', 'doc-repo', 'claude-memory'];
+const KINDS: MemorySourceKind[] = ['claude-md', 'doc-repo', 'claude-memory', 'skills', 'scripts'];
 
 const MESSAGES = {
   'memory-source-exists': 'There is already a source for this path.',
@@ -779,12 +783,12 @@ export function MemorySourcesSection() {
     <Panel as="section" className="panel page-section settings-card" {...label}>
       <div className="settings-card-head">
         <p className="muted">
-          Files and folders whose Markdown becomes memory entries. Your CLAUDE.md, the CLAUDE.md
-          files of each project repository with the files they import, and the Claude Code memory
-          and .remember folders of a project are found on their own at start and every 10 minutes;
-          switch any of them off. You can add more by hand. They sync at the same times and on
-          demand; a changed file replaces the title and text of its entry but keeps your tags, scope
-          and kind.
+          Files and folders whose files become memory entries. Your CLAUDE.md, the CLAUDE.md files
+          of each project repository with the files they import, and the Claude Code memory and
+          .remember folders and skill folders of a project are found on their own at start and every
+          10 minutes; switch any of them off. You can add more by hand, such as a folder of scripts.
+          They sync at the same times and on demand; a changed file replaces the title and text of
+          its entry but keeps your tags, scope and kind.
         </p>
         <span className="memory-source-head-actions">
           <Button

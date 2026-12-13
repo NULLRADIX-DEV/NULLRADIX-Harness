@@ -195,12 +195,19 @@ describe('MemorySourcesSection', () => {
               path: '/work/arches/.remember',
               discovery: found({ origin: 'remember' }),
             }),
+            source({
+              id: 'f',
+              kind: 'skills',
+              path: '/work/arches/.claude/skills',
+              discovery: found({ origin: 'skills' }),
+            }),
           ],
         }),
     });
     renderApp('/settings#memory-sources');
     const panel = await section();
-    const [user, repository, imported, memory, remember] = await panel.findAllByRole('listitem');
+    const [user, repository, imported, memory, remember, skills] =
+      await panel.findAllByRole('listitem');
     expect(user).toHaveTextContent('Your CLAUDE.md');
     expect(user).toHaveTextContent('2 active');
     expect(repository).toHaveTextContent('CLAUDE.md in a repository');
@@ -209,6 +216,7 @@ describe('MemorySourcesSection', () => {
     expect(imported).toHaveTextContent('Imported by CLAUDE.md');
     expect(memory).toHaveTextContent('Claude Code memory folder');
     expect(remember).toHaveTextContent('.remember folder');
+    expect(skills).toHaveTextContent('Claude Code skills folder');
     expect(
       panel.getByRole('switch', { name: 'Use this source /home/anna/.claude/CLAUDE.md' }),
     ).toBeChecked();
@@ -577,6 +585,32 @@ describe('MemorySourcesSection', () => {
       scope: 'project',
       project: 'ARC',
     });
+  });
+
+  it('adds a folder of scripts and says what each file becomes', async () => {
+    let items: MemorySource[] = [];
+    const api = fakeApi({
+      [LIST]: () => json(200, { items }),
+      [PROJECTS]: () => json(200, { items: [] }),
+      [BOARDS]: () => json(200, { items: [] }),
+      'POST /api/v1/memory/sources': async (request) => {
+        const body = (await request.json()) as { kind: string; path: string };
+        items = [source({ kind: body.kind as MemorySource['kind'], path: body.path })];
+        return json(201, items[0]);
+      },
+    });
+    renderApp('/settings#memory-sources');
+    const panel = await section();
+    await userEvent.click(await panel.findByRole('button', { name: 'Add source' }));
+    const form = within(screen.getByRole('dialog', { name: 'Add source' }));
+    await choose(form.getByRole('combobox', { name: 'Kind' }), 'Script folders');
+    expect(form.getByText(/doc tagged script, with its usage comment/)).toBeInTheDocument();
+    await userEvent.type(form.getByRole('textbox', { name: 'Path' }), '/work/arches/scripts');
+    await userEvent.click(form.getByRole('button', { name: 'Add source' }));
+    expect(await panel.findByText('/work/arches/scripts')).toBeInTheDocument();
+    const [request] = api.requests('POST /api/v1/memory/sources');
+    expect(await request?.clone().json()).toMatchObject({ kind: 'scripts' });
+    expect(panel.getByText('Script folders')).toBeInTheDocument();
   });
 
   it('shows a refused path at its field and a taken path as a message', async () => {

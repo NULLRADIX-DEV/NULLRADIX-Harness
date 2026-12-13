@@ -1,0 +1,202 @@
+{
+  "title": "Skill and script folders become doc entries that follow their files and show up in search and the index",
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      },
+      "save": { "project": "json.id" }
+    },
+    {
+      "name": "a skill with front matter",
+      "file": {
+        "path": "{{WORK}}/skills/review/SKILL.md",
+        "text": "---\nname: Code review\ndescription: Use when asked to review a diff or a pull request\n---\n# Steps\nRead the diff first.\nLong instructions that stay in the file.\n"
+      }
+    },
+    {
+      "name": "a skill without front matter",
+      "file": {
+        "path": "{{WORK}}/skills/deploy/SKILL.md",
+        "text": "# Deploy\n\nShip a release to the test stage.\n\n## Steps\nRun the pipeline.\n"
+      }
+    },
+    {
+      "name": "other files of a skill are no entries",
+      "file": { "path": "{{WORK}}/skills/deploy/notes.md", "text": "# Notes\nSide notes.\n" }
+    },
+    {
+      "name": "scripts inside a skill belong to the skill",
+      "file": { "path": "{{WORK}}/skills/deploy/run.sh", "text": "# Runs the pipeline\n" }
+    },
+    {
+      "name": "a skills folder with one skill only",
+      "file": {
+        "path": "{{WORK}}/skills2/review/SKILL.md",
+        "text": "---\nname: Code review\ndescription: Use for pull requests\n---\n"
+      }
+    },
+    {
+      "name": "a shell script with a usage comment",
+      "file": {
+        "path": "{{WORK}}/scripts/ci/build.sh",
+        "text": "#!/usr/bin/env bash\n# Usage: build.sh <target>\n# Builds the project for one target.\nset -e\n"
+      }
+    },
+    {
+      "name": "a PowerShell script with a comment block",
+      "file": {
+        "path": "{{WORK}}/scripts/clean.ps1",
+        "text": "<#\nRemoves build output.\n#>\nRemove-Item out -Recurse\n"
+      }
+    },
+    {
+      "name": "a script without a comment",
+      "file": { "path": "{{WORK}}/scripts/tool.py", "text": "print('hello')\n" }
+    },
+    {
+      "name": "a script whose comment holds a secret is skipped",
+      "file": {
+        "path": "{{WORK}}/scripts/leak.sh",
+        "text": "# token ghp_R7kP2mXq9LzV4nB8tWc1YdF6hJsA3eGu0oIx\necho hi\n"
+      }
+    },
+    {
+      "name": "files that are no scripts are left out",
+      "file": { "path": "{{WORK}}/scripts/README.md", "text": "# Scripts\nRead me.\n" }
+    },
+    {
+      "name": "a script below a skipped folder is left out",
+      "file": { "path": "{{WORK}}/scripts/node_modules/dep/index.js", "text": "// dep\n" }
+    },
+    {
+      "name": "a skills folder for the project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources",
+        "body": {
+          "kind": "skills",
+          "path": "{{WORK}}/skills",
+          "scope": "project",
+          "project": "arc"
+        }
+      },
+      "save": { "skills": "json.id" }
+    },
+    {
+      "name": "it finishes its first sync",
+      "wait": { "path": "/api/v1/memory/sources", "field": "items.0.lastSyncedAt", "notNull": true }
+    },
+    {
+      "name": "a scripts folder for General",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources",
+        "body": { "kind": "scripts", "path": "{{WORK}}/scripts" }
+      },
+      "save": { "scripts": "json.id" }
+    },
+    {
+      "name": "it finishes its first sync too",
+      "wait": { "path": "/api/v1/memory/sources", "field": "items.1.lastSyncedAt", "notNull": true }
+    },
+    {
+      "name": "the sources, with the secret named by path only",
+      "http": { "method": "GET", "path": "/api/v1/memory/sources" }
+    },
+    {
+      "name": "skills are docs tagged skill",
+      "http": { "method": "GET", "path": "/api/v1/memory?tag=skill&sort=title" }
+    },
+    {
+      "name": "scripts are docs tagged script",
+      "http": { "method": "GET", "path": "/api/v1/memory?tag=script&sort=title" }
+    },
+    {
+      "name": "find a skill by its trigger",
+      "http": { "method": "GET", "path": "/api/v1/memory?q=pull%20request" },
+      "save": { "review": "json.items.0.id" }
+    },
+    {
+      "name": "the skill entry holds the trigger and the file, not the whole file",
+      "http": { "method": "GET", "path": "/api/v1/memory/{{review}}" }
+    },
+    {
+      "name": "an agent finds skills and scripts through the memory tools",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/rpc",
+        "body": {
+          "jsonrpc": "2.0",
+          "id": 1,
+          "method": "tools/call",
+          "params": { "name": "memory_search", "arguments": { "query": "build", "tag": "script" } }
+        }
+      }
+    },
+    {
+      "name": "the compact index lists them as one line each",
+      "http": { "method": "GET", "path": "/api/v1/memory/context/{{project}}" }
+    },
+    {
+      "name": "the person tags a skill",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/memory/{{review}}",
+        "body": { "tags": ["mine", "skill"], "version": 1 }
+      }
+    },
+    {
+      "name": "the skill file changes",
+      "file": {
+        "path": "{{WORK}}/skills/review/SKILL.md",
+        "text": "---\nname: Code review\ndescription: Use when asked to review a diff, a branch or a pull request\n---\n# Steps\nChanged.\n"
+      }
+    },
+    {
+      "name": "the next sync follows the file and keeps the person's tags",
+      "http": { "method": "POST", "path": "/api/v1/memory/sources/{{skills}}/sync" }
+    },
+    {
+      "name": "the entry after the change",
+      "http": { "method": "GET", "path": "/api/v1/memory/{{review}}" }
+    },
+    {
+      "name": "an agent may not add a skills source",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/sources",
+        "body": { "kind": "skills", "path": "{{WORK}}/skills2" },
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "an agent may not change what a source reads",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/memory/sources/{{skills}}",
+        "body": { "path": "{{WORK}}/skills2", "version": 1 },
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "the source moves to a folder without the deploy skill",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/memory/sources/{{skills}}",
+        "body": { "path": "{{WORK}}/skills2", "version": 1 }
+      }
+    },
+    {
+      "name": "the sync archives the entry of the vanished skill",
+      "http": { "method": "POST", "path": "/api/v1/memory/sources/{{skills}}/sync" }
+    },
+    {
+      "name": "the entries of both sources",
+      "http": { "method": "GET", "path": "/api/v1/memory?origin=file&sort=title&state=archived" }
+    }
+  ]
+}
