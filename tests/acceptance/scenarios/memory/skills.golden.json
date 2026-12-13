@@ -224,7 +224,7 @@
           {
             "always": false,
             "boardId": null,
-            "excerpt": "Use when asked to review a diff or a pull request\n\nFolder: <WORK>/skills\nSkill file: review/SKILL.md",
+            "excerpt": "Use when asked to review a diff or a pull request\n\n- Folder: <WORK>/skills\n- Skill file: review/SKILL.md",
             "id": "<ID-4>",
             "kind": "doc",
             "origin": "file",
@@ -247,7 +247,7 @@
           {
             "always": false,
             "boardId": null,
-            "excerpt": "Ship a release to the test stage.\n\nFolder: <WORK>/skills\nSkill file: deploy/SKILL.md",
+            "excerpt": "Ship a release to the test stage.\n\n- Folder: <WORK>/skills\n- Skill file: deploy/SKILL.md",
             "id": "<ID-5>",
             "kind": "doc",
             "origin": "file",
@@ -286,7 +286,7 @@
           {
             "always": false,
             "boardId": null,
-            "excerpt": "No usage comment in the script.\n\nFolder: <WORK>/scripts\nRun: `python tool.py`",
+            "excerpt": "No usage comment in the script.\n\n- Folder: <WORK>/scripts\n- Run from the folder: `python tool.py`",
             "id": "<ID-6>",
             "kind": "doc",
             "origin": "file",
@@ -309,7 +309,7 @@
           {
             "always": false,
             "boardId": null,
-            "excerpt": "Removes build output.\n\nFolder: <WORK>/scripts\nRun: `pwsh -File clean.ps1`",
+            "excerpt": "Removes build output.\n\n- Folder: <WORK>/scripts\n- Run from the folder: `pwsh -File clean.ps1`",
             "id": "<ID-7>",
             "kind": "doc",
             "origin": "file",
@@ -332,7 +332,7 @@
           {
             "always": false,
             "boardId": null,
-            "excerpt": "Usage: build.sh <target>\nBuilds the project for one target.\n\nFolder: <WORK>/scripts\nRun: `bash ci/build.sh`",
+            "excerpt": "Usage: build.sh <target>\nBuilds the project for one target.\n\n- Folder: <WORK>/scripts\n- Run from the folder: `bash ci/build.sh`",
             "id": "<ID-8>",
             "kind": "doc",
             "origin": "file",
@@ -371,7 +371,7 @@
           {
             "always": false,
             "boardId": null,
-            "excerpt": "Use when asked to review a diff or a pull request\n\nFolder: <WORK>/skills\nSkill file: review/SKILL.md",
+            "excerpt": "Use when asked to review a diff or a pull request\n\n- Folder: <WORK>/skills\n- Skill file: review/SKILL.md",
             "id": "<ID-4>",
             "kind": "doc",
             "origin": "file",
@@ -409,7 +409,7 @@
       "json": {
         "always": false,
         "boardId": null,
-        "body": "Use when asked to review a diff or a pull request\n\nFolder: <WORK>/skills\nSkill file: review/SKILL.md",
+        "body": "Use when asked to review a diff or a pull request\n\n- Folder: <WORK>/skills\n- Skill file: review/SKILL.md",
         "createdAt": "<TIME>",
         "decidedAt": null,
         "decisionNote": null,
@@ -469,7 +469,7 @@
             "items": [
               {
                 "always": false,
-                "excerpt": "Usage: build.sh <target>\nBuilds the project for one target.\n\nFolder: <WORK>/scripts\nRun: `bash ci/build.sh`",
+                "excerpt": "Usage: build.sh <target>\nBuilds the project for one target.\n\n- Folder: <WORK>/scripts\n- Run from the folder: `bash ci/build.sh`",
                 "id": "<ID-8>",
                 "kind": "doc",
                 "scope": "global",
@@ -482,7 +482,7 @@
               },
               {
                 "always": false,
-                "excerpt": "Removes build output.\n\nFolder: <WORK>/scripts\nRun: `pwsh -File clean.ps1`",
+                "excerpt": "Removes build output.\n\n- Folder: <WORK>/scripts\n- Run from the folder: `pwsh -File clean.ps1`",
                 "id": "<ID-7>",
                 "kind": "doc",
                 "scope": "global",
@@ -519,95 +519,23 @@
         "projectId": "<ID-1>",
         "run": {
           "full": 0,
-          "largest": [
-            {
-              "form": "line",
-              "id": "<ID-4>",
-              "kind": "doc",
-              "title": "Code review",
-              "tokens": 27
-            },
-            {
-              "form": "line",
-              "id": "<ID-5>",
-              "kind": "doc",
-              "title": "deploy",
-              "tokens": 22
-            },
-            {
-              "form": "line",
-              "id": "<ID-6>",
-              "kind": "doc",
-              "title": "tool.py",
-              "tokens": 22
-            },
-            {
-              "form": "line",
-              "id": "<ID-8>",
-              "kind": "doc",
-              "title": "ci/build.sh",
-              "tokens": 21
-            },
-            {
-              "form": "line",
-              "id": "<ID-7>",
-              "kind": "doc",
-              "title": "clean.ps1",
-              "tokens": 20
-            }
-          ],
+          "largest": [],
           "leftOut": 0,
           "limit": 32768,
-          "lines": 5,
-          "size": 981,
-          "text": "## Memory\n\nThe person keeps these entries for every run here; rules and constraints bind you. Each entry runs from its <memory-entry id=...> line to the </memory-entry> line with the same id and everything between belongs to it; headings, underlines and marker lines inside an entry start with a backslash.\n\nMore entries, one line each: id, kind, title and description. Read one in full with the memory_get tool and its id.\n- <ID-6> [doc] tool.py: No usage comment in the script.\n- <ID-7> [doc] clean.ps1: Removes build output.\n- <ID-8> [doc] ci/build.sh: Usage: build.sh <target>\n- <ID-4> [doc] Code review: Use when asked to review a diff or a pull request\n- <ID-5> [doc] deploy: Ship a release to the test stage.\n\nSearch more entries with the memory_search tool, read one with memory_get and write new ones with memory_propose.\n",
-          "tokens": 246
+          "lines": 0,
+          "size": 0,
+          "text": "",
+          "tokens": 0
         },
         "session": {
           "full": 0,
-          "largest": [
-            {
-              "form": "line",
-              "id": "<ID-4>",
-              "kind": "doc",
-              "title": "Code review",
-              "tokens": 27
-            },
-            {
-              "form": "line",
-              "id": "<ID-5>",
-              "kind": "doc",
-              "title": "deploy",
-              "tokens": 22
-            },
-            {
-              "form": "line",
-              "id": "<ID-6>",
-              "kind": "doc",
-              "title": "tool.py",
-              "tokens": 22
-            },
-            {
-              "form": "line",
-              "id": "<ID-8>",
-              "kind": "doc",
-              "title": "ci/build.sh",
-              "tokens": 21
-            },
-            {
-              "form": "line",
-              "id": "<ID-7>",
-              "kind": "doc",
-              "title": "clean.ps1",
-              "tokens": 20
-            }
-          ],
+          "largest": [],
           "leftOut": 0,
           "limit": 9500,
-          "lines": 5,
-          "size": 1231,
-          "text": "NULLRADIX memory: write notes worth keeping with the memory_propose tool of the NULLRADIX memory server instead of local memory files.\nNULLRADIX code map: ask the code_* tools of the NULLRADIX memory server about code structure before you read code.\n\n## Memory\n\nThe person keeps these entries for every run here; rules and constraints bind you. Each entry runs from its <memory-entry id=...> line to the </memory-entry> line with the same id and everything between belongs to it; headings, underlines and marker lines inside an entry start with a backslash.\n\nMore entries, one line each: id, kind, title and description. Read one in full with the memory_get tool and its id.\n- <ID-6> [doc] tool.py: No usage comment in the script.\n- <ID-7> [doc] clean.ps1: Removes build output.\n- <ID-8> [doc] ci/build.sh: Usage: build.sh <target>\n- <ID-4> [doc] Code review: Use when asked to review a diff or a pull request\n- <ID-5> [doc] deploy: Ship a release to the test stage.\n\nSearch more entries with the memory_search tool, read one with memory_get and write new ones with memory_propose.",
-          "tokens": 308
+          "lines": 0,
+          "size": 249,
+          "text": "NULLRADIX memory: write notes worth keeping with the memory_propose tool of the NULLRADIX memory server instead of local memory files.\nNULLRADIX code map: ask the code_* tools of the NULLRADIX memory server about code structure before you read code.",
+          "tokens": 63
         }
       },
       "status": 200
@@ -630,7 +558,7 @@
       "json": {
         "always": false,
         "boardId": null,
-        "body": "Use when asked to review a diff or a pull request\n\nFolder: <WORK>/skills\nSkill file: review/SKILL.md",
+        "body": "Use when asked to review a diff or a pull request\n\n- Folder: <WORK>/skills\n- Skill file: review/SKILL.md",
         "createdAt": "<TIME>",
         "decidedAt": null,
         "decisionNote": null,
@@ -711,7 +639,7 @@
       "json": {
         "always": false,
         "boardId": null,
-        "body": "Use when asked to review a diff, a branch or a pull request\n\nFolder: <WORK>/skills\nSkill file: review/SKILL.md",
+        "body": "Use when asked to review a diff, a branch or a pull request\n\n- Folder: <WORK>/skills\n- Skill file: review/SKILL.md",
         "createdAt": "<TIME>",
         "decidedAt": null,
         "decisionNote": null,
@@ -870,7 +798,7 @@
           {
             "always": false,
             "boardId": null,
-            "excerpt": "Ship a release to the test stage.\n\nFolder: <WORK>/skills\nSkill file: deploy/SKILL.md",
+            "excerpt": "Ship a release to the test stage.\n\n- Folder: <WORK>/skills\n- Skill file: deploy/SKILL.md",
             "id": "<ID-5>",
             "kind": "doc",
             "origin": "file",

@@ -419,7 +419,9 @@ async fn a_skills_source_makes_one_doc_per_skill_folder_and_follows_its_file() {
     let root = source.source.record().path.clone();
     assert_eq!(
         skill.body,
-        format!("Use when asked to review a diff\n\nFolder: {root}\nSkill file: review/SKILL.md")
+        format!(
+            "Use when asked to review a diff\n\n- Folder: {root}\n- Skill file: review/SKILL.md"
+        )
     );
     assert_eq!(entry(&fx, &source, "plain/SKILL.md").await.title, "plain");
     // the person's tags stay, the file's changes come in
@@ -496,7 +498,7 @@ async fn a_scripts_source_makes_one_doc_per_script_with_its_usage_and_command() 
     assert_eq!(
         deploy.body,
         format!(
-            "Usage: deploy.sh <env>\nShips the build.\n\nFolder: {root}\nRun: `bash ci/deploy.sh`"
+            "Usage: deploy.sh <env>\nShips the build.\n\n- Folder: {root}\n- Run from the folder: `bash ci/deploy.sh`"
         )
     );
     assert_eq!(
@@ -1969,4 +1971,75 @@ async fn a_file_with_a_secret_in_its_why_is_skipped_and_counted() {
     let outcome = sync(&fx, &source).await;
     assert_eq!(outcome.report.added, 1);
     assert_eq!(outcome.report.skipped_secrets, 1);
+}
+
+#[tokio::test]
+async fn skill_and_script_entries_stay_out_of_prompts_even_marked_always_or_retagged() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "review/SKILL.md", "# Review\n\nUse it.\n");
+    let skills = add(&fx, "skills", dir.path()).await;
+    let scripts_dir = tempfile::tempdir().unwrap();
+    write(scripts_dir.path(), "run.sh", "# Runs\n");
+    let scripts = add(&fx, "scripts", scripts_dir.path()).await;
+    let docs_dir = tempfile::tempdir().unwrap();
+    write(docs_dir.path(), "a.md", "# Alpha\nText\n");
+    let docs = add(&fx, "doc-repo", docs_dir.path()).await;
+    for source in [&skills, &scripts, &docs] {
+        sync(&fx, source).await;
+    }
+    let skill = entry(&fx, &skills, "review/SKILL.md").await;
+    patch(
+        &fx,
+        &skill,
+        MemoryPatch {
+            always: Some(true),
+            tags: Some(vec![String::from("mine")]),
+            ..MemoryPatch::default()
+        },
+    )
+    .await;
+    let titles: Vec<String> =
+        MemoryRepository::prompt_entries(fx.store.as_ref(), None, None, SystemClock.now())
+            .await
+            .unwrap()
+            .iter()
+            .map(|view| view.entry.record().title.clone())
+            .collect();
+    assert_eq!(titles, ["Alpha"]);
+    // still found by search and read
+    assert_eq!(files(&fx).await, 3);
+}
+
+#[tokio::test]
+async fn an_unchanged_second_sync_writes_nothing() {
+    let fx = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "review/SKILL.md", "# Review\n\nUse it.\n");
+    let source = add(&fx, "skills", dir.path()).await;
+    sync(&fx, &source).await;
+    let before = entry(&fx, &source, "review/SKILL.md").await;
+    let versions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memory_versions")
+        .fetch_one(&fx.raw)
+        .await
+        .unwrap();
+    let again = sync(&fx, &source).await;
+    assert_eq!(
+        (
+            again.report.added,
+            again.report.updated,
+            again.report.unchanged
+        ),
+        (0, 0, 1)
+    );
+    let after = entry(&fx, &source, "review/SKILL.md").await;
+    assert_eq!(
+        (after.version, after.updated_at),
+        (before.version, before.updated_at)
+    );
+    let now: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memory_versions")
+        .fetch_one(&fx.raw)
+        .await
+        .unwrap();
+    assert_eq!(now, versions);
 }
