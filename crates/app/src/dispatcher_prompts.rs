@@ -97,6 +97,14 @@ pub struct PromptPreview {
     pub stand_ins: Vec<&'static str>,
 }
 
+/// `prompt` followed by the memory section when there is one.
+fn joined(prompt: String, section: Option<String>) -> String {
+    match section {
+        Some(section) => format!("{}\n\n{section}", prompt.trim_end()),
+        None => prompt,
+    }
+}
+
 fn invalid_template(fields: Vec<FieldProblem>) -> AppError {
     AppError::invalid(
         "dispatcher-prompt-invalid",
@@ -185,10 +193,23 @@ impl DispatcherPromptService {
         project: Option<Id<Project>>,
         board: Option<Id<Board>>,
     ) -> Result<String, AppError> {
-        Ok(match self.memory.prompt_section(project, board).await? {
-            Some(section) => format!("{}\n\n{section}", prompt.trim_end()),
-            None => prompt,
-        })
+        Ok(joined(
+            prompt,
+            self.memory.prompt_section(project, board).await?,
+        ))
+    }
+
+    /// Like `with_section` for a preview, which counts no use of the entries.
+    async fn with_preview_section(
+        &self,
+        prompt: String,
+        project: Option<Id<Project>>,
+        board: Option<Id<Board>>,
+    ) -> Result<String, AppError> {
+        Ok(joined(
+            prompt,
+            self.memory.preview_section(project, board).await?,
+        ))
     }
 
     /// The required checks failed since the agent started last, oldest first.
@@ -286,7 +307,7 @@ impl DispatcherPromptService {
             Some(key) => self.run_for(kind, key, &config).await?,
         };
         let prompt = render_prompt(&run, &config, own).map_err(AppError::internal)?;
-        let prompt = self.with_section(prompt, place.0, place.1).await?;
+        let prompt = self.with_preview_section(prompt, place.0, place.1).await?;
         Ok(PromptPreview {
             kind,
             key,

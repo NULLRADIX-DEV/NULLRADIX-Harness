@@ -3,6 +3,8 @@ import { Badge } from '../../shared/ui/Badge';
 import { KIND_LABELS } from './filter';
 import type { MemorySummary } from './queries';
 import { rowText, sourceLabel } from './row';
+import type { MemoryUsage } from './usage/queries';
+import { usageBadge, usageText } from './usage/usage';
 
 // One line per entry: title and muted summary, then kind, always and where it comes from.
 export function MemoryRow({
@@ -10,6 +12,7 @@ export function MemoryRow({
   selected,
   tabStop,
   showArea,
+  usage,
   onOpen,
 }: {
   entry: MemorySummary;
@@ -18,6 +21,8 @@ export function MemoryRow({
   tabStop: boolean;
   // names the area of the entry, for a list that spans several
   showArea: boolean;
+  // how often the entry was used; null when never, undefined while the counts are not known
+  usage: MemoryUsage | null | undefined;
   onOpen: (id: string) => void;
 }) {
   const { main, muted } = rowText(entry);
@@ -59,6 +64,18 @@ export function MemoryRow({
         </span>
         <span className="mem-row-side">
           {showArea && <span className="mem-row-area">{entry.projectKey ?? 'General'}</span>}
+          {usage !== undefined && (
+            <span className="mem-row-use" title={usageText(usage ?? undefined)}>
+              {usage === null ? (
+                usageBadge(undefined)
+              ) : (
+                <>
+                  <span aria-hidden="true">{usageBadge(usage)}</span>
+                  <span className="visually-hidden">{usageText(usage)}</span>
+                </>
+              )}
+            </span>
+          )}
           <Badge size="sm">{KIND_LABELS[entry.kind]}</Badge>
           {entry.always && (
             <Badge size="sm" tone="accent" title="Goes into every run prompt of its scope">

@@ -210,6 +210,9 @@ impl SyncAll for SyncAndPrune {
         if let Err(error) = self.memory.prune_history().await {
             tracing::warn!(%error, "cannot prune the memory history");
         }
+        if let Err(error) = self.memory.prune_gaps().await {
+            tracing::warn!(%error, "cannot prune the searches without a hit");
+        }
     }
 }
 
