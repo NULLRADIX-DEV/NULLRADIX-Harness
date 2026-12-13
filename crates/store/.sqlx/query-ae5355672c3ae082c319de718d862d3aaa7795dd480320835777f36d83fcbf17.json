@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT m.id AS \"id: Uuid\", m.title, m.kind, m.created_at AS \"at!: i64\",\n               p.key AS \"project_key?\"\n           FROM memory_entries m\n           LEFT JOIN projects p ON p.id = m.project_id\n           WHERE m.state = 'active' AND m.kind <> 'journal' AND m.created_at < ?1\n             AND NOT EXISTS (SELECT 1 FROM memory_usage u WHERE u.entry_id = m.id)\n             AND NOT EXISTS (SELECT 1 FROM memory_sources s\n                 WHERE s.id = m.source_id AND s.kind IN ('skills', 'scripts'))\n           ORDER BY m.created_at, m.id LIMIT ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "at!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "project_key?",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "ae5355672c3ae082c319de718d862d3aaa7795dd480320835777f36d83fcbf17"
+}

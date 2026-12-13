@@ -5,6 +5,8 @@ const MESSAGES: ProblemMessages = {
   'memory-not-found': 'This entry no longer exists.',
   'memory-state-conflict': 'The state of this entry does not allow that. It is up to date now.',
   'decision-needs-person': 'Only a person decides about memory.',
+  'memory-consolidation-running': 'A consolidation is running right now. Try again in a moment.',
+  'memory-review-invalid': 'The review date must lie in the future.',
   'memory-gap-not-found': 'That search is already gone.',
   'memory-link-loop':
     'One of these entries already replaces the one that should stay, so they cannot be merged that way. Choose another entry to keep.',

@@ -2,10 +2,11 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use nullradix_app::memory::{
-    AreaCount, CONTEXT_BUDGET_FEED_ID, DuplicateCandidates, GapRow, GraphFilter, GraphLookup,
-    GraphNode, GraphRows, MATCH_END, MATCH_START, MemoryCursor, MemoryFilter, MemoryPage,
-    MemoryRepository, MemorySummary, MemoryView, MemoryWrite, ScopeFilter, SourceFileState,
-    UsageRow, VersionDetail, VersionPage, WriteTotals, missing,
+    AreaCount, CONTEXT_BUDGET_FEED_ID, DESCRIBE_HEAD_MAX, DuplicateCandidates, GapRow, GraphFilter,
+    GraphLookup, GraphNode, GraphRows, MATCH_END, MATCH_START, MemoryCursor, MemoryFilter,
+    MemoryPage, MemoryRepository, MemorySummary, MemoryView, MemoryWrite, ScopeFilter,
+    SourceFileState, Undescribed, UpkeepList, UsageRow, VersionDetail, VersionPage, WriteTotals,
+    missing,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
@@ -18,7 +19,9 @@ use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection, Transaction};
 use uuid::Uuid;
 
 use crate::error::{database, missed_guard};
-use crate::{Store, StoreError, change_feed, memory_duplicates, memory_history, memory_usage};
+use crate::{
+    Store, StoreError, change_feed, memory_duplicates, memory_history, memory_upkeep, memory_usage,
+};
 
 /// Key of the row in the settings table that holds the context budgets of the projects.
 const BUDGET_KEY: &str = "memory-context";
@@ -1526,5 +1529,44 @@ impl MemoryRepository for Store {
         memory_duplicates::dismiss(&mut write, pairs, at).await?;
         write.commit().await.map_err(database)?;
         Ok(())
+    }
+
+    async fn consolidation_state(&self) -> Result<Option<String>, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let text = memory_upkeep::state(&mut read).await?;
+        read.commit().await.map_err(database)?;
+        Ok(text)
+    }
+
+    async fn set_consolidation_state(
+        &self,
+        text: &str,
+        at: Timestamp,
+    ) -> Result<Option<Change>, AppError> {
+        let mut write = self.begin().await?;
+        let change = memory_upkeep::set_state(&mut write, text, at).await?;
+        write.commit().await.map_err(database)?;
+        Ok(change)
+    }
+
+    async fn upkeep_stale(&self, now: Timestamp, limit: usize) -> Result<UpkeepList, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let found = memory_upkeep::stale(&mut read, now, limit).await?;
+        read.commit().await.map_err(database)?;
+        Ok(found)
+    }
+
+    async fn upkeep_unused(&self, before: Timestamp, limit: usize) -> Result<UpkeepList, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let found = memory_upkeep::unused(&mut read, before, limit).await?;
+        read.commit().await.map_err(database)?;
+        Ok(found)
+    }
+
+    async fn upkeep_undescribed(&self, limit: usize) -> Result<Vec<Undescribed>, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let found = memory_upkeep::undescribed(&mut read, DESCRIBE_HEAD_MAX, limit).await?;
+        read.commit().await.map_err(database)?;
+        Ok(found)
     }
 }

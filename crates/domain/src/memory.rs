@@ -773,6 +773,20 @@ impl MemoryEntry {
     pub fn in_force(&self, now: Timestamp) -> bool {
         self.0.state == MemoryState::Active && self.0.validity.holds_at(now)
     }
+
+    /// Whether the review date has come; a stale entry waits for a person to review it.
+    #[must_use]
+    pub fn is_stale(&self, now: Timestamp) -> bool {
+        self.0.is_stale(now)
+    }
+}
+
+impl MemoryRecord {
+    /// Whether the review date is at or before `now`.
+    #[must_use]
+    pub fn is_stale(&self, now: Timestamp) -> bool {
+        self.details.review_at.is_some_and(|at| at <= now)
+    }
 }
 
 /// Words every hit must contain, in any case.
@@ -1096,7 +1110,10 @@ pub fn memory_context(
     let room = limit.max.saturating_sub(limit.size(tail) + limit.max / 4);
     for (record, scope) in candidates {
         if !record.always || cut_at.is_some_and(|kind| record.kind > kind) {
-            lines.push(record);
+            // a stale entry stays out of the index until a person reviews it
+            if !record.is_stale(now) {
+                lines.push(record);
+            }
             continue;
         }
         let block = entry_block(record, scope);
@@ -1651,6 +1668,33 @@ mod tests {
         assert!(text.contains("[rule] Plain: Body text"), "{text}");
         assert!(!text.contains("Old") && !text.contains("Wish"), "{text}");
         assert!(text.contains("memory_search"));
+    }
+
+    #[test]
+    fn a_stale_entry_leaves_the_index_until_its_review_date_moves() {
+        let plain = |n, title: &str| {
+            MemoryEntry::by_person(id(n), draft(MemoryKind::Rule, title, false), at(1))
+        };
+        let reviewed = |entry: MemoryEntry, review: Option<i64>| {
+            let details = MemoryDetails {
+                review_at: review.map(at),
+                ..MemoryDetails::default()
+            };
+            let changes = MemoryChanges {
+                details: Some(details),
+                ..MemoryChanges::default()
+            };
+            entry.edited(changes, at(2)).unwrap()
+        };
+        let due = reviewed(plain(1, "Due"), Some(5));
+        let later = reviewed(plain(2, "Later"), Some(50));
+        let text = section(&[due.clone(), later, plain(3, "Never")], at(10)).unwrap();
+        assert!(due.is_stale(at(10)) && !due.is_stale(at(4)));
+        assert!(!text.contains("Due"), "{text}");
+        assert!(text.contains("Later") && text.contains("Never"), "{text}");
+        let again = reviewed(due, None);
+        let text = section(&[again], at(10)).unwrap();
+        assert!(text.contains("Due"), "{text}");
     }
 
     #[test]

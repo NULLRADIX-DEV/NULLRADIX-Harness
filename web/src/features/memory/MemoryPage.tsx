@@ -8,6 +8,7 @@ import { CodePanel } from '../codemap/CodePanel';
 import { ContextPanel } from './context/ContextPanel';
 import { DuplicatesPanel } from './duplicates/DuplicatesPanel';
 import { GapsPanel } from './usage/GapsPanel';
+import { UpkeepPanel } from './upkeep/UpkeepPanel';
 import { Segmented, type SegmentedOption } from '../../shared/ui/Segmented';
 import { projectsQuery } from '../projects/queries';
 import { CreateMemoryDialog } from './CreateMemoryDialog';
@@ -35,11 +36,12 @@ const VIEWS: readonly SegmentedOption<MemoryView>[] = [
   { value: 'entries', label: 'Entries' },
   { value: 'graph', label: 'Graph' },
 ];
-// gaps and duplicates are no project's, so they sit in General; a project needs the room
+// gaps, duplicates and upkeep are no project's, so they sit in General; a project needs the room
 const VIEWS_OF_GENERAL: readonly SegmentedOption<MemoryView>[] = [
   ...VIEWS,
   { value: 'gaps', label: 'Gaps' },
   { value: 'duplicates', label: 'Duplicates' },
+  { value: 'upkeep', label: 'Upkeep' },
 ];
 // only a project has a code map, a journal and a context
 const VIEWS_OF_PROJECT: readonly SegmentedOption<MemoryView>[] = [
@@ -141,7 +143,7 @@ export function MemoryPage() {
         : { scope: 'board', projectId, boardId: filter.board };
   const canCreate = filter.project === '' || projectId !== undefined;
   // these views belong to no area: they take the whole width
-  const wide = view === 'gaps' || view === 'duplicates';
+  const wide = view === 'gaps' || view === 'duplicates' || view === 'upkeep';
   const tabs: TabItem<MemoryState>[] = STATES.map((state) => ({
     id: state,
     label:
@@ -197,6 +199,12 @@ export function MemoryPage() {
             <GapsPanel />
           ) : view === 'duplicates' ? (
             <DuplicatesPanel />
+          ) : view === 'upkeep' ? (
+            <UpkeepPanel
+              onDuplicates={() => {
+                setView('duplicates');
+              }}
+            />
           ) : view === 'code' && project !== undefined ? (
             <CodePanel key={project.id} project={project} />
           ) : view === 'context' && project !== undefined ? (

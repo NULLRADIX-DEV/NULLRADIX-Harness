@@ -29,6 +29,7 @@ import {
   type Memory,
 } from './queries';
 import { sourceLabel, STATE_TONES } from './row';
+import { ReviewFact } from './upkeep/ReviewFact';
 import { memoryUsageQuery } from './usage/queries';
 import { usageText } from './usage/usage';
 import { useScopeLabel } from './useScopeLabel';
@@ -129,6 +130,7 @@ function Facts({ memory }: { memory: Memory }) {
           <dd>{memory.decisionNote}</dd>
         </>
       )}
+      {memory.state === 'active' && <ReviewFact memory={memory} />}
       <dt>Changed</dt>
       <dd>{TIME.format(memory.updatedAt)}</dd>
     </dl>

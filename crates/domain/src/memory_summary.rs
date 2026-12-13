@@ -22,6 +22,30 @@ pub fn memory_summary(head: &str) -> String {
     text.map_or_else(String::new, |text| tidy(&text))
 }
 
+/// The description for an entry without one: front matter, else the first sentence.
+#[must_use]
+pub fn derived_description(body: &str) -> Option<String> {
+    let (front, _) = SourceFrontMatter::split(body);
+    let text = memory_summary(body);
+    if text.is_empty() {
+        return None;
+    }
+    if front.description().is_some() {
+        return Some(text);
+    }
+    let end = text
+        .char_indices()
+        .find(|&(at, letter)| {
+            matches!(letter, '.' | '!' | '?')
+                && text[at + letter.len_utf8()..]
+                    .chars()
+                    .next()
+                    .is_none_or(char::is_whitespace)
+        })
+        .map_or(text.len(), |(at, letter)| at + letter.len_utf8());
+    Some(text[..end].to_owned())
+}
+
 /// The first line that is no blank, heading, fence or heading underline.
 fn first_text_line(text: &str) -> Option<&str> {
     let mut fence = false;
@@ -335,5 +359,25 @@ mod tests {
                 "{indicator}"
             );
         }
+    }
+
+    #[test]
+    fn a_derived_description_is_the_front_matter_or_the_first_sentence() {
+        assert_eq!(
+            derived_description("---\ndescription: Front line\n---\nOther. Text\n").as_deref(),
+            Some("Front line")
+        );
+        assert_eq!(
+            derived_description("# Title\n\nUse WAL for stores. It is faster. More\n").as_deref(),
+            Some("Use WAL for stores.")
+        );
+        assert_eq!(
+            derived_description("Version 1.2 stays pinned\n").as_deref(),
+            Some("Version 1.2 stays pinned")
+        );
+        assert_eq!(derived_description("# Only a heading\n"), None);
+        let long = "word ".repeat(100);
+        let derived = derived_description(&long).unwrap();
+        assert!(derived.chars().count() <= MEMORY_SUMMARY_MAX);
     }
 }

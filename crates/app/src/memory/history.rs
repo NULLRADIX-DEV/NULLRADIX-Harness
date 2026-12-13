@@ -190,7 +190,7 @@ impl MemoryService {
     }
 }
 
-/// The periodic pass: syncs every source, then drops the versions the keep rules no longer hold.
+/// The periodic pass: syncs every source, drops what the keep rules no longer hold, consolidates.
 pub struct SyncAndPrune {
     sources: Arc<MemorySourceService>,
     memory: Arc<MemoryService>,
@@ -212,6 +212,9 @@ impl SyncAll for SyncAndPrune {
         }
         if let Err(error) = self.memory.prune_gaps().await {
             tracing::warn!(%error, "cannot prune the searches without a hit");
+        }
+        if let Err(error) = self.memory.consolidate_if_due().await {
+            tracing::warn!(%error, "cannot consolidate the memory");
         }
     }
 }
