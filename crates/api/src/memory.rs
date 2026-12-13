@@ -146,6 +146,9 @@ pub struct MemoryDto {
     /// One line for the compact index.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// When the entry is to be looked at again; once past it is stale and leaves the index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_at: Option<i64>,
     /// `run:<id>`, `session:<id>` or `claude-session:<id>`; an import takes it as given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_ref: Option<String>,
@@ -180,6 +183,7 @@ impl From<MemoryView> for MemoryDto {
             why: record.details.why.clone(),
             how_to_apply: record.details.how_to_apply.clone(),
             description: record.details.description.clone(),
+            review_at: record.details.review_at.map(Timestamp::as_millis),
             origin_ref: record.details.origin_ref.as_ref().map(ToString::to_string),
             created_at: record.created_at.as_millis(),
             updated_at: record.updated_at.as_millis(),
@@ -520,7 +524,7 @@ pub(crate) struct MemoryGraphQuery {
 #[into_params(parameter_in = Path)]
 pub(crate) struct MemoryPath {
     /// Id of the entry.
-    id: String,
+    pub(crate) id: String,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]

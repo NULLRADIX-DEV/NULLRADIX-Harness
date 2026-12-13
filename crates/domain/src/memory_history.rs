@@ -90,12 +90,21 @@ pub enum Via {
 pub struct Revision {
     pub by: VersionActor,
     pub via: Via,
+    /// When the change happens, if that differs from the entry's `updated_at`.
+    pub at: Option<Timestamp>,
 }
 
 impl Revision {
     #[must_use]
     pub const fn new(by: VersionActor, via: Via) -> Self {
-        Self { by, via }
+        Self { by, via, at: None }
+    }
+
+    /// Dates the history row by `at`, for a change that keeps the entry's `updated_at`.
+    #[must_use]
+    pub const fn at(mut self, at: Timestamp) -> Self {
+        self.at = Some(at);
+        self
     }
 
     #[must_use]

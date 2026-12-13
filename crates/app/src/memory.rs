@@ -19,6 +19,7 @@ use crate::memory_secrets::{changes_fields, draft_fields, record_fields, refuse_
 use crate::projects::ProjectRepository;
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
+mod consolidation;
 mod context;
 mod duplicates;
 mod graph;
@@ -27,6 +28,12 @@ mod journal;
 mod transfer;
 mod usage;
 
+pub use consolidation::{
+    CONSOLIDATION_ACTOR, CONSOLIDATION_FEED_ID, CONSOLIDATION_KEY, CONSOLIDATION_QUIET_MINUTE,
+    ConsolidationReport, ConsolidationState, ConsolidationStatus, DESCRIBE_BATCH, DESCRIBE_MAX,
+    DESCRIBE_SCAN_MAX, REVIEW_YEARS_MAX, UNUSED_DAYS, UPKEEP_LIST_MAX, Undescribed, UpkeepEntry,
+    UpkeepList,
+};
 pub use context::{
     CONTEXT_BUDGET_FEED_ID, ContextBudget, ContextPreview, ContextText, LARGEST_PARTS,
     context_budget_value,
@@ -390,6 +397,38 @@ pub trait MemoryRepository: Send + Sync {
     ) -> Result<(), AppError> {
         Ok(())
     }
+    /// The saved switch and last report of the consolidation; none until one is saved.
+    async fn consolidation_state(&self) -> Result<Option<String>, AppError> {
+        Ok(None)
+    }
+    /// Saves the text of the consolidation state.
+    async fn set_consolidation_state(
+        &self,
+        _text: &str,
+        _at: Timestamp,
+    ) -> Result<Option<Change>, AppError> {
+        Ok(None)
+    }
+    /// Active entries, journal days aside, whose review date is at or before `now`, oldest first.
+    async fn upkeep_stale(&self, _now: Timestamp, _limit: usize) -> Result<UpkeepList, AppError> {
+        Ok(UpkeepList::default())
+    }
+    /// Active entries created before `before` that no agent ever used, oldest first.
+    async fn upkeep_unused(
+        &self,
+        _before: Timestamp,
+        _limit: usize,
+    ) -> Result<UpkeepList, AppError> {
+        Ok(UpkeepList::default())
+    }
+    /// Active entries without a description after sequence `after`, in sequence order.
+    async fn upkeep_undescribed(
+        &self,
+        _after: i64,
+        _limit: usize,
+    ) -> Result<Vec<Undescribed>, AppError> {
+        Ok(Vec::new())
+    }
 }
 
 /// Who writes: the person, or an agent whose writes count at once but who decides nothing.
@@ -621,6 +660,8 @@ pub struct MemoryService {
     scan: tokio::sync::Mutex<Option<(String, DuplicateReport)>>,
     /// Limits of a scan in place of the standard ones.
     scan_limits: Option<ScanLimits>,
+    /// Held while a consolidation runs, so there is one at a time.
+    consolidating: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for MemoryService {
@@ -650,6 +691,7 @@ impl MemoryService {
             local: Arc::new(UtcTime),
             scan: tokio::sync::Mutex::new(None),
             scan_limits: None,
+            consolidating: tokio::sync::Mutex::new(()),
         }
     }
 

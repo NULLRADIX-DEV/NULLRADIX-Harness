@@ -39,6 +39,7 @@ mod mcp;
 mod mcp_code;
 mod mcp_docs;
 mod memory;
+mod memory_consolidation;
 mod memory_context;
 mod memory_duplicates;
 mod memory_history;
@@ -249,6 +250,10 @@ pub use memory::{
     CreateMemory, DecideMemory, MemoryAreaCount, MemoryCounts, MemoryDto, MemoryEdgeKindDto,
     MemoryGraphDto, MemoryGraphEdge, MemoryGraphNode, MemoryKindDto, MemoryList, MemoryOriginDto,
     MemoryScopeDto, MemoryStateDto, MemorySummaryDto, MemoryVersion, UpdateMemory, ValidityDto,
+};
+pub use memory_consolidation::{
+    MemoryConsolidation, MemoryConsolidationReport, MemoryConsolidationSettings, MemoryUpkeepEntry,
+    MemoryUpkeepList, ReviewMemory, SwitchMemoryConsolidation,
 };
 pub use memory_context::{
     ContextBudgetDto, ContextFormDto, ContextPartDto, ContextPreviewDto, ContextTextDto,
@@ -601,6 +606,14 @@ fn memory_duplicate_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(memory_duplicates::dismiss_memory_duplicates))
 }
 
+fn memory_consolidation_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(memory_consolidation::get_memory_consolidation))
+        .routes(routes!(memory_consolidation::switch_memory_consolidation))
+        .routes(routes!(memory_consolidation::run_memory_consolidation))
+        .routes(routes!(memory_consolidation::review_memory))
+}
+
 fn memory_usage_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(memory_usage::list_memory_usage))
@@ -918,6 +931,7 @@ fn routes() -> OpenApiRouter<ApiState> {
         .merge(memory_history_routes())
         .merge(memory_context_routes())
         .merge(memory_usage_routes())
+        .merge(memory_consolidation_routes())
         .merge(memory_duplicate_routes())
         .merge(known_value_routes())
         .merge(search_routes())

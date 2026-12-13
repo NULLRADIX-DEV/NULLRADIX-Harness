@@ -1,0 +1,126 @@
+/* Consolidation: the daily pass over memory and what waits for a look */
+.mem-upkeep {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.mem-upkeep-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.mem-upkeep-intro {
+  margin: 0;
+  flex: 1 1 24rem;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.mem-upkeep-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.mem-upkeep-last {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.mem-upkeep-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.mem-upkeep-count {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  min-width: 0;
+}
+
+.mem-upkeep-count dt {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.mem-upkeep-count dd {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+.mem-upkeep-count dd a,
+.mem-upkeep-count dd button {
+  font-size: var(--text-sm);
+}
+
+.mem-upkeep-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.mem-upkeep-list h2 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.mem-upkeep-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+}
+
+.mem-upkeep-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.mem-upkeep-title {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.mem-upkeep-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.mem-upkeep-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.mem-review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}

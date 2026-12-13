@@ -33,6 +33,7 @@ mod memory;
 mod memory_duplicates;
 mod memory_history;
 mod memory_sources;
+mod memory_upkeep;
 mod memory_usage;
 mod merge_jobs;
 mod notes;

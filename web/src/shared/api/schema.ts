@@ -921,6 +921,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/memory/consolidation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_memory_consolidation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/consolidation/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["run_memory_consolidation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/consolidation/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["switch_memory_consolidation"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/memory/context/{project}": {
         parameters: {
             query?: never;
@@ -1333,6 +1381,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["restore_memory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["review_memory"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5779,6 +5843,55 @@ export interface components {
          * @enum {string}
          */
         MemoryChangeKindDto: "edit" | "confirm" | "reject" | "archive" | "restore" | "rollback" | "sync" | "import";
+        /** @description The settings with what waits for a person right now. */
+        MemoryConsolidation: components["schemas"]["MemoryConsolidationSettings"] & {
+            /** @description Entries whose review date has passed; they stay out of the compact index until reviewed. */
+            stale: components["schemas"]["MemoryUpkeepList"];
+            /** @description Entries older than 90 days that no agent ever used; nothing changes on its own. */
+            unused: components["schemas"]["MemoryUpkeepList"];
+        };
+        /** @description What one consolidation found and did; timestamps are Unix milliseconds. */
+        MemoryConsolidationReport: {
+            /** @description The local day of the daemon, `YYYY-MM-DD`. */
+            day: string;
+            /**
+             * Format: int64
+             * @description Entries that got a description derived from their text.
+             */
+            descriptionsFilled: number;
+            /**
+             * Format: int64
+             * @description Groups of near-duplicates; none when the scan failed.
+             */
+            duplicateGroups?: number | null;
+            /** @description A limit cut the duplicate scan, so there may be more groups. */
+            duplicatesTruncated: boolean;
+            /** @description A person started the run; otherwise the schedule did. */
+            manual: boolean;
+            /** Format: int64 */
+            ranAt: number;
+            /**
+             * Format: int64
+             * @description Active entries whose review date had passed.
+             */
+            stale: number;
+            /**
+             * Format: int64
+             * @description Active entries older than 90 days that no agent ever used.
+             */
+            unused: number;
+        };
+        /** @description The switch and the last report. */
+        MemoryConsolidationSettings: {
+            /** @description Whether the daily pass runs by itself; "Run now" works either way. */
+            enabled: boolean;
+            lastRun?: components["schemas"]["MemoryConsolidationReport"] | null;
+            /**
+             * Format: int64
+             * @description Unix milliseconds from which use is counted; unused entries are listed 90 days after it.
+             */
+            trackingSince?: number | null;
+        };
         MemoryCounts: {
             /** @description General first, then the projects by key; areas without entries are left out. */
             items: components["schemas"]["MemoryAreaCount"][];
@@ -5856,6 +5969,11 @@ export interface components {
             projectKey?: string | null;
             /** @description `run:<id>`, `session:<id>` or `claude-code:<key or none>` for entries an agent wrote. */
             proposedBy?: string | null;
+            /**
+             * Format: int64
+             * @description When the entry is to be looked at again; once past it is stale and leaves the index.
+             */
+            reviewAt?: number | null;
             scope: components["schemas"]["MemoryScopeDto"];
             /** @description The file of a sync source the entry comes from, relative to the source. */
             sourcePath?: string | null;
@@ -6176,6 +6294,27 @@ export interface components {
             unchanged: number;
             /** Format: int64 */
             updated: number;
+        };
+        /** @description An entry that waits for a look. */
+        MemoryUpkeepEntry: {
+            /**
+             * Format: int64
+             * @description The review date of a stale entry, the creation of an unused one.
+             */
+            at: number;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["MemoryKindDto"];
+            /** @description Key of the project; none for General. */
+            projectKey?: string | null;
+            title: string;
+        };
+        /** @description How many entries a finding has and the first of them. */
+        MemoryUpkeepList: {
+            /** @description At most 50. */
+            items: components["schemas"]["MemoryUpkeepEntry"][];
+            /** Format: int64 */
+            total: number;
         };
         /** @description What an entry was used for since use is counted; timestamps are Unix milliseconds. */
         MemoryUsageDto: {
@@ -7200,6 +7339,19 @@ export interface components {
             /** @description The first letter of git's status: A, M, D, R, C or T. */
             status: string;
         };
+        /** @description The new review date of an entry. */
+        ReviewMemory: {
+            /**
+             * Format: int64
+             * @description Unix milliseconds, in the future and at most 10 years ahead; none clears the date.
+             */
+            reviewAt?: number | null;
+            /**
+             * Format: int64
+             * @description Version the change is based on.
+             */
+            version: number;
+        };
         /** @description The patch of one changed file in git's unified format. */
         ReviewPatchDto: {
             patch: string;
@@ -8018,6 +8170,9 @@ export interface components {
              * @description Unix milliseconds the runs looked at start from.
              */
             windowStartsAt: number;
+        };
+        SwitchMemoryConsolidation: {
+            enabled: boolean;
         };
         /** @description Turns a switch on or off. */
         SwitchMemorySource: {
@@ -12390,6 +12545,130 @@ export interface operations {
             };
         };
     };
+    get_memory_consolidation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The switch, the last report and what waits for a look; only the person reads it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryConsolidation"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_memory_consolidation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pass ran */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryConsolidationReport"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-consolidation-running`: a pass is running right now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switch_memory_consolidation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchMemoryConsolidation"];
+            };
+        };
+        responses: {
+            /** @description The daily pass is switched */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryConsolidationSettings"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     memory_context_preview: {
         parameters: {
             query?: never;
@@ -14057,6 +14336,76 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    review_memory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the entry. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewMemory"];
+            };
+        };
+        responses: {
+            /** @description The review date is set or cleared */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `memory-review-invalid`: the date is not in the future */
             422: {
                 headers: {
                     [name: string]: unknown;

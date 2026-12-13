@@ -239,7 +239,7 @@ pub use memory_source::{
     SourceEntry, SourceError, SourceFrontMatter, content_hash, parse_source_file,
     parse_source_file_in, source_error_text, source_path, source_path_key,
 };
-pub use memory_summary::{MEMORY_SUMMARY_MAX, memory_summary};
+pub use memory_summary::{MEMORY_SUMMARY_MAX, derived_description, memory_summary};
 pub use merge::{
     HOLD_FILES_MAX, HOLD_NOTICE_MINUTES, HoldKind, MERGE_PROBLEM_MAX, MERGE_REASON_MAX, MergeJob,
     MergeJobRecord, MergePhase, SQUASH_LIST_MAX, conflict_problem, hold_files, merge_block_reason,

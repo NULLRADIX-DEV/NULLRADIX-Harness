@@ -96,7 +96,7 @@ describe('the views of the Memory page', () => {
       within(views)
         .getAllByRole('radio')
         .map((radio) => radio.textContent),
-    ).toEqual(['Entries', 'Graph', 'Gaps', 'Duplicates']);
+    ).toEqual(['Entries', 'Graph', 'Gaps', 'Duplicates', 'Upkeep']);
     general.unmount();
 
     renderApp('/memory?project=ARC');
