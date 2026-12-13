@@ -231,7 +231,7 @@
       }
     },
     {
-      "name": "General cannot be merged into what it replaced",
+      "name": "a project entry cannot take in a General one, which applies wider",
       "http": {
         "method": "POST",
         "path": "/api/v1/memory/duplicates/merge",

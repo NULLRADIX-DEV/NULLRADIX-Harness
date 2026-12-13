@@ -28,15 +28,37 @@ export function othersOf(
   return entries.filter((entry) => entry.id !== keeperId);
 }
 
+// The General entry a lift keeps: the one that stays if it is in General, else any in the group.
+export function generalOf(
+  entries: readonly DuplicateEntry[],
+  keeperId: string,
+): DuplicateEntry | undefined {
+  return (
+    entries.find((entry) => entry.id === keeperId && entry.scope === 'global') ??
+    entries.find((entry) => entry.scope === 'global')
+  );
+}
+
 // How many entries an action archives: a lifted project copy is archived as well as the others.
 export function archiveCount(
   entries: readonly DuplicateEntry[],
   keeperId: string,
   action: 'merge' | 'lift',
 ): number {
-  const keeper = entries.find((entry) => entry.id === keeperId);
-  if (action === 'merge' || keeper?.scope === 'global') return Math.max(0, entries.length - 1);
+  if (action === 'merge' || generalOf(entries, keeperId) !== undefined) {
+    return Math.max(0, entries.length - 1);
+  }
   return entries.length;
+}
+
+// The entry that stays applies wherever the others do: everywhere, in their project, or board.
+export function keeperCovers(keeper: DuplicateEntry, others: readonly DuplicateEntry[]): boolean {
+  if (keeper.scope === 'global') return true;
+  return others.every((other) => {
+    if (keeper.scope === 'board')
+      return other.scope === 'board' && other.boardId === keeper.boardId;
+    return other.scope !== 'global' && other.projectId === keeper.projectId;
+  });
 }
 
 // What the entries that follow a file get told: archiving them leaves the file alone.

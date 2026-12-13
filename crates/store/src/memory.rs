@@ -1506,6 +1506,13 @@ impl MemoryRepository for Store {
         Ok(pairs)
     }
 
+    async fn duplicate_stamp(&self) -> Result<Option<String>, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let stamp = memory_duplicates::stamp(&mut read).await?;
+        read.commit().await.map_err(database)?;
+        Ok(Some(stamp))
+    }
+
     async fn dismiss_duplicates(
         &self,
         pairs: &[(Id<MemoryEntry>, Id<MemoryEntry>)],

@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
+use std::time::{Duration, Instant};
 
 use nullradix_domain::{
     Id, MemoryDetails, MemoryDraft, MemoryEntry, MemoryError, MemoryKind, MemoryScope, MemoryState,
@@ -25,8 +26,33 @@ pub const DUPLICATE_MIN_TRIGRAMS: usize = 12;
 pub const DUPLICATE_CLUSTERS_MAX: usize = 100;
 /// Entries a cluster shows, and an action or dismissal may name.
 pub const DUPLICATE_MEMBERS_MAX: usize = 20;
-/// Pairs one scan compares at most; a scan that needs more stops and says so.
-const COMPARISONS_MAX: u64 = 4_000_000;
+/// Merge steps (trigrams walked when two entries are compared) one scan takes at most.
+pub const SCAN_WORK_MAX: u64 = 200_000_000;
+/// How long one scan runs at most; a scan that needs more stops and says so.
+pub const SCAN_TIME_MAX: Duration = Duration::from_secs(5);
+
+/// What stops a scan: too many merge steps, or the deadline.
+#[derive(Debug, Clone, Copy)]
+pub struct ScanLimits {
+    pub work: u64,
+    pub deadline: Option<Instant>,
+}
+
+impl ScanLimits {
+    /// The limits of a scan that starts now.
+    #[must_use]
+    pub fn standard() -> Self {
+        Self {
+            work: SCAN_WORK_MAX,
+            deadline: Some(Instant::now() + SCAN_TIME_MAX),
+        }
+    }
+
+    fn expired(&self) -> bool {
+        self.deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+    }
+}
 
 /// An active entry as the scan reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +92,7 @@ pub struct DuplicateCluster {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuplicateReport {
     pub clusters: Vec<DuplicateCluster>,
-    /// A cap cut the scan: entries, comparisons or clusters were left out.
+    /// A limit cut the scan: entries, comparisons or clusters were left out.
     pub truncated: bool,
     /// Entries compared.
     pub scanned: u64,
@@ -181,8 +207,12 @@ fn pair_key(a: Id<MemoryEntry>, b: Id<MemoryEntry>) -> (Uuid, Uuid) {
     (a.min(b), a.max(b))
 }
 
-/// The pairs at or above `threshold`, and whether the comparison cap cut the search short.
-fn similar_pairs(sets: &[Vec<u64>], threshold: u64) -> (Vec<(usize, usize, u64)>, bool) {
+/// The pairs at or above `threshold`, and whether a limit cut the search short.
+fn similar_pairs(
+    sets: &[Vec<u64>],
+    threshold: u64,
+    limits: ScanLimits,
+) -> (Vec<(usize, usize, u64)>, bool) {
     // prefix filter: a pair shares one of the rarest `n - ceil(t * n) + 1` trigrams of each set
     let mut frequency: HashMap<u64, u32> = HashMap::new();
     for set in sets {
@@ -195,7 +225,7 @@ fn similar_pairs(sets: &[Vec<u64>], threshold: u64) -> (Vec<(usize, usize, u64)>
     let mut index: HashMap<u64, Vec<usize>> = HashMap::new();
     let mut seen = vec![usize::MAX; sets.len()];
     let mut pairs = Vec::new();
-    let mut compared = 0u64;
+    let mut work = 0u64;
     for &x in &order {
         let set = &sets[x];
         let size = set.len() as u64;
@@ -217,8 +247,8 @@ fn similar_pairs(sets: &[Vec<u64>], threshold: u64) -> (Vec<(usize, usize, u64)>
                 if (sets[y].len() as u64) * 1000 < threshold * size {
                     continue;
                 }
-                compared += 1;
-                if compared > COMPARISONS_MAX {
+                work += (sets[y].len() + set.len()) as u64;
+                if work > limits.work || limits.expired() {
                     return (pairs, true);
                 }
                 let (shared, all) = overlap(&sets[y], set);
@@ -240,6 +270,7 @@ pub fn find_clusters<S: BuildHasher>(
     candidates: &[DuplicateCandidate],
     dismissed: &HashSet<(Uuid, Uuid), S>,
     threshold: u64,
+    limits: ScanLimits,
 ) -> DuplicateReport {
     let sets: Vec<Vec<u64>> = candidates
         .iter()
@@ -253,7 +284,7 @@ pub fn find_clusters<S: BuildHasher>(
         })
         .collect();
     let scanned = sets.iter().filter(|set| !set.is_empty()).count() as u64;
-    let (pairs, mut truncated) = similar_pairs(&sets, threshold);
+    let (pairs, mut truncated) = similar_pairs(&sets, threshold, limits);
     let mut union = Union((0..candidates.len()).collect());
     let mut edges = Vec::new();
     for (a, b, similarity) in pairs {
@@ -314,6 +345,15 @@ pub fn find_clusters<S: BuildHasher>(
     }
 }
 
+/// The keeper applies wherever `other` does: everywhere, or in the same project or on its board.
+fn covers(keeper: MemoryScope, other: MemoryScope) -> bool {
+    match keeper {
+        MemoryScope::Global => true,
+        MemoryScope::Project(project) => other.project() == Some(project),
+        MemoryScope::Board { .. } => keeper == other,
+    }
+}
+
 fn group_invalid(message: &str) -> AppError {
     AppError::invalid("memory-duplicates-invalid", message.to_owned()).with_fields(vec![
         FieldProblem {
@@ -362,6 +402,14 @@ impl MemoryService {
     /// The near-duplicates among the active entries; only the person reads them.
     pub async fn duplicates(&self, actor: &MemoryActor) -> Result<DuplicateReport, AppError> {
         actor.require_person("reading the duplicate memory entries")?;
+        // one scan at a time; a caller that waited finds the report of the one before it
+        let mut last = self.scan.lock().await;
+        let stamp = self.repository.duplicate_stamp().await?;
+        if let (Some(now), Some((then, report))) = (&stamp, last.as_ref())
+            && now == then
+        {
+            return Ok(report.clone());
+        }
         let read = self
             .repository
             .duplicate_candidates(DUPLICATE_ENTRIES_MAX, DUPLICATE_TEXT_MAX)
@@ -374,12 +422,15 @@ impl MemoryService {
             .map(|(a, b)| pair_key(a, b))
             .collect();
         let more = read.more;
+        let limits = self.scan_limits;
         let mut report = tokio::task::spawn_blocking(move || {
-            find_clusters(&read.items, &dismissed, DUPLICATE_THRESHOLD)
+            let limits = limits.unwrap_or_else(ScanLimits::standard);
+            find_clusters(&read.items, &dismissed, DUPLICATE_THRESHOLD, limits)
         })
         .await
         .map_err(|error| AppError::internal(std::io::Error::other(error.to_string())))?;
         report.truncated |= more;
+        *last = stamp.map(|stamp| (stamp, report.clone()));
         Ok(report)
     }
 
@@ -397,10 +448,26 @@ impl MemoryService {
         check_group(keeper, others)?;
         let now = self.clock.now();
         let mut write = self.repository.begin(&Revision::person()).await?;
-        current(write.as_mut(), keeper).await?;
-        let mut changes: Vec<Change> = Vec::new();
+        let kept = current(write.as_mut(), keeper).await?;
+        let mut loaded = Vec::with_capacity(others.len());
         for other in others {
             let entry = current(write.as_mut(), *other).await?;
+            if !covers(kept.record().scope, entry.record().scope) {
+                return Err(AppError::invalid(
+                    "memory-merge-scope",
+                    String::from("the entry that stays does not cover where the other applies"),
+                )
+                .with_fields(vec![FieldProblem {
+                    field: String::from("others"),
+                    message: String::from(
+                        "merging would drop knowledge from another scope; lift to General instead",
+                    ),
+                }]));
+            }
+            loaded.push(entry);
+        }
+        let mut changes: Vec<Change> = Vec::new();
+        for (other, entry) in others.iter().zip(loaded) {
             let archived = invalid(entry.archived(now))?;
             changes.push(write.update(&archived, other.version).await?);
             write.supersede(keeper.id, other.id, now).await?;
@@ -426,12 +493,21 @@ impl MemoryService {
         check_group(source, others)?;
         let now = self.clock.now();
         let mut write = self.repository.begin(&Revision::person()).await?;
-        let first = current(write.as_mut(), source).await?;
+        let mut entries = Vec::with_capacity(others.len() + 1);
+        for reference in std::iter::once(source).chain(others.iter().copied()) {
+            entries.push((reference, current(write.as_mut(), reference).await?));
+        }
         let mut changes: Vec<Change> = Vec::new();
-        let (target, replaced) = if first.record().scope == MemoryScope::Global {
-            (source.id, others.to_vec())
+        // a General entry among the members is the one that stays; else a copy of the source is
+        let general = entries
+            .iter()
+            .find(|(_, entry)| entry.record().scope == MemoryScope::Global)
+            .map(|(reference, _)| reference.id);
+        let target = if let Some(id) = general {
+            entries.retain(|(reference, _)| reference.id != id);
+            id
         } else {
-            let record = first.record();
+            let record = entries[0].1.record();
             let draft = MemoryDraft {
                 scope: MemoryScope::Global,
                 kind: record.kind,
@@ -452,15 +528,13 @@ impl MemoryService {
                     .insert(&MemoryEntry::by_person(id, draft, now))
                     .await?,
             );
-            let mut all = vec![source];
-            all.extend_from_slice(others);
-            (id, all)
+            id
         };
-        if replaced.is_empty() {
+        if entries.is_empty() {
             return Err(group_invalid("name at least one project entry to lift"));
         }
-        for copy in &replaced {
-            let entry = current(write.as_mut(), *copy).await?;
+        let archived_count = entries.len() as u64;
+        for (copy, entry) in entries {
             let archived = invalid(entry.archived(now))?;
             changes.push(write.update(&archived, copy.version).await?);
             write.supersede(target, copy.id, now).await?;
@@ -471,7 +545,7 @@ impl MemoryService {
         }
         Ok(DuplicateOutcome {
             entry: target,
-            archived: replaced.len() as u64,
+            archived: archived_count,
         })
     }
 
@@ -564,7 +638,12 @@ mod tests {
                 project,
             ),
         ];
-        let report = find_clusters(&items, &HashSet::new(), DUPLICATE_THRESHOLD);
+        let report = find_clusters(
+            &items,
+            &HashSet::new(),
+            DUPLICATE_THRESHOLD,
+            ScanLimits::standard(),
+        );
         assert_eq!(report.clusters.len(), 1);
         let ids: Vec<u128> = report.clusters[0]
             .members
@@ -579,12 +658,17 @@ mod tests {
             pair_key(items[1].id, items[2].id),
             pair_key(items[0].id, items[2].id),
         ]);
-        let none = find_clusters(&items, &dismissed, DUPLICATE_THRESHOLD);
+        let none = find_clusters(
+            &items,
+            &dismissed,
+            DUPLICATE_THRESHOLD,
+            ScanLimits::standard(),
+        );
         assert_eq!(none.clusters, []);
         let one = HashSet::from([pair_key(items[0].id, items[1].id)]);
         // the other two pairs still tie all three together
         assert_eq!(
-            find_clusters(&items, &one, DUPLICATE_THRESHOLD).clusters[0]
+            find_clusters(&items, &one, DUPLICATE_THRESHOLD, ScanLimits::standard()).clusters[0]
                 .members
                 .len(),
             3
@@ -610,9 +694,16 @@ mod tests {
                 MemoryScope::Global,
             ));
         }
+        // near copies, so there are pairs to find
+        for n in 0..12u128 {
+            let text = items[usize::try_from(n).unwrap_or(0)]
+                .text
+                .replacen("w1", "w9", 1);
+            items.push(candidate(100 + n, "note", &text, MemoryScope::Global));
+        }
         let sets: Vec<Vec<u64>> = items.iter().map(|c| trigrams(&c.title, &c.text)).collect();
         for threshold in [500, 600, 800] {
-            let (found, truncated) = similar_pairs(&sets, threshold);
+            let (found, truncated) = similar_pairs(&sets, threshold, ScanLimits::standard());
             assert!(!truncated);
             let mut found: Vec<(usize, usize)> = found
                 .into_iter()
@@ -628,6 +719,7 @@ mod tests {
                     }
                 }
             }
+            assert!(!all.is_empty(), "threshold {threshold} finds nothing");
             assert_eq!(found, all, "threshold {threshold}");
         }
     }
@@ -636,10 +728,79 @@ mod tests {
     fn a_pair_exactly_at_the_threshold_counts_and_one_below_does_not() {
         // three of five different trigrams are shared: 0.6
         let sets = vec![vec![1, 2, 3, 4], vec![1, 2, 3, 5]];
-        let (at, _) = similar_pairs(&sets, 600);
+        let (at, _) = similar_pairs(&sets, 600, ScanLimits::standard());
         assert_eq!(at, [(0, 1, 600)]);
-        let (above, _) = similar_pairs(&sets, 601);
+        let (above, _) = similar_pairs(&sets, 601, ScanLimits::standard());
         assert_eq!(above, []);
+    }
+
+    fn copies(count: u128) -> Vec<DuplicateCandidate> {
+        (0..count)
+            .map(|n| candidate(n + 1, "same", LESSON, MemoryScope::Global))
+            .collect()
+    }
+
+    #[test]
+    fn a_scan_stops_when_its_work_is_used_up_and_says_so() {
+        let items = copies(6);
+        let sets: Vec<Vec<u64>> = items.iter().map(|c| trigrams(&c.title, &c.text)).collect();
+        let size = sets[0].len() as u64;
+        let all = ScanLimits {
+            work: u64::MAX,
+            deadline: None,
+        };
+        let (pairs, truncated) = similar_pairs(&sets, DUPLICATE_THRESHOLD, all);
+        assert_eq!((pairs.len(), truncated), (15, false));
+        // room for three comparisons of two sets of this size, not four
+        let three = ScanLimits {
+            work: 3 * 2 * size,
+            deadline: None,
+        };
+        let (pairs, truncated) = similar_pairs(&sets, DUPLICATE_THRESHOLD, three);
+        assert_eq!((pairs.len(), truncated), (3, true));
+        let report = find_clusters(&items, &HashSet::new(), DUPLICATE_THRESHOLD, three);
+        assert!(report.truncated);
+    }
+
+    #[test]
+    fn a_scan_stops_at_its_deadline_and_says_so() {
+        let items = copies(6);
+        let past = ScanLimits {
+            work: u64::MAX,
+            deadline: Some(Instant::now()),
+        };
+        let report = find_clusters(&items, &HashSet::new(), DUPLICATE_THRESHOLD, past);
+        assert!(report.truncated);
+        assert_eq!(report.clusters, []);
+        let later = ScanLimits {
+            work: u64::MAX,
+            deadline: Some(Instant::now() + Duration::from_secs(600)),
+        };
+        let report = find_clusters(&items, &HashSet::new(), DUPLICATE_THRESHOLD, later);
+        assert!(!report.truncated);
+        assert_eq!(report.clusters.len(), 1);
+    }
+
+    #[test]
+    fn a_keeper_covers_what_it_applies_to() {
+        let project = |n: u128| Id::from_uuid(Uuid::from_u128(n));
+        let board = |n: u128| Id::from_uuid(Uuid::from_u128(n));
+        let (a, b) = (project(1), project(2));
+        let on = |p, n| MemoryScope::Board {
+            project: p,
+            board: board(n),
+        };
+        assert!(covers(MemoryScope::Global, MemoryScope::Global));
+        assert!(covers(MemoryScope::Global, MemoryScope::Project(a)));
+        assert!(covers(MemoryScope::Global, on(a, 7)));
+        assert!(covers(MemoryScope::Project(a), MemoryScope::Project(a)));
+        assert!(covers(MemoryScope::Project(a), on(a, 7)));
+        assert!(!covers(MemoryScope::Project(a), MemoryScope::Project(b)));
+        assert!(!covers(MemoryScope::Project(a), MemoryScope::Global));
+        assert!(covers(on(a, 7), on(a, 7)));
+        assert!(!covers(on(a, 7), on(a, 8)));
+        assert!(!covers(on(a, 7), MemoryScope::Project(a)));
+        assert!(!covers(on(a, 7), MemoryScope::Global));
     }
 
     #[test]
@@ -647,7 +808,12 @@ mod tests {
         let items: Vec<DuplicateCandidate> = (0..30)
             .map(|n| candidate(n + 1, "same", LESSON, MemoryScope::Global))
             .collect();
-        let report = find_clusters(&items, &HashSet::new(), DUPLICATE_THRESHOLD);
+        let report = find_clusters(
+            &items,
+            &HashSet::new(),
+            DUPLICATE_THRESHOLD,
+            ScanLimits::standard(),
+        );
         assert_eq!(report.clusters.len(), 1);
         assert_eq!(report.clusters[0].members.len(), DUPLICATE_MEMBERS_MAX);
         assert_eq!(report.clusters[0].more, 10);

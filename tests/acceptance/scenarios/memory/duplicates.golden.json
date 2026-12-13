@@ -576,7 +576,7 @@
     }
   },
   {
-    "name": "General cannot be merged into what it replaced",
+    "name": "a project entry cannot take in a General one, which applies wider",
     "request": {
       "body": {
         "keeper": {
@@ -595,13 +595,19 @@
     },
     "response": {
       "json": {
-        "code": "memory-link-loop",
-        "detail": "the other entry already replaces this one, so it cannot be replaced by it",
-        "status": 409,
-        "title": "Conflict",
-        "type": "urn:nullradix:problem:memory-link-loop"
+        "code": "memory-merge-scope",
+        "detail": "the entry that stays does not cover where the other applies",
+        "errors": [
+          {
+            "field": "others",
+            "message": "merging would drop knowledge from another scope; lift to General instead"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-merge-scope"
       },
-      "status": 409
+      "status": 422
     }
   },
   {

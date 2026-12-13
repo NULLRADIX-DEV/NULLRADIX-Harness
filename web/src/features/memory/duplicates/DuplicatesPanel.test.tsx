@@ -34,7 +34,21 @@ const GENERAL = entry({
   text: `${TEXT}\nA third line only General has.`,
 });
 const ARC = entry({ id: 'a-1' });
+const ARC2 = entry({ id: 'a-2', fromFile: true });
 const BOX = entry({ id: 'b-1', projectKey: 'BOX', projectId: 'p-2', fromFile: true });
+
+function radioAt(
+  group: { getAllByRole: (role: 'radio') => HTMLElement[] },
+  index: number,
+): HTMLElement {
+  const radio = group.getAllByRole('radio')[index];
+  if (radio === undefined) throw new Error(`no entry ${String(index)}`);
+  return radio;
+}
+
+function sameProject(): DuplicateList {
+  return list({ clusters: [{ similarity: 84, entries: [ARC, ARC2], more: 0 }] });
+}
 
 function list(overrides: Partial<DuplicateList> = {}): DuplicateList {
   return {
@@ -91,7 +105,7 @@ describe('the duplicates view', () => {
   it('merges into the chosen entry after a confirmation', async () => {
     let sent: unknown = null;
     memoryServer({
-      [`GET ${DUPLICATES}`]: () => json(200, list()),
+      [`GET ${DUPLICATES}`]: () => json(200, sameProject()),
       [`POST ${DUPLICATES}/merge`]: async (request) => {
         sent = await request.json();
         return json(200, { entryId: 'b-1', archived: 1 });
@@ -99,10 +113,8 @@ describe('the duplicates view', () => {
     });
     const user = userEvent.setup();
     renderApp('/memory?view=duplicates');
-    const group = within(await screen.findByRole('listitem', { name: 'Duplicate group 1' }));
-    const second = group.getAllByRole('radio')[1];
-    if (second === undefined) throw new Error('no second entry');
-    await user.click(second);
+    const group = within(await screen.findByRole('listitem', { name: '2 entries, 84% alike' }));
+    await user.click(radioAt(group, 1));
     await user.click(group.getByRole('button', { name: 'Merge into the one that stays' }));
     const dialog = within(await screen.findByRole('alertdialog', { name: 'Merge duplicates' }));
     expect(
@@ -114,7 +126,7 @@ describe('the duplicates view', () => {
     await user.click(dialog.getByRole('button', { name: 'Merge and archive' }));
     await screen.findByRole('list', { name: 'Duplicate groups' });
     expect(sent).toEqual({
-      keeper: { id: 'b-1', version: 1 },
+      keeper: { id: 'a-2', version: 1 },
       others: [{ id: 'a-1', version: 1 }],
     });
   });
@@ -122,7 +134,7 @@ describe('the duplicates view', () => {
   it('cancels without sending anything', async () => {
     let calls = 0;
     memoryServer({
-      [`GET ${DUPLICATES}`]: () => json(200, list()),
+      [`GET ${DUPLICATES}`]: () => json(200, sameProject()),
       [`POST ${DUPLICATES}/merge`]: () => {
         calls += 1;
         return json(200, { entryId: 'a-1', archived: 1 });
@@ -176,7 +188,7 @@ describe('the duplicates view', () => {
 
   it('shows the refusal of a merge in the dialog', async () => {
     memoryServer({
-      [`GET ${DUPLICATES}`]: () => json(200, list()),
+      [`GET ${DUPLICATES}`]: () => json(200, sameProject()),
       [`POST ${DUPLICATES}/merge`]: () => problem(409, 'memory-link-loop', 'loop'),
     });
     const user = userEvent.setup();
@@ -203,6 +215,83 @@ describe('the duplicates view', () => {
     await user.click(await screen.findByRole('button', { name: 'Not duplicates' }));
     await screen.findByRole('list', { name: 'Duplicate groups' });
     expect(sent).toEqual({ ids: ['a-1', 'b-1'] });
+  });
+
+  it('words a larger group by its weakest tie and says when only some are shown', async () => {
+    const third = entry({ id: 'c-1', projectKey: 'CAR', projectId: 'p-3' });
+    memoryServer({
+      [`GET ${DUPLICATES}`]: () =>
+        json(
+          200,
+          list({
+            clusters: [{ similarity: 71, entries: [GENERAL, ARC, third], more: 4 }],
+          }),
+        ),
+    });
+    renderApp('/memory?view=duplicates');
+    const group = within(
+      await screen.findByRole('listitem', {
+        name: '7 entries, each at least 71% like another one',
+      }),
+    );
+    expect(group.getByText(/Only 3 of 7 entries are shown/)).toBeInTheDocument();
+  });
+
+  it('does not merge into an entry that covers less than the others', async () => {
+    memoryServer({
+      [`GET ${DUPLICATES}`]: () =>
+        json(200, list({ clusters: [{ similarity: 84, entries: [ARC, BOX, GENERAL], more: 0 }] })),
+    });
+    const user = userEvent.setup();
+    renderApp('/memory?view=duplicates');
+    const merge = await screen.findByRole('button', { name: 'Merge into the one that stays' });
+    expect(merge).toBeDisabled();
+    expect(screen.getByText(/Lift to General instead/)).toBeInTheDocument();
+    // a General entry covers the others
+    await user.click(radioAt(within(screen.getByRole('listitem')), 2));
+    expect(merge).toBeEnabled();
+    expect(screen.queryByText(/Lift to General instead/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the General entry of a group when lifting', async () => {
+    const user = userEvent.setup();
+    memoryServer({
+      [`GET ${DUPLICATES}`]: () =>
+        json(200, list({ clusters: [{ similarity: 84, entries: [GENERAL, BOX], more: 0 }] })),
+    });
+    renderApp('/memory?view=duplicates');
+    const group = within(await screen.findByRole('listitem'));
+    await user.click(radioAt(group, 1));
+    await user.click(group.getByRole('button', { name: 'Lift to General' }));
+    const dialog = within(await screen.findByRole('alertdialog', { name: 'Lift to General' }));
+    expect(dialog.getByText(/Keep "Heredoc rule" and archive 1 other entry/)).toBeInTheDocument();
+    expect(dialog.queryByText(/does not follow the file/)).not.toBeInTheDocument();
+  });
+
+  it('warns that the copy of a file entry in General does not follow its file', async () => {
+    const user = userEvent.setup();
+    memoryServer({ [`GET ${DUPLICATES}`]: () => json(200, list()) });
+    renderApp('/memory?view=duplicates');
+    const group = within(await screen.findByRole('listitem'));
+    await user.click(radioAt(group, 1));
+    await user.click(group.getByRole('button', { name: 'Lift to General' }));
+    const dialog = within(await screen.findByRole('alertdialog', { name: 'Lift to General' }));
+    expect(dialog.getByText(/does not follow the file/)).toBeInTheDocument();
+  });
+
+  it('scans again only when asked', async () => {
+    let scans = 0;
+    memoryServer({
+      [`GET ${DUPLICATES}`]: () => {
+        scans += 1;
+        return json(200, list());
+      },
+    });
+    const user = userEvent.setup();
+    renderApp('/memory?view=duplicates');
+    await user.click(await screen.findByRole('button', { name: 'Scan again' }));
+    await screen.findByRole('button', { name: 'Scan again' });
+    expect(scans).toBe(2);
   });
 
   it('only shows the view in General', async () => {

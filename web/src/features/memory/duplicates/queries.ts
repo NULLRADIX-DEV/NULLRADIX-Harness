@@ -9,15 +9,17 @@ export type DuplicateCluster = components['schemas']['MemoryDuplicateCluster'];
 export type DuplicateEntry = components['schemas']['MemoryDuplicateEntry'];
 export type DuplicateRef = components['schemas']['MemoryDuplicateRef'];
 
-// Under the memory prefix, so a change of any entry scans again.
+// Outside the memory prefix: a change of one entry must not start a scan of all of them.
 export const duplicateKeys = {
-  list: () => [...memoryKeys.all, 'duplicates'] as const,
+  list: () => ['memory-duplicates'] as const,
 };
 
 export function duplicatesQuery() {
   return queryOptions({
     queryKey: duplicateKeys.list(),
     queryFn: async () => unwrap(await api.GET('/api/v1/memory/duplicates')),
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
   });
 }
 
@@ -25,8 +27,18 @@ export function ref(entry: DuplicateEntry): DuplicateRef {
   return { id: entry.id, version: entry.version };
 }
 
+// An action changes entries and the groups alike.
+function useActionDone() {
+  const entries = useInvalidate(memoryKeys.all);
+  const groups = useInvalidate(duplicateKeys.list());
+  return () => {
+    void entries();
+    void groups();
+  };
+}
+
 export function useMergeDuplicates() {
-  const changed = useInvalidate(memoryKeys.all);
+  const changed = useActionDone();
   return useMutation({
     mutationFn: async (vars: { keeper: DuplicateEntry; others: readonly DuplicateEntry[] }) =>
       unwrap(
@@ -39,7 +51,7 @@ export function useMergeDuplicates() {
 }
 
 export function useLiftDuplicates() {
-  const changed = useInvalidate(memoryKeys.all);
+  const changed = useActionDone();
   return useMutation({
     mutationFn: async (vars: { source: DuplicateEntry; others: readonly DuplicateEntry[] }) =>
       unwrap(

@@ -34,7 +34,8 @@ pub use context::{
 pub use duplicates::{
     DUPLICATE_CLUSTERS_MAX, DUPLICATE_ENTRIES_MAX, DUPLICATE_MEMBERS_MAX, DUPLICATE_MIN_TRIGRAMS,
     DUPLICATE_TEXT_MAX, DUPLICATE_THRESHOLD, DuplicateCandidate, DuplicateCandidates,
-    DuplicateCluster, DuplicateOutcome, DuplicateRef, DuplicateReport, find_clusters, similarity,
+    DuplicateCluster, DuplicateOutcome, DuplicateRef, DuplicateReport, SCAN_TIME_MAX,
+    SCAN_WORK_MAX, ScanLimits, find_clusters, similarity,
 };
 pub use graph::{GraphFilter, GraphLookup, GraphNode, GraphRows, MemoryGraph};
 pub use history::{
@@ -377,6 +378,10 @@ pub trait MemoryRepository: Send + Sync {
     ) -> Result<Vec<(Id<MemoryEntry>, Id<MemoryEntry>)>, AppError> {
         Ok(Vec::new())
     }
+    /// Changes with the entries a scan reads or the dismissed pairs; none runs every scan.
+    async fn duplicate_stamp(&self) -> Result<Option<String>, AppError> {
+        Ok(None)
+    }
     /// Remembers the pairs, the smaller id first; a pair already there stays.
     async fn dismiss_duplicates(
         &self,
@@ -612,6 +617,10 @@ pub struct MemoryService {
     usage: usage::UsageTracker,
     /// The clock the journal days are read in.
     local: Arc<dyn LocalTime>,
+    /// The last duplicate report and the stamp it was made at; holding it keeps one scan at a time.
+    scan: tokio::sync::Mutex<Option<(String, DuplicateReport)>>,
+    /// Limits of a scan in place of the standard ones.
+    scan_limits: Option<ScanLimits>,
 }
 
 impl std::fmt::Debug for MemoryService {
@@ -639,7 +648,16 @@ impl MemoryService {
             signal,
             usage: usage::UsageTracker::default(),
             local: Arc::new(UtcTime),
+            scan: tokio::sync::Mutex::new(None),
+            scan_limits: None,
         }
+    }
+
+    /// Limits every duplicate scan, for tests of the limits.
+    #[must_use]
+    pub fn with_scan_limits(mut self, limits: ScanLimits) -> Self {
+        self.scan_limits = Some(limits);
+        self
     }
 
     /// Reads the days of the journal in the machine's local time instead of UTC.

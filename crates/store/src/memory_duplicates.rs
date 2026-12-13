@@ -60,6 +60,27 @@ pub(crate) async fn candidates(
     Ok(DuplicateCandidates { items, more })
 }
 
+/// A text that changes with any entry a scan reads and with every dismissed pair.
+pub(crate) async fn stamp(connection: &mut SqliteConnection) -> Result<String, AppError> {
+    let entries = sqlx::query!(
+        r#"SELECT COUNT(*) AS "count!: i64", COALESCE(MAX(updated_at), 0) AS "newest!: i64",
+               COALESCE(SUM(version), 0) AS "versions!: i64"
+           FROM memory_entries WHERE state = 'active' AND kind <> 'journal'"#
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(database)?;
+    let dismissed =
+        sqlx::query_scalar!(r#"SELECT COUNT(*) AS "count!: i64" FROM memory_duplicate_dismissals"#)
+            .fetch_one(&mut *connection)
+            .await
+            .map_err(database)?;
+    Ok(format!(
+        "{}:{}:{}:{dismissed}",
+        entries.count, entries.newest, entries.versions
+    ))
+}
+
 pub(crate) async fn dismissals(
     connection: &mut SqliteConnection,
 ) -> Result<Vec<(Id<MemoryEntry>, Id<MemoryEntry>)>, AppError> {

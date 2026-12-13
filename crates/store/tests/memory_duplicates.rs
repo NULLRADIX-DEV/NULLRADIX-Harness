@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use nullradix_app::memory::{
     DuplicateRef, DuplicateReport, MemoryActor, MemoryInput, MemoryRepository, MemoryService,
-    ScopeInput,
+    ScanLimits, ScopeInput,
 };
 use nullradix_app::projects::ProjectService;
 use nullradix_app::{ChangeSignal, ErrorKind, SystemClock, UuidV7Generator};
@@ -25,6 +25,10 @@ struct Fixture {
 }
 
 async fn fixture() -> Fixture {
+    fixture_with(None).await
+}
+
+async fn fixture_with(limits: Option<ScanLimits>) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nullradix.db");
     let store = Arc::new(Store::open(&path).await.unwrap());
@@ -42,15 +46,19 @@ async fn fixture() -> Fixture {
     );
     projects.create("ARC", "Arc").await.unwrap();
     projects.create("BOX", "Box").await.unwrap();
+    let memory = MemoryService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        signal,
+    );
     Fixture {
-        memory: MemoryService::new(
-            store.clone(),
-            store.clone(),
-            store.clone(),
-            Arc::new(SystemClock),
-            Arc::new(UuidV7Generator),
-            signal,
-        ),
+        memory: match limits {
+            Some(limits) => memory.with_scan_limits(limits),
+            None => memory,
+        },
         store,
         raw,
         _dir: dir,
@@ -207,9 +215,9 @@ async fn agents_cannot_read_or_act_on_duplicates() {
 #[tokio::test]
 async fn a_merge_archives_the_others_links_them_and_keeps_their_history() {
     let fx = fixture().await;
-    let keeper = add(&fx, Some("ARC"), "Heredoc escapes", LESSON).await;
-    let one = add(&fx, Some("BOX"), "Heredoc escapes", LESSON).await;
-    let two = add(&fx, None, "Heredoc escapes", LESSON).await;
+    let keeper = add(&fx, None, "Heredoc escapes", LESSON).await;
+    let one = add(&fx, Some("ARC"), "Heredoc escapes", LESSON).await;
+    let two = add(&fx, Some("BOX"), "Heredoc escapes", LESSON).await;
     let outcome = fx
         .memory
         .merge_duplicates(&PERSON, keeper, &[one, two])
@@ -235,7 +243,7 @@ async fn a_merge_archives_the_others_links_them_and_keeps_their_history() {
 async fn a_merge_refuses_stale_versions_inactive_entries_and_loops_and_changes_nothing() {
     let fx = fixture().await;
     let a = add(&fx, Some("ARC"), "Heredoc escapes", LESSON).await;
-    let b = add(&fx, Some("BOX"), "Heredoc escapes", LESSON).await;
+    let b = add(&fx, Some("ARC"), "Heredoc escapes", LESSON).await;
     let stale = DuplicateRef {
         id: b.id,
         version: Version::parse(b.version.value() + 1).unwrap(),
@@ -255,8 +263,8 @@ async fn a_merge_refuses_stale_versions_inactive_entries_and_loops_and_changes_n
     );
     assert!(fx.memory.merge_duplicates(&PERSON, a, &[a]).await.is_err());
     // one good and one archived entry: the whole merge fails, the good one stays active
-    let c = add(&fx, None, "Heredoc escapes", LESSON).await;
-    let gone = add(&fx, None, "Heredoc escapes old", LESSON).await;
+    let c = add(&fx, Some("ARC"), "Heredoc escapes", LESSON).await;
+    let gone = add(&fx, Some("ARC"), "Heredoc escapes old", LESSON).await;
     fx.memory
         .archive(&PERSON, &gone.id.to_string(), gone.version)
         .await
@@ -287,6 +295,46 @@ async fn a_merge_refuses_stale_versions_inactive_entries_and_loops_and_changes_n
     assert_eq!(error.kind(), ErrorKind::Conflict);
     assert_eq!(state_of(&fx, b.id).await, MemoryState::Active);
     assert_eq!(links(&fx).await, [(b.id, a.id)]);
+}
+
+#[tokio::test]
+async fn a_merge_into_a_narrower_scope_is_refused_and_changes_nothing() {
+    let fx = fixture().await;
+    let arc = add(&fx, Some("ARC"), "Heredoc escapes", LESSON).await;
+    let boxed = add(&fx, Some("BOX"), "Heredoc escapes", LESSON).await;
+    let general = add(&fx, None, "Heredoc escapes", LESSON).await;
+    let same = add(&fx, Some("ARC"), "Heredoc escapes", LESSON).await;
+    for (keeper, other) in [(arc, boxed), (arc, general), (boxed, arc)] {
+        let error = fx
+            .memory
+            .merge_duplicates(&PERSON, keeper, &[other])
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "memory-merge-scope");
+        assert_eq!(error.kind(), ErrorKind::Invalid);
+    }
+    // one entry out of scope stops the whole merge
+    let error = fx
+        .memory
+        .merge_duplicates(&PERSON, arc, &[same, boxed])
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "memory-merge-scope");
+    for entry in [arc, boxed, general, same] {
+        assert_eq!(state_of(&fx, entry.id).await, MemoryState::Active);
+    }
+    assert_eq!(links(&fx).await, []);
+    // the same project, and General over anything, still merge
+    fx.memory
+        .merge_duplicates(&PERSON, arc, &[same])
+        .await
+        .unwrap();
+    let arc = fresh(&fx, arc.id).await;
+    let boxed = fresh(&fx, boxed.id).await;
+    fx.memory
+        .merge_duplicates(&PERSON, general, &[arc, boxed])
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -352,6 +400,93 @@ async fn lifting_a_general_entry_reuses_it_and_lifting_alone_moves_one_project_e
         .unwrap();
     assert_eq!(moved.archived, 1);
     assert_ne!(moved.entry, alone.id);
+}
+
+#[tokio::test]
+async fn a_lift_keeps_the_general_entry_among_the_members_and_makes_no_second_copy() {
+    let fx = fixture().await;
+    let arc = add(&fx, Some("ARC"), "Heredoc escapes", LESSON).await;
+    let general = add(&fx, None, "Heredoc escapes", LESSON).await;
+    let boxed = add(&fx, Some("BOX"), "Heredoc escapes", LESSON).await;
+    let outcome = fx
+        .memory
+        .lift_duplicates(&PERSON, arc, &[general, boxed])
+        .await
+        .unwrap();
+    assert_eq!((outcome.entry, outcome.archived), (general.id, 2));
+    assert_eq!(state_of(&fx, general.id).await, MemoryState::Active);
+    assert_eq!(state_of(&fx, arc.id).await, MemoryState::Archived);
+    assert_eq!(state_of(&fx, boxed.id).await, MemoryState::Archived);
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memory_entries")
+        .fetch_one(&fx.raw)
+        .await
+        .unwrap();
+    assert_eq!(count, 3);
+    let mut linked = links(&fx).await;
+    linked.sort();
+    let mut expected = vec![(general.id, arc.id), (general.id, boxed.id)];
+    expected.sort();
+    assert_eq!(linked, expected);
+}
+
+#[tokio::test]
+async fn an_unchanged_set_of_entries_reuses_the_last_scan_and_a_change_scans_again() {
+    let fx = fixture().await;
+    let general = add(&fx, None, "Heredoc escapes", LESSON).await;
+    let arc = add(&fx, Some("ARC"), "Heredoc escapes", LESSON).await;
+    let first = report(&fx).await;
+    assert_eq!(first.clusters.len(), 1);
+    // behind the service's back: only a scan that reads the entries again would see it
+    sqlx::query("UPDATE memory_entries SET title = 'Something else', body = ? WHERE id = ?")
+        .bind(OTHER)
+        .bind(arc.id.as_uuid())
+        .execute(&fx.raw)
+        .await
+        .unwrap();
+    assert_eq!(report(&fx).await, first);
+    // scans at once agree, and none of them reads again
+    let (a, b, c, d) = tokio::join!(
+        fx.memory.duplicates(&PERSON),
+        fx.memory.duplicates(&PERSON),
+        fx.memory.duplicates(&PERSON),
+        fx.memory.duplicates(&PERSON),
+    );
+    for found in [a, b, c, d] {
+        assert_eq!(found.unwrap(), first);
+    }
+    // a change through the service scans again, and now sees what the row holds
+    let third = add(&fx, Some("BOX"), "Heredoc escapes", LESSON).await;
+    let later = report(&fx).await;
+    let ids: Vec<_> = later.clusters[0].members.iter().map(|m| m.id).collect();
+    assert_eq!(ids, [general.id, third.id]);
+    // a dismissal is a change as well
+    fx.memory
+        .dismiss_duplicates(&PERSON, &[general.id, third.id])
+        .await
+        .unwrap();
+    assert_eq!(report(&fx).await.clusters, []);
+}
+
+#[tokio::test]
+async fn a_scan_over_its_limits_says_so() {
+    let fx = fixture_with(Some(ScanLimits {
+        work: 0,
+        deadline: None,
+    }))
+    .await;
+    add(&fx, None, "Heredoc escapes", LESSON).await;
+    add(&fx, Some("ARC"), "Heredoc escapes", LESSON).await;
+    let found = report(&fx).await;
+    assert!(found.truncated);
+    assert_eq!(found.clusters, []);
+    let past = fixture_with(Some(ScanLimits {
+        work: u64::MAX,
+        deadline: Some(std::time::Instant::now()),
+    }))
+    .await;
+    add(&past, None, "Heredoc escapes", LESSON).await;
+    add(&past, Some("ARC"), "Heredoc escapes", LESSON).await;
+    assert!(report(&past).await.truncated);
 }
 
 #[tokio::test]

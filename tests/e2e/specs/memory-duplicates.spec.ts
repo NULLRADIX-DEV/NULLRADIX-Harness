@@ -39,8 +39,12 @@ test('duplicates are found across projects, merged and lifted to General, also o
   await expect(page).toHaveURL(/view=duplicates/);
   const groups = page.getByRole('list', { name: 'Duplicate groups' });
   await expect(groups.getByRole('listitem')).toHaveCount(2);
-  const lesson = groups.getByRole('listitem', { name: 'Duplicate group 2' });
+  const lesson = groups.getByRole('listitem', { name: '2 entries, 79% alike' });
   await expect(lesson).toContainText('2 entries');
+  // two projects share no scope, so merging is off and lifting is the way
+  await expect(
+    lesson.getByRole('button', { name: 'Merge into the one that stays' }),
+  ).toBeDisabled();
 
   // the header wraps, and nothing sticks out on a phone
   await page.setViewportSize({ width: 390, height: 844 });
@@ -51,7 +55,7 @@ test('duplicates are found across projects, merged and lifted to General, also o
   await page.setViewportSize({ width: 1280, height: 800 });
 
   // the pair with General: merge into the General entry
-  const commit = groups.getByRole('listitem', { name: 'Duplicate group 1' });
+  const commit = groups.getByRole('listitem', { name: '2 entries, 100% alike' });
   await expect(commit).toContainText('Commit style');
   await commit.getByRole('button', { name: 'Merge into the one that stays' }).click();
   const dialog = page.getByRole('alertdialog', { name: 'Merge duplicates' });

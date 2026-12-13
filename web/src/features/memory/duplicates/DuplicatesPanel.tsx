@@ -16,7 +16,9 @@ import {
   areaOf,
   canLift,
   defaultKeeper,
+  generalOf,
   hasFileEntries,
+  keeperCovers,
   othersOf,
 } from './duplicates';
 import {
@@ -39,6 +41,7 @@ type Action = 'merge' | 'lift';
 function ConfirmDialog({
   action,
   keeper,
+  stays,
   archiving,
   fromFile,
   busy,
@@ -47,7 +50,9 @@ function ConfirmDialog({
   onClose,
 }: {
   action: Action;
+  // the keeper, or the General entry a lift keeps; none when a lift makes a copy of the keeper
   keeper: DuplicateEntry;
+  stays: DuplicateEntry | null;
   archiving: number;
   fromFile: boolean;
   busy: boolean;
@@ -58,7 +63,7 @@ function ConfirmDialog({
   const titleId = useId();
   const bodyId = useId();
   const lifting = action === 'lift';
-  const keepsEntry = !lifting || keeper.scope === 'global';
+  const kept = stays ?? keeper;
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!busy) onConfirm();
@@ -75,8 +80,8 @@ function ConfirmDialog({
       <h2 id={titleId}>{lifting ? 'Lift to General' : 'Merge duplicates'}</h2>
       <div id={bodyId}>
         <p>
-          {keepsEntry
-            ? `Keep "${keeper.title}" and archive ${String(archiving)} other ${archiving === 1 ? 'entry' : 'entries'}.`
+          {stays !== null
+            ? `Keep "${kept.title}" and archive ${String(archiving)} other ${archiving === 1 ? 'entry' : 'entries'}.`
             : `Make "${keeper.title}" an entry of General and archive its ${String(archiving)} ${archiving === 1 ? 'copy' : 'copies'}, the one it came from included.`}{' '}
           Each archived entry is linked to the one that stays, and you can restore it from the
           archive. No text is merged: edit the entry that stays first if it should say more.
@@ -85,6 +90,11 @@ function ConfirmDialog({
           <p>
             Entries that follow a file are archived here only. The file is not changed, and the
             entry stays archived when the file syncs again.
+          </p>
+        )}
+        {lifting && stays === null && keeper.fromFile && (
+          <p>
+            The copy in General does not follow the file: later changes to the file do not reach it.
           </p>
         )}
       </div>
@@ -127,10 +137,17 @@ function Compare({ keeper, other }: { keeper: DuplicateEntry; other: DuplicateEn
   );
 }
 
-function Cluster({ cluster, number }: { cluster: DuplicateCluster; number: number }) {
+function Cluster({ cluster }: { cluster: DuplicateCluster }) {
   const boardName = useBoardName();
   const groupId = useId();
+  const headingId = useId();
   const { entries } = cluster;
+  const total = entries.length + cluster.more;
+  // the weakest tie of the group, so no pair is promised to be that alike
+  const heading =
+    total === 2
+      ? `2 entries, ${String(cluster.similarity)}% alike`
+      : `${String(total)} entries, each at least ${String(cluster.similarity)}% like another one`;
   const [keeperId, setKeeperId] = useState(() => defaultKeeper(entries));
   const [confirming, setConfirming] = useState<Action | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -140,6 +157,8 @@ function Cluster({ cluster, number }: { cluster: DuplicateCluster; number: numbe
   const keeper = entries.find((entry) => entry.id === keeperId) ?? entries[0];
   if (keeper === undefined) return null;
   const others = othersOf(entries, keeper.id);
+  const covered = keeperCovers(keeper, others);
+  const stays = generalOf(entries, keeper.id) ?? null;
   const busy = merge.isPending || lift.isPending || dismiss.isPending;
 
   function run(action: Action) {
@@ -158,9 +177,9 @@ function Cluster({ cluster, number }: { cluster: DuplicateCluster; number: numbe
     return failed.isError ? memoryProblem(failed.error, 'Could not archive the entries.') : null;
   }
   return (
-    <li className="mem-dup" aria-label={`Duplicate group ${String(number)}`}>
+    <li className="mem-dup" aria-labelledby={headingId}>
       <div className="mem-dup-head">
-        <h3>{`${String(entries.length + cluster.more)} entries, ${String(cluster.similarity)}% alike`}</h3>
+        <h3 id={headingId}>{heading}</h3>
       </div>
       <fieldset className="mem-dup-keep">
         <legend>Entry that stays</legend>
@@ -186,13 +205,19 @@ function Cluster({ cluster, number }: { cluster: DuplicateCluster; number: numbe
         ))}
       </fieldset>
       {cluster.more > 0 && (
-        <p className="mem-dup-note">{`${String(cluster.more)} more alike entries are not shown; act on these first and they show up again.`}</p>
+        <p className="mem-dup-note">{`Only ${String(entries.length)} of ${String(total)} entries are shown, and an action takes those. The other ${String(cluster.more)} show up again afterwards.`}</p>
+      )}
+      {!covered && (
+        <p className="mem-dup-note">
+          This entry does not apply everywhere the others do, so merging would lose knowledge. Lift
+          to General instead, or keep a General entry.
+        </p>
       )}
       <FormError message={problem} />
       <div className="mem-dup-actions">
         <Button
           type="button"
-          disabled={busy || others.length === 0}
+          disabled={busy || others.length === 0 || !covered}
           onClick={() => {
             merge.reset();
             setConfirming('merge');
@@ -230,6 +255,7 @@ function Cluster({ cluster, number }: { cluster: DuplicateCluster; number: numbe
         <ConfirmDialog
           action={confirming}
           keeper={keeper}
+          stays={confirming === 'merge' ? keeper : stays}
           archiving={archiveCount(entries, keeper.id, confirming)}
           fromFile={hasFileEntries(entries)}
           busy={merge.isPending || lift.isPending}
@@ -278,10 +304,22 @@ export function DuplicatesPanel() {
       <p className="mem-dups-intro">
         {`Active entries whose title and text are at least ${String(threshold)}% alike, found by comparing letter triples, in any project and in General. Merge keeps one and archives the rest; lift to General makes one entry for everyone and archives the project copies. Archived entries stay linked to the one that stays. ${String(scanned)} entries compared.`}
       </p>
+      <div className="mem-dups-bar">
+        <Button
+          type="button"
+          disabled={duplicates.isFetching}
+          onClick={() => {
+            void duplicates.refetch();
+          }}
+        >
+          {duplicates.isFetching ? 'Scanning...' : 'Scan again'}
+        </Button>
+        <span className="mem-dup-note">Groups are not refreshed when entries change.</span>
+      </div>
       {truncated && (
         <Alert
           tone="warning"
-          title="Not every entry was compared: only the newest entries and the most alike groups are shown."
+          title="Not every entry was compared: only the newest entries and the most alike groups are shown, or the scan ran out of time."
         />
       )}
       {clusters.length === 0 ? (
@@ -291,11 +329,10 @@ export function DuplicatesPanel() {
         />
       ) : (
         <ul className="mem-dup-clusters" aria-label="Duplicate groups">
-          {clusters.map((cluster, index) => (
+          {clusters.map((cluster) => (
             <Cluster
               key={cluster.entries.map((entry) => `${entry.id}@${String(entry.version)}`).join(',')}
               cluster={cluster}
-              number={index + 1}
             />
           ))}
         </ul>

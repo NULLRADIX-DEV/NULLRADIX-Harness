@@ -111,6 +111,13 @@
   font-size: var(--text-sm);
 }
 
+.mem-dups-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .mem-dup-actions {
   display: flex;
   flex-wrap: wrap;

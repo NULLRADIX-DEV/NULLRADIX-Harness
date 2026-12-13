@@ -4,7 +4,9 @@ import {
   areaOf,
   canLift,
   defaultKeeper,
+  generalOf,
   hasFileEntries,
+  keeperCovers,
   othersOf,
 } from './duplicates';
 import type { DuplicateEntry } from './queries';
@@ -52,9 +54,27 @@ describe('duplicate groups', () => {
     const all = [ARC, BOX, GENERAL];
     expect(archiveCount(all, 'a', 'merge')).toBe(2);
     // a project copy is archived too once it is lifted to a new General entry
-    expect(archiveCount(all, 'a', 'lift')).toBe(3);
-    // a General entry is reused
+    expect(archiveCount([ARC, BOX], 'a', 'lift')).toBe(2);
+    // a General entry is reused, also when it is not the one that stays
     expect(archiveCount(all, 'g', 'lift')).toBe(2);
+    expect(archiveCount(all, 'a', 'lift')).toBe(2);
+  });
+
+  it('finds the General entry a lift keeps', () => {
+    expect(generalOf([ARC, GENERAL], 'a')?.id).toBe('g');
+    expect(generalOf([ARC, BOX], 'a')).toBeUndefined();
+  });
+
+  it('lets a keeper merge only what it covers', () => {
+    const board = entry({ id: 'x', scope: 'board', boardId: 'b-1' });
+    const other = entry({ id: 'y', scope: 'board', boardId: 'b-2' });
+    expect(keeperCovers(GENERAL, [ARC, BOX, board])).toBe(true);
+    expect(keeperCovers(ARC, [entry({ id: 'z' }), board])).toBe(true);
+    expect(keeperCovers(ARC, [BOX])).toBe(false);
+    expect(keeperCovers(ARC, [GENERAL])).toBe(false);
+    expect(keeperCovers(board, [entry({ id: 'w', scope: 'board', boardId: 'b-1' })])).toBe(true);
+    expect(keeperCovers(board, [other])).toBe(false);
+    expect(keeperCovers(board, [ARC])).toBe(false);
   });
 
   it('notices entries that follow a file', () => {
