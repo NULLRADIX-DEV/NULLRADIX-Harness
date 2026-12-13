@@ -411,8 +411,8 @@ mod tests {
         "sdkVersion": "^2.0", "colorScheme": "dark", "slots": [], "permissions": { "network": [] }
     }"#;
 
-    fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
+    fn folder(files: &[(&str, &str)]) -> nullradix_testkit::TestDir {
+        let dir = nullradix_testkit::tempdir();
         for (path, data) in files {
             let target = dir.path().join(path);
             std::fs::create_dir_all(target.parent().unwrap()).unwrap();

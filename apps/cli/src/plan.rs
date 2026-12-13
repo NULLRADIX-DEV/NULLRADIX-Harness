@@ -212,8 +212,8 @@ mod tests {
         }
     }
 
-    fn file(text: &str) -> (tempfile::TempDir, PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
+    fn file(text: &str) -> (nullradix_testkit::TestDir, PathBuf) {
+        let dir = nullradix_testkit::tempdir();
         let path = dir.path().join("plan.json");
         std::fs::write(&path, text).unwrap();
         (dir, path)
@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn a_file_just_above_the_limit_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let exact = dir.path().join("exact.json");
         let pad = " ".repeat(usize::try_from(FILE_MAX_BYTES).unwrap() - 2);
         std::fs::write(&exact, format!("{{{pad}}}")).unwrap();

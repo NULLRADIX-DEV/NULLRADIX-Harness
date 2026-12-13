@@ -21,6 +21,7 @@ nullradix-domain = { path = "crates/domain" }
 nullradix-os = { path = "crates/os" }
 nullradix-runner = { path = "crates/runner" }
 nullradix-store = { path = "crates/store" }
+nullradix-testkit = { path = "crates/testkit" }
 
 anyhow = "1.0.105"
 async-trait = "0.1.92"

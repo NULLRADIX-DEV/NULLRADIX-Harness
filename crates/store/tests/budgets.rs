@@ -21,11 +21,11 @@ struct Fixture {
     ar: Id<Project>,
     account: Id<Account>,
     other: Id<Account>,
-    _dir: tempfile::TempDir,
+    _dir: nullradix_testkit::TestDir,
 }
 
 async fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let path = dir.path().join("nullradix.db");
     let store = Arc::new(Store::open(&path).await.unwrap());
     let options = sqlx::sqlite::SqliteConnectOptions::new()

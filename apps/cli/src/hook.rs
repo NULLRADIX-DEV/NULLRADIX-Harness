@@ -421,7 +421,7 @@ mod tests {
 
     #[test]
     fn env_lines_are_quoted_and_never_override() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let file = dir.path().join("env");
         let variables = BTreeMap::from([
             (String::from("NULLRADIX_SESSION"), String::from("it's 1")),

@@ -211,7 +211,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_cache_keeps_bytes_per_theme_and_refuses_odd_keys() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let cache = FolderAssets::new(dir.path().to_path_buf());
         let key = "ab12";
         assert_eq!(cache.get(&theme(), key).await, None);
@@ -236,7 +236,7 @@ mod tests {
 
     #[tokio::test]
     async fn previews_are_kept_per_source_and_cleared_with_it() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let cache = FolderPreviews::new(dir.path().to_path_buf());
         let (one, two) = (source("aaaaaaaaaaaa"), source("bbbbbbbbbbbb"));
         assert_eq!(cache.get(&one, "ab12").await, None);
@@ -253,7 +253,7 @@ mod tests {
 
     #[tokio::test]
     async fn pruning_removes_the_folders_of_sources_that_are_gone() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let cache = FolderPreviews::new(dir.path().to_path_buf());
         let (kept, gone) = (source("aaaaaaaaaaaa"), source("bbbbbbbbbbbb"));
         cache.put(&kept, "ab12", b"PNG".to_vec()).await.unwrap();
@@ -272,7 +272,7 @@ mod tests {
 
     #[test]
     fn pruning_goes_on_after_a_folder_cannot_be_removed() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         for name in ["aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"] {
             std::fs::create_dir(dir.path().join(name)).unwrap();
         }
@@ -289,7 +289,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_preview_cache_refuses_odd_keys_and_serves_nothing_above_the_cap() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let cache = FolderPreviews::new(dir.path().to_path_buf());
         let one = source("aaaaaaaaaaaa");
         let put = cache.put(&one, "../x", b"PNG".to_vec()).await.unwrap();

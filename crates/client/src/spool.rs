@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn keeps_hooks_once_and_lists_them_oldest_first() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let spool = Spool::in_dir(dir.path());
         assert_eq!(spool.pending().unwrap(), Vec::<PathBuf>::new());
         spool.push(&hook(2)).unwrap();
@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn hooks_of_a_newer_kind_wait_for_a_daemon_that_knows_them() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let spool = Spool::in_dir(dir.path());
         spool.push(&hook(1)).unwrap();
         let path = spool.pending().unwrap().remove(0);
@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn broken_hooks_are_invalid_and_old_leftovers_are_pruned() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let spool = Spool::in_dir(dir.path());
         spool.push(&hook(1)).unwrap();
         let path = spool.pending().unwrap().remove(0);
@@ -244,7 +244,7 @@ mod tests {
 
     #[test]
     fn stale_staging_files_are_removed() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let spool = Spool::in_dir(dir.path());
         spool.push(&hook(1)).unwrap();
         let staging = spool.dir.join("x.json.1.tmp");
@@ -262,7 +262,7 @@ mod tests {
     #[test]
     fn only_the_owner_may_read_the_spool() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let spool = Spool::in_dir(dir.path());
         spool.push(&hook(1)).unwrap();
         let mode = fs::metadata(&spool.dir).unwrap().permissions().mode();
@@ -271,7 +271,7 @@ mod tests {
 
     #[test]
     fn unreadable_files_are_set_aside() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let spool = Spool::in_dir(dir.path());
         spool.push(&hook(1)).unwrap();
         let path = spool.pending().unwrap().remove(0);
@@ -288,7 +288,7 @@ mod tests {
     fn spool_folders_are_private_and_older_open_ones_are_tightened() {
         use std::os::unix::fs::PermissionsExt;
         let mode_of = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        let data = tempfile::tempdir().unwrap();
+        let data = nullradix_testkit::tempdir();
         let spool = Spool::in_dir(data.path());
         let older = data.path().join("spool").join("hooks");
         fs::create_dir_all(&older).unwrap();

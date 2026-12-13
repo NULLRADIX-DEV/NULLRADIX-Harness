@@ -306,7 +306,7 @@ mod tests {
     const STATE: &str = ".nullradix-stage.json";
 
     struct Machine {
-        temp: tempfile::TempDir,
+        temp: nullradix_testkit::TestDir,
         paths: Paths,
         binary: PathBuf,
     }

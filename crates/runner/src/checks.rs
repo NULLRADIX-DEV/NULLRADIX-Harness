@@ -149,7 +149,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_advisory_failure_lets_the_later_checks_run() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         std::fs::create_dir(temp.path().join("web")).unwrap();
         let report = run(&request(
             temp.path(),
@@ -172,7 +172,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_required_check_skips_the_rest() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let report = run(&request(
             temp.path(),
             vec![
@@ -200,7 +200,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_folder_outside_the_worktree_fails_the_check_without_running_it() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let report = run(&request(temp.path(), vec![step("..", "echo x", true)])).await;
         assert_eq!(statuses(&report), [CheckStatus::Failed]);
         assert_eq!(report.results[0].code, None);
@@ -209,7 +209,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_passing_check_records_its_output_and_time() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let report = run(&request(temp.path(), vec![step(".", "echo fine", true)])).await;
         assert_eq!(statuses(&report), [CheckStatus::Passed]);
         assert_eq!(report.results[0].code, Some(0));
@@ -247,7 +247,7 @@ mod tests {
 
     #[tokio::test]
     async fn cancelling_stops_the_checks_without_a_report() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let cancel = CancellationToken::new();
         cancel.cancel();
         let found = LocalChecks::default()
@@ -263,7 +263,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_worktree_on_an_unlisted_share_fails_its_checks_without_running_them() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let mut share = request(
             temp.path(),
             vec![step(".", "echo x", false), step(".", "echo y", true)],

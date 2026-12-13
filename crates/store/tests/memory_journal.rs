@@ -28,11 +28,11 @@ struct Fixture {
     memory: MemoryService,
     store: Arc<Store>,
     clock: Arc<AtomicI64>,
-    _dir: tempfile::TempDir,
+    _dir: nullradix_testkit::TestDir,
 }
 
 async fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let store = Arc::new(Store::open(&dir.path().join("nullradix.db")).await.unwrap());
     let signal = ChangeSignal::new();
     let projects = ProjectService::new(

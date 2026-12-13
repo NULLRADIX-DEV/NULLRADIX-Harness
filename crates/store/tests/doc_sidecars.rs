@@ -13,11 +13,11 @@ async fn store() -> Store {
     Store::in_memory().await.unwrap()
 }
 
-fn root(dir: &tempfile::TempDir) -> String {
+fn root(dir: &nullradix_testkit::TestDir) -> String {
     dir.path().to_str().unwrap().to_owned()
 }
 
-fn put(dir: &tempfile::TempDir, relative: &str, text: &str) {
+fn put(dir: &nullradix_testkit::TestDir, relative: &str, text: &str) {
     let path = dir.path().join(relative);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
@@ -27,17 +27,21 @@ fn doc(path: &str) -> DocPath {
     DocPath::parse(path).unwrap()
 }
 
-fn on_disk(dir: &tempfile::TempDir) -> String {
+fn on_disk(dir: &nullradix_testkit::TestDir) -> String {
     fs::read_to_string(dir.path().join(SIDECAR)).unwrap()
 }
 
-async fn read(dir: &tempfile::TempDir) -> SidecarRead {
+async fn read(dir: &nullradix_testkit::TestDir) -> SidecarRead {
     DocFiles::read_sidecar(&store().await, &root(dir), &doc(DOC))
         .await
         .unwrap()
 }
 
-async fn write(dir: &tempfile::TempDir, text: &str, expected: Option<&str>) -> SidecarWrite {
+async fn write(
+    dir: &nullradix_testkit::TestDir,
+    text: &str,
+    expected: Option<&str>,
+) -> SidecarWrite {
     DocFiles::write_sidecar(
         &store().await,
         &root(dir),
@@ -51,7 +55,7 @@ async fn write(dir: &tempfile::TempDir, text: &str, expected: Option<&str>) -> S
 
 #[tokio::test]
 async fn a_document_without_a_comments_file_reads_as_missing_and_one_with_it_gives_text_and_hash() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(&dir, DOC, "# A\n");
     assert_eq!(read(&dir).await, SidecarRead::Missing);
     let text = "{\"comments\": []}\r\n";
@@ -67,7 +71,7 @@ async fn a_document_without_a_comments_file_reads_as_missing_and_one_with_it_giv
 
 #[tokio::test]
 async fn a_comments_file_over_the_limit_or_without_utf8_or_that_is_a_folder_is_unreadable() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(&dir, DOC, "# A\n");
     put(&dir, SIDECAR, &" ".repeat(SIDECAR_BYTES_MAX + 1));
     assert_eq!(read(&dir).await, SidecarRead::Unreadable);
@@ -82,7 +86,7 @@ async fn a_comments_file_over_the_limit_or_without_utf8_or_that_is_a_folder_is_u
 
 #[tokio::test]
 async fn a_comments_file_is_not_read_for_a_missing_document_or_a_missing_root() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(&dir, SIDECAR, "{}");
     assert_eq!(read(&dir).await, SidecarRead::DocGone);
     let missing = dir.path().join("missing");
@@ -96,7 +100,7 @@ async fn a_comments_file_is_not_read_for_a_missing_document_or_a_missing_root() 
 
 #[tokio::test]
 async fn a_comments_file_is_written_only_over_what_the_writer_read() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(&dir, DOC, "# A\n");
     // a writer that read no file may not replace one that appeared
     assert_eq!(write(&dir, "one", None).await, SidecarWrite::Written);
@@ -119,7 +123,7 @@ async fn a_comments_file_is_written_only_over_what_the_writer_read() {
 
 #[tokio::test]
 async fn a_comments_file_that_is_no_text_is_never_written_over() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(&dir, DOC, "# A\n");
     fs::write(dir.path().join(SIDECAR), [0xff, 0xfe]).unwrap();
     let empty = sidecar_hash("");
@@ -131,7 +135,7 @@ async fn a_comments_file_that_is_no_text_is_never_written_over() {
 
 #[tokio::test]
 async fn a_comments_file_over_the_limit_is_refused_and_one_at_the_limit_is_written() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(&dir, DOC, "# A\n");
     let over = " ".repeat(SIDECAR_BYTES_MAX + 1);
     assert_eq!(write(&dir, &over, None).await, SidecarWrite::TooLarge);
@@ -142,7 +146,7 @@ async fn a_comments_file_over_the_limit_is_refused_and_one_at_the_limit_is_writt
 
 #[tokio::test]
 async fn no_comments_file_is_written_for_a_missing_document_or_root() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     fs::create_dir_all(dir.path().join("docs/adr")).unwrap();
     assert_eq!(write(&dir, "x", None).await, SidecarWrite::DocGone);
     assert!(!dir.path().join(SIDECAR).exists());
@@ -163,7 +167,7 @@ async fn no_comments_file_is_written_for_a_missing_document_or_root() {
 
 #[tokio::test]
 async fn a_scan_gives_the_files_that_exist_in_order_and_stops_when_the_budget_is_spent() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     for name in ["a", "b", "c", "d"] {
         put(&dir, &format!("docs/adr/{name}.md"), "# T\n");
     }
@@ -193,7 +197,7 @@ async fn a_scan_gives_the_files_that_exist_in_order_and_stops_when_the_budget_is
 
 #[tokio::test]
 async fn a_scan_names_a_comments_file_that_cannot_be_read_and_goes_on() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(&dir, "docs/adr/a.md", "# T\n");
     put(&dir, "docs/adr/b.md", "# T\n");
     fs::write(dir.path().join("docs/adr/a.comments.json"), [0xff]).unwrap();
@@ -210,7 +214,7 @@ async fn a_scan_names_a_comments_file_that_cannot_be_read_and_goes_on() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_comments_file_that_is_a_link_is_unreadable_and_never_written_through() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(&dir, DOC, "# A\n");
     put(&dir, "outside.json", "{\"comments\": []}");
     let link = dir.path().join(SIDECAR);
@@ -234,7 +238,7 @@ async fn a_comments_file_that_is_a_link_is_unreadable_and_never_written_through(
 
 #[tokio::test]
 async fn a_comments_file_of_another_letter_case_is_never_read_or_written_over() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(&dir, DOC, "# A\n");
     let other = "docs/adr/A.comments.json";
     put(&dir, other, "other");

@@ -549,7 +549,7 @@ mod tests {
             (422, Some("board-repository-missing"))
         );
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         git(dir.path(), &["init", "-q", "-b", "main"]);
         std::fs::create_dir_all(dir.path().join("docs/adr")).unwrap();
         std::fs::write(
@@ -614,7 +614,10 @@ mod tests {
     const SPEC: &str = "docs/superpowers/specs/a.md";
 
     /// A board whose checkout holds `SPEC`; the answer is the base of its docs routes.
-    async fn board_with_spec(api: &crate::tests::TestApi, dir: &tempfile::TempDir) -> String {
+    async fn board_with_spec(
+        api: &crate::tests::TestApi,
+        dir: &nullradix_testkit::TestDir,
+    ) -> String {
         let project = api.projects.create("ARC", "Arches").await.unwrap();
         let board = api
             .boards
@@ -667,7 +670,7 @@ mod tests {
     #[tokio::test]
     async fn a_section_is_replaced_and_the_answer_is_the_new_document() {
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let base = board_with_spec(&api, &dir).await;
         let get = |url: String| {
             bearer(Request::get(url), &api.token)
@@ -713,7 +716,7 @@ mod tests {
     #[tokio::test]
     async fn a_bad_range_names_the_field_and_a_read_only_document_is_refused() {
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let base = board_with_spec(&api, &dir).await;
         let (_, _, before) = send(
             &api.router,
@@ -775,7 +778,7 @@ mod tests {
     #[tokio::test]
     async fn a_run_or_session_of_an_agent_cannot_write_a_section() {
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let base = board_with_spec(&api, &dir).await;
         let (_, _, before) = send(
             &api.router,
@@ -811,7 +814,7 @@ mod tests {
         use tower::ServiceExt;
 
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let base = board_with_spec(&api, &dir).await;
         std::fs::write(dir.path().join(SPEC), "# A\n").unwrap();
         let hash = nullradix_domain::doc::doc_hash("# A\n");

@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn finds_the_first_extension_in_the_first_folder_that_has_one() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let first = temp.path().join("first");
         let second = temp.path().join("second");
         fs::create_dir_all(&first).unwrap();
@@ -255,7 +255,7 @@ mod tests {
 
     #[test]
     fn empty_and_relative_entries_never_find_a_program() {
-        let cwd = tempfile::tempdir().unwrap();
+        let cwd = nullradix_testkit::tempdir();
         fs::write(cwd.path().join("claude.cmd"), "").unwrap();
         fs::create_dir_all(cwd.path().join("sub")).unwrap();
         fs::write(cwd.path().join("sub").join("claude.cmd"), "").unwrap();
@@ -327,7 +327,7 @@ mod tests {
 
     #[test]
     fn a_timeout_ends_the_script_and_the_program_it_started() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let script = script_with_grandchild(temp.path());
         let marker = temp.path().join("started.txt");
         let runner = thread::spawn(move || run_once_started(&script));
@@ -396,7 +396,7 @@ mod tests {
 
     #[test]
     fn a_configured_command_names_a_file_or_a_program_on_the_path() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let tool = temp.path().join("my-claude.exe");
         fs::write(&tool, "").unwrap();
 

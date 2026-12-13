@@ -172,8 +172,8 @@ mod tests {
     }
 
     /// A config folder with a transcript in its `projects` folder.
-    fn config() -> (tempfile::TempDir, PathBuf, PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
+    fn config() -> (nullradix_testkit::TestDir, PathBuf, PathBuf) {
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("claude");
         let folder = root.join("projects").join("-work-demo");
         fs::create_dir_all(&folder).unwrap();
@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn a_config_folder_added_while_the_guard_lives_is_read_at_once() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("accounts").join("max");
         // not shaped like an encoded working folder; only a listed root allows it
         let folder = root.join("projects").join("plain");
@@ -219,7 +219,7 @@ mod tests {
     #[test]
     fn a_listed_config_folder_counts_and_a_file_beside_projects_does_not() {
         let (_dir, root, file) = config();
-        let other = tempfile::tempdir().unwrap();
+        let other = nullradix_testkit::tempdir();
         let guard = TranscriptGuard::new(vec![other.path().to_path_buf(), root.clone()]);
         assert!(guard.file(&text(&file)).unwrap().is_some());
         let loose = root.join("s.jsonl");

@@ -161,5 +161,7 @@ mod tests {
         assert_eq!(json["secrets"]["status"], "ready");
         assert_eq!(json["secrets"]["cause"], Value::Null);
         assert_eq!(secrets_status(&beside).await.1["status"], "ready");
+        beside.store.close().await;
+        api.store.close().await;
     }
 }

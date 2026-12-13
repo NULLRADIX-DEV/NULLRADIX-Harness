@@ -624,8 +624,8 @@ mod tests {
     }
 
     /// A base commit, a branch with change, new, binary, deleted, renamed files, a commit on main.
-    fn repository() -> (tempfile::TempDir, PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
+    fn repository() -> (nullradix_testkit::TestDir, PathBuf) {
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("repo");
         fs::create_dir_all(&root).unwrap();
         git_in(&root, &["init", "-q", "-b", "main"]);
@@ -951,8 +951,8 @@ mod tests {
     }
 
     /// Main with a base commit; branch ticket/x with the commits "a" and "b"; main is checked out.
-    fn commit_repository() -> (tempfile::TempDir, PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
+    fn commit_repository() -> (nullradix_testkit::TestDir, PathBuf) {
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("repo");
         fs::create_dir_all(&root).unwrap();
         git_in(&root, &["init", "-q", "-b", "main"]);

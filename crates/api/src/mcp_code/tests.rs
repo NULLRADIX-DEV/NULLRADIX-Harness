@@ -636,7 +636,7 @@ async fn a_map_being_rebuilt_failed_or_missing_is_told_in_the_answer() {
         "indexing"
     );
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let project = m.projects.create("NEW", "New").await.unwrap();
     bind_board(&m, project.id(), "Fresh", dir.path()).await;
     for (name, arguments) in [
@@ -778,7 +778,7 @@ async fn bad_arguments_are_tool_errors_naming_the_field() {
 #[tokio::test]
 async fn a_project_with_several_repositories_answers_per_repository() {
     let m = mapped().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let project = m.project.parse::<Id<Project>>().unwrap();
     let (second, root) = bind_board(&m, project, "Second", dir.path()).await;
     let other = rust_file(
@@ -832,7 +832,7 @@ async fn a_project_with_several_repositories_answers_per_repository() {
 #[tokio::test]
 async fn a_project_with_more_repositories_than_the_bound_searches_the_first_ones() {
     let m = mapped().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let project = m.project.parse::<Id<Project>>().unwrap();
     for at in 0..8 {
         bind_board(&m, project, &format!("Repo{at}"), dir.path()).await;
@@ -961,7 +961,7 @@ fn many_folders(prefix: &str, count: usize) -> Vec<IndexedFile> {
 #[tokio::test]
 async fn a_cursor_belongs_to_one_repository_and_following_the_hints_visits_every_folder_once() {
     let m = mapped_with(many_folders("a", 60)).await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let project = m.project.parse::<Id<Project>>().unwrap();
     let (second, root) = bind_board(&m, project, "Second", dir.path()).await;
     build_map(&m, second, &root, &many_folders("b", 60)).await;
@@ -1026,7 +1026,7 @@ async fn a_cursor_belongs_to_one_repository_and_following_the_hints_visits_every
 #[tokio::test]
 async fn an_answer_that_leaves_a_repository_out_names_it() {
     let m = mapped_with(many_folders("a", 60)).await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let project = m.project.parse::<Id<Project>>().unwrap();
     let (second, root) = bind_board(&m, project, "Second", dir.path()).await;
     build_map(&m, second, &root, &many_folders("b", 3)).await;
@@ -1045,7 +1045,7 @@ async fn an_answer_that_leaves_a_repository_out_names_it() {
     assert_eq!(page["structuredContent"]["repositories"][1]["shown"], false);
     // a search that has no room for the second repository says so too
     let bulk = mapped_with(bulk_files(260)).await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let project = bulk.project.parse::<Id<Project>>().unwrap();
     let (other, root) = bind_board(&bulk, project, "Second", dir.path()).await;
     build_map(&bulk, other, &root, &bulk_files(3)).await;
@@ -1066,7 +1066,7 @@ async fn an_answer_that_leaves_a_repository_out_names_it() {
 #[tokio::test]
 async fn a_cursor_needs_its_repository_when_the_project_has_several() {
     let m = mapped().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let project = m.project.parse::<Id<Project>>().unwrap();
     let (second, root) = bind_board(&m, project, "Second", dir.path()).await;
     build_map(&m, second, &root, &many_folders("b", 2)).await;

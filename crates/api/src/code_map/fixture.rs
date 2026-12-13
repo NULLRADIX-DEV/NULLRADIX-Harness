@@ -192,7 +192,7 @@ pub(crate) struct Mapped {
     pub(crate) project: String,
     pub(crate) repository: Id<Repository>,
     pub(crate) root: String,
-    _dir: tempfile::TempDir,
+    _dir: nullradix_testkit::TestDir,
 }
 
 impl Deref for Mapped {
@@ -289,7 +289,7 @@ pub(crate) async fn build_map(
 
 pub(crate) async fn mapped_with(extra: Vec<IndexedFile>) -> Mapped {
     let api = test_api().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let (project, repository, root) = bind(&api, "ARC", "Arches", dir.path()).await;
     let mut all = files();
     all.extend(extra);

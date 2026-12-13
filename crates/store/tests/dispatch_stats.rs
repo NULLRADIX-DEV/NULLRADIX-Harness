@@ -138,11 +138,11 @@ struct Fixture {
     clock: Arc<ManualClock>,
     raw: Raw,
     boards: [Board; 2],
-    _dir: tempfile::TempDir,
+    _dir: nullradix_testkit::TestDir,
 }
 
 async fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let path = dir.path().join("nullradix.db");
     let store = Arc::new(Store::open(&path).await.unwrap());
     let raw = Raw::open(&path).await;

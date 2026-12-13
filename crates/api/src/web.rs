@@ -133,7 +133,7 @@ mod tests {
 
     #[tokio::test]
     async fn serves_the_ui_with_a_spa_fallback_and_security_headers() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         fs::write(dir.path().join("index.html"), "<html>shell</html>").unwrap();
         fs::create_dir(dir.path().join("assets")).unwrap();
         fs::write(dir.path().join("assets").join("app.js"), "console.log(1)").unwrap();
@@ -190,7 +190,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_revalidated_asset_keeps_its_cached_policy() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         fs::write(dir.path().join("index.html"), "<html>shell</html>").unwrap();
         fs::create_dir(dir.path().join("assets")).unwrap();
         fs::write(dir.path().join("assets").join("app.js"), "console.log(1)").unwrap();
@@ -241,7 +241,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_import_map_is_allowed_by_its_hash_and_nothing_else_is() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         fs::write(dir.path().join("index.html"), page(IMPORT_MAP)).unwrap();
         fs::create_dir(dir.path().join("assets")).unwrap();
         fs::write(dir.path().join("assets").join("app.js"), "console.log(1)").unwrap();
@@ -300,7 +300,7 @@ mod tests {
 
     #[tokio::test]
     async fn api_paths_never_fall_back_to_the_ui() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         fs::write(dir.path().join("index.html"), "<html>shell</html>").unwrap();
         let api = test_api_with_web(Some(dir.path().to_path_buf())).await;
         let (status, headers, _) = get(&api.router, "/api/v2/anything").await;

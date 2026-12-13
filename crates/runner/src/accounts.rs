@@ -231,7 +231,7 @@ mod tests {
 
     #[tokio::test]
     async fn creates_the_folder_of_a_new_account_below_the_root() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folders = folders(temp.path());
         let slug = AccountSlug::parse("max").unwrap();
         let dir = folders.create(&slug).await.unwrap();
@@ -243,7 +243,7 @@ mod tests {
 
     #[tokio::test]
     async fn typed_folders_must_be_absolute_and_exist() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folders = folders(temp.path());
         let relative = folders
             .check(&ConfigDir::parse("profiles/work").unwrap())
@@ -264,7 +264,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_tilde_stands_for_the_home_folder() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folders = folders(temp.path());
         std::fs::create_dir_all(temp.path().join("home/.mcacc/work")).unwrap();
         let tilde = ConfigDir::parse("~/.mcacc/work").unwrap();
@@ -280,7 +280,7 @@ mod tests {
 
     #[test]
     fn transcripts_may_be_read_from_every_account_folder() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folders = folders(temp.path());
         let base = vec![temp.path().join("home/.claude")];
         let accounts = [
@@ -302,7 +302,7 @@ mod tests {
     }
     #[test]
     fn keys_ignore_trailing_slashes() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folders = folders(temp.path());
         let plain = typed(temp.path());
         let slashed = ConfigDir::parse(&format!("{}/", temp.path().display())).unwrap();
@@ -311,7 +311,7 @@ mod tests {
 
     #[test]
     fn only_folders_below_the_root_are_owned() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folders = folders(temp.path());
         let root = temp.path().join("accounts");
         assert!(folders.owns(&typed(&root.join("max"))));
@@ -325,7 +325,7 @@ mod tests {
 
     #[tokio::test]
     async fn removes_an_owned_folder_with_its_content_and_nothing_else() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folders = folders(temp.path());
         let slug = AccountSlug::parse("max").unwrap();
         let dir = folders.create(&slug).await.unwrap();
@@ -352,7 +352,7 @@ mod tests {
     #[tokio::test]
     async fn account_folders_are_private_and_older_open_ones_are_tightened() {
         use std::os::unix::fs::PermissionsExt;
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folders = folders(temp.path());
         let root = temp.path().join("accounts");
         let old = root.join("max");
@@ -375,7 +375,7 @@ mod tests {
 
     #[tokio::test]
     async fn network_and_device_folders_are_refused_without_touching_them() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folders = folders(temp.path());
         for text in [
             "//server/share/claude",
@@ -402,7 +402,7 @@ mod tests {
     #[test]
     fn a_refused_folder_has_a_key_from_its_text_alone() {
         assert_eq!(textual_key(" \\\\srv\\x\\ "), "//srv/x");
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let dir = ConfigDir::parse("\\\\srv\\x\\").unwrap();
         assert_eq!(folders(temp.path()).key(&dir), "//srv/x");
     }
@@ -410,7 +410,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_share_is_refused_while_its_folder_exists_unless_its_host_is_listed() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let existing = temp.path().join("claude");
         std::fs::create_dir_all(&existing).unwrap();
         // two leading slashes name a host to the check and the first folder to this system
@@ -433,7 +433,7 @@ mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn a_folder_without_a_drive_is_relative() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let error = folders(temp.path())
             .check(&ConfigDir::parse("\\folder").unwrap())
             .await

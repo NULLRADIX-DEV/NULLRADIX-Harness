@@ -1670,7 +1670,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_folder_of_an_account_added_after_the_start_is_read_at_once() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let signal = ChangeSignal::new();
         let accounts = accounts(temp.path(), &signal).await;
         let folders = LocalAccountFolders::new(temp.path().join("accounts"));
@@ -1701,7 +1701,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_runner_of_the_dev_profile_enables_the_dev_plugin_in_its_worktrees() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let root = temp.path().join("arches");
         fs::create_dir_all(&root).unwrap();
         for args in [
@@ -1757,7 +1757,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_roots_are_private_and_older_open_ones_are_tightened() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let paths = Paths::below(temp.path());
         for old in [&paths.data, &paths.logs, &paths.data.join("runs")] {
             fs::create_dir_all(old).unwrap();
@@ -1774,7 +1774,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_new_database_and_its_wal_files_are_private() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let path = temp.path().join("nullradix.db");
         private_database(&path).unwrap();
         assert_eq!(mode_of(&path), 0o600);
@@ -1789,7 +1789,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn the_database_files_of_an_older_install_are_tightened() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let path = temp.path().join("nullradix.db");
         // an open store keeps its wal files, like a killed daemon
         let store = Store::open(&path).await.unwrap();
@@ -1810,7 +1810,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_plugin_refresh_gets_the_accounts_the_customizations_and_the_claude_command() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let signal = ChangeSignal::new();
         let accounts = accounts(temp.path(), &signal).await;
         accounts.create("Max", None, None).await.unwrap();

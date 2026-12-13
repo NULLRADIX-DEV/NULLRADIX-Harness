@@ -291,7 +291,7 @@ mod tests {
     }
 
     /// A board whose checkout holds `SPEC`; the answer is the base of its docs routes and its id.
-    async fn board_with_spec(api: &TestApi, dir: &tempfile::TempDir) -> (String, String) {
+    async fn board_with_spec(api: &TestApi, dir: &nullradix_testkit::TestDir) -> (String, String) {
         let project = api.projects.create("ARC", "Arches").await.unwrap();
         let board = api
             .boards
@@ -353,7 +353,7 @@ mod tests {
     #[tokio::test]
     async fn agents_cannot_start_or_cancel_a_question_draft() {
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (base, _) = board_with_spec(&api, &dir).await;
         for context in [in_run, in_session] {
             let (status, problem) = call(
@@ -384,7 +384,7 @@ mod tests {
     #[tokio::test]
     async fn the_body_the_document_and_the_run_are_checked() {
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (base, _) = board_with_spec(&api, &dir).await;
         let url = format!("{base}/question-drafts");
         for body in [json!({ "path": SPEC, "extra": true }), json!({})] {
@@ -441,7 +441,7 @@ mod tests {
     #[tokio::test]
     async fn a_token_cannot_start_a_run_labelled_like_a_question_draft() {
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (_, board) = board_with_spec(&api, &dir).await;
         let run = json!({
             "label": format!("question-draft {board} {SPEC}"),
@@ -459,7 +459,7 @@ mod tests {
     #[tokio::test]
     async fn a_token_reads_a_question_draft_and_a_finished_one_cannot_be_cancelled() {
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (base, board) = board_with_spec(&api, &dir).await;
         // the test runner cannot start anything, so the run is recorded as failed
         std::fs::create_dir_all(api.runs_dir.path().join("drafts")).unwrap();
@@ -491,7 +491,7 @@ mod tests {
     #[tokio::test]
     async fn a_body_over_the_limit_is_refused_and_one_at_the_limit_is_read() {
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (base, _) = board_with_spec(&api, &dir).await;
         let url = format!("{base}/question-drafts");
         let body = |size: usize| {

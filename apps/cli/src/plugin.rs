@@ -622,7 +622,7 @@ mod tests {
 
     #[test]
     fn a_copy_of_the_same_size_with_other_bytes_is_not_the_same_file() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let from = binary(dir.path(), b"aaaa");
         let other = dir.path().join("other");
         fs::write(&other, b"aaab").unwrap();
@@ -675,7 +675,7 @@ mod tests {
 
     #[test]
     fn the_memory_server_is_staged_with_the_profile_and_home_of_the_install() {
-        let base = tempfile::tempdir().unwrap();
+        let base = nullradix_testkit::tempdir();
         let home = base.path().join("home");
         for (profile, flag, home) in [
             (Profile::Release, "release", None),
@@ -737,7 +737,7 @@ mod tests {
 
     #[test]
     fn hooks_carry_the_home_the_install_ran_with() {
-        let base = tempfile::tempdir().unwrap();
+        let base = nullradix_testkit::tempdir();
         let home = base.path().join("with space");
         let files = render(Profile::Dev, "0.1.5", Some(&home), &[]).unwrap();
         let hooks: Value =
@@ -785,7 +785,7 @@ mod tests {
 
     #[test]
     fn the_binary_is_placed_whole_and_leaves_no_staging_file() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let binary = binary(temp.path(), b"binary one");
         let root = temp.path().join("plugin");
 
@@ -802,7 +802,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn stale_removal_never_follows_a_symlinked_folder() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let binary = binary(temp.path(), b"binary one");
         let root = temp.path().join("plugin");
         stage(&root, Profile::Release, &binary, None, &[], 1000, false).unwrap();
@@ -843,7 +843,7 @@ mod tests {
 
     #[test]
     fn staging_twice_changes_nothing_and_keeps_the_version() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let binary = binary(temp.path(), b"binary one");
         let root = temp.path().join("plugin");
 
@@ -862,7 +862,7 @@ mod tests {
 
     #[test]
     fn a_new_binary_or_edited_file_gets_a_new_version_and_stale_files_go() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let binary = binary(temp.path(), b"binary one");
         let root = temp.path().join("plugin");
         let first = stage(&root, Profile::Release, &binary, None, &[], 1000, false).unwrap();
@@ -887,7 +887,7 @@ mod tests {
 
     #[test]
     fn a_dry_run_reports_the_changes_and_writes_nothing() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let binary = binary(temp.path(), b"binary one");
         let root = temp.path().join("plugin");
 
@@ -957,7 +957,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_customized_skill_is_staged_and_changes_the_version_only_when_it_changes() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let binary = binary(temp.path(), b"binary one");
         let root = temp.path().join("plugin");
         let plain = stage(&root, Profile::Release, &binary, None, &[], 1000, false).unwrap();
@@ -1049,7 +1049,7 @@ mod tests {
 
     #[test]
     fn moving_a_byte_between_path_and_content_changes_the_hash() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let binary = binary(temp.path(), b"b");
         let one = [("ab".to_owned(), "c".to_owned())];
         let two = [("a".to_owned(), "bc".to_owned())];
@@ -1088,7 +1088,7 @@ mod tests {
         let old: State = serde_json::from_str(r#"{"hash":1,"version":"0.3.5"}"#).unwrap();
         assert_eq!(old.binary, None);
 
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let binary = binary(temp.path(), b"binary one");
         let root = temp.path().join("plugin");
         stage(&root, Profile::Release, &binary, None, &[], 1000, false).unwrap();
@@ -1099,7 +1099,7 @@ mod tests {
 
     #[test]
     fn a_plugin_counts_as_ours_only_with_the_state_and_the_folder() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let binary = binary(temp.path(), b"binary one");
         let root = temp.path().join("plugin");
         assert!(staged_by_us(&root, Profile::Release).is_none());
@@ -1114,7 +1114,7 @@ mod tests {
 
     #[test]
     fn only_one_staging_holds_the_lock_at_a_time() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let held = lock(temp.path(), || {}).unwrap();
         let other = fs::File::options()
             .write(true)
@@ -1132,7 +1132,7 @@ mod tests {
 
     #[test]
     fn a_replacement_sweeps_the_leftovers_of_its_own_program_only() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let to = temp.path().join(BINARY);
         let new = binary(temp.path(), b"new");
         fs::write(&to, b"old").unwrap();
@@ -1150,7 +1150,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_program_that_runs_is_renamed_aside_and_swept_once_it_ends() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let to = temp.path().join(BINARY);
         let system = std::env::var_os("SystemRoot").unwrap();
         let program = Path::new(&system).join("System32").join("sort.exe");
@@ -1180,7 +1180,7 @@ mod tests {
 
     #[test]
     fn a_busy_lock_is_announced_once_and_then_waited_for() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let held = lock(temp.path(), || panic!("nobody held it")).unwrap();
         let (told, wait) = std::sync::mpsc::channel();
         let data = temp.path().to_path_buf();
@@ -1196,7 +1196,7 @@ mod tests {
 
     #[test]
     fn the_sweep_of_the_staged_folder_removes_what_was_set_aside() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let bin = temp.path().join("nullradix/bin");
         fs::create_dir_all(&bin).unwrap();
         let leftover = bin.join(format!("{BINARY}{ASIDE}3"));

@@ -392,7 +392,7 @@ async fn table_scans(path: &std::path::Path, seen: &BTreeSet<String>) -> Vec<Str
 #[tokio::test]
 async fn board_reads_and_writes_find_their_rows_through_indexes() {
     let _turn = TURN.lock().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let board = board(dir.path()).await;
     let statements = recorder();
     statements.take();
@@ -412,7 +412,7 @@ async fn board_reads_and_writes_find_their_rows_through_indexes() {
 #[tokio::test]
 async fn the_newest_keys_of_every_project_are_read_without_sorting_the_whole_table() {
     let _turn = TURN.lock().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let board = board(dir.path()).await;
     let statements = recorder();
     statements.take();
@@ -455,7 +455,7 @@ async fn the_newest_keys_of_every_project_are_read_without_sorting_the_whole_tab
 #[tokio::test]
 async fn creating_a_ticket_seeks_open_titles_by_board_and_folded_title() {
     let _turn = TURN.lock().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let board = board(dir.path()).await;
     let statements = recorder();
     statements.take();
@@ -494,7 +494,7 @@ async fn creating_a_ticket_seeks_open_titles_by_board_and_folded_title() {
 #[tokio::test]
 async fn opening_the_store_finds_unfolded_titles_without_a_table_scan() {
     let _turn = TURN.lock().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let board = board(dir.path()).await;
     board.store.close().await;
     let statements = recorder();
@@ -513,7 +513,7 @@ async fn opening_the_store_finds_unfolded_titles_without_a_table_scan() {
 #[tokio::test]
 async fn the_labels_of_every_board_are_read_from_the_label_index_alone() {
     let _turn = TURN.lock().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let board = board(dir.path()).await;
     let statements = recorder();
     statements.take();
@@ -591,7 +591,7 @@ async fn assert_indexed(path: &std::path::Path, seen: Vec<String>, reads: &[&str
 #[tokio::test]
 async fn questions_are_read_by_project_and_by_id_through_indexes() {
     let _turn = TURN.lock().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let board = board(dir.path()).await;
     let questions = QuestionService::new(
         board.store.clone(),
@@ -679,7 +679,7 @@ async fn questions_are_read_by_project_and_by_id_through_indexes() {
 #[tokio::test]
 async fn deleting_a_ticket_reads_the_questions_naming_it_in_one_query_through_indexes() {
     let _turn = TURN.lock().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let board = board(dir.path()).await;
     let questions = QuestionService::new(
         board.store.clone(),
@@ -828,7 +828,7 @@ async fn seed_sessions(board: &Board) -> Sessions {
 #[tokio::test]
 async fn sessions_are_read_by_repository_ticket_and_id_through_indexes() {
     let _turn = TURN.lock().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let board = board(dir.path()).await;
     let Sessions { repository, ticket } = seed_sessions(&board).await;
     let statements = recorder();
@@ -900,7 +900,7 @@ async fn plans_of(
 #[tokio::test]
 async fn every_session_and_favorite_is_read_in_index_order_without_a_sort() {
     let _turn = TURN.lock().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let board = board(dir.path()).await;
     seed_sessions(&board).await;
     let statements = recorder();
@@ -942,7 +942,7 @@ async fn every_session_and_favorite_is_read_in_index_order_without_a_sort() {
 #[tokio::test]
 async fn favorites_are_read_by_repository_and_id_through_indexes() {
     let _turn = TURN.lock().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let board = board(dir.path()).await;
     let Sessions { repository, .. } = seed_sessions(&board).await;
     let statements = recorder();
@@ -975,7 +975,7 @@ async fn favorites_are_read_by_repository_and_id_through_indexes() {
 #[tokio::test]
 async fn notes_are_read_by_board_and_number_through_indexes() {
     let _turn = TURN.lock().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let board = board(dir.path()).await;
     let store = board.store.clone();
     let tickets = Arc::new(TicketService::new(
@@ -1050,7 +1050,7 @@ async fn notes_are_read_by_board_and_number_through_indexes() {
 #[tokio::test]
 async fn single_rows_and_one_projects_boards_are_read_through_indexes() {
     let _turn = TURN.lock().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let board = board(dir.path()).await;
     let store = board.store.clone();
     let statements = recorder();
@@ -1094,7 +1094,7 @@ async fn single_rows_and_one_projects_boards_are_read_through_indexes() {
 #[tokio::test]
 async fn the_spend_of_each_scope_is_read_through_its_run_index() {
     let _turn = TURN.lock().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let board = board(dir.path()).await;
     let store = board.store.clone();
     let (from, until) = (Timestamp::from_millis(0), Timestamp::from_millis(1_000));
@@ -1212,7 +1212,7 @@ async fn seed_code_map(path: &std::path::Path, store: &Store) -> CodeIndexId {
 #[tokio::test]
 async fn the_folder_graph_is_read_through_the_indexes_of_the_map() {
     let _turn = TURN.lock().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let path = dir.path().join("nullradix.db");
     let store = Store::open(&path).await.unwrap();
     let index = seed_code_map(&path, &store).await;
@@ -1263,7 +1263,7 @@ async fn the_folder_graph_is_read_through_the_indexes_of_the_map() {
 #[tokio::test]
 async fn the_costs_are_read_by_creation_time_or_by_ticket_through_an_index() {
     let _turn = TURN.lock().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let path = dir.path().join("nullradix.db");
     let store = Store::open(&path).await.unwrap();
     let statements = recorder();

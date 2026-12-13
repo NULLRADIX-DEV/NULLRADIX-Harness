@@ -648,7 +648,7 @@ mod tests {
     }
 
     /// A board with `SPEC` and the glossary; the answer is the base of its comment routes.
-    async fn board_with_spec(api: &TestApi, dir: &tempfile::TempDir) -> String {
+    async fn board_with_spec(api: &TestApi, dir: &nullradix_testkit::TestDir) -> String {
         let project = api.projects.create("ARC", "Arches").await.unwrap();
         let board = api
             .boards
@@ -717,7 +717,7 @@ mod tests {
     #[tokio::test]
     async fn a_comment_is_created_listed_read_edited_resolved_reopened_and_deleted() {
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let base = board_with_spec(&api, &dir).await;
 
         let request = with_body(&api, Request::post(&base), &comment("  Why?  "));
@@ -826,7 +826,7 @@ mod tests {
     #[tokio::test]
     async fn bad_input_names_its_field_and_unknown_things_are_refused() {
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let base = board_with_spec(&api, &dir).await;
         for (change, field) in [
             (json!({ "text": " " }), "text"),
@@ -880,7 +880,7 @@ mod tests {
     #[tokio::test]
     async fn a_comment_can_be_added_to_the_read_only_glossary() {
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let base = board_with_spec(&api, &dir).await;
         let mut body = comment("a word is missing");
         body["path"] = "GLOSSARY.md".into();
@@ -894,7 +894,7 @@ mod tests {
     #[tokio::test]
     async fn a_run_or_session_of_an_agent_cannot_create_edit_reopen_or_delete_but_can_resolve() {
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let base = board_with_spec(&api, &dir).await;
         let made = created(&api, &base, "q").await;
         let id = made["id"].as_str().unwrap().to_owned();
@@ -953,7 +953,7 @@ mod tests {
     #[tokio::test]
     async fn an_agent_is_refused_before_its_body_or_query_is_read() {
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let base = board_with_spec(&api, &dir).await;
         let made = created(&api, &base, "q").await;
         let id = made["id"].as_str().unwrap().to_owned();
@@ -1016,7 +1016,7 @@ mod tests {
     #[tokio::test]
     async fn an_agent_resolves_under_the_label_of_its_run_else_claude() {
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let base = board_with_spec(&api, &dir).await;
         let run = run_labelled(&api, "Work on ARC-0007").await;
         let long = run_labelled(&api, &"w".repeat(150)).await;
@@ -1067,7 +1067,7 @@ mod tests {
     #[tokio::test]
     async fn a_body_over_the_limit_is_refused_before_it_is_read_and_a_big_quote_is_cut() {
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let base = board_with_spec(&api, &dir).await;
         let mut body = comment("x");
         body["quote"] = "q".repeat(super::COMMENT_BODY_MAX).into();

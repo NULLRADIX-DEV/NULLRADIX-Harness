@@ -167,7 +167,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_resumed_and_a_restored_worktree_have_the_plugin() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (root, path) = setup(dir.path());
         assert_eq!(
             ensure(&request(&root, &path), Some(crate::plugin::tests::ID))
@@ -188,7 +188,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_listed_worktree_of_the_branch_is_left_alone() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (root, path) = setup(dir.path());
         fs::write(path.join("work.txt"), "unsaved").unwrap();
         let ensured = ensure(&request(&root, &path), None).await.unwrap();
@@ -198,7 +198,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_removed_folder_comes_back_on_the_same_branch() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (root, path) = setup(dir.path());
         let tip = git_sync(&root, &["rev-parse", "refs/heads/ticket/a"]);
         fs::remove_dir_all(&path).unwrap();
@@ -212,7 +212,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_worktree_removed_through_git_comes_back_too() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (root, path) = setup(dir.path());
         git_sync(&root, &["worktree", "remove", "--force", &text(&path)]);
         let ensured = ensure(&request(&root, &path), None).await.unwrap();
@@ -222,7 +222,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_empty_leftover_folder_is_deleted() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (root, path) = setup(dir.path());
         git_sync(&root, &["worktree", "remove", "--force", &text(&path)]);
         fs::create_dir_all(&path).unwrap();
@@ -233,7 +233,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_leftover_with_files_moves_aside_under_the_first_free_name() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (root, path) = setup(dir.path());
         for round in ["rest", "rest-2"] {
             git_sync(&root, &["worktree", "remove", "--force", &text(&path)]);
@@ -254,7 +254,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_folder_of_something_else_is_a_mismatch_and_stays_untouched() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (root, path) = setup(dir.path());
         git_sync(&root, &["worktree", "remove", "--force", &text(&path)]);
         // a repository of its own in the place
@@ -277,7 +277,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_missing_branch_changes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (root, path) = setup(dir.path());
         git_sync(&root, &["worktree", "remove", "--force", &text(&path)]);
         git_sync(&root, &["branch", "-D", "ticket/a"]);
@@ -288,7 +288,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_branch_checked_out_elsewhere_is_a_git_failure() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (root, path) = setup(dir.path());
         let elsewhere = dir.path().join("elsewhere");
         fs::rename(&path, &elsewhere).unwrap();

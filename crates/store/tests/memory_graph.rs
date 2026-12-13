@@ -32,11 +32,11 @@ struct Fixture {
     signal: ChangeSignal,
     project: Id<Project>,
     board: Id<Board>,
-    _dir: tempfile::TempDir,
+    _dir: nullradix_testkit::TestDir,
 }
 
 async fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let store = Arc::new(Store::open(&dir.path().join("nullradix.db")).await.unwrap());
     let signal = ChangeSignal::new();
     let projects = ProjectService::new(
@@ -452,7 +452,7 @@ async fn sync_folder(fx: &Fixture, dir: &Path) {
 #[tokio::test]
 async fn files_of_a_source_link_by_stem_name_and_relative_path() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(
         dir.path(),
         "guide/start.md",
@@ -640,7 +640,7 @@ async fn an_entry_deleted_while_the_graph_is_read_stays_a_node_without_reference
 #[tokio::test]
 async fn a_link_to_an_archived_file_does_not_fall_back_to_a_title_nor_count_as_broken() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(
         dir.path(),
         "docs/one.md",

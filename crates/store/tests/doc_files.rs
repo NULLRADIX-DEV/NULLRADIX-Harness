@@ -13,11 +13,11 @@ async fn store() -> Store {
     Store::in_memory().await.unwrap()
 }
 
-fn root(dir: &tempfile::TempDir) -> String {
+fn root(dir: &nullradix_testkit::TestDir) -> String {
     dir.path().to_str().unwrap().to_owned()
 }
 
-fn put(dir: &tempfile::TempDir, relative: &str, text: &str) {
+fn put(dir: &nullradix_testkit::TestDir, relative: &str, text: &str) {
     let path = dir.path().join(relative);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
@@ -53,7 +53,7 @@ fn make_dir_link(target: &Path, link: &Path) {
     assert!(made.status.success(), "{made:?}");
 }
 
-fn age(dir: &tempfile::TempDir, relative: &str, seconds: u64) {
+fn age(dir: &nullradix_testkit::TestDir, relative: &str, seconds: u64) {
     let file = fs::File::options()
         .write(true)
         .open(dir.path().join(relative))
@@ -64,7 +64,7 @@ fn age(dir: &tempfile::TempDir, relative: &str, seconds: u64) {
 
 #[tokio::test]
 async fn every_group_is_listed_and_everything_else_is_left_out() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(
         &dir,
         "docs/superpowers/specs/2026-01-02-login-design.md",
@@ -101,8 +101,8 @@ async fn every_group_is_listed_and_everything_else_is_left_out() {
 
 #[tokio::test]
 async fn a_linked_folder_is_not_listed_and_not_read() {
-    let dir = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
+    let outside = nullradix_testkit::tempdir();
     put(&outside, "secret.md", "# Secret");
     put(&outside, "superpowers/specs/deep.md", "# Deep");
     fs::create_dir_all(dir.path().join("docs/superpowers")).unwrap();
@@ -126,8 +126,8 @@ async fn a_linked_folder_is_not_listed_and_not_read() {
 
 #[tokio::test]
 async fn a_linked_parent_of_the_folders_is_not_followed() {
-    let dir = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
+    let outside = nullradix_testkit::tempdir();
     put(&outside, "adr/a.md", "# A");
     make_dir_link(outside.path(), &dir.path().join("docs"));
     let store = store().await;
@@ -144,8 +144,8 @@ async fn a_linked_parent_of_the_folders_is_not_followed() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_linked_file_is_not_listed_and_not_read() {
-    let dir = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
+    let outside = nullradix_testkit::tempdir();
     put(&outside, "secret.md", "# Secret");
     put(&dir, "docs/adr/real.md", "# Real");
     fs::create_dir_all(dir.path().join("docs/adr")).unwrap();
@@ -176,8 +176,8 @@ async fn a_linked_file_is_not_listed_and_not_read() {
 #[tokio::test]
 #[ignore = "creating a file symlink needs the symlink privilege of Windows"]
 async fn a_linked_file_is_not_listed_and_not_read() {
-    let dir = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
+    let outside = nullradix_testkit::tempdir();
     put(&outside, "secret.md", "# Secret");
     put(&dir, "docs/adr/real.md", "# Real");
     std::os::windows::fs::symlink_file(
@@ -199,7 +199,7 @@ async fn a_linked_file_is_not_listed_and_not_read() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_folder_of_another_case_is_not_the_folder() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(&dir, "Docs/adr/a.md", "# A");
     put(&dir, "docs/ADR/b.md", "# B");
     put(&dir, "glossary.md", "# G");
@@ -216,8 +216,8 @@ async fn a_folder_of_another_case_is_not_the_folder() {
 
 #[tokio::test]
 async fn a_root_that_is_gone_a_file_or_a_link_is_missing() {
-    let dir = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
+    let outside = nullradix_testkit::tempdir();
     put(&outside, "GLOSSARY.md", "# G");
     put(&dir, "file", "x");
     make_dir_link(outside.path(), &dir.path().join("linked"));
@@ -241,7 +241,7 @@ async fn a_root_that_is_gone_a_file_or_a_link_is_missing() {
 
 #[tokio::test]
 async fn many_documents_are_read_in_one_go_and_the_unreadable_are_left_out() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(&dir, "docs/adr/a.md", "# A");
     put(&dir, "docs/adr/c.md", "# C");
     std::fs::write(dir.path().join("docs/adr/b.md"), [0xff, b'b']).unwrap();
@@ -258,7 +258,7 @@ async fn many_documents_are_read_in_one_go_and_the_unreadable_are_left_out() {
 
 #[tokio::test]
 async fn names_that_are_no_markdown_are_not_listed_whatever_they_are() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(&dir, "docs/adr/a.md", "# A");
     put(&dir, "docs/adr/notes.txt", "n");
     put(&dir, "docs/adr/md", "n");
@@ -270,7 +270,7 @@ async fn names_that_are_no_markdown_are_not_listed_whatever_they_are() {
 #[cfg(windows)]
 #[tokio::test]
 async fn a_document_asked_for_in_another_letter_case_is_gone() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(&dir, "docs/adr/a.md", "# A");
     let store = store().await;
     assert_eq!(
@@ -283,7 +283,7 @@ async fn a_document_asked_for_in_another_letter_case_is_gone() {
 
 #[tokio::test]
 async fn more_documents_than_the_limit_list_the_newest() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     for number in 0..=DOCS_MAX {
         put(
             &dir,
@@ -303,7 +303,7 @@ async fn more_documents_than_the_limit_list_the_newest() {
 
 #[tokio::test]
 async fn exactly_the_limit_of_documents_is_not_truncated() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     for number in 0..DOCS_MAX {
         put(&dir, &format!("docs/adr/a{number:04}.md"), "# T");
     }
@@ -314,7 +314,7 @@ async fn exactly_the_limit_of_documents_is_not_truncated() {
 
 #[tokio::test]
 async fn a_document_over_the_limit_is_listed_with_its_size_but_not_read() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let limit = "a".repeat(DOC_BYTES_MAX);
     put(&dir, "docs/adr/limit.md", &limit);
     put(&dir, "docs/adr/big.md", &format!("{limit}b"));
@@ -339,7 +339,7 @@ async fn a_document_over_the_limit_is_listed_with_its_size_but_not_read() {
 
 #[tokio::test]
 async fn a_file_that_is_no_text_is_neither_listed_nor_read() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     fs::create_dir_all(dir.path().join("docs/adr")).unwrap();
     fs::write(dir.path().join("docs/adr/binary.md"), [0xff, 0xfe, b'a']).unwrap();
     put(&dir, "docs/adr/text.md", "# Text");
@@ -356,7 +356,7 @@ async fn a_file_that_is_no_text_is_neither_listed_nor_read() {
 
 #[tokio::test]
 async fn a_folder_named_like_a_document_is_neither_listed_nor_read() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     fs::create_dir_all(dir.path().join("docs/adr/folder.md")).unwrap();
     let store = store().await;
     let listing = DocFiles::list(&store, &root(&dir)).await.unwrap();
@@ -371,7 +371,7 @@ async fn a_folder_named_like_a_document_is_neither_listed_nor_read() {
 
 #[tokio::test]
 async fn a_read_gives_the_text_and_the_time_of_the_file() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(&dir, "docs/adr/a.md", "\u{feff}# A\r\nline\r\n");
     age(&dir, "docs/adr/a.md", 5);
     let store = store().await;
@@ -392,13 +392,13 @@ async fn a_read_gives_the_text_and_the_time_of_the_file() {
     );
 }
 
-fn bytes(dir: &tempfile::TempDir, relative: &str) -> Vec<u8> {
+fn bytes(dir: &nullradix_testkit::TestDir, relative: &str) -> Vec<u8> {
     fs::read(dir.path().join(relative)).unwrap()
 }
 
 #[tokio::test]
 async fn a_write_puts_exactly_the_text_in_place_and_reports_the_time_of_the_file() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(&dir, "docs/adr/a.md", "old");
     put(&dir, "docs/adr/b.md", "other");
     let store = store().await;
@@ -430,7 +430,7 @@ async fn a_write_puts_exactly_the_text_in_place_and_reports_the_time_of_the_file
 
 #[tokio::test]
 async fn the_hash_is_over_the_text_without_bom_and_with_lf_line_ends() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(&dir, "docs/adr/a.md", "\u{feff}a\r\nb\r\n");
     let written = DocFiles::write(
         &store().await,
@@ -447,7 +447,7 @@ async fn the_hash_is_over_the_text_without_bom_and_with_lf_line_ends() {
 
 #[tokio::test]
 async fn a_write_after_the_file_changed_is_stale_and_leaves_what_the_other_writer_left() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(&dir, "docs/adr/a.md", "old");
     let read = doc_hash("old");
     put(&dir, "docs/adr/a.md", "edited elsewhere");
@@ -466,7 +466,7 @@ async fn a_write_after_the_file_changed_is_stale_and_leaves_what_the_other_write
 
 #[tokio::test]
 async fn a_file_that_grew_past_the_limit_or_is_no_text_any_more_is_stale() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     fs::create_dir_all(dir.path().join("docs/adr")).unwrap();
     fs::write(
         dir.path().join("docs/adr/big.md"),
@@ -492,8 +492,8 @@ async fn a_file_that_grew_past_the_limit_or_is_no_text_any_more_is_stale() {
 
 #[tokio::test]
 async fn a_write_to_a_file_that_is_gone_or_a_folder_or_a_link_writes_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
+    let outside = nullradix_testkit::tempdir();
     put(&outside, "adr/secret.md", "secret");
     fs::create_dir_all(dir.path().join("docs/adr/folder.md")).unwrap();
     fs::create_dir_all(dir.path().join("docs/superpowers")).unwrap();
@@ -526,8 +526,8 @@ async fn a_write_to_a_file_that_is_gone_or_a_folder_or_a_link_writes_nothing() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_write_to_a_linked_file_leaves_its_target() {
-    let dir = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
+    let outside = nullradix_testkit::tempdir();
     put(&outside, "secret.md", "secret");
     fs::create_dir_all(dir.path().join("docs/adr")).unwrap();
     std::os::unix::fs::symlink(
@@ -550,8 +550,8 @@ async fn a_write_to_a_linked_file_leaves_its_target() {
 
 #[tokio::test]
 async fn a_write_below_a_root_that_is_gone_or_a_link_is_root_missing() {
-    let dir = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
+    let outside = nullradix_testkit::tempdir();
     put(&outside, "docs/adr/a.md", "old");
     make_dir_link(outside.path(), &dir.path().join("linked"));
     let store = store().await;
@@ -572,7 +572,7 @@ async fn a_write_below_a_root_that_is_gone_or_a_link_is_root_missing() {
 
 #[tokio::test]
 async fn the_head_is_cut_at_the_title_limit_on_a_character_boundary() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     put(
         &dir,
         "docs/adr/a.md",

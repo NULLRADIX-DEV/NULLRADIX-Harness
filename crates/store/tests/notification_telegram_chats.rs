@@ -45,11 +45,11 @@ struct Fixture {
     store: Arc<Store>,
     vault: Arc<SecretVault>,
     signal: ChangeSignal,
-    _dir: tempfile::TempDir,
+    _dir: nullradix_testkit::TestDir,
 }
 
 async fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let store = Arc::new(Store::open(&dir.path().join("nullradix.db")).await.unwrap());
     Fixture {
         vault: memory_vault(store.clone()),

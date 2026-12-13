@@ -299,7 +299,7 @@ mod tests {
 
     #[test]
     fn a_swap_into_a_place_without_a_database_settles_as_swapped_and_keeps_nothing() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let database = dir.path().join("nullradix.db");
         let staged = dir.path().join("restore.db");
         write(&staged, "new");
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn a_stray_log_never_reaches_a_database_restored_into_an_empty_place() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let database = dir.path().join("nullradix.db");
         let staged = dir.path().join("restore.db");
         write(&staged, "new");
@@ -333,7 +333,7 @@ mod tests {
 
     #[test]
     fn a_failed_open_after_a_swap_into_an_empty_place_leaves_it_empty() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let database = dir.path().join("nullradix.db");
         let staged = dir.path().join("restore.db");
         write(&staged, "new");
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn a_swap_moves_the_old_file_with_its_log_and_finishing_drops_both() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let database = dir.path().join("nullradix.db");
         let staged = dir.path().join("restore.db");
         write(&database, "old");
@@ -382,7 +382,7 @@ mod tests {
 
     #[test]
     fn a_swap_refuses_to_start_over_an_unsettled_one() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let database = dir.path().join("nullradix.db");
         let staged = dir.path().join("restore.db");
         write(&database, "restored");
@@ -398,7 +398,7 @@ mod tests {
 
     #[test]
     fn a_failing_second_move_puts_the_old_database_and_its_log_back() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let database = dir.path().join("nullradix.db");
         write(&database, "old");
         write(&wal_of(&database), "old log");
@@ -413,7 +413,7 @@ mod tests {
     #[test]
     fn swapping_back_waits_for_a_handle_that_closes_a_moment_later() {
         use std::os::windows::fs::OpenOptionsExt;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let database = dir.path().join("nullradix.db");
         let staged = dir.path().join("restore.db");
         write(&database, "old");
@@ -437,7 +437,7 @@ mod tests {
 
     #[test]
     fn swapping_back_brings_the_old_files_and_drops_the_new_ones() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let database = dir.path().join("nullradix.db");
         let staged = dir.path().join("restore.db");
         write(&database, "old");
@@ -453,7 +453,7 @@ mod tests {
 
     #[test]
     fn a_crash_between_the_log_and_the_file_moves_brings_the_log_back() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let database = dir.path().join("nullradix.db");
         write(&database, "old");
         write(&marker_of(&database), "keep\nnote");
@@ -469,7 +469,7 @@ mod tests {
 
     #[test]
     fn a_leftover_aside_without_a_marker_is_dropped_and_the_database_stays() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let database = dir.path().join("nullradix.db");
         write(&database, "live");
         write(&aside_of(&database), "stale");
@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn a_crash_before_the_new_file_arrived_puts_the_old_one_back() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let database = dir.path().join("nullradix.db");
         write(&marker_of(&database), "drop\nfrom a crash");
         write(&aside_of(&database), "old");
@@ -502,7 +502,7 @@ mod tests {
 
     #[test]
     fn a_crash_after_the_swap_leaves_the_decision_to_the_open() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let database = dir.path().join("nullradix.db");
         let staged = dir.path().join("restore.db");
         write(&database, "old");
@@ -521,7 +521,7 @@ mod tests {
     #[test]
     fn a_kept_old_database_survives_a_crash_at_every_step() {
         // after the swap: settling finds it swapped, finishing keeps the old file
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let database = dir.path().join("nullradix.db");
         let staged = dir.path().join("restore.db");
         write(&database, "unopenable");
@@ -541,7 +541,7 @@ mod tests {
         );
         // a crash while keeping, before or after the move: the start finishes it
         for moved in [false, true] {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = nullradix_testkit::tempdir();
             let database = dir.path().join("nullradix.db");
             let kept = beside(&database, REPLACED);
             write(&database, "new");
@@ -564,7 +564,7 @@ mod tests {
             assert!(!swap_marked(&database).unwrap());
         }
         // a crash before the move: the old file comes back
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let database = dir.path().join("nullradix.db");
         write(&marker_of(&database), "keep\nnote");
         write(&aside_of(&database), "unopenable");
@@ -577,7 +577,7 @@ mod tests {
 
     #[test]
     fn keeping_never_replaces_an_earlier_kept_database() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let database = dir.path().join("nullradix.db");
         let earlier = beside(&database, REPLACED);
         write(&earlier, "first kept");
@@ -595,7 +595,7 @@ mod tests {
 
     #[test]
     fn a_marker_without_an_aside_means_the_old_database_never_moved() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let database = dir.path().join("nullradix.db");
         write(&database, "old");
         write(&marker_of(&database), "drop\nnote");

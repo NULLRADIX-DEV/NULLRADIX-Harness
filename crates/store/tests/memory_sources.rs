@@ -40,7 +40,7 @@ struct Fixture {
     board: Id<Board>,
     raw: sqlx::SqlitePool,
     signal: ChangeSignal,
-    _dir: tempfile::TempDir,
+    _dir: nullradix_testkit::TestDir,
 }
 
 /// Reads through the store, but the first read waits until the test lets it go.
@@ -194,7 +194,7 @@ impl Fixture {
 }
 
 async fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let path = dir.path().join("nullradix.db");
     let store = Arc::new(Store::open(&path).await.unwrap());
     let raw = sqlx::sqlite::SqlitePoolOptions::new()
@@ -346,7 +346,7 @@ async fn patch(fx: &Fixture, record: &MemoryRecord, patch: MemoryPatch) -> Memor
 #[tokio::test]
 async fn a_doc_repo_becomes_doc_entries_without_git_and_node_modules() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# Alpha\nText\n");
     write(dir.path(), "sub/b.md", "no heading\n");
     write(dir.path(), ".git/c.md", "git\n");
@@ -377,7 +377,7 @@ async fn a_doc_repo_becomes_doc_entries_without_git_and_node_modules() {
 #[tokio::test]
 async fn a_skills_source_is_stored_read_back_and_makes_doc_entries() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "review/SKILL.md", "# Review\nSteps\n");
     let source = add(&fx, "skills", dir.path()).await;
     assert_eq!(source.source.record().kind, MemorySourceKind::Skills);
@@ -395,7 +395,7 @@ async fn a_skills_source_is_stored_read_back_and_makes_doc_entries() {
 #[tokio::test]
 async fn a_changed_file_replaces_title_and_body_but_keeps_what_the_person_set() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# Old\nold body\n");
     let source = add(&fx, "doc-repo", dir.path()).await;
     sync(&fx, &source).await;
@@ -436,7 +436,7 @@ async fn a_changed_file_replaces_title_and_body_but_keeps_what_the_person_set() 
 #[tokio::test]
 async fn a_vanished_file_archives_its_entry_and_a_returning_file_revives_it() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# A\nbody\n");
     write(dir.path(), "b.md", "# B\nbody\n");
     let source = add(&fx, "doc-repo", dir.path()).await;
@@ -463,7 +463,7 @@ async fn a_vanished_file_archives_its_entry_and_a_returning_file_revives_it() {
 #[tokio::test]
 async fn an_entry_the_person_archived_stays_archived_while_its_file_is_there() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# A\nbody\n");
     let source = add(&fx, "doc-repo", dir.path()).await;
     sync(&fx, &source).await;
@@ -488,7 +488,7 @@ async fn an_entry_the_person_archived_stays_archived_while_its_file_is_there() {
 #[tokio::test]
 async fn a_claude_md_makes_an_always_rule_that_the_person_may_switch_off() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "CLAUDE.md", "# Project rules\nBe kind.\n");
     let path = dir.path().join("CLAUDE.md");
     let source = add(&fx, "claude-md", &path).await;
@@ -520,7 +520,7 @@ async fn a_claude_md_makes_an_always_rule_that_the_person_may_switch_off() {
 #[tokio::test]
 async fn claude_memory_reads_memory_folders_skips_indexes_and_maps_types() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let root = dir.path().join("projects");
     write(&root, "proj1/memory/MEMORY.md", "# Index\n- [a](a.md)\n");
     write(
@@ -564,7 +564,7 @@ async fn claude_memory_reads_memory_folders_skips_indexes_and_maps_types() {
 #[tokio::test]
 async fn more_than_the_file_cap_stops_the_sync_and_archives_nothing() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     for n in 0..=SOURCE_FILES_MAX {
         write(dir.path(), &format!("f{n:04}.md"), &format!("text {n}\n"));
     }
@@ -586,7 +586,7 @@ async fn more_than_the_file_cap_stops_the_sync_and_archives_nothing() {
 #[tokio::test]
 async fn a_truncated_walk_never_archives_entries() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     for n in 0..SOURCE_FILES_MAX {
         write(dir.path(), &format!("f{n:04}.md"), "x\n");
     }
@@ -605,7 +605,7 @@ async fn a_truncated_walk_never_archives_entries() {
 #[tokio::test]
 async fn a_file_over_256_kib_is_skipped_and_counted_and_one_at_the_limit_is_read() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let filler = |size: usize| format!("# T\n{}", "x".repeat(size - 4));
     write(dir.path(), "fits.md", &filler(SOURCE_FILE_BYTES_MAX));
     write(dir.path(), "big.md", &filler(SOURCE_FILE_BYTES_MAX + 1));
@@ -628,7 +628,7 @@ async fn a_file_over_256_kib_is_skipped_and_counted_and_one_at_the_limit_is_read
 #[tokio::test]
 async fn files_failing_the_entry_rules_are_skipped_and_counted() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "ok.md", "# Fine\n");
     write(dir.path(), "control.md", "bell \u{7} inside\n");
     write(dir.path(), "blank.md", "  \n\n");
@@ -642,7 +642,7 @@ async fn files_failing_the_entry_rules_are_skipped_and_counted() {
 #[tokio::test]
 async fn a_missing_folder_leaves_an_error_and_archives_nothing() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "docs/a.md", "# A\n");
     let docs = dir.path().join("docs");
     let source = add(&fx, "doc-repo", &docs).await;
@@ -670,7 +670,7 @@ async fn a_missing_folder_leaves_an_error_and_archives_nothing() {
 #[tokio::test]
 async fn a_folder_given_as_the_one_file_and_a_file_given_as_a_folder_say_so() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# A\n");
     let as_file = add(&fx, "claude-md", dir.path()).await;
     let outcome = sync(&fx, &as_file).await;
@@ -685,7 +685,7 @@ async fn a_folder_given_as_the_one_file_and_a_file_given_as_a_folder_say_so() {
 #[tokio::test]
 async fn sources_validate_their_input_and_refuse_a_second_one_for_a_path() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     for (kind, path, field, code) in [
         (
             "doc-repo",
@@ -751,7 +751,7 @@ async fn sources_validate_their_input_and_refuse_a_second_one_for_a_path() {
 #[tokio::test]
 async fn sources_take_project_and_board_scopes_by_key_and_id() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let mut project = input("doc-repo", &dir.path().join("p"));
     project.scope = ScopeInput {
         scope: String::from("project"),
@@ -798,7 +798,7 @@ async fn sources_take_project_and_board_scopes_by_key_and_id() {
 #[tokio::test]
 async fn new_entries_of_a_source_take_its_scope() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# A\n");
     let mut scoped = input("doc-repo", dir.path());
     scoped.scope = ScopeInput {
@@ -817,7 +817,7 @@ async fn new_entries_of_a_source_take_its_scope() {
 #[tokio::test]
 async fn editing_and_deleting_a_source_are_guarded_by_its_version() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# A\n");
     let source = add(&fx, "doc-repo", dir.path()).await;
     let id = source.source.id().to_string();
@@ -847,7 +847,7 @@ async fn editing_and_deleting_a_source_are_guarded_by_its_version() {
     assert_eq!(stale.code(), "version-conflict");
     let stale_delete = fx.sources.delete(&PERSON, &id, version).await.unwrap_err();
     assert_eq!(stale_delete.code(), "version-conflict");
-    let other = tempfile::tempdir().unwrap();
+    let other = nullradix_testkit::tempdir();
     let second = add(&fx, "doc-repo", other.path()).await;
     let clash = fx
         .sources
@@ -874,7 +874,7 @@ async fn editing_and_deleting_a_source_are_guarded_by_its_version() {
 #[tokio::test]
 async fn deleting_a_source_keeps_its_entries_as_plain_entries() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# A\nbody\n");
     let source = add(&fx, "doc-repo", dir.path()).await;
     sync(&fx, &source).await;
@@ -898,7 +898,7 @@ async fn agents_may_not_touch_sources_sync_export_or_import() {
     let agent = MemoryActor::Agent {
         writer: Some(String::from("run:r1")),
     };
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let id = "00000000-0000-0000-0000-000000000001";
     let denied = [
         fx.sources.list(&agent).await.map(|_| ()),
@@ -924,7 +924,7 @@ async fn agents_may_not_touch_sources_sync_export_or_import() {
 #[tokio::test]
 async fn an_edit_during_a_sync_keeps_the_persons_fields_and_the_files_text() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# Old\nold\n");
     let source = add(&fx, "doc-repo", dir.path()).await;
     sync(&fx, &source).await;
@@ -969,7 +969,7 @@ async fn an_edit_during_a_sync_keeps_the_persons_fields_and_the_files_text() {
 #[tokio::test]
 async fn an_archive_during_a_sync_survives_a_changed_file() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# Old\nold\n");
     let source = add(&fx, "doc-repo", dir.path()).await;
     sync(&fx, &source).await;
@@ -999,7 +999,7 @@ async fn an_archive_during_a_sync_survives_a_changed_file() {
 #[tokio::test]
 async fn an_edit_during_a_sync_survives_the_archiving_of_a_vanished_file() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# A\n");
     write(dir.path(), "b.md", "# B\n");
     let source = add(&fx, "doc-repo", dir.path()).await;
@@ -1037,7 +1037,7 @@ async fn an_edit_during_a_sync_survives_the_archiving_of_a_vanished_file() {
 #[tokio::test]
 async fn a_person_archiving_before_the_sync_archives_leaves_no_marker() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# A\n");
     write(dir.path(), "b.md", "# B\n");
     let source = add(&fx, "doc-repo", dir.path()).await;
@@ -1077,7 +1077,7 @@ async fn a_person_archiving_before_the_sync_archives_leaves_no_marker() {
 #[tokio::test]
 async fn deleting_the_source_during_a_sync_stops_it_without_writing_entries() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# A\n");
     let source = add(&fx, "doc-repo", dir.path()).await;
     let gate = Gated::new(fx.store.clone());
@@ -1103,9 +1103,9 @@ async fn deleting_the_source_during_a_sync_stops_it_without_writing_entries() {
 #[tokio::test]
 async fn sync_all_syncs_every_source_and_skips_none_that_fail() {
     let fx = fixture().await;
-    let good = tempfile::tempdir().unwrap();
+    let good = nullradix_testkit::tempdir();
     write(good.path(), "a.md", "# A\n");
-    let gone = tempfile::tempdir().unwrap();
+    let gone = nullradix_testkit::tempdir();
     let missing = gone.path().join("missing");
     add(&fx, "doc-repo", &missing).await;
     let source = add(&fx, "doc-repo", good.path()).await;
@@ -1122,7 +1122,7 @@ async fn sync_all_syncs_every_source_and_skips_none_that_fail() {
 #[tokio::test]
 async fn the_store_lists_what_it_holds_of_a_sources_files() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# A\n");
     let source = add(&fx, "doc-repo", dir.path()).await;
     sync(&fx, &source).await;
@@ -1138,7 +1138,7 @@ async fn the_store_lists_what_it_holds_of_a_sources_files() {
 #[tokio::test]
 async fn a_restored_gone_entry_stays_until_its_file_returns_and_goes_again() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# A\nbody\n");
     let source = add(&fx, "doc-repo", dir.path()).await;
     sync(&fx, &source).await;
@@ -1224,7 +1224,7 @@ fn partial(fx: &Fixture) -> (Arc<Partial>, Arc<MemorySourceService>) {
 #[tokio::test]
 async fn a_walk_that_could_not_read_everything_archives_nothing_and_says_so() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# A\n");
     let source = add(&fx, "doc-repo", dir.path()).await;
     let (files, service) = partial(&fx);
@@ -1250,7 +1250,7 @@ async fn a_walk_that_could_not_read_everything_archives_nothing_and_says_so() {
 #[tokio::test]
 async fn a_sync_failing_inside_leaves_its_error_on_the_source() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# A\n");
     let source = add(&fx, "doc-repo", dir.path()).await;
     let (files, service) = partial(&fx);
@@ -1289,7 +1289,7 @@ fn spawn_sync(
 #[tokio::test]
 async fn a_source_that_shows_as_synced_takes_the_next_sync() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(
         dir.path(),
         "a.md",
@@ -1319,7 +1319,7 @@ async fn a_source_that_shows_as_synced_takes_the_next_sync() {
 #[tokio::test]
 async fn a_sync_late_to_record_never_overwrites_the_record_of_a_later_one() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(
         dir.path(),
         "a.md",
@@ -1356,7 +1356,7 @@ async fn a_sync_late_to_record_never_overwrites_the_record_of_a_later_one() {
 #[tokio::test]
 async fn a_new_source_is_added_at_once_and_synced_on_its_own() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(
         dir.path(),
         "a.md",
@@ -1488,7 +1488,7 @@ async fn kept_entry(fx: &Fixture, dir: &Path) -> (SourceView, MemoryRecord) {
 #[tokio::test]
 async fn a_kept_entry_whose_file_is_back_but_too_large_follows_the_file_again() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let (source, _) = kept_entry(&fx, dir.path()).await;
     write(
         dir.path(),
@@ -1507,7 +1507,7 @@ async fn a_kept_entry_whose_file_is_back_but_too_large_follows_the_file_again() 
 #[tokio::test]
 async fn a_kept_entry_whose_file_is_back_but_not_a_valid_entry_follows_the_file_again() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let (source, _) = kept_entry(&fx, dir.path()).await;
     write(dir.path(), "a.md", "bell \u{7} inside\n");
     assert_eq!(sync(&fx, &source).await.report.skipped, 1);
@@ -1519,7 +1519,7 @@ async fn a_kept_entry_whose_file_is_back_but_not_a_valid_entry_follows_the_file_
 #[tokio::test]
 async fn a_listed_file_that_is_gone_when_read_leaves_the_sync_incomplete() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     write(dir.path(), "a.md", "# A\n");
     write(dir.path(), "b.md", "# B\n");
     let source = add(&fx, "doc-repo", dir.path()).await;
@@ -1643,7 +1643,7 @@ impl MemoryRepository for Counting {
 #[tokio::test]
 async fn a_sync_opens_no_write_for_a_kept_entry_whose_file_is_still_missing() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let (source, _) = kept_entry(&fx, dir.path()).await;
     let counting = Arc::new(Counting {
         inner: fx.store.clone(),
@@ -1670,7 +1670,7 @@ async fn a_sync_opens_no_write_for_a_kept_entry_whose_file_is_still_missing() {
 async fn a_new_source_answers_with_the_counts_of_its_creation_not_of_its_first_sync() {
     let fx = fixture().await;
     for round in 0..20 {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         for name in ["a", "b", "c"] {
             write(
                 dir.path(),
@@ -1709,7 +1709,7 @@ async fn a_new_source_answers_with_the_counts_of_its_creation_not_of_its_first_s
 #[tokio::test]
 async fn a_file_with_a_secret_is_skipped_counted_and_its_entry_stays_as_it_was() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let secret = ["ghp", "_", "R7kP2mXq9LzV4nB8tWc1YdF6hJsA3eGu0oIx"].concat();
     write(dir.path(), "a.md", "# Alpha\nSafe text\n");
     write(dir.path(), "b.md", "# Beta\nAlso safe\n");
@@ -1770,7 +1770,7 @@ async fn a_file_with_a_secret_is_skipped_counted_and_its_entry_stays_as_it_was()
 #[tokio::test]
 async fn a_sync_reads_why_how_description_and_origin_and_a_changed_file_replaces_them() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let first = "---\nname: Heredocs\ndescription: Escapes go through files\ntype: feedback\n\
                  originSessionId: 7f3e-aa\n---\nUse Edit for backslashes.\n\n**Why:** shells \
                  unescape them.\n\n**How to apply:** any edit with a backslash.\n";
@@ -1813,7 +1813,7 @@ async fn a_sync_reads_why_how_description_and_origin_and_a_changed_file_replaces
 #[tokio::test]
 async fn a_file_with_a_secret_in_its_why_is_skipped_and_counted() {
     let fx = fixture().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let secret = ["ghp", "_", "R7kP2mXq9LzV4nB8tWc1YdF6hJsA3eGu0oIx"].concat();
     write(
         dir.path(),

@@ -120,7 +120,7 @@ impl<'a> MakeWriter<'a> for Captured {
 
 #[tokio::test]
 async fn a_run_token_is_not_plaintext_in_the_database_file_and_the_key_store_holds_only_the_key() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let path = dir.path().join("nullradix.db");
     let store = Arc::new(Store::open(&path).await.unwrap());
     let keys = Arc::new(MemorySecretStore::new());

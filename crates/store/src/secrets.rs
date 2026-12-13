@@ -681,7 +681,7 @@ mod tests {
 
     #[tokio::test]
     async fn rows_from_before_the_migration_read_as_claude_and_the_default_stays() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let path = dir.path().join("nullradix.db");
         let pool = SqlitePoolOptions::new()
             .max_connections(1)

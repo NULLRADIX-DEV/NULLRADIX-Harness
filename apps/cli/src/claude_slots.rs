@@ -198,7 +198,7 @@ mod tests {
     }
 
     struct Setup {
-        _dir: tempfile::TempDir,
+        _dir: nullradix_testkit::TestDir,
         root: PathBuf,
         store: Arc<Store>,
         themes: Arc<ThemeService>,
@@ -206,7 +206,7 @@ mod tests {
     }
 
     async fn setup() -> Setup {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().to_path_buf();
         let store = Arc::new(Store::in_memory().await.unwrap());
         let signal = ChangeSignal::new();

@@ -197,7 +197,7 @@ struct Fixture {
     project: Id<Project>,
     person: Actor,
     board: Id<nullradix_domain::Board>,
-    dir: tempfile::TempDir,
+    dir: nullradix_testkit::TestDir,
 }
 
 fn docs_service(
@@ -253,7 +253,7 @@ async fn fixture() -> Fixture {
         )
         .await
         .unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let files = Arc::new(Mapped {
         inner: store.clone(),
         real: dir.path().to_str().unwrap().to_owned(),

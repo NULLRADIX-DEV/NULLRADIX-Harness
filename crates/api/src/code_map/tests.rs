@@ -95,7 +95,7 @@ async fn a_map_being_built_or_failed_or_missing_says_so() {
     assert_eq!(found["items"][0]["symbols"].as_array().unwrap().len(), 1);
 
     // a repository the worker has not reached has no map and answers nothing
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let (other, _, _) = fixture::bind(&m, "NEW", "Fresh", dir.path()).await;
     for tail in [
         "/symbols?q=helper",
@@ -1093,7 +1093,7 @@ async fn a_session_starting_in_a_placed_repository_is_told_about_the_tools() {
 async fn a_session_is_told_no_map_where_there_is_none_to_ask() {
     let m = mapped().await;
     // outside every repository
-    let outside = tempfile::tempdir().unwrap();
+    let outside = nullradix_testkit::tempdir();
     let outside = outside.path().to_string_lossy().replace('\\', "/");
     placed_session(&m, "o-1", &outside).await;
     assert_eq!(
@@ -1101,7 +1101,7 @@ async fn a_session_is_told_no_map_where_there_is_none_to_ask() {
         None
     );
     // a repository the worker has not reached
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let (_, _, root) = fixture::bind(&m, "NEW", "Fresh", dir.path()).await;
     placed_session(&m, "f-1", &root).await;
     assert_eq!(
@@ -1113,7 +1113,7 @@ async fn a_session_is_told_no_map_where_there_is_none_to_ask() {
 /// Two repositories for the project of the fixture, the second with a map of its own.
 async fn two_repositories() -> Mapped {
     let m = mapped().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let project = m
         .project
         .parse::<nullradix_domain::Id<nullradix_domain::Project>>()
@@ -1265,7 +1265,7 @@ async fn the_graph_leads_from_the_folder_referred_to_to_the_one_referring() {
 #[tokio::test]
 async fn a_repository_without_a_map_has_an_empty_graph() {
     let m = mapped().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let (other, _, _) = fixture::bind(&m, "NEW", "Fresh", dir.path()).await;
     let (status, graph) = get(&m, &format!("/api/v1/projects/{other}/code-map/graph")).await;
     assert_eq!(status, 200, "{graph}");

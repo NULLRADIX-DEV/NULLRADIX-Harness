@@ -1489,14 +1489,17 @@ mod tests {
     }
 
     /// A git repository below a folder with a non-ASCII name, bound to a board of project `key`.
-    async fn repository_of_project(api: &TestApi, key: &str) -> (tempfile::TempDir, String) {
+    async fn repository_of_project(
+        api: &TestApi,
+        key: &str,
+    ) -> (nullradix_testkit::TestDir, String) {
         let project = api.projects.create(key, key).await.unwrap();
         let board = api
             .boards
             .create(project.id(), "Main", &api.person)
             .await
             .unwrap();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let repository = dir.path().join("\u{c4}rch\u{e9}s");
         std::fs::create_dir_all(repository.join("src")).unwrap();
         let init = std::process::Command::new("git")
