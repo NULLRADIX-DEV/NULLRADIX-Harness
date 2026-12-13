@@ -16,6 +16,7 @@ mod launch;
 mod local;
 mod log_scan;
 mod login_process;
+mod memory_backup;
 mod merge;
 mod notify;
 mod oauth_refresh;
@@ -36,6 +37,7 @@ pub use claude_login::LocalClaudeLogins;
 pub use detached::LocalDetached;
 pub use local::{LocalRunner, SupervisorCommand};
 pub use login_process::LocalLoginRunner;
+pub use memory_backup::LocalMemoryBackup;
 pub use merge::LocalMergeGit;
 pub use notify::{
     CurlPost, DiscordChannel, NtfyChannel, Post, PostAnswer, PostRequest, TelegramChannel,

@@ -38,7 +38,9 @@ use nullradix_app::images::ImageService;
 use nullradix_app::inbox::InboxService;
 use nullradix_app::known_values::KnownValueService;
 use nullradix_app::login::LoginService;
-use nullradix_app::memory::{MemoryService, SyncAndPrune, USAGE_FLUSH_INTERVAL};
+use nullradix_app::memory::{
+    BackupParts, MemoryBackupService, MemoryService, SyncAndPrune, USAGE_FLUSH_INTERVAL,
+};
 use nullradix_app::memory_sources::{
     BoardTargets, Discovery as SourceDiscovery, DiscoveryEnvironment, MemorySourceService,
     SYNC_INTERVAL, spawn_schedule as spawn_source_schedule,
@@ -451,6 +453,19 @@ async fn serve(
         SYNC_INTERVAL,
     );
     let usage_flush = memory.spawn_usage_flush(shutdown.clone(), USAGE_FLUSH_INTERVAL);
+    let memory_backup = Arc::new(MemoryBackupService::new(BackupParts {
+        memory: memory.clone(),
+        sources: Arc::new(store.clone()),
+        folder: Arc::new(nullradix_runner::LocalMemoryBackup),
+        store: Arc::new(store.clone()),
+        feed: Arc::new(store.clone()),
+        clock: Arc::new(SystemClock),
+        signal: signal.clone(),
+        data_dir: config.paths.data.to_string_lossy().into_owned(),
+        host: backup_host(),
+        ids: backup_ids(),
+    }));
+    let backup_schedule = memory_backup.spawn(shutdown.clone());
     let memory_usage = memory.clone();
     let docs = Arc::new(nullradix_app::docs::DocsService::new(
         board.boards.clone(),
@@ -570,6 +585,7 @@ async fn serve(
         backups: backups.clone(),
         memory: memory.clone(),
         memory_sources,
+        memory_backup,
         code_query,
         search: Arc::new(nullradix_app::search::SearchService::new(
             Arc::new(store.clone()),
@@ -624,6 +640,9 @@ async fn serve(
     }
     if source_schedule.await.is_err() {
         tracing::warn!("the memory source schedule ended badly");
+    }
+    if backup_schedule.await.is_err() {
+        tracing::warn!("the memory backup ended badly");
     }
     // writes the counted use once more, so it must end before the store closes
     if usage_flush.await.is_err() {
@@ -1611,6 +1630,35 @@ pub(crate) fn lock_profile(data: &Path) -> anyhow::Result<File> {
         Err(TryLockError::Error(error)) => {
             Err(error).with_context(|| format!("cannot lock {}", path.display()))
         }
+    }
+}
+
+/// Hands out the id the environment names, for a backup branch that has to read the same twice.
+struct FixedId(uuid::Uuid);
+
+impl nullradix_app::IdGenerator for FixedId {
+    fn next_uuid(&self) -> uuid::Uuid {
+        self.0
+    }
+}
+
+/// The computer name of the memory backup; debug builds take `NULLRADIX_BACKUP_HOST` (tests).
+fn backup_host() -> String {
+    std::env::var("NULLRADIX_BACKUP_HOST")
+        .ok()
+        .filter(|_| cfg!(debug_assertions))
+        .unwrap_or_else(nullradix_os::host_name)
+}
+
+/// The ids of the memory backup: random; debug builds take `NULLRADIX_BACKUP_ID` (tests).
+fn backup_ids() -> Arc<dyn nullradix_app::IdGenerator> {
+    let fixed = std::env::var("NULLRADIX_BACKUP_ID")
+        .ok()
+        .filter(|_| cfg!(debug_assertions))
+        .and_then(|text| uuid::Uuid::parse_str(&text).ok());
+    match fixed {
+        Some(id) => Arc::new(FixedId(id)),
+        None => Arc::new(UuidV7Generator),
     }
 }
 

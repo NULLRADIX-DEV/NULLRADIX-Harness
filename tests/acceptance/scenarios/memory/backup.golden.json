@@ -1,0 +1,1124 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a General rule",
+    "request": {
+      "body": {
+        "body": "No filler.",
+        "kind": "rule",
+        "title": "Answer short"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "No filler.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-2>",
+        "kind": "rule",
+        "origin": "person",
+        "projectId": null,
+        "projectKey": null,
+        "proposedBy": null,
+        "scope": "global",
+        "state": "active",
+        "tags": [],
+        "title": "Answer short",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a project fact",
+    "request": {
+      "body": {
+        "body": "The daemon picks a free port.",
+        "kind": "knowledge",
+        "project": "ARC",
+        "scope": "project",
+        "title": "Ports"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "The daemon picks a free port.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-3>",
+        "kind": "knowledge",
+        "origin": "person",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "proposedBy": null,
+        "scope": "project",
+        "state": "active",
+        "tags": [],
+        "title": "Ports",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-3>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a project fact that is archived later",
+    "request": {
+      "body": {
+        "body": "Dropped.",
+        "kind": "knowledge",
+        "project": "ARC",
+        "scope": "project",
+        "title": "Old idea"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "Dropped.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-4>",
+        "kind": "knowledge",
+        "origin": "person",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "proposedBy": null,
+        "scope": "project",
+        "state": "active",
+        "tags": [],
+        "title": "Old idea",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 1
+      },
+      "location": "/api/v1/memory/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "name": "archive it",
+    "request": {
+      "body": {
+        "version": 1
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-4>/archive"
+    },
+    "response": {
+      "json": {
+        "always": false,
+        "boardId": null,
+        "body": "Dropped.",
+        "createdAt": "<TIME>",
+        "decidedAt": null,
+        "decisionNote": null,
+        "id": "<ID-4>",
+        "kind": "knowledge",
+        "origin": "person",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "proposedBy": null,
+        "scope": "project",
+        "state": "archived",
+        "tags": [],
+        "title": "Old idea",
+        "updatedAt": "<TIME>",
+        "validFrom": null,
+        "validUntil": null,
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "nothing is set up yet",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/backup"
+    },
+    "response": {
+      "json": {
+        "settings": {
+          "enabled": false,
+          "path": null,
+          "push": false,
+          "remote": "origin"
+        },
+        "status": {
+          "lastCommit": null,
+          "lastRunAt": null,
+          "pending": false
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a backup without a folder is refused",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/backup/run"
+    },
+    "response": {
+      "json": {
+        "code": "memory-backup-invalid",
+        "detail": "name a folder first",
+        "errors": [
+          {
+            "field": "path",
+            "message": "name a folder first"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-backup-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a relative folder is refused",
+    "request": {
+      "body": {
+        "enabled": false,
+        "path": "backup",
+        "push": false,
+        "remote": "origin"
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/backup"
+    },
+    "response": {
+      "json": {
+        "code": "memory-backup-invalid",
+        "detail": "the folder path is not absolute",
+        "errors": [
+          {
+            "field": "path",
+            "message": "the folder path is not absolute"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-backup-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "file": "<WORK>/full/x.txt",
+    "lines": 0,
+    "name": "a folder with other files"
+  },
+  {
+    "name": "a code to confirm the session",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/auth/step-up-codes"
+    },
+    "response": {
+      "json": {
+        "code": "<SECRET>",
+        "path": "/#confirm=<SECRET>"
+      },
+      "status": 201
+    }
+  },
+  {
+    "name": "the person confirms the session",
+    "request": {
+      "auth": "session",
+      "body": {
+        "code": "<SECRET>"
+      },
+      "method": "POST",
+      "path": "/api/v1/auth/step-up"
+    },
+    "response": {
+      "json": {
+        "elevatedUntil": "<TIME>"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a folder that is neither a work tree nor empty is refused",
+    "request": {
+      "auth": "session",
+      "body": {
+        "enabled": false,
+        "path": "<WORK>/full",
+        "push": false,
+        "remote": "origin"
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/backup"
+    },
+    "response": {
+      "json": {
+        "code": "memory-backup-invalid",
+        "detail": "the folder is not a git work tree and not empty",
+        "errors": [
+          {
+            "field": "path",
+            "message": "the folder is not a git work tree and not empty"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-backup-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a bad remote name is refused",
+    "request": {
+      "body": {
+        "enabled": false,
+        "path": "<WORK>/backup",
+        "push": false,
+        "remote": "-x"
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/backup"
+    },
+    "response": {
+      "json": {
+        "code": "memory-backup-invalid",
+        "detail": "the remote name has 1 to 64 letters, digits, dots, dashes or underscores and does not start with a dash or dot",
+        "errors": [
+          {
+            "field": "remote",
+            "message": "the remote name has 1 to 64 letters, digits, dots, dashes or underscores and does not start with a dash or dot"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-backup-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an agent may not change it",
+    "request": {
+      "body": {
+        "enabled": false,
+        "path": "<WORK>/backup",
+        "push": false,
+        "remote": "origin"
+      },
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/backup"
+    },
+    "response": {
+      "json": {
+        "code": "command-change-needs-person",
+        "detail": "fields that run commands can only be changed by the person in the app",
+        "errors": [
+          {
+            "field": "path",
+            "message": "only the person in the app can change this"
+          }
+        ],
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:command-change-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an agent may not read it",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "GET",
+      "path": "/api/v1/memory/backup"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "reading the memory backup stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a token may not point the backup at a folder",
+    "request": {
+      "body": {
+        "enabled": false,
+        "path": "<WORK>/backup",
+        "push": false,
+        "remote": "origin"
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/backup"
+    },
+    "response": {
+      "json": {
+        "code": "command-change-needs-person",
+        "detail": "fields that run commands can only be changed by the person in the app",
+        "errors": [
+          {
+            "field": "path",
+            "message": "only the person in the app can change this"
+          }
+        ],
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:command-change-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a new folder is accepted, switched off",
+    "request": {
+      "auth": "session",
+      "body": {
+        "enabled": false,
+        "path": "<WORK>/backup",
+        "push": false,
+        "remote": "origin"
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/backup"
+    },
+    "response": {
+      "json": {
+        "settings": {
+          "enabled": false,
+          "path": "<WORK>/backup",
+          "push": false,
+          "remote": "origin"
+        },
+        "status": {
+          "lastCommit": null,
+          "pending": false
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "an agent may not run a backup",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/backup/run"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "backing up memory stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "back up now",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/backup/run"
+    },
+    "response": {
+      "json": {
+        "settings": {
+          "enabled": false,
+          "path": "<WORK>/backup",
+          "push": false,
+          "remote": "origin"
+        },
+        "status": {
+          "entries": 2,
+          "lastCommit": "<COMMIT>",
+          "lastError": null,
+          "pending": false,
+          "running": false,
+          "skippedSecrets": 0
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the folder is a repository with the General file",
+    "request": {
+      "body": {
+        "args": [
+          "grep",
+          "--quiet",
+          "memory",
+          "nullradix-memory/test-pc-01234567",
+          "--",
+          ":(glob)General/answer-short-*.md"
+        ],
+        "cwd": "<WORK>/backup",
+        "label": "the folder is a repository with the General file",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-5>",
+        "label": "the folder is a repository with the General file",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "the folder is a repository with the General file: found",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-5>"
+  },
+  {
+    "name": "and the project file",
+    "request": {
+      "body": {
+        "args": [
+          "grep",
+          "--quiet",
+          "memory",
+          "nullradix-memory/test-pc-01234567",
+          "--",
+          ":(glob)ARC/ports-*.md"
+        ],
+        "cwd": "<WORK>/backup",
+        "label": "and the project file",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-6>",
+        "label": "and the project file",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-6>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "and the project file: found",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-6>"
+  },
+  {
+    "name": "the archived entry has no file",
+    "request": {
+      "body": {
+        "args": [
+          "grep",
+          "--quiet",
+          "memory",
+          "nullradix-memory/test-pc-01234567",
+          "--",
+          ":(glob)ARC/old-idea-*.md"
+        ],
+        "cwd": "<WORK>/backup",
+        "label": "the archived entry has no file",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-7>",
+        "label": "the archived entry has no file",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-7>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "the archived entry has no file: missing",
+    "reached": "failed",
+    "wait": "/api/v1/runs/<ID-7>"
+  },
+  {
+    "name": "the person's own branch got no commit",
+    "request": {
+      "body": {
+        "args": [
+          "rev-parse",
+          "--verify",
+          "--quiet",
+          "HEAD"
+        ],
+        "cwd": "<WORK>/backup",
+        "label": "the person's own branch got no commit",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-8>",
+        "label": "the person's own branch got no commit",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-8>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "the person's own branch got no commit: none",
+    "reached": "failed",
+    "wait": "/api/v1/runs/<ID-8>"
+  },
+  {
+    "name": "the state names the branch of this computer",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/backup"
+    },
+    "response": {
+      "json": {
+        "branch": "nullradix-memory/test-pc-01234567",
+        "settings": {
+          "enabled": false,
+          "path": "<WORK>/backup",
+          "push": false,
+          "remote": "origin"
+        },
+        "status": {
+          "entries": 2,
+          "importFirst": false,
+          "lastCommit": "<COMMIT>",
+          "lastCommitAt": "<TIME>",
+          "lastError": null,
+          "lastPushAt": null,
+          "lastRunAt": "<TIME>",
+          "pending": false,
+          "running": false,
+          "skippedSecrets": 0,
+          "warning": null
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "no other computer has backed up: the default import has no branch to take",
+    "request": {
+      "body": {
+        "branch": null
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/backup/import"
+    },
+    "response": {
+      "json": {
+        "code": "memory-backup-invalid",
+        "detail": "no such backup branch; another computer has to back up and push first",
+        "errors": [
+          {
+            "field": "branch",
+            "message": "no such backup branch; another computer has to back up and push first"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-backup-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "another computer backed up its own branch",
+    "request": {
+      "body": {
+        "args": [
+          "branch",
+          "nullradix-memory/laptop-2222bbbb",
+          "nullradix-memory/test-pc-01234567"
+        ],
+        "cwd": "<WORK>/backup",
+        "label": "another computer backed up its own branch",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-9>",
+        "label": "another computer backed up its own branch",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-9>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "another computer backed up its own branch: done",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-9>"
+  },
+  {
+    "name": "both branches are listed",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/backup/branches"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "entries": 2,
+            "lastCommitAt": "<TIME>",
+            "name": "laptop-2222bbbb",
+            "own": false
+          },
+          {
+            "entries": 2,
+            "lastCommitAt": "<TIME>",
+            "name": "test-pc-01234567",
+            "own": true
+          }
+        ],
+        "own": "test-pc-01234567"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "delete the General entry",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/memory/<ID-2>?version=1"
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "an agent may not import",
+    "request": {
+      "body": {
+        "branch": null
+      },
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/backup/import"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "importing the memory backup stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "import from the backup brings it back",
+    "request": {
+      "body": {
+        "branch": null
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/backup/import"
+    },
+    "response": {
+      "json": {
+        "added": 1,
+        "skipped": 0,
+        "skippedSecrets": 0,
+        "unchanged": 1,
+        "updated": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a second import changes nothing",
+    "request": {
+      "body": {
+        "branch": null
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/backup/import"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "skipped": 0,
+        "skippedSecrets": 0,
+        "unchanged": 2,
+        "updated": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a branch that does not exist is refused",
+    "request": {
+      "body": {
+        "branch": "gone-0000dead"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/backup/import"
+    },
+    "response": {
+      "json": {
+        "code": "memory-backup-invalid",
+        "detail": "no such backup branch; another computer has to back up and push first",
+        "errors": [
+          {
+            "field": "branch",
+            "message": "no such backup branch; another computer has to back up and push first"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-backup-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "the own branch is imported only when it is chosen",
+    "request": {
+      "body": {
+        "branch": "test-pc-01234567"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/backup/import"
+    },
+    "response": {
+      "json": {
+        "added": 0,
+        "skipped": 0,
+        "skippedSecrets": 0,
+        "unchanged": 2,
+        "updated": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the entry is back under its id",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-2>"
+    },
+    "response": {
+      "json": {
+        "origin": "import",
+        "scope": "global",
+        "state": "active",
+        "title": "Answer short"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "delete the project fact",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/memory/<ID-3>?version=1"
+    },
+    "response": {
+      "status": 204
+    }
+  },
+  {
+    "name": "back up again",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/backup/run"
+    },
+    "response": {
+      "json": {
+        "settings": {
+          "enabled": false,
+          "path": "<WORK>/backup",
+          "push": false,
+          "remote": "origin"
+        },
+        "status": {
+          "entries": 1,
+          "lastCommit": "<COMMIT>",
+          "lastError": null,
+          "pending": false,
+          "running": false,
+          "skippedSecrets": 0
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the file of the deleted entry is gone",
+    "request": {
+      "body": {
+        "args": [
+          "grep",
+          "--quiet",
+          "memory",
+          "nullradix-memory/test-pc-01234567",
+          "--",
+          ":(glob)ARC/ports-*.md"
+        ],
+        "cwd": "<WORK>/backup",
+        "label": "the file of the deleted entry is gone",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-10>",
+        "label": "the file of the deleted entry is gone",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-10>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "the file of the deleted entry is gone: missing",
+    "reached": "failed",
+    "wait": "/api/v1/runs/<ID-10>"
+  },
+  {
+    "name": "the file of the restored entry is still there",
+    "request": {
+      "body": {
+        "args": [
+          "grep",
+          "--quiet",
+          "memory",
+          "nullradix-memory/test-pc-01234567",
+          "--",
+          ":(glob)General/answer-short-*.md"
+        ],
+        "cwd": "<WORK>/backup",
+        "label": "the file of the restored entry is still there",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-11>",
+        "label": "the file of the restored entry is still there",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-11>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "the file of the restored entry is still there: found",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-11>"
+  },
+  {
+    "name": "turn the push on for a remote that does not exist",
+    "request": {
+      "auth": "session",
+      "body": {
+        "enabled": false,
+        "path": "<WORK>/backup",
+        "push": true,
+        "remote": "origin"
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/backup"
+    },
+    "response": {
+      "json": {
+        "settings": {
+          "enabled": false,
+          "path": "<WORK>/backup",
+          "push": true,
+          "remote": "origin"
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the push fails and says so, the commit stays",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/backup/run"
+    },
+    "response": {
+      "json": {
+        "code": "memory-backup-push-failed",
+        "status": 502
+      },
+      "status": 502
+    }
+  },
+  {
+    "name": "the push never reached the remote",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/backup"
+    },
+    "response": {
+      "json": {
+        "settings": {
+          "enabled": false,
+          "path": "<WORK>/backup",
+          "push": true,
+          "remote": "origin"
+        },
+        "status": {
+          "lastPushAt": null,
+          "pending": true
+        }
+      },
+      "status": 200
+    }
+  }
+]

@@ -95,6 +95,26 @@ async function shown(section: SettingsSectionDef): Promise<HTMLElement> {
     });
     renderApp('/settings#backups');
     await screen.findByRole('switch', { name: 'Back up on a schedule' });
+  } else if (section.id === 'memory-backup') {
+    fakeApi({
+      'GET /api/v1/memory/backup': () =>
+        json(200, {
+          settings: { path: null, enabled: false, push: false, remote: 'origin' },
+          status: {
+            pending: false,
+            running: false,
+            lastRunAt: null,
+            lastCommit: null,
+            lastCommitAt: null,
+            lastPushAt: null,
+            lastError: null,
+            entries: 0,
+            skippedSecrets: 0,
+          },
+        }),
+    });
+    renderApp('/settings#memory-backup');
+    await screen.findByRole('switch', { name: 'Back up memory to git' });
   } else if (section.id === 'ticket-templates') {
     fakeApi({
       'GET /api/v1/projects': () =>

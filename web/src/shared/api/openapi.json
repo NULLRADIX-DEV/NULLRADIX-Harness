@@ -4650,6 +4650,309 @@
         }
       }
     },
+    "/api/v1/memory/backup": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "get_memory_backup",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryBackupDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "put_memory_backup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryBackupSettingsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The settings are stored; turning the backup on starts one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryBackupDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent; a new folder, push turned on or a new remote need the person in the app: `command-change-needs-person` for tokens, `step-up-required` without a confirmation, naming the field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`memory-backup-invalid`: a field does not fit, or the folder is the data folder, a file, not empty without being a git work tree, or inside another repository",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/backup/branches": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "description": "Fetches the backup branches of the remote, which may take a while, and lists them with the local ones, newest first.",
+        "operationId": "list_memory_backup_branches",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryBackupBranchesDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`memory-backup-running`: a backup or import is running right now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`memory-backup-invalid`: no folder is named",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/backup/import": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "import_memory_backup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryBackupImportDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The files of the chosen branch nullradix-memory/<computer> are imported like any Markdown export: entries are updated by id and the others added as active. Without a branch it is the newest of another computer, never this one's. Each file is one unit: one that fails counts as skipped and the rest go on",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryImportDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`memory-backup-running`: a backup or import is running right now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`memory-backup-invalid`: no folder is named, or no such branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/backup/run": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "run_memory_backup",
+        "parameters": [
+          {
+            "name": "anyway",
+            "in": "query",
+            "description": "Skip the check for remote entries the memory lacks, this once; the person in the app only.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The backup ran now; its outcome is in the status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryBackupDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent; `anyway` needs the person in the app: `command-change-needs-person` for tokens, `step-up-required` without a confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`memory-backup-running`: a backup or import is running right now; `memory-backup-import-first`: the remote branch of this computer has entries the memory does not know, import it or run with `anyway`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`memory-backup-invalid`: no folder is named",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "`memory-backup-push-failed`: the commit is made but the push failed; `memory-backup-push-rejected`: the remote branch holds commits of another PC",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/memory/consolidation": {
       "get": {
         "tags": [
@@ -26745,6 +27048,202 @@
               "null"
             ],
             "description": "Key of the project; none for General."
+          }
+        }
+      },
+      "MemoryBackupBranchDto": {
+        "type": "object",
+        "description": "The backup branch of one computer.",
+        "required": [
+          "name",
+          "own",
+          "lastCommitAt",
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entry files in it.",
+            "minimum": 0
+          },
+          "lastCommitAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix milliseconds of its newest commit."
+          },
+          "name": {
+            "type": "string",
+            "description": "The computer: the name of its branch after `nullradix-memory/`."
+          },
+          "own": {
+            "type": "boolean",
+            "description": "This is the branch of this computer."
+          }
+        }
+      },
+      "MemoryBackupBranchesDto": {
+        "type": "object",
+        "description": "The backup branches of the folder, newest first.",
+        "required": [
+          "own",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryBackupBranchDto"
+            }
+          },
+          "own": {
+            "type": "string",
+            "description": "The name of this computer."
+          }
+        }
+      },
+      "MemoryBackupDto": {
+        "type": "object",
+        "description": "Settings and status of the backup.",
+        "required": [
+          "settings",
+          "status",
+          "branch"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string",
+            "description": "The branch only this computer writes: `nullradix-memory/` and the name of this computer."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/MemoryBackupSettingsDto"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MemoryBackupStatusDto"
+          }
+        }
+      },
+      "MemoryBackupImportDto": {
+        "type": "object",
+        "description": "Which branch to import.",
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of a computer; without it the newest branch of another computer."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MemoryBackupSettingsDto": {
+        "type": "object",
+        "description": "What the person set for the backup.",
+        "required": [
+          "enabled",
+          "push",
+          "remote"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Write the backup after memory changes."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absolute path of a git work tree or of an empty or new folder; none until set."
+          },
+          "push": {
+            "type": "boolean",
+            "description": "Push to `remote` after a commit; off until turned on."
+          },
+          "remote": {
+            "type": "string",
+            "description": "Name of the git remote a push goes to; `origin` by default."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MemoryBackupStatusDto": {
+        "type": "object",
+        "description": "How the backups went.",
+        "required": [
+          "pending",
+          "running",
+          "importFirst",
+          "entries",
+          "skippedSecrets"
+        ],
+        "properties": {
+          "entries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entry files the last run held.",
+            "minimum": 0
+          },
+          "importFirst": {
+            "type": "boolean",
+            "description": "The remote branch of this computer has entries the memory lacks; import it first."
+          },
+          "lastCommit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last commit the backup made, or the last commit touching its folder."
+          },
+          "lastCommitAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last run failed; none when it worked."
+          },
+          "lastPushAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "lastRunAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix milliseconds of the last backup run."
+          },
+          "pending": {
+            "type": "boolean",
+            "description": "A change waits for its backup (started 30 seconds after the last change)."
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "skippedSecrets": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries the last run left out because they seem to hold a secret.",
+            "minimum": 0
+          },
+          "warning": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Something to know that is no failure."
           }
         }
       },

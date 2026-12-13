@@ -30,6 +30,7 @@ mod inbox;
 mod interface_settings;
 mod known_values;
 mod memory;
+mod memory_backup;
 mod memory_duplicates;
 mod memory_history;
 mod memory_sources;

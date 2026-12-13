@@ -39,6 +39,7 @@ mod mcp;
 mod mcp_code;
 mod mcp_docs;
 mod memory;
+mod memory_backup;
 mod memory_consolidation;
 mod memory_context;
 mod memory_duplicates;
@@ -250,6 +251,10 @@ pub use memory::{
     CreateMemory, DecideMemory, MemoryAreaCount, MemoryCounts, MemoryDto, MemoryEdgeKindDto,
     MemoryGraphDto, MemoryGraphEdge, MemoryGraphNode, MemoryKindDto, MemoryList, MemoryOriginDto,
     MemoryScopeDto, MemoryStateDto, MemorySummaryDto, MemoryVersion, UpdateMemory, ValidityDto,
+};
+pub use memory_backup::{
+    MemoryBackupBranchDto, MemoryBackupBranchesDto, MemoryBackupDto, MemoryBackupImportDto,
+    MemoryBackupSettingsDto, MemoryBackupStatusDto,
 };
 pub use memory_consolidation::{
     MemoryConsolidation, MemoryConsolidationReport, MemoryConsolidationSettings, MemoryUpkeepEntry,
@@ -474,6 +479,7 @@ pub struct ApiState {
     pub ticket_templates: Arc<TicketTemplateService>,
     pub memory: Arc<nullradix_app::memory::MemoryService>,
     pub memory_sources: Arc<nullradix_app::memory_sources::MemorySourceService>,
+    pub memory_backup: Arc<nullradix_app::memory::MemoryBackupService>,
     pub code_query: Arc<CodeQueryService>,
     pub search: Arc<SearchService>,
     pub changes: Arc<dyn ChangeFeed>,
@@ -604,6 +610,17 @@ fn memory_duplicate_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(memory_duplicates::merge_memory_duplicates))
         .routes(routes!(memory_duplicates::lift_memory_duplicates))
         .routes(routes!(memory_duplicates::dismiss_memory_duplicates))
+}
+
+fn memory_backup_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(
+            memory_backup::get_memory_backup,
+            memory_backup::put_memory_backup
+        ))
+        .routes(routes!(memory_backup::run_memory_backup))
+        .routes(routes!(memory_backup::list_memory_backup_branches))
+        .routes(routes!(memory_backup::import_memory_backup))
 }
 
 fn memory_consolidation_routes() -> OpenApiRouter<ApiState> {
@@ -933,6 +950,7 @@ fn routes() -> OpenApiRouter<ApiState> {
         .merge(memory_usage_routes())
         .merge(memory_consolidation_routes())
         .merge(memory_duplicate_routes())
+        .merge(memory_backup_routes())
         .merge(known_value_routes())
         .merge(search_routes())
         .merge(doc_routes())
@@ -1697,6 +1715,20 @@ pub(crate) mod tests {
             Arc::new(UuidV7Generator),
             signal.clone(),
         ));
+        let memory_backup = Arc::new(nullradix_app::memory::MemoryBackupService::new(
+            nullradix_app::memory::BackupParts {
+                memory: memory.clone(),
+                sources: store.clone(),
+                folder: Arc::new(nullradix_runner::LocalMemoryBackup),
+                store: store.clone(),
+                feed: store.clone(),
+                clock: Arc::new(SystemClock),
+                signal: signal.clone(),
+                data_dir: String::from("/nullradix-test-data"),
+                host: String::from("test-pc"),
+                ids: Arc::new(UuidV7Generator),
+            },
+        ));
         let prompts = Arc::new(DispatcherPromptService::new(
             dispatcher_config.clone(),
             tickets.clone(),
@@ -1914,6 +1946,7 @@ pub(crate) mod tests {
             )),
             memory,
             memory_sources,
+            memory_backup,
             code_query,
             search: Arc::new(nullradix_app::search::SearchService::new(
                 store.clone(),
