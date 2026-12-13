@@ -50,6 +50,7 @@ impl BackupFolder for Fake {
         &self,
         _folder: &str,
         branch: &str,
+        _remote: Option<&str>,
         files: Vec<BackupFile>,
     ) -> Result<Synced, AppError> {
         *self.syncs.lock().unwrap() += 1;
@@ -657,4 +658,54 @@ async fn a_push_the_remote_rejected_is_not_tried_again_by_the_clock_and_always_w
     // every backup went to the same branch of this computer
     assert!(written.windows(2).all(|pair| pair[0] == pair[1]));
     assert!(written[0].starts_with("nullradix-memory/test-pc-1-"));
+}
+
+fn service_on(fx: &Fixture, host: &str) -> MemoryBackupService {
+    MemoryBackupService::new(BackupParts {
+        memory: fx.memory.clone(),
+        sources: fx.store.clone(),
+        folder: fx.fake.clone(),
+        store: fx.store.clone(),
+        feed: fx.store.clone(),
+        clock: Arc::new(SystemClock),
+        signal: ChangeSignal::new(),
+        data_dir: fx.dir.path().to_string_lossy().into_owned(),
+        host: host.to_owned(),
+        ids: Arc::new(UuidV7Generator),
+    })
+}
+
+#[tokio::test]
+async fn a_restored_database_on_another_host_starts_a_new_branch_and_leaves_the_old_one() {
+    let fx = fixture(slow()).await;
+    add(&fx, "global", "Rule", "text").await;
+    fx.backup
+        .set_settings(&PERSON, settings(false))
+        .await
+        .unwrap();
+    fx.backup.run_now(&PERSON).await.unwrap();
+    let first = fx.backup.state(&PERSON).await.unwrap().branch;
+    // the same host in other letters is the same computer
+    let same = service_on(&fx, " TEST PC_1 ");
+    assert_eq!(same.state(&PERSON).await.unwrap().branch, first);
+    // another host means the database was restored or copied: a new branch, the old one stays
+    let moved = service_on(&fx, "New Laptop");
+    moved.run_now(&PERSON).await.unwrap();
+    let second = moved.state(&PERSON).await.unwrap().branch;
+    assert_ne!(second, first);
+    assert!(
+        second.starts_with("nullradix-memory/new-laptop-"),
+        "{second}"
+    );
+    let written = fx.fake.written.lock().unwrap().clone();
+    assert_eq!(written, [first.clone(), second.clone()]);
+    assert_eq!(moved.state(&PERSON).await.unwrap().branch, second);
+    // coming back to the old host does not take the old branch back by itself
+    let back = service_on(&fx, "Test PC_1")
+        .state(&PERSON)
+        .await
+        .unwrap()
+        .branch;
+    assert_ne!(back, second);
+    assert_ne!(back, first);
 }

@@ -36,7 +36,7 @@ const MESSAGES = {
   'memory-backup-invalid': 'The settings do not fit.',
   'memory-backup-push-failed': 'The commit is made, but the push failed.',
   'memory-backup-push-rejected':
-    'The remote has a branch of the same name with other commits. Two computers share one name; remove that branch on the remote.',
+    'The branch of this computer on the remote moved on elsewhere. Was this computer restored or copied? Only if its older backup is not needed, remove that branch on the remote.',
 };
 
 function whenText(millis: number): string {
@@ -155,7 +155,7 @@ function BranchChoice({
           <span className="mono">{item.name}</span>
           <span className="muted">
             {item.own ? 'this computer, ' : ''}
-            {`${String(item.entries)} entries, ${whenText(item.lastCommitAt)}`}
+            {`${String(item.entries)} ${item.entries === 1 ? 'entry' : 'entries'}, ${whenText(item.lastCommitAt)}`}
           </span>
         </label>
       ))}
@@ -229,7 +229,7 @@ function Form({ backup }: { backup: MemoryBackup }) {
         </SettingRow>
         <SettingRow
           label={MEMORY_BACKUP_LABEL.push}
-          hint="Off: nothing leaves this computer. On: only the branch of this computer is pushed to the remote, no hooks run. Each computer pushes its own branch."
+          hint="Off: nothing leaves this computer. On: only the branch of this computer is pushed to the remote, no hooks run. The branch name contains the name of this computer, which the remote sees."
         >
           {(control) => (
             <Switch

@@ -169,6 +169,7 @@ describe('MemoryBackupSection', () => {
     const panel = await section();
     await user.click(await panel.findByRole('button', { name: 'Import from backup' }));
     expect(await panel.findByRole('radio')).not.toBeChecked();
+    expect(panel.getByText(/this computer, 1 entry,/)).toBeInTheDocument();
     expect(panel.getByRole('button', { name: 'Import now' })).toBeDisabled();
   });
 

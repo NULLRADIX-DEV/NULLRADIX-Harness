@@ -208,11 +208,12 @@ pub struct Synced {
 pub trait BackupFolder: Send + Sync {
     /// Refuses a folder that is neither a git work tree nor empty or new outside a repository.
     async fn check(&self, folder: &str) -> Result<(), AppError>;
-    /// Commits `files` as the tree of `branch`; work tree and index stay untouched.
+    /// Commits `files` as the tree of `branch`, continuing the `remote` one if none is local.
     async fn sync(
         &self,
         folder: &str,
         branch: &str,
+        remote: Option<&str>,
         files: Vec<BackupFile>,
     ) -> Result<Synced, AppError>;
     /// Pushes only `branch`; returns the commit it reached.
@@ -345,7 +346,14 @@ fn data_dir_refused() -> AppError {
     )
 }
 
-/// The name of a computer's branch: its host name in `[a-z0-9-]` and a short id.
+/// The stored name of this computer's branch and the host it was made for.
+#[derive(Serialize, Deserialize)]
+struct Machine {
+    name: String,
+    host: String,
+}
+
+/// The name of a computer's branch: its host name in `[a-z0-9-]` and the tail of an id.
 fn machine_label(host: &str, id: &str) -> String {
     let mut name = String::new();
     for c in host.chars().flat_map(char::to_lowercase) {
@@ -358,7 +366,8 @@ fn machine_label(host: &str, id: &str) -> String {
     let name: String = name.trim_matches('-').chars().take(30).collect();
     let name = name.trim_end_matches('-');
     let name = if name.is_empty() { "pc" } else { name };
-    let label = format!("{name}-{}", id.chars().take(8).collect::<String>());
+    let tail: Vec<char> = id.chars().rev().take(8).collect();
+    let label = format!("{name}-{}", tail.iter().rev().collect::<String>());
     label.chars().take(MACHINE_CHARS_MAX).collect()
 }
 
@@ -531,18 +540,23 @@ impl MemoryBackupService {
     /// The name of this computer's branch; made on first use and kept.
     async fn machine(&self) -> Result<String, AppError> {
         let stored = self.parts.store.read(MACHINE_KEY).await?;
-        if let Some(name) = stored.and_then(|text| serde_json::from_str::<String>(&text).ok())
-            && is_machine_name(&name)
+        let host = self.parts.host.trim().to_lowercase();
+        let known = stored.and_then(|text| serde_json::from_str::<Machine>(&text).ok());
+        // another host than the stored one: restored or copied, so this computer starts anew
+        if let Some(known) = known
+            && known.host == host
+            && is_machine_name(&known.name)
         {
-            return Ok(name);
+            return Ok(known.name);
         }
         let id = self.parts.ids.next_uuid().simple().to_string();
-        let name = machine_label(&self.parts.host, &id);
-        self.save(
-            MACHINE_KEY,
-            serde_json::to_string(&name).map_err(AppError::internal)?,
-        )
-        .await?;
+        let name = machine_label(&host, &id);
+        let value = serde_json::to_string(&Machine {
+            name: name.clone(),
+            host,
+        })
+        .map_err(AppError::internal)?;
+        self.save(MACHINE_KEY, value).await?;
         Ok(name)
     }
 
@@ -804,7 +818,16 @@ impl MemoryBackupService {
         status.entries = built.files.len() as u64;
         status.skipped_secrets = built.skipped_secrets;
         let branch = format!("{BACKUP_BRANCH}/{}", self.machine().await?);
-        let synced = self.parts.folder.sync(&path, &branch, built.files).await?;
+        let synced = self
+            .parts
+            .folder
+            .sync(
+                &path,
+                &branch,
+                settings.push.then_some(settings.remote.as_str()),
+                built.files,
+            )
+            .await?;
         if synced.committed {
             status.last_commit_at = Some(self.parts.clock.now().as_millis());
         }
@@ -986,7 +1009,7 @@ mod tests {
 
     #[test]
     fn the_branch_of_a_computer_is_a_safe_name_from_its_host_and_an_id() {
-        let id = "0123456789abcdef0123456789abcdef";
+        let id = "89abcdef0123456789abcdef01234567";
         assert_eq!(machine_label("My PC_\u{c4}rger", id), "my-pc-rger-01234567");
         assert_eq!(machine_label("", id), "pc-01234567");
         assert_eq!(machine_label("--", id), "pc-01234567");

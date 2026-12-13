@@ -1644,10 +1644,11 @@ impl nullradix_app::IdGenerator for FixedId {
     }
 }
 
-/// The ids of the memory backup: random, or the one `NULLRADIX_BACKUP_ID` names (acceptance tests).
+/// The ids of the memory backup: random; debug builds take `NULLRADIX_BACKUP_ID` (tests).
 fn backup_ids() -> Arc<dyn nullradix_app::IdGenerator> {
     let fixed = std::env::var("NULLRADIX_BACKUP_ID")
         .ok()
+        .filter(|_| cfg!(debug_assertions))
         .and_then(|text| uuid::Uuid::parse_str(&text).ok());
     match fixed {
         Some(id) => Arc::new(FixedId(id)),

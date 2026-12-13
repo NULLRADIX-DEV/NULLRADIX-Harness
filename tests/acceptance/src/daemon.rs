@@ -337,7 +337,7 @@ fn command(program: &Path, home: &Path, env: &BTreeMap<String, String>) -> Comma
         .env("NULLRADIX_PERSON", "tester")
         // the branch of the memory backup is named after the computer: the same on every one
         .env("COMPUTERNAME", "test-pc")
-        .env("NULLRADIX_BACKUP_ID", "0123456789abcdef0123456789abcdef")
+        .env("NULLRADIX_BACKUP_ID", "89abcdef0123456789abcdef01234567")
         .env("NULLRADIX_NO_DEFAULT_THEME_CATALOG", "true")
         // a loaded machine must not make a session start give up on its memory
         .env("NULLRADIX_SESSION_CONTEXT_WAIT_MS", "30000")
