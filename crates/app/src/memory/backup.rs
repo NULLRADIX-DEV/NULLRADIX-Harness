@@ -22,8 +22,8 @@ use crate::memory_secrets::{record_fields, scan_fields};
 use crate::memory_sources::MemorySourceRepository;
 use crate::{AppError, Change, ChangeFeed, ChangeSignal, Clock, Entity};
 
-/// The folder in the repository that holds the backup; nothing outside it is ever touched.
-pub const BACKUP_ROOT: &str = "nullradix-memory";
+/// The branch that holds the backup; the person's branches, index and files are never touched.
+pub const BACKUP_BRANCH: &str = "nullradix-memory";
 /// Message of every backup commit.
 pub const COMMIT_MESSAGE: &str = "memory backup";
 /// Author and committer of every backup commit.
@@ -39,6 +39,8 @@ pub const DEBOUNCE_MAX: Duration = Duration::from_mins(5);
 pub const MIN_GAP: Duration = Duration::from_secs(60);
 /// Time before a failed backup is tried again.
 pub const RETRY_AFTER: Duration = Duration::from_mins(10);
+/// How long a running backup may finish when the daemon stops.
+pub const STOP_GRACE: Duration = Duration::from_secs(10);
 /// Largest file of one entry in bytes.
 pub const FILE_MAX: usize = 1024 * 1024;
 /// Most files a backup folder is read for.
@@ -46,6 +48,8 @@ pub const FILES_MAX: usize = 50_000;
 
 /// Entity id of the backup rows in the change feed; the feed takes only UUIDs.
 pub const BACKUP_FEED_ID: Uuid = Uuid::from_u128(0x6e75_6c6c_7261_6469_7800_6d65_6d62_616b);
+/// Code of a push the remote refused because its branch holds commits this one lacks.
+pub const PUSH_REJECTED: &str = "memory-backup-push-rejected";
 const SETTINGS_KEY: &str = "memory-backup";
 const STATUS_KEY: &str = "memory-backup-status";
 const FOLDER_CHARS_MAX: usize = 1024;
@@ -129,7 +133,7 @@ impl BackupSettings {
 #[serde(rename_all = "camelCase", default)]
 pub struct StoredStatus {
     pub last_run_at: Option<i64>,
-    /// The last commit the backup made, or the last one that touched its folder.
+    /// The last commit the backup made, or the newest one of its branch.
     pub last_commit: Option<String>,
     pub last_commit_at: Option<i64>,
     pub last_push_at: Option<i64>,
@@ -158,7 +162,7 @@ pub struct BackupState {
     pub status: BackupStatus,
 }
 
-/// One file of the backup: the path below [`BACKUP_ROOT`] with `/`, and its text.
+/// One file of the backup: its path in the branch with `/`, and its text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupFile {
     pub path: String,
@@ -170,7 +174,7 @@ pub struct BackupFile {
 pub struct Synced {
     /// A commit was made now.
     pub committed: bool,
-    /// The newest commit that touched the backup folder; none when there is none.
+    /// The newest commit of the backup branch; none when there is none.
     pub commit: Option<String>,
 }
 
@@ -179,12 +183,17 @@ pub struct Synced {
 pub trait BackupFolder: Send + Sync {
     /// Refuses a folder that is neither a git work tree nor empty or new outside a repository.
     async fn check(&self, folder: &str) -> Result<(), AppError>;
-    /// Inits a new work tree, writes `files` below the root, drops other Markdown files, commits.
-    async fn sync(&self, folder: &str, files: Vec<BackupFile>) -> Result<Synced, AppError>;
-    /// Pushes the checked-out commit; returns it.
+    /// Commits `files` as the tree of the backup branch; work tree and index stay untouched.
+    async fn sync(
+        &self,
+        folder: &str,
+        remote: Option<&str>,
+        files: Vec<BackupFile>,
+    ) -> Result<Synced, AppError>;
+    /// Pushes only the backup branch; returns the commit it reached.
     async fn push(&self, folder: &str, remote: &str) -> Result<String, AppError>;
-    /// The Markdown files below [`BACKUP_ROOT`]; larger ones than [`FILE_MAX`] are left out.
-    async fn read(&self, folder: &str) -> Result<Vec<BackupFile>, AppError>;
+    /// The Markdown files of the remote or else the local branch; files over [`FILE_MAX`] stay out.
+    async fn read(&self, folder: &str, remote: &str) -> Result<Vec<BackupFile>, AppError>;
 }
 
 /// Two rows of the settings table.
@@ -269,6 +278,36 @@ fn inside(inner: &str, outer: &str) -> bool {
     !outer.is_empty() && (inner == outer || inner.starts_with(&format!("{outer}/")))
 }
 
+/// The path with the nearest existing parent resolved, so links and `..` cannot hide a folder.
+fn resolve(path: &str) -> String {
+    let mut rest = Vec::new();
+    let mut current = std::path::PathBuf::from(path);
+    loop {
+        if let Ok(mut base) = std::fs::canonicalize(&current) {
+            base.extend(rest.iter().rev());
+            return base.to_string_lossy().into_owned();
+        }
+        match (current.file_name().map(ToOwned::to_owned), current.parent()) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                current = parent.to_path_buf();
+            }
+            _ => return path.to_owned(),
+        }
+    }
+}
+
+/// Whether a folder is, holds or lies in the data folder, by spelling and as resolved.
+async fn touches(path: &str, data_dir: &str) -> Result<bool, AppError> {
+    let (path, data_dir) = (path.to_owned(), data_dir.to_owned());
+    tokio::task::spawn_blocking(move || {
+        let both = |a: &str, b: &str| inside(a, b) || inside(b, a);
+        both(&path, &data_dir) || both(&resolve(&path), &resolve(&data_dir))
+    })
+    .await
+    .map_err(AppError::internal)
+}
+
 fn data_dir_refused() -> AppError {
     invalid(
         "path",
@@ -310,6 +349,17 @@ fn slug(title: &str) -> String {
     }
 }
 
+/// Names Windows takes for devices, with or without an extension and in any case.
+fn reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|digit| {
+                digit.len() == 1 && digit.starts_with(|c: char| c.is_ascii_digit())
+            })
+        })
+}
+
 /// A folder name for a project key; `General` is taken by the General scope.
 fn project_folder(key: &str) -> Option<String> {
     let text: String = key
@@ -325,7 +375,7 @@ fn project_folder(key: &str) -> Option<String> {
     if text.is_empty() || text.chars().all(|c| c == '_') {
         return None;
     }
-    if text.eq_ignore_ascii_case("general") {
+    if text.eq_ignore_ascii_case("general") || reserved_name(&text) {
         return Some(format!("project-{text}"));
     }
     Some(text)
@@ -475,7 +525,7 @@ impl MemoryBackupService {
         let settings = settings.checked()?;
         let before = self.settings().await?;
         if let Some(path) = &settings.path {
-            if inside(path, &self.parts.data_dir) || inside(&self.parts.data_dir, path) {
+            if touches(path, &self.parts.data_dir).await? {
                 return Err(data_dir_refused());
             }
             if before.path.as_ref() != Some(path) {
@@ -492,6 +542,24 @@ impl MemoryBackupService {
         }
         self.wake.notify_one();
         self.state(actor).await
+    }
+
+    /// The first field that sends memory elsewhere and needs a confirmation: folder, push, remote.
+    pub async fn guarded_change(
+        &self,
+        next: &BackupSettings,
+    ) -> Result<Option<&'static str>, AppError> {
+        let next = next.clone().checked()?;
+        let before = self.settings().await?;
+        Ok(if before.path != next.path {
+            Some("path")
+        } else if !before.push && next.push {
+            Some("push")
+        } else if before.remote != next.remote {
+            Some("remote")
+        } else {
+            None
+        })
     }
 
     fn mark_changed(&self) {
@@ -523,18 +591,28 @@ impl MemoryBackupService {
         actor.require_person("importing the memory backup")?;
         let path = self.settings().await?.path.ok_or_else(no_folder)?;
         let _busy = self.busy.try_lock().map_err(|_| running())?;
-        let files = self.parts.folder.read(&path).await?;
+        let remote = self.settings().await?.remote;
+        let files = self.parts.folder.read(&path, &remote).await?;
         let mut total = ImportReport::default();
         for file in files {
             if !file.text.trim_start().starts_with(TITLE.trim_end()) {
                 total.skipped += 1;
                 continue;
             }
-            let report = self
+            // each file is one unit; one that fails is counted as skipped and the rest go on
+            let imported = self
                 .parts
                 .memory
                 .import_with(actor, file.text.into_bytes(), &ImportOptions::default())
-                .await?;
+                .await;
+            let report = match imported {
+                Ok(report) => report,
+                Err(error) => {
+                    tracing::warn!(%error, path = %file.path, "a memory backup file was not imported");
+                    total.skipped += 1;
+                    continue;
+                }
+            };
             total.added += report.added;
             total.updated += report.updated;
             total.unchanged += report.unchanged;
@@ -567,8 +645,12 @@ impl MemoryBackupService {
                 self.timing.retry_after
             };
             runtime.not_before = Some(now + wait);
-            if outcome.is_err() {
-                // a failed backup waits for its retry, not for the next change
+            // a rejected push waits for the next change, a retry would change nothing
+            let rejected = outcome
+                .as_ref()
+                .err()
+                .is_some_and(|error| error.code() == PUSH_REJECTED);
+            if outcome.is_err() && !rejected {
                 runtime.waiting = Some((now, now));
             }
         }
@@ -606,7 +688,8 @@ impl MemoryBackupService {
             .map_err(AppError::internal)??;
         status.entries = built.files.len() as u64;
         status.skipped_secrets = built.skipped_secrets;
-        let synced = self.parts.folder.sync(&path, built.files).await?;
+        let follow = settings.push.then_some(settings.remote.as_str());
+        let synced = self.parts.folder.sync(&path, follow, built.files).await?;
         if synced.committed {
             status.last_commit_at = Some(self.parts.clock.now().as_millis());
         }
@@ -621,8 +704,13 @@ impl MemoryBackupService {
                 .push(&path, &settings.remote)
                 .await
                 .map_err(|error| {
+                    let code = if error.code() == PUSH_REJECTED {
+                        PUSH_REJECTED
+                    } else {
+                        "memory-backup-push-failed"
+                    };
                     AppError::bad_gateway(
-                        "memory-backup-push-failed",
+                        code,
                         format!(
                             "the commit is made, but the push failed: {}",
                             error.message()
@@ -696,10 +784,15 @@ impl MemoryBackupService {
                             None => std::future::pending().await,
                         }
                     } => {
+                        // a running backup is never dropped half way; it gets a bounded time
+                        let run = this.tick();
+                        tokio::pin!(run);
                         tokio::select! {
-                            biased;
-                            () = stop.cancelled() => return,
-                            () = this.tick() => {}
+                            () = &mut run => {}
+                            () = stop.cancelled() => {
+                                let _ = tokio::time::timeout(STOP_GRACE, &mut run).await;
+                                return;
+                            }
                         }
                     }
                 }
@@ -774,6 +867,35 @@ mod tests {
             project_folder("general").as_deref(),
             Some("project-general")
         );
+    }
+
+    #[test]
+    fn windows_device_names_never_become_a_folder() {
+        for key in ["CON", "con", "Aux", "NUL", "prn", "COM1", "lpt9", "Com0"] {
+            assert_eq!(project_folder(key), Some(format!("project-{key}")), "{key}");
+        }
+        // a dot is not kept in a folder name, so a device name with an extension is no device
+        assert_eq!(project_folder("CON.txt").as_deref(), Some("CON_txt"));
+        for key in ["CONS", "COM10", "COMX", "LPT", "AUXILIARY"] {
+            assert_eq!(project_folder(key).as_deref(), Some(key), "{key}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_data_folder_is_found_behind_dots_and_missing_parents() {
+        let base = std::env::temp_dir().join(format!("nullradix-touch-{}", std::process::id()));
+        let data = base.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let data_dir = data.to_string_lossy().into_owned();
+        let sneaky = format!("{}/../data/sub/new", base.join("other").to_string_lossy());
+        std::fs::create_dir_all(base.join("other")).unwrap();
+        let hits = touches(&sneaky, &data_dir).await.unwrap();
+        let fine = touches(&base.join("elsewhere").to_string_lossy(), &data_dir)
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(&base).unwrap();
+        assert!(hits, "{sneaky}");
+        assert!(!fine);
     }
 
     #[test]

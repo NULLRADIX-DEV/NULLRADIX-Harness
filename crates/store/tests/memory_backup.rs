@@ -7,7 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use nullradix_app::memory::{
     BackupFile, BackupFolder, BackupParts, BackupSettings, MemoryActor, MemoryBackupService,
-    MemoryInput, MemoryService, ScopeInput, Synced, Timing,
+    MemoryInput, MemoryService, PUSH_REJECTED, ScopeInput, Synced, Timing,
 };
 use nullradix_app::memory_sources::{MemorySourceRepository, MemorySourceService, SourceInput};
 use nullradix_app::projects::ProjectService;
@@ -26,7 +26,12 @@ struct Fake {
     checked: Mutex<Vec<String>>,
     fail_sync: Mutex<Option<String>>,
     fail_push: Mutex<bool>,
+    reject_push: Mutex<bool>,
     commits: Mutex<u64>,
+    /// How long a sync takes, and how many ones ended.
+    delay: Mutex<Duration>,
+    finished: Mutex<u64>,
+    followed: Mutex<Vec<Option<String>>>,
 }
 
 #[async_trait]
@@ -39,8 +44,20 @@ impl BackupFolder for Fake {
         Ok(())
     }
 
-    async fn sync(&self, _folder: &str, files: Vec<BackupFile>) -> Result<Synced, AppError> {
+    async fn sync(
+        &self,
+        _folder: &str,
+        remote: Option<&str>,
+        files: Vec<BackupFile>,
+    ) -> Result<Synced, AppError> {
         *self.syncs.lock().unwrap() += 1;
+        self.followed
+            .lock()
+            .unwrap()
+            .push(remote.map(str::to_owned));
+        let delay = *self.delay.lock().unwrap();
+        tokio::time::sleep(delay).await;
+        *self.finished.lock().unwrap() += 1;
         if let Some(message) = self.fail_sync.lock().unwrap().clone() {
             return Err(AppError::invalid("git-failed", message));
         }
@@ -62,14 +79,18 @@ impl BackupFolder for Fake {
     }
 
     async fn push(&self, _folder: &str, remote: &str) -> Result<String, AppError> {
+        self.pushes.lock().unwrap().push(remote.to_owned());
+        if *self.reject_push.lock().unwrap() {
+            return Err(AppError::bad_gateway(PUSH_REJECTED, "the remote is ahead"));
+        }
         if *self.fail_push.lock().unwrap() {
+            self.pushes.lock().unwrap().pop();
             return Err(AppError::invalid("git-failed", "no such remote"));
         }
-        self.pushes.lock().unwrap().push(remote.to_owned());
         Ok(format!("{:040x}", *self.commits.lock().unwrap()))
     }
 
-    async fn read(&self, _folder: &str) -> Result<Vec<BackupFile>, AppError> {
+    async fn read(&self, _folder: &str, _remote: &str) -> Result<Vec<BackupFile>, AppError> {
         Ok(self
             .files
             .lock()
@@ -488,4 +509,80 @@ async fn wait_for(done: impl Fn() -> bool) -> bool {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     false
+}
+
+#[tokio::test]
+async fn a_running_backup_finishes_when_the_daemon_stops() {
+    let timing = Timing {
+        debounce: Duration::from_millis(100),
+        debounce_max: Duration::from_secs(5),
+        min_gap: Duration::from_millis(100),
+        retry_after: Duration::from_secs(60),
+    };
+    let fx = fixture(timing).await;
+    *fx.fake.delay.lock().unwrap() = Duration::from_millis(600);
+    fx.backup
+        .set_settings(&PERSON, settings(true))
+        .await
+        .unwrap();
+    let stop = tokio_util::sync::CancellationToken::new();
+    let task = fx.backup.spawn(stop.clone());
+    assert!(wait_for(|| *fx.fake.syncs.lock().unwrap() == 1).await);
+    stop.cancel();
+    task.await.unwrap();
+    assert_eq!(
+        *fx.fake.finished.lock().unwrap(),
+        1,
+        "the run was not cut off"
+    );
+}
+
+#[tokio::test]
+async fn a_push_the_remote_rejected_is_not_tried_again_by_the_clock_and_follows_the_remote() {
+    let timing = Timing {
+        debounce: Duration::from_millis(100),
+        debounce_max: Duration::from_secs(5),
+        min_gap: Duration::from_millis(100),
+        retry_after: Duration::from_millis(200),
+    };
+    let fx = fixture(timing).await;
+    let pushing = BackupSettings {
+        push: true,
+        ..settings(true)
+    };
+    add(&fx, "global", "First", "text").await;
+    fx.backup.set_settings(&PERSON, pushing).await.unwrap();
+    *fx.fake.reject_push.lock().unwrap() = true;
+    let stop = tokio_util::sync::CancellationToken::new();
+    let task = fx.backup.spawn(stop.clone());
+    assert!(wait_for(|| fx.fake.pushes.lock().unwrap().len() == 1).await);
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert_eq!(
+        fx.fake.pushes.lock().unwrap().len(),
+        1,
+        "no retry by the clock"
+    );
+    let state = fx.backup.state(&PERSON).await.unwrap();
+    assert!(!state.status.pending);
+    assert!(
+        state
+            .status
+            .stored
+            .last_error
+            .unwrap()
+            .contains("push failed")
+    );
+    // a failure of another kind does come back
+    *fx.fake.reject_push.lock().unwrap() = false;
+    *fx.fake.fail_push.lock().unwrap() = true;
+    add(&fx, "global", "Changed", "text").await;
+    assert!(wait_for(|| *fx.fake.syncs.lock().unwrap() >= 3).await);
+    stop.cancel();
+    task.await.unwrap();
+    let followed = fx.fake.followed.lock().unwrap().clone();
+    assert!(
+        followed
+            .iter()
+            .all(|remote| remote.as_deref() == Some("origin"))
+    );
 }

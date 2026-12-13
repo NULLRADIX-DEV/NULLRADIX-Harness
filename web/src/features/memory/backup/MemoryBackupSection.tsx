@@ -10,6 +10,8 @@ import { Panel } from '../../../shared/ui/Panel';
 import { Skeleton, SkeletonGroup } from '../../../shared/ui/Skeleton';
 import { Switch } from '../../../shared/ui/Switch';
 import { SettingRow } from '../../settings/SettingRow';
+import { STEP_UP_HOW, StepUpConfirm } from '../../stepUp/StepUpPanel';
+import { askedForConfirmation } from '../../stepUp/useConfirmation';
 import { useSectionLabel } from '../../settings/sectionContext';
 import { useUnsavedChanges } from '../../settings/unsaved';
 import { MEMORY_BACKUP_LABEL } from './labels';
@@ -26,9 +28,13 @@ import './memoryBackup.css';
 
 const MESSAGES = {
   'decision-needs-person': 'Only a person changes the backup.',
+  'command-change-needs-person': 'Only the person in the app can change this.',
+  'step-up-required': `A new folder, push turned on or a new remote need a confirmation. ${STEP_UP_HOW}`,
   'memory-backup-running': 'A backup or import is running right now. Try again in a moment.',
   'memory-backup-invalid': 'The settings do not fit.',
   'memory-backup-push-failed': 'The commit is made, but the push failed.',
+  'memory-backup-push-rejected':
+    'The remote branch has commits from another computer. Import from the backup first.',
 };
 
 function whenText(millis: number): string {
@@ -60,8 +66,10 @@ function Status({ status }: { status: MemoryBackupStatus }) {
   const tone = status.lastError ? 'danger' : status.pending || status.running ? 'waiting' : 'ok';
   const commit = status.lastCommit ?? null;
   return (
-    <div className="memory-backup-status" role="status">
-      <Badge tone={tone}>{statusText(status)}</Badge>
+    <div className="memory-backup-status">
+      <Badge tone={tone} role="status">
+        {statusText(status)}
+      </Badge>
       <dl className="memory-backup-facts">
         <div>
           <dt>Last backup</dt>
@@ -96,11 +104,7 @@ function Status({ status }: { status: MemoryBackupStatus }) {
           </div>
         )}
       </dl>
-      {status.lastError && (
-        <p className="form-error memory-backup-error" role="alert">
-          {status.lastError}
-        </p>
-      )}
+      {status.lastError && <p className="form-error memory-backup-error">{status.lastError}</p>}
     </div>
   );
 }
@@ -111,6 +115,7 @@ function Form({ backup }: { backup: MemoryBackup }) {
   const restore = useImportMemoryBackup();
   const stored = backup.settings;
   const [draft, setDraft] = useState(stored);
+  const [asking, setAsking] = useState(false);
   const dirty = !sameSettings(draft, stored);
   useUnsavedChanges(dirty);
   const path = draft.path ?? '';
@@ -137,7 +142,7 @@ function Form({ backup }: { backup: MemoryBackup }) {
         <SettingRow
           wide
           label={MEMORY_BACKUP_LABEL.folder}
-          hint="A git work tree, or an empty or new folder that NULLRADIX turns into one. Entries go into a nullradix-memory folder in it, one file each, and nothing else in the repository is touched."
+          hint="A git work tree, or an empty or new folder that NULLRADIX turns into one. Commits go to the branch nullradix-memory, one file per entry; your branches, index and working tree are not touched."
           error={fieldError(save.error, 'path')}
         >
           {(control) => (
@@ -168,7 +173,7 @@ function Form({ backup }: { backup: MemoryBackup }) {
         </SettingRow>
         <SettingRow
           label={MEMORY_BACKUP_LABEL.push}
-          hint="Off: nothing leaves this computer. On: every commit is pushed to the remote."
+          hint="Off: nothing leaves this computer. On: only the branch nullradix-memory is pushed to the remote, no hooks run. Two computers share that branch."
         >
           {(control) => (
             <Switch
@@ -212,16 +217,46 @@ function Form({ backup }: { backup: MemoryBackup }) {
             type="button"
             disabled={busy || dirty || stored.path === null}
             onClick={() => {
-              restore.mutate();
+              setAsking(true);
             }}
           >
             {MEMORY_BACKUP_LABEL.restore}
           </Button>
         </div>
       </form>
+      {asking && (
+        <div role="group" aria-label="Confirm the import" className="memory-backup-confirm">
+          <p>
+            Import the entries of the branch nullradix-memory? Entries with the same id are updated,
+            the others are added. A file that cannot be imported is skipped.
+          </p>
+          <div className="form-row">
+            <Button
+              type="button"
+              variant="primary"
+              disabled={busy}
+              onClick={() => {
+                setAsking(false);
+                restore.mutate();
+              }}
+            >
+              Import now
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                setAsking(false);
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
       <FormError
         message={problemMessage(save.error, MESSAGES, 'Could not save the backup settings.')}
       />
+      {askedForConfirmation(save.error) && <StepUpConfirm />}
       <FormError message={problemMessage(run.error, MESSAGES, 'The backup failed.')} />
       <FormError message={problemMessage(restore.error, MESSAGES, 'Could not import.')} />
       {restore.data && (
@@ -244,9 +279,9 @@ export function MemoryBackupSection() {
   return (
     <Panel as="section" className="panel page-section settings-card" {...label}>
       <p className="muted">
-        Writes your memory as Markdown files into a git repository you name and commits them. On
-        another computer, name a clone of that repository and import from it; the entries go through
-        the normal import and update by id.
+        Commits your memory as Markdown files, one per entry, to the branch nullradix-memory of a
+        git repository you name. On another computer, name a clone of that repository and import; it
+        reads the branch from the remote, and the entries go through the normal import.
       </p>
       {backup.isPending && (
         <SkeletonGroup label="memory backup" className="skeleton-stack">

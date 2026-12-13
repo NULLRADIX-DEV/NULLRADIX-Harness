@@ -110,10 +110,34 @@
       }
     },
     {
+      "name": "a code to confirm the session",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/auth/step-up-codes",
+        "keep": []
+      },
+      "save": {
+        "code": "json.code"
+      }
+    },
+    {
+      "name": "the person confirms the session",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/auth/step-up",
+        "auth": "session",
+        "body": {
+          "code": "{{code}}"
+        },
+        "keep": []
+      }
+    },
+    {
       "name": "a folder that is neither a work tree nor empty is refused",
       "http": {
         "method": "PUT",
         "path": "/api/v1/memory/backup",
+        "auth": "session",
         "body": {
           "path": "{{WORK}}/full",
           "enabled": false,
@@ -162,10 +186,24 @@
       }
     },
     {
+      "name": "a token may not point the backup at a folder",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/memory/backup",
+        "body": {
+          "path": "{{WORK}}/backup",
+          "enabled": false,
+          "push": false,
+          "remote": "origin"
+        }
+      }
+    },
+    {
       "name": "a new folder is accepted, switched off",
       "http": {
         "method": "PUT",
         "path": "/api/v1/memory/backup",
+        "auth": "session",
         "body": {
           "path": "{{WORK}}/backup",
           "enabled": false,
@@ -210,9 +248,12 @@
           "label": "the folder is a repository with the General file",
           "program": "git",
           "args": [
-            "ls-files",
-            "--error-unmatch",
-            ":(glob)nullradix-memory/General/answer-short-*.md"
+            "grep",
+            "--quiet",
+            "memory",
+            "nullradix-memory",
+            "--",
+            ":(glob)General/answer-short-*.md"
           ],
           "cwd": "{{WORK}}/backup",
           "timeoutSeconds": 30
@@ -238,7 +279,7 @@
         "body": {
           "label": "and the project file",
           "program": "git",
-          "args": ["ls-files", "--error-unmatch", ":(glob)nullradix-memory/ARC/ports-*.md"],
+          "args": ["grep", "--quiet", "memory", "nullradix-memory", "--", ":(glob)ARC/ports-*.md"],
           "cwd": "{{WORK}}/backup",
           "timeoutSeconds": 30
         }
@@ -263,7 +304,14 @@
         "body": {
           "label": "the archived entry has no file",
           "program": "git",
-          "args": ["ls-files", "--error-unmatch", ":(glob)nullradix-memory/ARC/old-idea-*.md"],
+          "args": [
+            "grep",
+            "--quiet",
+            "memory",
+            "nullradix-memory",
+            "--",
+            ":(glob)ARC/old-idea-*.md"
+          ],
           "cwd": "{{WORK}}/backup",
           "timeoutSeconds": 30
         }
@@ -281,14 +329,14 @@
       }
     },
     {
-      "name": "everything is committed",
+      "name": "the person's own branch got no commit",
       "http": {
         "method": "POST",
         "path": "/api/v1/runs",
         "body": {
-          "label": "everything is committed",
+          "label": "the person's own branch got no commit",
           "program": "git",
-          "args": ["diff", "--quiet", "HEAD"],
+          "args": ["rev-parse", "--verify", "--quiet", "HEAD"],
           "cwd": "{{WORK}}/backup",
           "timeoutSeconds": 30
         }
@@ -298,11 +346,11 @@
       }
     },
     {
-      "name": "everything is committed: found",
+      "name": "the person's own branch got no commit: none",
       "wait": {
         "path": "/api/v1/runs/{{g4}}",
         "field": "status",
-        "equals": "succeeded"
+        "equals": "failed"
       }
     },
     {
@@ -375,7 +423,7 @@
         "body": {
           "label": "the file of the deleted entry is gone",
           "program": "git",
-          "args": ["ls-files", "--error-unmatch", ":(glob)nullradix-memory/ARC/ports-*.md"],
+          "args": ["grep", "--quiet", "memory", "nullradix-memory", "--", ":(glob)ARC/ports-*.md"],
           "cwd": "{{WORK}}/backup",
           "timeoutSeconds": 30
         }
@@ -401,9 +449,12 @@
           "label": "the file of the restored entry is still there",
           "program": "git",
           "args": [
-            "ls-files",
-            "--error-unmatch",
-            ":(glob)nullradix-memory/General/answer-short-*.md"
+            "grep",
+            "--quiet",
+            "memory",
+            "nullradix-memory",
+            "--",
+            ":(glob)General/answer-short-*.md"
           ],
           "cwd": "{{WORK}}/backup",
           "timeoutSeconds": 30
@@ -426,6 +477,7 @@
       "http": {
         "method": "PUT",
         "path": "/api/v1/memory/backup",
+        "auth": "session",
         "body": {
           "path": "{{WORK}}/backup",
           "enabled": false,

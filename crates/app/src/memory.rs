@@ -29,10 +29,10 @@ mod transfer;
 mod usage;
 
 pub use backup::{
-    BACKUP_FEED_ID, BACKUP_ROOT, BackupFile, BackupFolder, BackupParts, BackupSettings,
+    BACKUP_BRANCH, BACKUP_FEED_ID, BackupFile, BackupFolder, BackupParts, BackupSettings,
     BackupSettingsStore, BackupState, BackupStatus, COMMIT_EMAIL, COMMIT_MESSAGE, COMMIT_NAME,
-    DEBOUNCE, DEBOUNCE_MAX, FILE_MAX, FILES_MAX, MIN_GAP, MemoryBackupService, REMOTE_DEFAULT,
-    RETRY_AFTER, StoredStatus, Synced, Timing, due,
+    DEBOUNCE, DEBOUNCE_MAX, FILE_MAX, FILES_MAX, MIN_GAP, MemoryBackupService, PUSH_REJECTED,
+    REMOTE_DEFAULT, RETRY_AFTER, STOP_GRACE, StoredStatus, Synced, Timing, due,
 };
 pub use context::{
     CONTEXT_BUDGET_FEED_ID, ContextBudget, ContextPreview, ContextText, LARGEST_PARTS,

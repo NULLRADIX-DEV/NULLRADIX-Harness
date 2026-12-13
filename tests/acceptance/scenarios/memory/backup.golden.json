@@ -256,8 +256,40 @@
     "name": "a folder with other files"
   },
   {
+    "name": "a code to confirm the session",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/auth/step-up-codes"
+    },
+    "response": {
+      "json": {
+        "code": "<SECRET>",
+        "path": "/#confirm=<SECRET>"
+      },
+      "status": 201
+    }
+  },
+  {
+    "name": "the person confirms the session",
+    "request": {
+      "auth": "session",
+      "body": {
+        "code": "<SECRET>"
+      },
+      "method": "POST",
+      "path": "/api/v1/auth/step-up"
+    },
+    "response": {
+      "json": {
+        "elevatedUntil": "<TIME>"
+      },
+      "status": 200
+    }
+  },
+  {
     "name": "a folder that is neither a work tree nor empty is refused",
     "request": {
+      "auth": "session",
       "body": {
         "enabled": false,
         "path": "<WORK>/full",
@@ -330,11 +362,17 @@
     },
     "response": {
       "json": {
-        "code": "decision-needs-person",
-        "detail": "changing the memory backup stays with the person: do it in the app or in a terminal outside the run",
+        "code": "command-change-needs-person",
+        "detail": "fields that run commands can only be changed by the person in the app",
+        "errors": [
+          {
+            "field": "path",
+            "message": "only the person in the app can change this"
+          }
+        ],
         "status": 403,
         "title": "Forbidden",
-        "type": "urn:nullradix:problem:decision-needs-person"
+        "type": "urn:nullradix:problem:command-change-needs-person"
       },
       "status": 403
     }
@@ -360,8 +398,38 @@
     }
   },
   {
+    "name": "a token may not point the backup at a folder",
+    "request": {
+      "body": {
+        "enabled": false,
+        "path": "<WORK>/backup",
+        "push": false,
+        "remote": "origin"
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/backup"
+    },
+    "response": {
+      "json": {
+        "code": "command-change-needs-person",
+        "detail": "fields that run commands can only be changed by the person in the app",
+        "errors": [
+          {
+            "field": "path",
+            "message": "only the person in the app can change this"
+          }
+        ],
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:command-change-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
     "name": "a new folder is accepted, switched off",
     "request": {
+      "auth": "session",
       "body": {
         "enabled": false,
         "path": "<WORK>/backup",
@@ -438,9 +506,12 @@
     "request": {
       "body": {
         "args": [
-          "ls-files",
-          "--error-unmatch",
-          ":(glob)nullradix-memory/General/answer-short-*.md"
+          "grep",
+          "--quiet",
+          "memory",
+          "nullradix-memory",
+          "--",
+          ":(glob)General/answer-short-*.md"
         ],
         "cwd": "<WORK>/backup",
         "label": "the folder is a repository with the General file",
@@ -479,9 +550,12 @@
     "request": {
       "body": {
         "args": [
-          "ls-files",
-          "--error-unmatch",
-          ":(glob)nullradix-memory/ARC/ports-*.md"
+          "grep",
+          "--quiet",
+          "memory",
+          "nullradix-memory",
+          "--",
+          ":(glob)ARC/ports-*.md"
         ],
         "cwd": "<WORK>/backup",
         "label": "and the project file",
@@ -520,9 +594,12 @@
     "request": {
       "body": {
         "args": [
-          "ls-files",
-          "--error-unmatch",
-          ":(glob)nullradix-memory/ARC/old-idea-*.md"
+          "grep",
+          "--quiet",
+          "memory",
+          "nullradix-memory",
+          "--",
+          ":(glob)ARC/old-idea-*.md"
         ],
         "cwd": "<WORK>/backup",
         "label": "the archived entry has no file",
@@ -557,16 +634,17 @@
     "wait": "/api/v1/runs/<ID-7>"
   },
   {
-    "name": "everything is committed",
+    "name": "the person's own branch got no commit",
     "request": {
       "body": {
         "args": [
-          "diff",
+          "rev-parse",
+          "--verify",
           "--quiet",
           "HEAD"
         ],
         "cwd": "<WORK>/backup",
-        "label": "everything is committed",
+        "label": "the person's own branch got no commit",
         "program": "git",
         "timeoutSeconds": 30
       },
@@ -581,7 +659,7 @@
         "exitCode": null,
         "finishedAt": null,
         "id": "<ID-8>",
-        "label": "everything is committed",
+        "label": "the person's own branch got no commit",
         "result": null,
         "startedAt": "<TIME>",
         "status": "running",
@@ -593,8 +671,8 @@
   },
   {
     "field": "status",
-    "name": "everything is committed: found",
-    "reached": "succeeded",
+    "name": "the person's own branch got no commit: none",
+    "reached": "failed",
     "wait": "/api/v1/runs/<ID-8>"
   },
   {
@@ -718,9 +796,12 @@
     "request": {
       "body": {
         "args": [
-          "ls-files",
-          "--error-unmatch",
-          ":(glob)nullradix-memory/ARC/ports-*.md"
+          "grep",
+          "--quiet",
+          "memory",
+          "nullradix-memory",
+          "--",
+          ":(glob)ARC/ports-*.md"
         ],
         "cwd": "<WORK>/backup",
         "label": "the file of the deleted entry is gone",
@@ -759,9 +840,12 @@
     "request": {
       "body": {
         "args": [
-          "ls-files",
-          "--error-unmatch",
-          ":(glob)nullradix-memory/General/answer-short-*.md"
+          "grep",
+          "--quiet",
+          "memory",
+          "nullradix-memory",
+          "--",
+          ":(glob)General/answer-short-*.md"
         ],
         "cwd": "<WORK>/backup",
         "label": "the file of the restored entry is still there",
@@ -798,6 +882,7 @@
   {
     "name": "turn the push on for a remote that does not exist",
     "request": {
+      "auth": "session",
       "body": {
         "enabled": false,
         "path": "<WORK>/backup",

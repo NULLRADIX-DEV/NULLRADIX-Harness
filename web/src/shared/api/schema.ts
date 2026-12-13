@@ -12549,7 +12549,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent; a new folder, push turned on or a new remote need the person in the app: `command-change-needs-person` for tokens, `step-up-required` without a confirmation, naming the field */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -12578,7 +12578,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The files below the backup folder are imported like any Markdown export: entries are updated by id and the others added */
+            /** @description The files of the branch nullradix-memory, from the remote branch when it can be fetched, are imported like any Markdown export: entries are updated by id and the others added. Each file is one unit: one that fails counts as skipped and the rest go on */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12613,7 +12613,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `memory-backup-invalid`: no folder is named */
+            /** @description `memory-backup-invalid`: no folder is named, or the branch does not exist yet */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -12677,7 +12677,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `memory-backup-push-failed`: the commit is made but the push failed */
+            /** @description `memory-backup-push-failed`: the commit is made but the push failed; `memory-backup-push-rejected`: the remote branch holds commits of another PC */
             502: {
                 headers: {
                     [name: string]: unknown;

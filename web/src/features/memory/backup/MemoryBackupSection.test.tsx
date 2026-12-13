@@ -108,7 +108,8 @@ describe('MemoryBackupSection', () => {
     const panel = await section();
     expect(await panel.findByText('abcdef0123')).toBeInTheDocument();
     expect(panel.getByText('12, 1 left out for secrets')).toBeInTheDocument();
-    expect(panel.getByRole('alert')).toHaveTextContent('no such remote');
+    expect(panel.getByText(/no such remote/)).not.toHaveAttribute('role');
+    expect(panel.getAllByRole('status')).toHaveLength(1);
     expect(panel.getByText('The last backup failed')).toBeInTheDocument();
     await user.click(panel.getByRole('button', { name: 'Back up now' }));
     expect(await panel.findByText('Up to date')).toBeInTheDocument();
@@ -116,7 +117,7 @@ describe('MemoryBackupSection', () => {
   });
 
   it('imports from the backup and reports what happened', async () => {
-    fakeApi({
+    const api = fakeApi({
       [`GET ${BACKUP}`]: () => json(200, backup({}, '/work/mem')),
       [`POST ${BACKUP}/import`]: () =>
         json(200, { added: 2, updated: 1, unchanged: 5, skipped: 0, skippedSecrets: 0 }),
@@ -125,9 +126,28 @@ describe('MemoryBackupSection', () => {
     renderApp('/settings#memory-backup');
     const panel = await section();
     await user.click(await panel.findByRole('button', { name: 'Import from backup' }));
+    expect(api.requests(`POST ${BACKUP}/import`)).toHaveLength(0);
+    await user.click(await panel.findByRole('button', { name: 'Cancel' }));
+    expect(panel.queryByRole('group', { name: 'Confirm the import' })).not.toBeInTheDocument();
+    await user.click(panel.getByRole('button', { name: 'Import from backup' }));
+    await user.click(await panel.findByRole('button', { name: 'Import now' }));
     expect(
       await panel.findByText('Imported: 2 added, 1 updated, 5 unchanged, 0 skipped.'),
     ).toBeInTheDocument();
+    expect(api.requests(`POST ${BACKUP}/import`)).toHaveLength(1);
+  });
+
+  it('tells how to confirm when a new folder needs a confirmation', async () => {
+    fakeApi({
+      [`GET ${BACKUP}`]: () => json(200, backup()),
+      [`PUT ${BACKUP}`]: () => problem(403, 'step-up-required', 'needs a confirmation first'),
+    });
+    const user = userEvent.setup();
+    renderApp('/settings#memory-backup');
+    const panel = await section();
+    await user.type(await panel.findByRole('textbox', { name: 'Backup folder' }), 'C:\\work');
+    await user.click(panel.getByRole('button', { name: 'Save' }));
+    expect(await panel.findByText(/need a confirmation/)).toBeInTheDocument();
   });
 
   it('names the state of a backup', () => {
