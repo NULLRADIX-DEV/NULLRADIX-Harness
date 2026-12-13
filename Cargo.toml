@@ -107,3 +107,7 @@ await_holding_lock = "deny"
 [profile.release]
 lto = "thin"
 strip = true
+
+# The code map hashes every definition; unoptimized SHA-256 makes debug builds and tests slow.
+[profile.dev.package.sha2]
+opt-level = 3

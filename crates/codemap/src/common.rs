@@ -12,10 +12,21 @@ use tree_sitter::Node;
 
 /// Bytes of a header looked at when a signature is cut out of the source.
 const HEADER_SCAN: usize = 2000;
-/// Bytes of source hashed for the definitions of one file; nested ones count again.
+/// Most bytes of source hashed for the definitions of one file; nested ones count again.
 const HASH_BUDGET: usize = 64 * 1024 * 1024;
+/// Bytes a file may always hash, however short it is.
+const HASH_FLOOR: usize = 4 * 1024 * 1024;
+/// Times its own size a file may hash, so deep nesting stays linear past the floor.
+const HASH_SCALE: usize = 16;
 /// Bytes at each end of a definition hashed, with its length, once the budget is spent.
-const HASH_ENDS: usize = 4096;
+const HASH_ENDS: usize = 256;
+
+/// The bytes one file may hash in full: 16 times its size, at least 4 MiB, at most 64 MiB.
+fn hash_budget(source: usize) -> usize {
+    source
+        .saturating_mul(HASH_SCALE)
+        .clamp(HASH_FLOOR, HASH_BUDGET)
+}
 
 type EdgeKey = (usize, EdgeKind, String, Option<String>);
 
@@ -53,6 +64,8 @@ pub(crate) struct Sink<'s> {
     truncated: bool,
     /// Bytes of source hashed so far.
     hashed: usize,
+    /// Bytes this file may hash in full.
+    budget: usize,
 }
 
 impl<'s> Sink<'s> {
@@ -64,6 +77,7 @@ impl<'s> Sink<'s> {
             seen: HashSet::new(),
             truncated: false,
             hashed: 0,
+            budget: hash_budget(source.len()),
         }
     }
 
@@ -100,7 +114,7 @@ impl<'s> Sink<'s> {
             .as_bytes()
             .get(node.byte_range())
             .unwrap_or_default();
-        let body_hash = hash_span(span, &mut self.hashed, HASH_BUDGET);
+        let body_hash = hash_span(span, &mut self.hashed, self.budget);
         let start_line = line_of(node.start_position().row);
         let end_line = line_of(node.end_position().row).max(start_line);
         self.symbols.push(ParsedSymbol {
@@ -502,6 +516,13 @@ mod tests {
         assert_ne!(cut, hash_span(longer.as_bytes(), &mut hashed, 20));
         // short text past the budget is still hashed whole through its ends
         assert!(is_hex_hash(&hash_span(b"ab", &mut hashed, 1)));
+    }
+
+    #[test]
+    fn a_file_may_hash_a_multiple_of_its_size_within_floor_and_ceiling() {
+        assert_eq!(hash_budget(0), HASH_FLOOR);
+        assert_eq!(hash_budget(1024 * 1024), 16 * 1024 * 1024);
+        assert_eq!(hash_budget(usize::MAX), HASH_BUDGET);
     }
 
     #[test]
