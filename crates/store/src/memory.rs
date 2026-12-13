@@ -5,7 +5,7 @@ use nullradix_app::memory::{
     AreaCount, CONTEXT_BUDGET_FEED_ID, DuplicateCandidates, GapRow, GraphFilter, GraphLookup,
     GraphNode, GraphRows, MATCH_END, MATCH_START, MemoryCursor, MemoryFilter, MemoryPage,
     MemoryRepository, MemorySummary, MemoryView, MemoryWrite, ScopeFilter, SourceFileState,
-    UsageRow, VersionDetail, VersionPage, WriteTotals, missing,
+    Undescribed, UpkeepList, UsageRow, VersionDetail, VersionPage, WriteTotals, missing,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
@@ -18,7 +18,9 @@ use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection, Transaction};
 use uuid::Uuid;
 
 use crate::error::{database, missed_guard};
-use crate::{Store, StoreError, change_feed, memory_duplicates, memory_history, memory_usage};
+use crate::{
+    Store, StoreError, change_feed, memory_duplicates, memory_history, memory_upkeep, memory_usage,
+};
 
 /// Key of the row in the settings table that holds the context budgets of the projects.
 const BUDGET_KEY: &str = "memory-context";
@@ -1197,6 +1199,7 @@ impl MemoryRepository for Store {
                FROM memory_entries m
                LEFT JOIN projects p ON p.id = m.project_id
                WHERE m.state = 'active' AND m.always = 0 AND m.kind <> 'journal'
+                 AND (m.review_at IS NULL OR m.review_at > ?3)
                  AND NOT EXISTS (SELECT 1 FROM memory_sources s
                      WHERE s.id = m.source_id AND s.kind IN ('skills', 'scripts'))
                  AND (m.valid_from IS NULL OR m.valid_from <= ?3)
@@ -1526,5 +1529,48 @@ impl MemoryRepository for Store {
         memory_duplicates::dismiss(&mut write, pairs, at).await?;
         write.commit().await.map_err(database)?;
         Ok(())
+    }
+
+    async fn consolidation_state(&self) -> Result<Option<String>, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let text = memory_upkeep::state(&mut read).await?;
+        read.commit().await.map_err(database)?;
+        Ok(text)
+    }
+
+    async fn set_consolidation_state(
+        &self,
+        text: &str,
+        at: Timestamp,
+    ) -> Result<Option<Change>, AppError> {
+        let mut write = self.begin().await?;
+        let change = memory_upkeep::set_state(&mut write, text, at).await?;
+        write.commit().await.map_err(database)?;
+        Ok(change)
+    }
+
+    async fn upkeep_stale(&self, now: Timestamp, limit: usize) -> Result<UpkeepList, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let found = memory_upkeep::stale(&mut read, now, limit).await?;
+        read.commit().await.map_err(database)?;
+        Ok(found)
+    }
+
+    async fn upkeep_unused(&self, before: Timestamp, limit: usize) -> Result<UpkeepList, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let found = memory_upkeep::unused(&mut read, before, limit).await?;
+        read.commit().await.map_err(database)?;
+        Ok(found)
+    }
+
+    async fn upkeep_undescribed(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> Result<Vec<Undescribed>, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let found = memory_upkeep::undescribed(&mut read, after, limit).await?;
+        read.commit().await.map_err(database)?;
+        Ok(found)
     }
 }

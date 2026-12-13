@@ -1,6 +1,7 @@
 //! The version history of memory entries: the old state of every change, with who and when.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use nullradix_domain::{
@@ -190,16 +191,22 @@ impl MemoryService {
     }
 }
 
-/// The periodic pass: syncs every source, then drops the versions the keep rules no longer hold.
+/// The periodic pass: syncs every source, drops what the keep rules no longer hold, consolidates.
 pub struct SyncAndPrune {
     sources: Arc<MemorySourceService>,
     memory: Arc<MemoryService>,
+    /// The pass at daemon start syncs and prunes only; the consolidation waits for the next.
+    started: AtomicBool,
 }
 
 impl SyncAndPrune {
     #[must_use]
     pub fn new(sources: Arc<MemorySourceService>, memory: Arc<MemoryService>) -> Self {
-        Self { sources, memory }
+        Self {
+            sources,
+            memory,
+            started: AtomicBool::new(false),
+        }
     }
 }
 
@@ -212,6 +219,12 @@ impl SyncAll for SyncAndPrune {
         }
         if let Err(error) = self.memory.prune_gaps().await {
             tracing::warn!(%error, "cannot prune the searches without a hit");
+        }
+        // the first pass is at start, when a person or a test may be at work on the entries
+        if self.started.swap(true, Ordering::SeqCst)
+            && let Err(error) = self.memory.consolidate_if_due().await
+        {
+            tracing::warn!(%error, "cannot consolidate the memory");
         }
     }
 }

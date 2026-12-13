@@ -1,0 +1,456 @@
+[
+  {
+    "name": "a note without a description",
+    "request": {
+      "body": {
+        "body": "The daemon picks a free loopback port. It never fixes one.",
+        "kind": "knowledge",
+        "title": "Ports"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "title": "Ports"
+      },
+      "location": "/api/v1/memory/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a note with a description of the person",
+    "request": {
+      "body": {
+        "body": "Run the gates before every push.",
+        "description": "Mine",
+        "kind": "knowledge",
+        "title": "Docs"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "description": "Mine",
+        "title": "Docs"
+      },
+      "location": "/api/v1/memory/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a heading only note",
+    "request": {
+      "body": {
+        "body": "# Only a heading",
+        "kind": "knowledge",
+        "title": "Heading"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "title": "Heading"
+      },
+      "location": "/api/v1/memory/<ID-3>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a release note",
+    "request": {
+      "body": {
+        "body": "The release pipeline signs the installer, uploads it to the update feed and then announces the new version in the channel.",
+        "kind": "knowledge",
+        "title": "Release steps"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "title": "Release steps"
+      },
+      "location": "/api/v1/memory/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "name": "a copy of it",
+    "request": {
+      "body": {
+        "body": "The release pipeline signs the installer, uploads it to the update feed and then announces the new version in the channel.",
+        "kind": "knowledge",
+        "title": "Release steps copy"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory"
+    },
+    "response": {
+      "json": {
+        "title": "Release steps copy"
+      },
+      "location": "/api/v1/memory/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "name": "an agent cannot read it",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "GET",
+      "path": "/api/v1/memory/consolidation"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "reading the memory consolidation stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an agent cannot switch it",
+    "request": {
+      "body": {
+        "enabled": false
+      },
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/consolidation/settings"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "switching the memory consolidation stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "an agent cannot run it",
+    "request": {
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/consolidation/run"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "running the memory consolidation stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "the person runs it",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/consolidation/run"
+    },
+    "response": {
+      "json": {
+        "descriptionsFilled": 3,
+        "duplicateGroups": 1,
+        "duplicatesTruncated": false,
+        "manual": true,
+        "stale": 0,
+        "unused": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the derived description",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-1>"
+    },
+    "response": {
+      "json": {
+        "description": "The daemon picks a free loopback port.",
+        "title": "Ports",
+        "version": 2
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the description was written by the consolidation",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/<ID-1>/versions"
+    },
+    "response": {
+      "json": {
+        "items": {
+          "0": {
+            "by": {
+              "id": "consolidation",
+              "kind": "agent"
+            },
+            "change": "edit"
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the person's description stays",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory?q=gates"
+    },
+    "response": {
+      "json": {
+        "items": {
+          "0": {
+            "summary": "Run the gates before every push.",
+            "title": "Docs"
+          }
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the report is kept",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/consolidation"
+    },
+    "response": {
+      "json": {
+        "enabled": true,
+        "lastRun": {
+          "descriptionsFilled": 3,
+          "duplicateGroups": 1,
+          "manual": true
+        },
+        "stale": {
+          "items": [],
+          "total": 0
+        },
+        "unused": {
+          "items": [],
+          "total": 0
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a second run has nothing to fill",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/memory/consolidation/run"
+    },
+    "response": {
+      "json": {
+        "descriptionsFilled": 0,
+        "duplicateGroups": 1,
+        "duplicatesTruncated": false,
+        "manual": true,
+        "stale": 0,
+        "unused": 0
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a review date in the past is refused",
+    "request": {
+      "body": {
+        "reviewAt": "<TIME>",
+        "version": 2
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-1>/review"
+    },
+    "response": {
+      "json": {
+        "code": "memory-review-invalid",
+        "detail": "the review date must lie in the future",
+        "errors": [
+          {
+            "field": "reviewAt",
+            "message": "the review date must lie in the future"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-review-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "an agent cannot review",
+    "request": {
+      "body": {
+        "reviewAt": "<TIME>",
+        "version": 2
+      },
+      "headers": {
+        "X-Nullradix-Session": "s-1"
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-1>/review"
+    },
+    "response": {
+      "json": {
+        "code": "decision-needs-person",
+        "detail": "reviewing a memory entry stays with the person: do it in the app or in a terminal outside the run",
+        "status": 403,
+        "title": "Forbidden",
+        "type": "urn:nullradix:problem:decision-needs-person"
+      },
+      "status": 403
+    }
+  },
+  {
+    "name": "a review date over ten years ahead is refused",
+    "request": {
+      "body": {
+        "reviewAt": "<TIME>",
+        "version": 2
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-1>/review"
+    },
+    "response": {
+      "json": {
+        "code": "memory-review-invalid",
+        "detail": "the review date lies more than 10 years ahead",
+        "errors": [
+          {
+            "field": "reviewAt",
+            "message": "the review date lies more than 10 years ahead"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-review-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
+    "name": "a review date ahead is kept",
+    "request": {
+      "body": {
+        "reviewAt": "<TIME>",
+        "version": 2
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-1>/review"
+    },
+    "response": {
+      "json": {
+        "description": "The daemon picks a free loopback port.",
+        "reviewAt": "<TIME>",
+        "version": 3
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "a stale version is refused",
+    "request": {
+      "body": {
+        "version": 2
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-1>/review"
+    },
+    "response": {
+      "json": {
+        "code": "version-conflict",
+        "detail": "memory entry <ID-1> was changed by someone else, reload and try again",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:version-conflict"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "reviewed clears the date",
+    "request": {
+      "body": {
+        "version": 3
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-1>/review"
+    },
+    "response": {
+      "json": {
+        "version": 4
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the person switches the daily pass off",
+    "request": {
+      "body": {
+        "enabled": false
+      },
+      "method": "PUT",
+      "path": "/api/v1/memory/consolidation/settings"
+    },
+    "response": {
+      "json": {
+        "enabled": false,
+        "lastRun": {
+          "manual": true
+        }
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the switch and the report stay",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/memory/consolidation"
+    },
+    "response": {
+      "json": {
+        "enabled": false,
+        "lastRun": {
+          "descriptionsFilled": 0,
+          "duplicateGroups": 1,
+          "manual": true
+        },
+        "stale": {
+          "items": [],
+          "total": 0
+        },
+        "unused": {
+          "items": [],
+          "total": 0
+        }
+      },
+      "status": 200
+    }
+  }
+]

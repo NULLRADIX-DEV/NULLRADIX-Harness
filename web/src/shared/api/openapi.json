@@ -4942,6 +4942,143 @@
         }
       }
     },
+    "/api/v1/memory/consolidation": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "get_memory_consolidation",
+        "responses": {
+          "200": {
+            "description": "The switch, the last report and what waits for a look; only the person reads it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryConsolidation"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/consolidation/run": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "run_memory_consolidation",
+        "responses": {
+          "200": {
+            "description": "The pass ran",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryConsolidationReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`memory-consolidation-running`: a pass is running right now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/consolidation/settings": {
+      "put": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "switch_memory_consolidation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchMemoryConsolidation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The daily pass is switched",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryConsolidationSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/memory/context/{project}": {
       "get": {
         "tags": [
@@ -7002,6 +7139,95 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/{id}/review": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "review_memory",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the entry.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewMemory"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The review date is set or cleared",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`memory-review-invalid`: the date is not in the future",
             "content": {
               "application/json": {
                 "schema": {
@@ -27012,6 +27238,120 @@
           "import"
         ]
       },
+      "MemoryConsolidation": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MemoryConsolidationSettings"
+          },
+          {
+            "type": "object",
+            "required": [
+              "stale",
+              "unused"
+            ],
+            "properties": {
+              "stale": {
+                "$ref": "#/components/schemas/MemoryUpkeepList",
+                "description": "Entries whose review date has passed; they stay out of the compact index until reviewed."
+              },
+              "unused": {
+                "$ref": "#/components/schemas/MemoryUpkeepList",
+                "description": "Entries older than 90 days that no agent ever used; nothing changes on its own."
+              }
+            }
+          }
+        ],
+        "description": "The settings with what waits for a person right now."
+      },
+      "MemoryConsolidationReport": {
+        "type": "object",
+        "description": "What one consolidation found and did; timestamps are Unix milliseconds.",
+        "required": [
+          "ranAt",
+          "day",
+          "manual",
+          "stale",
+          "unused",
+          "duplicatesTruncated",
+          "descriptionsFilled"
+        ],
+        "properties": {
+          "day": {
+            "type": "string",
+            "description": "The local day of the daemon, `YYYY-MM-DD`."
+          },
+          "descriptionsFilled": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries that got a description derived from their text.",
+            "minimum": 0
+          },
+          "duplicateGroups": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Groups of near-duplicates; none when the scan failed.",
+            "minimum": 0
+          },
+          "duplicatesTruncated": {
+            "type": "boolean",
+            "description": "A limit cut the duplicate scan, so there may be more groups."
+          },
+          "manual": {
+            "type": "boolean",
+            "description": "A person started the run; otherwise the schedule did."
+          },
+          "ranAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "stale": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Active entries whose review date had passed.",
+            "minimum": 0
+          },
+          "unused": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Active entries older than 90 days that no agent ever used.",
+            "minimum": 0
+          }
+        }
+      },
+      "MemoryConsolidationSettings": {
+        "type": "object",
+        "description": "The switch and the last report.",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the daily pass runs by itself; \"Run now\" works either way."
+          },
+          "lastRun": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MemoryConsolidationReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trackingSince": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix milliseconds from which use is counted; unused entries are listed 90 days after it."
+          }
+        }
+      },
       "MemoryCounts": {
         "type": "object",
         "required": [
@@ -27235,6 +27575,14 @@
               "null"
             ],
             "description": "`run:<id>`, `session:<id>` or `claude-code:<key or none>` for entries an agent wrote."
+          },
+          "reviewAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the entry is to be looked at again; once past it is stale and leaves the index."
           },
           "scope": {
             "$ref": "#/components/schemas/MemoryScopeDto"
@@ -28159,6 +28507,62 @@
             "minimum": 0
           },
           "updated": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "MemoryUpkeepEntry": {
+        "type": "object",
+        "description": "An entry that waits for a look.",
+        "required": [
+          "id",
+          "title",
+          "kind",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The review date of a stale entry, the creation of an unused one."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MemoryKindDto"
+          },
+          "projectKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Key of the project; none for General."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "MemoryUpkeepList": {
+        "type": "object",
+        "description": "How many entries a finding has and the first of them.",
+        "required": [
+          "total",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryUpkeepEntry"
+            },
+            "description": "At most 50."
+          },
+          "total": {
             "type": "integer",
             "format": "int64",
             "minimum": 0
@@ -31371,6 +31775,29 @@
           }
         }
       },
+      "ReviewMemory": {
+        "type": "object",
+        "description": "The new review date of an entry.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "reviewAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix milliseconds, in the future and at most 10 years ahead; none clears the date."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Version the change is based on."
+          }
+        },
+        "additionalProperties": false
+      },
       "ReviewPatchDto": {
         "type": "object",
         "description": "The patch of one changed file in git's unified format.",
@@ -33784,6 +34211,18 @@
             "description": "Unix milliseconds the runs looked at start from."
           }
         }
+      },
+      "SwitchMemoryConsolidation": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "SwitchMemorySource": {
         "type": "object",

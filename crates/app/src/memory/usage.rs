@@ -248,7 +248,7 @@ impl MemoryService {
         self.repository.prune_gaps(cutoff, GAPS_MAX).await
     }
 
-    async fn flush_quietly(&self) {
+    pub(super) async fn flush_quietly(&self) {
         if let Err(error) = self.flush_usage().await {
             tracing::warn!(%error, "cannot write the memory usage");
         }

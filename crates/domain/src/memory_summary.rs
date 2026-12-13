@@ -22,6 +22,70 @@ pub fn memory_summary(head: &str) -> String {
     text.map_or_else(String::new, |text| tidy(&text))
 }
 
+/// Characters a description needs before a sentence end may cut it.
+const DESCRIPTION_MIN: usize = 20;
+/// Words whose full stop does not end a sentence.
+const ABBREVIATIONS: [&str; 9] = [
+    "e.g", "i.e", "etc", "vs", "cf", "approx", "no", "fig", "inc",
+];
+
+/// The description for an entry without one: front matter, else the first sentence.
+#[must_use]
+pub fn derived_description(body: &str) -> Option<String> {
+    let (front, _) = SourceFrontMatter::split(body);
+    let text = memory_summary(body);
+    if front.description().is_some() {
+        return Some(text).filter(|text| !text.is_empty());
+    }
+    let text = strip_marker(&text);
+    if text.is_empty() {
+        return None;
+    }
+    let mut end = text.len();
+    for (at, letter) in text.char_indices() {
+        if !matches!(letter, '.' | '!' | '?') {
+            continue;
+        }
+        let after = at + letter.len_utf8();
+        let spaced = text[after..].chars().next().is_none_or(char::is_whitespace);
+        let word = text[..at]
+            .rsplit(char::is_whitespace)
+            .next()
+            .unwrap_or_default()
+            .to_lowercase();
+        let abbreviation = letter == '.' && ABBREVIATIONS.contains(&word.as_str());
+        if spaced && !abbreviation && text[..after].chars().count() >= DESCRIPTION_MIN {
+            end = after;
+            break;
+        }
+    }
+    Some(text[..end].trim_end().to_owned())
+}
+
+/// The line without a list, quote or numbering marker.
+fn strip_marker(text: &str) -> String {
+    let mut rest = text.trim_start();
+    loop {
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        let numbered = digits > 0
+            && rest[digits..]
+                .strip_prefix(['.', ')'])
+                .is_some_and(|tail| tail.starts_with(' '));
+        let next = if numbered {
+            Some(rest[digits + 1..].trim_start())
+        } else {
+            ["- ", "* ", "+ ", "> "]
+                .iter()
+                .find_map(|mark| rest.strip_prefix(mark))
+                .map(str::trim_start)
+        };
+        match next {
+            Some(next) => rest = next,
+            None => return rest.to_owned(),
+        }
+    }
+}
+
 /// The first line that is no blank, heading, fence or heading underline.
 fn first_text_line(text: &str) -> Option<&str> {
     let mut fence = false;
@@ -335,5 +399,25 @@ mod tests {
                 "{indicator}"
             );
         }
+    }
+
+    #[test]
+    fn a_derived_description_is_the_front_matter_or_the_first_sentence() {
+        assert_eq!(
+            derived_description("---\ndescription: Front line\n---\nOther. Text\n").as_deref(),
+            Some("Front line")
+        );
+        assert_eq!(
+            derived_description("# Title\n\nUse WAL for stores. It is faster. More\n").as_deref(),
+            Some("Use WAL for stores. It is faster.")
+        );
+        assert_eq!(
+            derived_description("Version 1.2 stays pinned\n").as_deref(),
+            Some("Version 1.2 stays pinned")
+        );
+        assert_eq!(derived_description("# Only a heading\n"), None);
+        let long = "word ".repeat(100);
+        let derived = derived_description(&long).unwrap();
+        assert!(derived.chars().count() <= MEMORY_SUMMARY_MAX);
     }
 }

@@ -1,0 +1,271 @@
+{
+  "title": "The daily consolidation fills descriptions, counts duplicates and flags stale entries",
+  "steps": [
+    {
+      "name": "a note without a description",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "knowledge",
+          "title": "Ports",
+          "body": "The daemon picks a free loopback port. It never fixes one."
+        },
+        "keep": ["title", "description"]
+      },
+      "save": {
+        "ports": "json.id"
+      }
+    },
+    {
+      "name": "a note with a description of the person",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "knowledge",
+          "title": "Docs",
+          "body": "Run the gates before every push.",
+          "description": "Mine"
+        },
+        "keep": ["title", "description"]
+      }
+    },
+    {
+      "name": "a heading only note",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "knowledge",
+          "title": "Heading",
+          "body": "# Only a heading"
+        },
+        "keep": ["title", "description"]
+      }
+    },
+    {
+      "name": "a release note",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "knowledge",
+          "title": "Release steps",
+          "body": "The release pipeline signs the installer, uploads it to the update feed and then announces the new version in the channel."
+        },
+        "keep": ["title", "description"]
+      }
+    },
+    {
+      "name": "a copy of it",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "knowledge",
+          "title": "Release steps copy",
+          "body": "The release pipeline signs the installer, uploads it to the update feed and then announces the new version in the channel."
+        },
+        "keep": ["title", "description"]
+      }
+    },
+    {
+      "name": "an agent cannot read it",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/consolidation",
+        "headers": {
+          "X-Nullradix-Session": "s-1"
+        }
+      }
+    },
+    {
+      "name": "an agent cannot switch it",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/memory/consolidation/settings",
+        "body": {
+          "enabled": false
+        },
+        "headers": {
+          "X-Nullradix-Session": "s-1"
+        }
+      }
+    },
+    {
+      "name": "an agent cannot run it",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/consolidation/run",
+        "headers": {
+          "X-Nullradix-Session": "s-1"
+        }
+      }
+    },
+    {
+      "name": "the person runs it",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/consolidation/run",
+        "keep": [
+          "manual",
+          "stale",
+          "unused",
+          "duplicateGroups",
+          "duplicatesTruncated",
+          "descriptionsFilled"
+        ]
+      }
+    },
+    {
+      "name": "the derived description",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{ports}}",
+        "keep": ["title", "description", "version"]
+      }
+    },
+    {
+      "name": "the description was written by the consolidation",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{ports}}/versions",
+        "keep": ["items.0.by", "items.0.change"]
+      }
+    },
+    {
+      "name": "the person's description stays",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory?q=gates",
+        "keep": ["items.0.title", "items.0.summary"]
+      }
+    },
+    {
+      "name": "the report is kept",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/consolidation",
+        "keep": [
+          "enabled",
+          "lastRun.manual",
+          "lastRun.duplicateGroups",
+          "lastRun.descriptionsFilled",
+          "stale",
+          "unused"
+        ]
+      }
+    },
+    {
+      "name": "a second run has nothing to fill",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/consolidation/run",
+        "keep": [
+          "manual",
+          "stale",
+          "unused",
+          "duplicateGroups",
+          "duplicatesTruncated",
+          "descriptionsFilled"
+        ]
+      }
+    },
+    {
+      "name": "a review date in the past is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{ports}}/review",
+        "body": {
+          "reviewAt": 1000,
+          "version": 2
+        }
+      }
+    },
+    {
+      "name": "an agent cannot review",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{ports}}/review",
+        "body": {
+          "reviewAt": 4102444800000,
+          "version": 2
+        },
+        "headers": {
+          "X-Nullradix-Session": "s-1"
+        }
+      }
+    },
+    {
+      "name": "a review date over ten years ahead is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{ports}}/review",
+        "body": {
+          "reviewAt": 4102444800000,
+          "version": 2
+        }
+      }
+    },
+    {
+      "name": "a review date ahead is kept",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{ports}}/review",
+        "body": {
+          "reviewAt": 1893456000000,
+          "version": 2
+        },
+        "keep": ["reviewAt", "version", "description"]
+      }
+    },
+    {
+      "name": "a stale version is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{ports}}/review",
+        "body": {
+          "version": 2
+        }
+      }
+    },
+    {
+      "name": "reviewed clears the date",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{ports}}/review",
+        "body": {
+          "version": 3
+        },
+        "keep": ["version", "reviewAt"]
+      }
+    },
+    {
+      "name": "the person switches the daily pass off",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/memory/consolidation/settings",
+        "body": {
+          "enabled": false
+        },
+        "keep": ["enabled", "lastRun.manual"]
+      }
+    },
+    {
+      "name": "the switch and the report stay",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/consolidation",
+        "keep": [
+          "enabled",
+          "lastRun.manual",
+          "lastRun.duplicateGroups",
+          "lastRun.descriptionsFilled",
+          "stale",
+          "unused"
+        ]
+      }
+    }
+  ]
+}
