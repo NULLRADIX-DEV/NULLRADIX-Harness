@@ -4842,6 +4842,259 @@
         }
       }
     },
+    "/api/v1/memory/duplicates": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "list_memory_duplicates",
+        "responses": {
+          "200": {
+            "description": "Clusters of near-duplicate active entries, found by trigram similarity of title and text; only the person reads them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDuplicateList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/duplicates/dismiss": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "dismiss_memory_duplicates",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DismissMemoryDuplicates"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "These entries are not listed as duplicates of each other again"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/duplicates/lift": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "lift_memory_duplicates",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiftMemoryDuplicates"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A General entry holds the text, the copies are archived and linked to it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDuplicateOutcome"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version, `memory-state-conflict` when an entry is not active, or `memory-link-loop`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/duplicates/merge": {
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "merge_memory_duplicates",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeMemoryDuplicates"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The others are archived and linked to the keeper",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDuplicateOutcome"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version, `memory-state-conflict` when an entry is not active, or `memory-link-loop` when an entry already replaces the keeper",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/memory/export": {
       "get": {
         "tags": [
@@ -23443,6 +23696,23 @@
           }
         }
       },
+      "DismissMemoryDuplicates": {
+        "type": "object",
+        "description": "Entries that are not duplicates of each other.",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "2 to 20 entry ids."
+          }
+        },
+        "additionalProperties": false
+      },
       "DismissMemoryGap": {
         "type": "object",
         "description": "The gap to dismiss, as listed; in a body, so agent words stay out of URLs and logs.",
@@ -25908,6 +26178,27 @@
           }
         }
       },
+      "LiftMemoryDuplicates": {
+        "type": "object",
+        "description": "Lifts `source` to General and archives it and `others`, each linked to the General entry.",
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "others": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryDuplicateRef"
+            },
+            "description": "The other copies, up to 19."
+          },
+          "source": {
+            "$ref": "#/components/schemas/MemoryDuplicateRef",
+            "description": "The entry whose text becomes the General entry; a General entry is reused as it is."
+          }
+        },
+        "additionalProperties": false
+      },
       "LineKindDto": {
         "type": "string",
         "description": "What a log line is about.",
@@ -26521,6 +26812,171 @@
             "description": "Markdown: why the entry holds; at most 4 KiB."
           }
         }
+      },
+      "MemoryDuplicateCluster": {
+        "type": "object",
+        "description": "Entries that are alike.",
+        "required": [
+          "similarity",
+          "entries",
+          "more"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryDuplicateEntry"
+            },
+            "description": "General first, then by project key; at most 20."
+          },
+          "more": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries left out because the cluster is larger than it shows.",
+            "minimum": 0
+          },
+          "similarity": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The lowest similarity among the pairs that tie the cluster together, in percent.",
+            "minimum": 0
+          }
+        }
+      },
+      "MemoryDuplicateEntry": {
+        "type": "object",
+        "description": "An active entry that has near-duplicates.",
+        "required": [
+          "id",
+          "scope",
+          "kind",
+          "title",
+          "text",
+          "fromFile",
+          "version"
+        ],
+        "properties": {
+          "boardId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "fromFile": {
+            "type": "boolean",
+            "description": "The entry follows a file of a source: archiving it leaves the file alone."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MemoryKindDto"
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "projectKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Key of the project; none for General."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/MemoryScopeDto"
+          },
+          "text": {
+            "type": "string",
+            "description": "The first 4000 characters of the body, the part that was compared."
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Version to send back with an action."
+          }
+        }
+      },
+      "MemoryDuplicateList": {
+        "type": "object",
+        "description": "The clusters of near-duplicates among the active entries, most alike first.",
+        "required": [
+          "clusters",
+          "truncated",
+          "scanned",
+          "threshold"
+        ],
+        "properties": {
+          "clusters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryDuplicateCluster"
+            }
+          },
+          "scanned": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries long enough to compare.",
+            "minimum": 0
+          },
+          "threshold": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The similarity from which entries count, in percent.",
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "A cap cut the scan: older entries, comparisons or clusters were left out."
+          }
+        }
+      },
+      "MemoryDuplicateOutcome": {
+        "type": "object",
+        "description": "What a merge or lift did.",
+        "required": [
+          "entryId",
+          "archived"
+        ],
+        "properties": {
+          "archived": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries archived and linked to it.",
+            "minimum": 0
+          },
+          "entryId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The entry that stays: the keeper, or the General entry."
+          }
+        }
+      },
+      "MemoryDuplicateRef": {
+        "type": "object",
+        "description": "An entry an action names, with the version the person saw.",
+        "required": [
+          "id",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
       },
       "MemoryEdgeKindDto": {
         "type": "string",
@@ -27472,6 +27928,27 @@
             }
           }
         }
+      },
+      "MergeMemoryDuplicates": {
+        "type": "object",
+        "description": "Archives `others` and links them to the keeper, which stays as it is.",
+        "required": [
+          "keeper",
+          "others"
+        ],
+        "properties": {
+          "keeper": {
+            "$ref": "#/components/schemas/MemoryDuplicateRef"
+          },
+          "others": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryDuplicateRef"
+            },
+            "description": "1 to 19 other entries."
+          }
+        },
+        "additionalProperties": false
       },
       "MergeOutcomeDto": {
         "type": "string",

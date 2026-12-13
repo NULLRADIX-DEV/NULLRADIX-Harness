@@ -20,6 +20,7 @@ use crate::projects::ProjectRepository;
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
 mod context;
+mod duplicates;
 mod graph;
 mod history;
 mod journal;
@@ -29,6 +30,12 @@ mod usage;
 pub use context::{
     CONTEXT_BUDGET_FEED_ID, ContextBudget, ContextPreview, ContextText, LARGEST_PARTS,
     context_budget_value,
+};
+pub use duplicates::{
+    DUPLICATE_CLUSTERS_MAX, DUPLICATE_ENTRIES_MAX, DUPLICATE_MEMBERS_MAX, DUPLICATE_MIN_TRIGRAMS,
+    DUPLICATE_TEXT_MAX, DUPLICATE_THRESHOLD, DuplicateCandidate, DuplicateCandidates,
+    DuplicateCluster, DuplicateOutcome, DuplicateRef, DuplicateReport, SCAN_TIME_MAX,
+    SCAN_WORK_MAX, ScanLimits, find_clusters, similarity,
 };
 pub use graph::{GraphFilter, GraphLookup, GraphNode, GraphRows, MemoryGraph};
 pub use history::{
@@ -91,6 +98,15 @@ pub trait MemoryWrite: Send {
     ) -> Result<Option<MemoryEntry>, AppError>;
     /// Like `update`, but keeps no old state: a journal append would fill the history.
     async fn append(&mut self, entry: &MemoryEntry, previous: Version) -> Result<Change, AppError>;
+    /// Links `keeper` as replacing the archived `replaced`; a link closing a loop is refused.
+    async fn supersede(
+        &mut self,
+        _keeper: Id<MemoryEntry>,
+        _replaced: Id<MemoryEntry>,
+        _at: Timestamp,
+    ) -> Result<(), AppError> {
+        Ok(())
+    }
     async fn commit(self: Box<Self>) -> Result<(), AppError>;
 }
 
@@ -348,6 +364,32 @@ pub trait MemoryRepository: Send + Sync {
     async fn prune_gaps(&self, _older_than: Timestamp, _cap: u32) -> Result<u64, AppError> {
         Ok(0)
     }
+    /// The newest `limit` active entries but journal days and skills or scripts, cut to `text_max`.
+    async fn duplicate_candidates(
+        &self,
+        _limit: usize,
+        _text_max: usize,
+    ) -> Result<DuplicateCandidates, AppError> {
+        Ok(DuplicateCandidates::default())
+    }
+    /// Pairs of entries the person marked as not duplicates, the smaller id first.
+    async fn duplicate_dismissals(
+        &self,
+    ) -> Result<Vec<(Id<MemoryEntry>, Id<MemoryEntry>)>, AppError> {
+        Ok(Vec::new())
+    }
+    /// Changes with the entries a scan reads or the dismissed pairs; none runs every scan.
+    async fn duplicate_stamp(&self) -> Result<Option<String>, AppError> {
+        Ok(None)
+    }
+    /// Remembers the pairs, the smaller id first; a pair already there stays.
+    async fn dismiss_duplicates(
+        &self,
+        _pairs: &[(Id<MemoryEntry>, Id<MemoryEntry>)],
+        _at: Timestamp,
+    ) -> Result<(), AppError> {
+        Ok(())
+    }
 }
 
 /// Who writes: the person, or an agent whose writes count at once but who decides nothing.
@@ -575,6 +617,10 @@ pub struct MemoryService {
     usage: usage::UsageTracker,
     /// The clock the journal days are read in.
     local: Arc<dyn LocalTime>,
+    /// The last duplicate report and the stamp it was made at; holding it keeps one scan at a time.
+    scan: tokio::sync::Mutex<Option<(String, DuplicateReport)>>,
+    /// Limits of a scan in place of the standard ones.
+    scan_limits: Option<ScanLimits>,
 }
 
 impl std::fmt::Debug for MemoryService {
@@ -602,7 +648,16 @@ impl MemoryService {
             signal,
             usage: usage::UsageTracker::default(),
             local: Arc::new(UtcTime),
+            scan: tokio::sync::Mutex::new(None),
+            scan_limits: None,
         }
+    }
+
+    /// Limits every duplicate scan, for tests of the limits.
+    #[must_use]
+    pub fn with_scan_limits(mut self, limits: ScanLimits) -> Self {
+        self.scan_limits = Some(limits);
+        self
     }
 
     /// Reads the days of the journal in the machine's local time instead of UTC.

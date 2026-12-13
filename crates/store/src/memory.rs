@@ -2,10 +2,10 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use nullradix_app::memory::{
-    AreaCount, CONTEXT_BUDGET_FEED_ID, GapRow, GraphFilter, GraphLookup, GraphNode, GraphRows,
-    MATCH_END, MATCH_START, MemoryCursor, MemoryFilter, MemoryPage, MemoryRepository,
-    MemorySummary, MemoryView, MemoryWrite, ScopeFilter, SourceFileState, UsageRow, VersionDetail,
-    VersionPage, WriteTotals, missing,
+    AreaCount, CONTEXT_BUDGET_FEED_ID, DuplicateCandidates, GapRow, GraphFilter, GraphLookup,
+    GraphNode, GraphRows, MATCH_END, MATCH_START, MemoryCursor, MemoryFilter, MemoryPage,
+    MemoryRepository, MemorySummary, MemoryView, MemoryWrite, ScopeFilter, SourceFileState,
+    UsageRow, VersionDetail, VersionPage, WriteTotals, missing,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
@@ -18,7 +18,7 @@ use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection, Transaction};
 use uuid::Uuid;
 
 use crate::error::{database, missed_guard};
-use crate::{Store, StoreError, change_feed, memory_history, memory_usage};
+use crate::{Store, StoreError, change_feed, memory_duplicates, memory_history, memory_usage};
 
 /// Key of the row in the settings table that holds the context budgets of the projects.
 const BUDGET_KEY: &str = "memory-context";
@@ -901,6 +901,15 @@ impl MemoryWrite for Write {
         Ok(found > 0)
     }
 
+    async fn supersede(
+        &mut self,
+        keeper: Id<MemoryEntry>,
+        replaced: Id<MemoryEntry>,
+        at: Timestamp,
+    ) -> Result<(), AppError> {
+        memory_duplicates::supersede(&mut self.0, keeper, replaced, at).await
+    }
+
     async fn commit(self: Box<Self>) -> Result<(), AppError> {
         self.0.commit().await.map_err(database)
     }
@@ -1479,5 +1488,43 @@ impl MemoryRepository for Store {
         let gone = memory_usage::prune_gaps(&mut write, older_than, cap).await?;
         write.commit().await.map_err(database)?;
         Ok(gone)
+    }
+
+    async fn duplicate_candidates(
+        &self,
+        limit: usize,
+        text_max: usize,
+    ) -> Result<DuplicateCandidates, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let found = memory_duplicates::candidates(&mut read, limit, text_max).await?;
+        read.commit().await.map_err(database)?;
+        Ok(found)
+    }
+
+    async fn duplicate_dismissals(
+        &self,
+    ) -> Result<Vec<(Id<MemoryEntry>, Id<MemoryEntry>)>, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let pairs = memory_duplicates::dismissals(&mut read).await?;
+        read.commit().await.map_err(database)?;
+        Ok(pairs)
+    }
+
+    async fn duplicate_stamp(&self) -> Result<Option<String>, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let stamp = memory_duplicates::stamp(&mut read).await?;
+        read.commit().await.map_err(database)?;
+        Ok(Some(stamp))
+    }
+
+    async fn dismiss_duplicates(
+        &self,
+        pairs: &[(Id<MemoryEntry>, Id<MemoryEntry>)],
+        at: Timestamp,
+    ) -> Result<(), AppError> {
+        let mut write = self.begin().await?;
+        memory_duplicates::dismiss(&mut write, pairs, at).await?;
+        write.commit().await.map_err(database)?;
+        Ok(())
     }
 }

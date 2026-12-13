@@ -6,6 +6,7 @@ import { IconButton } from '../../shared/ui/IconButton';
 import { Tabs, type TabItem } from '../../shared/ui/Tabs';
 import { CodePanel } from '../codemap/CodePanel';
 import { ContextPanel } from './context/ContextPanel';
+import { DuplicatesPanel } from './duplicates/DuplicatesPanel';
 import { GapsPanel } from './usage/GapsPanel';
 import { Segmented, type SegmentedOption } from '../../shared/ui/Segmented';
 import { projectsQuery } from '../projects/queries';
@@ -34,10 +35,11 @@ const VIEWS: readonly SegmentedOption<MemoryView>[] = [
   { value: 'entries', label: 'Entries' },
   { value: 'graph', label: 'Graph' },
 ];
-// the searches without a hit are no project's, so they sit in General; a project needs the room
+// gaps and duplicates are no project's, so they sit in General; a project needs the room
 const VIEWS_OF_GENERAL: readonly SegmentedOption<MemoryView>[] = [
   ...VIEWS,
   { value: 'gaps', label: 'Gaps' },
+  { value: 'duplicates', label: 'Duplicates' },
 ];
 // only a project has a code map, a journal and a context
 const VIEWS_OF_PROJECT: readonly SegmentedOption<MemoryView>[] = [
@@ -138,6 +140,8 @@ export function MemoryPage() {
         ? { scope: 'project', projectId }
         : { scope: 'board', projectId, boardId: filter.board };
   const canCreate = filter.project === '' || projectId !== undefined;
+  // these views belong to no area: they take the whole width
+  const wide = view === 'gaps' || view === 'duplicates';
   const tabs: TabItem<MemoryState>[] = STATES.map((state) => ({
     id: state,
     label:
@@ -173,14 +177,14 @@ export function MemoryPage() {
           label="New entry"
           type="button"
           variant="primary"
-          disabled={!canCreate || view === 'gaps' || ['code', 'journal', 'context'].includes(view)}
+          disabled={!canCreate || wide || ['code', 'journal', 'context'].includes(view)}
           onClick={() => {
             setCreating(true);
           }}
         />
       </div>
-      <div className={view === 'gaps' ? 'mem-body is-gaps' : 'mem-body'}>
-        {view !== 'gaps' && (
+      <div className={wide ? 'mem-body is-gaps' : 'mem-body'}>
+        {!wide && (
           <MemoryAreas
             // the graph has no search over every area
             project={view !== 'graph' && searchesAllAreas(filter) ? null : filter.project}
@@ -191,6 +195,8 @@ export function MemoryPage() {
         <div className="mem-main">
           {view === 'gaps' ? (
             <GapsPanel />
+          ) : view === 'duplicates' ? (
+            <DuplicatesPanel />
           ) : view === 'code' && project !== undefined ? (
             <CodePanel key={project.id} project={project} />
           ) : view === 'context' && project !== undefined ? (
