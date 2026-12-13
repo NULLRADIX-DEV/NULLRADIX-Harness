@@ -503,14 +503,14 @@ mod tests {
     const EXPIRED: &str = r#"{"claudeAiOauth":{"accessToken":"old-access","refreshToken":"old-refresh","expiresAt":1,"scopes":["user:profile"],"subscriptionType":"max","rateLimitTier":"x"},"mcpOAuth":{"keep":"me"}}"#;
 
     struct Rig {
-        _temp: tempfile::TempDir,
+        _temp: nullradix_testkit::TestDir,
         folder: PathBuf,
         renewal: LocalLoginRenewal,
         dir: ConfigDir,
     }
 
     fn rig(endpoint: Arc<Endpoint>, credentials: Option<&str>) -> Rig {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folder = temp.path().join("max");
         std::fs::create_dir_all(&folder).unwrap();
         if let Some(text) = credentials {
@@ -876,7 +876,7 @@ mod tests {
     async fn different_files_renew_side_by_side() {
         let endpoint = Endpoint::gated(vec![granted(), granted()]);
         let one = Arc::new(rig(endpoint.clone(), Some(EXPIRED)));
-        let two = tempfile::tempdir().unwrap();
+        let two = nullradix_testkit::tempdir();
         let other = two.path().join("other");
         std::fs::create_dir_all(&other).unwrap();
         std::fs::write(other.join(".credentials.json"), EXPIRED).unwrap();

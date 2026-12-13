@@ -1162,10 +1162,10 @@ pub(crate) mod tests {
         pub(crate) claude: Arc<FakeClaude>,
         pub(crate) plugin: Arc<crate::plugin::fake::Installer>,
         pub(crate) backups: Arc<BackupService>,
-        pub(crate) backups_dir: tempfile::TempDir,
-        pub(crate) _accounts_dir: tempfile::TempDir,
+        pub(crate) backups_dir: nullradix_testkit::TestDir,
+        pub(crate) _accounts_dir: nullradix_testkit::TestDir,
         /// Where the test runner keeps the folders of its runs.
-        pub(crate) runs_dir: tempfile::TempDir,
+        pub(crate) runs_dir: nullradix_testkit::TestDir,
         pub(crate) drafts: Arc<nullradix_app::dispatch::drafts::TicketDrafts>,
     }
 
@@ -1420,8 +1420,8 @@ pub(crate) mod tests {
         store: &Arc<Store>,
         signal: &ChangeSignal,
         vault: Arc<SecretVault>,
-    ) -> (Arc<AccountService>, tempfile::TempDir) {
-        let dir = tempfile::tempdir().unwrap();
+    ) -> (Arc<AccountService>, nullradix_testkit::TestDir) {
+        let dir = nullradix_testkit::tempdir();
         let accounts = Arc::new(AccountService::new(
             store.clone(),
             vault,
@@ -1440,8 +1440,8 @@ pub(crate) mod tests {
         store: &Arc<Store>,
         runs: Arc<RunService>,
         signal: &ChangeSignal,
-        dir: tempfile::TempDir,
-    ) -> (Arc<BackupService>, tempfile::TempDir) {
+        dir: nullradix_testkit::TestDir,
+    ) -> (Arc<BackupService>, nullradix_testkit::TestDir) {
         let backups = Arc::new(BackupService::new(nullradix_app::backups::BackupParts {
             files: store.clone(),
             settings: store.clone(),
@@ -1458,12 +1458,12 @@ pub(crate) mod tests {
 
     pub(crate) async fn test_api_with(web_dir: Option<PathBuf>, limits: Limits) -> TestApi {
         let store = Store::in_memory().await.unwrap();
-        test_api_on(store, tempfile::tempdir().unwrap(), web_dir, limits).await
+        test_api_on(store, nullradix_testkit::tempdir(), web_dir, limits).await
     }
 
     /// The test daemon on a database file; only such a database can be copied into a backup.
     pub(crate) async fn test_api_on_disk() -> TestApi {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let store = Store::open(&dir.path().join("nullradix.db")).await.unwrap();
         test_api_on(store, dir, None, Limits::default()).await
     }
@@ -1473,7 +1473,7 @@ pub(crate) mod tests {
         let store = Store::open(&first.backups_dir.path().join("nullradix.db"))
             .await
             .unwrap();
-        test_api_on(store, tempfile::tempdir().unwrap(), None, Limits::default()).await
+        test_api_on(store, nullradix_testkit::tempdir(), None, Limits::default()).await
     }
 
     /// The test daemon with a vault of the test's own, such as one that counts its calls.
@@ -1482,7 +1482,7 @@ pub(crate) mod tests {
     ) -> TestApi {
         let store = Store::in_memory().await.unwrap();
         let vault = vault(Arc::new(store.clone()));
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         test_api_around(store, dir, None, Limits::default(), Some(vault)).await
     }
 
@@ -1505,7 +1505,7 @@ pub(crate) mod tests {
 
     async fn test_api_on(
         store: Store,
-        dir: tempfile::TempDir,
+        dir: nullradix_testkit::TestDir,
         web_dir: Option<PathBuf>,
         limits: Limits,
     ) -> TestApi {
@@ -1518,7 +1518,7 @@ pub(crate) mod tests {
     )]
     async fn test_api_around(
         store: Store,
-        dir: tempfile::TempDir,
+        dir: nullradix_testkit::TestDir,
         web_dir: Option<PathBuf>,
         limits: Limits,
         vault: Option<Arc<SecretVault>>,
@@ -1542,7 +1542,7 @@ pub(crate) mod tests {
             vault.unwrap_or_else(|| nullradix_app::secrets::testing::memory_vault(store.clone()));
         let (accounts, accounts_dir) = test_accounts(&store, &signal, vault.clone());
         let changes: Arc<dyn ChangeFeed> = store.clone();
-        let runs_dir = tempfile::tempdir().unwrap();
+        let runs_dir = nullradix_testkit::tempdir();
         let (runner, runners) = test_runners(&store, &signal, runs_dir.path()).await;
         let boards = Arc::new(BoardService::new(
             store.clone(),
@@ -2128,7 +2128,7 @@ pub(crate) mod tests {
     async fn large_bodies_go_out_compressed_when_asked_and_the_event_stream_never() {
         use std::io::Read;
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         std::fs::write(dir.path().join("index.html"), "<html>shell</html>").unwrap();
         std::fs::create_dir(dir.path().join("assets")).unwrap();
         let script = "console.log('a line the browser downloads');\n".repeat(200);

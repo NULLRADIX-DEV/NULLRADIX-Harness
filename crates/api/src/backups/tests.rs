@@ -122,6 +122,7 @@ async fn a_backup_now_is_listed_and_downloads_as_a_database() {
     )
     .await;
     assert_eq!(problem(status, &json), (404, "backup-not-found"));
+    api.store.close().await;
 }
 
 #[tokio::test]
@@ -158,6 +159,7 @@ async fn agents_neither_back_up_nor_download_nor_change_settings_nor_restore() {
         }
     }
     assert!(!api.shutdown.is_cancelled());
+    api.store.close().await;
 }
 
 #[tokio::test]
@@ -200,6 +202,7 @@ async fn settings_are_checked_versioned_and_a_new_folder_needs_a_confirmation() 
     let (status, json) = as_cookie(&api, &cookie, put(), &share).await;
     assert_eq!(problem(status, &json), (422, "network-path-refused"));
     assert_eq!(json["errors"][0]["field"], "folder");
+    api.store.close().await;
 }
 
 #[tokio::test]
@@ -232,6 +235,7 @@ async fn a_restore_from_the_browser_needs_a_confirmed_session_and_the_typed_name
     assert_eq!(problem(status, &json), (409, "backup-restore-pending"));
     let request = api.backups.take_restore().await.unwrap().unwrap();
     assert!(request.staged.is_file());
+    api.store.close().await;
 }
 
 #[tokio::test]
@@ -258,6 +262,7 @@ async fn a_terminal_restores_a_local_file_by_its_path() {
     assert_eq!(status, 202, "{json}");
     assert_eq!(json["source"], "old.db");
     assert!(api.shutdown.is_cancelled());
+    api.store.close().await;
 }
 
 #[tokio::test]
@@ -293,6 +298,7 @@ async fn fewer_backups_or_safety_copies_or_no_schedule_need_a_confirmed_person_b
         json!({ "enabled": false, "intervalHours": 24, "keep": 3, "keepSafety": 9, "version": 1 });
     let (status, json) = as_cookie(&api, &cookie, put(), &fewer).await;
     assert_eq!(status, 200, "{json}");
+    api.store.close().await;
 }
 
 #[tokio::test]
@@ -320,6 +326,7 @@ async fn deleting_a_backup_needs_a_confirmed_person() {
         .unwrap();
     let (status, _, json) = send(&api.router, request).await;
     assert_eq!(problem(status.as_u16(), &json), (404, "backup-not-found"));
+    api.store.close().await;
 }
 
 #[tokio::test]
@@ -336,6 +343,7 @@ async fn stopping_the_daemon_drops_a_waiting_restore() {
         202
     );
     assert_eq!(api.backups.take_restore().await.unwrap(), None);
+    api.store.close().await;
 }
 
 const TOKEN: &str = "sk-ant-oat01-never-in-a-backup";
@@ -380,6 +388,7 @@ async fn a_backup_holds_the_token_only_as_ciphertext() {
     assert!(holds(b"Max"), "the copy holds the account");
     assert!(!holds(TOKEN.as_bytes()), "no plaintext token in the copy");
     assert!(!holds(b"sk-ant-oat01"), "no token prefix in the copy");
+    api.store.close().await;
 }
 
 #[tokio::test]
@@ -400,6 +409,8 @@ async fn the_last_restore_says_whether_this_machine_holds_the_data_key() {
     let (_, empty) = call(&copied, Request::get("/api/v1/backups"), None).await;
     assert_eq!(empty["lastRestore"]["outcome"], "restored");
     assert_eq!(empty["lastRestore"]["vaultKeyPresent"], false);
+    copied.store.close().await;
+    api.store.close().await;
 }
 
 #[tokio::test]
@@ -419,4 +430,5 @@ async fn a_restore_without_a_vault_has_no_key_to_miss_and_a_refused_one_says_not
     let (_, listed) = call(&api, Request::get("/api/v1/backups"), None).await;
     assert_eq!(listed["lastRestore"]["outcome"], "refused");
     assert_eq!(listed["lastRestore"]["vaultKeyPresent"], Value::Null);
+    api.store.close().await;
 }

@@ -52,7 +52,7 @@ mod tests {
 
     #[test]
     fn a_hold_lasts_until_it_is_released_and_dies_with_its_holder() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let hold = StartHold::in_dir(dir.path());
         assert_eq!(hold.holder().unwrap(), None);
         hold.hold().unwrap();

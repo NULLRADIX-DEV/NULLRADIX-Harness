@@ -73,7 +73,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn keeps_other_keys_and_the_worktree_clean() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("repo");
         fs::create_dir_all(&root).unwrap();
         git_sync(&root, &["init", "-q", "-b", "main"]);
@@ -97,7 +97,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn broken_settings_are_reported_and_untouched() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("repo");
         fs::create_dir_all(&root).unwrap();
         git_sync(&root, &["init", "-q", "-b", "main"]);

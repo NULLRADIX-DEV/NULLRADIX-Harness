@@ -290,7 +290,7 @@ mod tests {
 
     #[tokio::test]
     async fn adds_a_worktree_on_a_new_branch_from_head() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("arches");
         repository(&root);
         let wanted = request(&root, "ticket/ARC-0001-a", None);
@@ -319,7 +319,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_created_worktree_has_the_plugin_and_stays_clean() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("arches");
         repository(&root);
         let wanted = request(&root, "ticket/ARC-0001-a", None);
@@ -331,7 +331,7 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_a_repository_without_commits() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("arches");
         fs::create_dir_all(&root).unwrap();
         git_sync(&root, &["init", "-q"]);
@@ -344,7 +344,7 @@ mod tests {
 
     #[tokio::test]
     async fn creates_a_missing_target_from_head_then_reuses_it() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("arches");
         repository(&root);
         let first = create(&request(&root, "ticket/ARC-0001-a", Some("release")), None)
@@ -364,7 +364,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_target_made_by_another_writer_meanwhile_is_reused_from_head() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("arches");
         repository(&root);
         let gap = async {
@@ -377,7 +377,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_target_made_by_another_writer_meanwhile_is_reused_from_origin() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let origin = dir.path().join("origin");
         repository(&origin);
         git_sync(&origin, &["branch", "release"]);
@@ -392,7 +392,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_branch_made_meanwhile_is_not_a_failure_but_a_bad_start_is() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("arches");
         repository(&root);
         assert!(branch_from(&root, "release", "HEAD").await.unwrap());
@@ -403,7 +403,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_target_in_another_case_than_a_branch_is_refused_on_a_start() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("arches");
         repository(&root);
         git_sync(&root, &["branch", "release/1"]);
@@ -428,7 +428,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_target_in_another_case_than_an_origin_branch_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let origin = dir.path().join("origin");
         repository(&origin);
         git_sync(&origin, &["branch", "release"]);
@@ -447,7 +447,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_loose_branch_in_another_case_clashes_though_rev_parse_finds_it() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("arches");
         repository(&root);
         git_sync(&root, &["branch", "release/1"]);
@@ -470,7 +470,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_repository_without_a_commit_has_no_start_for_a_target() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("arches");
         fs::create_dir_all(&root).unwrap();
         git_sync(&root, &["init", "-q", "-b", "main"]);
@@ -480,7 +480,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_detached_main_checkout_names_its_commit() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("arches");
         repository(&root);
         git_sync(&root, &["checkout", "-q", "--detach"]);
@@ -490,7 +490,7 @@ mod tests {
 
     #[tokio::test]
     async fn creates_a_missing_target_from_the_origin_branch() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let origin = dir.path().join("origin");
         repository(&origin);
         git_sync(&origin, &["branch", "release"]);
@@ -520,7 +520,7 @@ mod tests {
 
     #[tokio::test]
     async fn long_paths_are_set_once_and_only_on_windows() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("arches");
         repository(&root);
         assert!(!ensure_long_paths(&root, false).await.unwrap());
@@ -534,7 +534,7 @@ mod tests {
 
     #[tokio::test]
     async fn failures_name_the_command_and_the_reason() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let error = git(dir.path(), &["rev-parse", "--verify", "HEAD"])
             .await
             .unwrap_err();

@@ -193,7 +193,7 @@ struct Fixture {
     vault: Arc<SecretVault>,
     clock: Arc<FixedClock>,
     fakes: Fakes,
-    _dir: tempfile::TempDir,
+    _dir: nullradix_testkit::TestDir,
 }
 
 fn at(hour: i64, minute: i64) -> Timestamp {
@@ -211,7 +211,7 @@ async fn build(
     unreadable: Option<Arc<dyn NotificationSettingsRepository>>,
     limit: Duration,
 ) -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let store = Arc::new(Store::open(&dir.path().join("nullradix.db")).await.unwrap());
     let vault = memory_vault(store.clone());
     let repository: Arc<dyn NotificationSettingsRepository> =

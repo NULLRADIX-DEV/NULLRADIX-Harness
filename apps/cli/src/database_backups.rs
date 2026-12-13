@@ -556,12 +556,12 @@ mod tests {
     use crate::config::{Overrides, Profile};
 
     struct Home {
-        _dir: tempfile::TempDir,
+        _dir: nullradix_testkit::TestDir,
         config: Config,
     }
 
     fn home() -> Home {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let config =
             Config::load(Profile::Release, Some(dir.path()), Overrides::default()).unwrap();
         std::fs::create_dir_all(&config.paths.data).unwrap();

@@ -196,7 +196,7 @@ mod tests {
 
     #[tokio::test]
     async fn opens_a_file_database_in_wal_mode_with_foreign_keys() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let store = Store::open(&dir.path().join("nullradix.db")).await.unwrap();
         let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
             .fetch_one(&store.reader)
@@ -291,7 +291,7 @@ mod tests {
 
     #[tokio::test]
     async fn reopening_keeps_applied_migrations() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let path = dir.path().join("nullradix.db");
         Store::open(&path).await.unwrap().close().await;
         let store = Store::open(&path).await.unwrap();
@@ -359,7 +359,7 @@ mod tests {
 
     #[tokio::test]
     async fn opening_a_database_from_0_6_0_folds_existing_unicode_titles() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let folded = ("\u{d6}FFNEN".to_owned(), "\u{f6}ffnen".to_owned(), 2, 3);
         assert_eq!(
             reopened_0_6_0_ticket(dir.path(), "\u{d6}FFNEN").await,
@@ -372,7 +372,7 @@ mod tests {
         use nullradix_app::tickets::TicketRepository;
         use std::error::Error as _;
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let blank = ("  ".to_owned(), "  ".to_owned(), 2, 3);
         assert_eq!(
             reopened_0_6_0_ticket(dir.path(), "  ").await,
@@ -391,7 +391,7 @@ mod tests {
     #[tokio::test]
     async fn the_macos_migration_keeps_every_row_that_points_at_a_runner() {
         const BEFORE: i64 = 20_261_125_050_000;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let options = SqliteConnectOptions::new()
             .filename(dir.path().join("nullradix.db"))
             .create_if_missing(true)
@@ -457,7 +457,7 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_writers_commit_one_after_another() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let store = Store::open(&dir.path().join("nullradix.db")).await.unwrap();
         let write = |store: Store, id: u128| async move {
             let mut tx = store.begin().await.unwrap();

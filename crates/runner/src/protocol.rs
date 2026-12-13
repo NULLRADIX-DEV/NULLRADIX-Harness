@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn reads_output_after_a_sequence_number_with_a_limit() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let files = RunFiles::at(dir.path());
         assert_eq!(read_output(&files, 0, 10).unwrap(), OutputRead::default());
         write_lines(&files, 4);
@@ -651,7 +651,7 @@ mod tests {
 
     #[test]
     fn the_read_time_of_a_piece_is_returned_and_older_files_without_it_still_read() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let files = RunFiles::at(dir.path());
         let texts = ["a", "b"].map(String::from);
         write_texts_at(&files, texts.clone().into_iter(), |seq| {
@@ -685,7 +685,7 @@ mod tests {
 
     #[test]
     fn a_torn_line_is_left_for_later() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let files = RunFiles::at(dir.path());
         write_lines(&files, 2);
         assert_eq!(read_output(&files, 2, 10).unwrap(), OutputRead::default());
@@ -698,7 +698,7 @@ mod tests {
 
     #[test]
     fn a_read_stops_at_the_byte_budget_and_says_more_waits() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let files = RunFiles::at(dir.path());
         let piece = || "x".repeat(64 * 1024);
         // 128 pieces of 64 KiB reach the budget exactly, as their records are a little longer
@@ -719,7 +719,7 @@ mod tests {
 
     #[test]
     fn a_half_written_line_after_the_budget_is_not_more_output() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let files = RunFiles::at(dir.path());
         write_texts(&files, (0..128).map(|_| "x".repeat(64 * 1024)));
         let mut output = File::options().append(true).open(files.output()).unwrap();
@@ -730,7 +730,7 @@ mod tests {
 
     #[test]
     fn a_read_holds_at_least_one_line_however_long() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let files = RunFiles::at(dir.path());
         write_texts(
             &files,
@@ -744,7 +744,7 @@ mod tests {
 
     #[test]
     fn unreadable_results_end_the_run_as_failed() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let files = RunFiles::at(dir.path());
         assert_eq!(read_report(&files).unwrap(), None);
         fs::write(files.result(), b"{not json").unwrap();
@@ -757,7 +757,7 @@ mod tests {
 
     #[test]
     fn the_lock_tells_whether_the_supervisor_lives() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let files = RunFiles::at(dir.path());
         assert!(!supervisor_alive(&files).unwrap());
         fs::write(files.spec(), b"{}").unwrap();
@@ -780,7 +780,7 @@ mod tests {
 
     #[test]
     fn missing_json_files_read_as_none() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let missing: Option<ResultFile> = read_json(&dir.path().join("result.json")).unwrap();
         assert_eq!(missing, None);
     }

@@ -166,7 +166,7 @@ struct Fixture {
     person: Actor,
     store: Arc<Store>,
     signal: ChangeSignal,
-    dir: tempfile::TempDir,
+    dir: nullradix_testkit::TestDir,
 }
 
 async fn fixture() -> Fixture {
@@ -192,7 +192,7 @@ async fn fixture() -> Fixture {
         signal.clone(),
     );
     let project = projects.create("ARC", "Arches").await.unwrap().id();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let files = Arc::new(Mapped {
         inner: store.clone(),
         real: dir.path().to_str().unwrap().to_owned(),

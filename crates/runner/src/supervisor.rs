@@ -590,7 +590,7 @@ mod tests {
 
     #[test]
     fn records_output_in_order_and_the_exit_code() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let files = prepare(dir.path(), "echo first&& echo second&& exit 3", None);
         supervise(files.dir()).unwrap();
         let report = result(&files);
@@ -641,7 +641,7 @@ two
 
     #[test]
     fn the_output_file_holds_the_read_time_of_each_piece() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let files = RunFiles::at(dir.path());
         let mut writer = OutputWriter::create(&files, false).unwrap();
         writer
@@ -661,7 +661,7 @@ two
 
     #[test]
     fn reports_success() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let files = prepare(dir.path(), "echo done", None);
         supervise(files.dir()).unwrap();
         assert_eq!(result(&files).outcome, "succeeded");
@@ -670,7 +670,7 @@ two
 
     #[test]
     fn a_missing_program_fails_with_127() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let spec = SpecFile {
             program: String::from("nullradix-no-such-program"),
             args: Vec::new(),
@@ -694,7 +694,7 @@ two
 
     #[test]
     fn a_missing_spec_still_leaves_a_result() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let files = RunFiles::at(dir.path());
         supervise(files.dir()).unwrap();
         assert!(result(&files).error.unwrap().contains("spec.json"));
@@ -773,7 +773,7 @@ next",
 
     #[test]
     fn a_cancelled_start_never_runs_the_command() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let marker = dir.path().join("ran");
         let files = prepare(
             dir.path(),
@@ -788,7 +788,7 @@ next",
 
     #[test]
     fn splits_overlong_lines() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (program, mut args) = shell("");
         args.pop();
         let script = if cfg!(windows) {
@@ -823,7 +823,7 @@ next",
 
     #[test]
     fn runs_relative_programs_from_the_run_directory() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let (name, body) = if cfg!(windows) {
             ("hello.cmd", "@echo hello from the script\r\n")
         } else {
@@ -857,7 +857,7 @@ next",
     #[cfg(windows)]
     #[test]
     fn a_relative_claude_program_is_found_in_the_run_directory() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         fs::write(dir.path().join("fake.cmd"), "@echo from the batch\r\n").unwrap();
         let files = claude_spec(dir.path(), ".\\fake.cmd", &[]);
         supervise(files.dir()).unwrap();
@@ -868,7 +868,7 @@ next",
 
     #[test]
     fn stops_at_the_timeout() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let script = if cfg!(windows) {
             "ping -n 30 127.0.0.1 > NUL"
         } else {
@@ -883,7 +883,7 @@ next",
 
     #[test]
     fn stops_when_cancelled() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let script = if cfg!(windows) {
             "ping -n 30 127.0.0.1 > NUL"
         } else {
@@ -914,7 +914,7 @@ next",
 
     #[test]
     fn a_missing_claude_is_reported_the_same_on_every_system() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let files = claude_spec(dir.path(), "nullradix-no-such-claude", &[]);
         supervise(files.dir()).unwrap();
         let report = result(&files);
@@ -954,7 +954,7 @@ next",
 
     #[test]
     fn a_claude_run_leaves_its_usage_denials_and_screenshots_in_the_result() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
         let image = format!(
             r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t1","content":[{{"type":"image","source":{{"type":"base64","media_type":"image/png","data":"{png}"}}}}]}}]}}}}"#
@@ -1004,7 +1004,7 @@ next",
 
     #[test]
     fn a_screenshot_line_over_the_piece_size_is_still_saved() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         // about 150 KB of bytes; over 200 KB of base64
         let data = "A".repeat(200_000);
         let image = image_line("image/png", &data);
@@ -1027,7 +1027,7 @@ next",
 
     #[test]
     fn a_result_line_over_the_piece_size_still_yields_usage_and_denials() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let padding = "x".repeat(150_000);
         let line = format!(
             r#"{{"type":"result","subtype":"success","is_error":false,"num_turns":4,"total_cost_usd":1.5,"usage":{{"input_tokens":11,"output_tokens":22}},"result":"{padding}","permission_denials":[{{"tool_name":"Bash"}}]}}"#
@@ -1047,7 +1047,7 @@ next",
 
     #[test]
     fn only_known_image_types_are_kept_as_screenshots() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let lines = [
             image_line("text/html", "AAAA"),
             image_line("image/svg+xml", "AAAA"),
@@ -1066,7 +1066,7 @@ next",
 
     #[test]
     fn plain_runs_leave_no_claude_block() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let files = prepare(dir.path(), "echo hi", None);
         supervise(files.dir()).unwrap();
         assert_eq!(result(&files).claude, None);
@@ -1074,7 +1074,7 @@ next",
 
     #[test]
     fn a_claude_run_that_cannot_start_still_reports_an_empty_claude_block() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let files = claude_spec(dir.path(), "nullradix-no-such-program", &[]);
         supervise(files.dir()).unwrap();
         let report = result(&files);
@@ -1086,7 +1086,7 @@ next",
 
     #[test]
     fn the_prompt_reaches_the_program_over_stdin() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let spec = SpecFile {
             program: String::from(if cfg!(windows) { "findstr" } else { "cat" }),
             args: if cfg!(windows) {

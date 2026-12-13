@@ -11,7 +11,7 @@ const PLAN: &str = "docs/superpowers/plans/2026-01-02-login.md";
 
 struct Repo {
     api: TestApi,
-    dir: tempfile::TempDir,
+    dir: nullradix_testkit::TestDir,
     base: String,
     board: String,
 }
@@ -30,7 +30,7 @@ fn git(dir: &std::path::Path, args: &[&str]) {
 /// A board whose checkout holds a spec and a plan.
 async fn repo() -> Repo {
     let api = test_api().await;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let project = api.projects.create("ARC", "Arches").await.unwrap();
     let board = api
         .boards

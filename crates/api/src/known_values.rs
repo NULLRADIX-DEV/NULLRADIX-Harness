@@ -366,7 +366,7 @@ mod tests {
             .await
             .unwrap()
             .board;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         git(dir.path(), &["init", "-q", "-b", "main"]);
         git(dir.path(), &["commit", "-q", "--allow-empty", "-m", "base"]);
         let runner = api.runners.local().id();

@@ -253,7 +253,7 @@ mod tests {
 
     #[tokio::test]
     async fn reads_token_expiry_and_plan_of_an_account_folder() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folder = temp.path().join("max");
         write(&folder, ".credentials.json", LOGIN);
         let read = logins(temp.path()).read(Some(&dir(&folder))).await;
@@ -270,7 +270,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_default_account_follows_the_server_folder_or_the_home_folder() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         write(&temp.path().join(".claude"), ".credentials.json", LOGIN);
         let own = logins(temp.path());
         assert!(matches!(own.read(None).await, LoginRead::Found(_)));
@@ -289,7 +289,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_tilde_folder_lives_below_the_home_folder() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         write(&temp.path().join(".mcacc/work"), ".credentials.json", LOGIN);
         let typed = ConfigDir::parse("~/.mcacc/work").unwrap();
         let logins = logins(temp.path());
@@ -305,7 +305,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_missing_file_or_a_file_without_a_login_is_no_login() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folder = temp.path().join("max");
         let logins = logins(temp.path());
         assert_eq!(logins.read(Some(&dir(&folder))).await, LoginRead::Missing);
@@ -321,7 +321,7 @@ mod tests {
 
     #[tokio::test]
     async fn half_a_file_is_read_again_and_then_the_last_good_login_stands() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folder = temp.path().join("max");
         let logins = logins(temp.path());
         write(&folder, ".credentials.json", r#"{"claudeAiOauth":{"acces"#);
@@ -344,7 +344,7 @@ mod tests {
 
     #[tokio::test]
     async fn reads_the_email_of_the_account() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folder = temp.path().join("max");
         let logins = logins(temp.path());
         assert_eq!(logins.email(Some(&dir(&folder))).await, None);
@@ -369,7 +369,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_default_identity_sits_next_to_the_home_claude_folder() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         write(
             temp.path(),
             ".claude.json",
@@ -410,7 +410,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_stored_network_folder_is_neither_read_nor_asked_for_its_email() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let own = logins(temp.path());
         for text in [
             "//srv/share/claude",
@@ -429,7 +429,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_listed_share_is_read_like_any_folder() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let folder = temp.path().join("max");
         write(&folder, ".credentials.json", LOGIN);
         write(

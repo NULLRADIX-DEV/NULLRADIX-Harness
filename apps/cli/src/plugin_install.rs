@@ -237,7 +237,7 @@ mod tests {
     use crate::install::testing::{FakeClaude, mark_installed, setup as machine};
 
     struct Fixture {
-        temp: tempfile::TempDir,
+        temp: nullradix_testkit::TestDir,
         setup: Setup,
         binary: PathBuf,
     }

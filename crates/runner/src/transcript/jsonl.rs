@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn a_file_is_read_from_an_offset_line_by_line() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let path = dir.path().join("a.jsonl");
         std::fs::write(&path, "{\"a\":1}\n{\"b\":2}\n").unwrap();
         let mut reader = open_lines(&path, 8).unwrap();

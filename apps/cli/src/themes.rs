@@ -169,7 +169,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_zip_package_is_installed_into_its_folder_and_served_from_there() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let themes = service(dir.path().join("themes")).await;
         themes
             .install(package(&[entry("assets/a.png", "png")]), false, true)
@@ -200,7 +200,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_theme_whose_row_changed_has_its_cache_emptied() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let cache = dir.path().join("cache");
         let files = FolderThemes::new(dir.path().join("themes")).with_cache(cache.clone());
         let id = ThemeId::parse("night-blue").unwrap();
@@ -225,7 +225,7 @@ mod tests {
 
     #[tokio::test]
     async fn hostile_archives_are_refused_before_anything_is_written() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let themes = service(dir.path().join("themes")).await;
         let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         let options = zip::write::SimpleFileOptions::default();
@@ -254,7 +254,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_new_package_replaces_the_files_of_the_installed_one() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let themes = service(dir.path().join("themes")).await;
         themes
             .install(package(&[entry("old.css", "old")]), false, true)
@@ -270,7 +270,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_update_adding_code_to_an_installed_folder_needs_a_confirmation() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let themes = service(dir.path().join("themes")).await;
         let files = FolderThemes::new(dir.path().join("themes"));
         let id = ThemeId::parse("night-blue").unwrap();
@@ -304,7 +304,7 @@ mod tests {
 
     #[tokio::test]
     async fn stray_files_in_the_installed_folder_never_block_a_reinstall() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let themes = service(dir.path().join("themes")).await;
         let folder = dir.path().join("themes/night-blue");
         let code = package(&[entry("main.js", "run()")]);
@@ -327,7 +327,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_package_at_the_file_cap_with_a_subfolder_reinstalls_without_adding_code() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let themes = service(dir.path().join("themes")).await;
         // manifest, style and script plus the rest fill exactly the cap
         let mut files = vec![entry("main.js", "run()")];
@@ -340,7 +340,7 @@ mod tests {
 
     #[tokio::test]
     async fn code_in_a_hidden_path_is_not_added_again_by_an_update() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let themes = service(dir.path().join("themes")).await;
         let hidden = package(&[entry(".cache/run.js", "run()")]);
         let first = themes.install(hidden.clone(), true, true).await.unwrap();

@@ -27,7 +27,7 @@ mod tests {
 
     #[test]
     fn reads_valid_tokens_and_ignores_damaged_ones() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let file = dir.path().join("cli-token");
         assert_eq!(read(&file).unwrap(), None);
         fs::write(&file, format!("{}\n", "d".repeat(64))).unwrap();

@@ -20,7 +20,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_ignores_damaged_files() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let path = dir.path().join("config").join("cli-token");
         assert_eq!(read(&path).unwrap(), None);
 
@@ -36,7 +36,7 @@ mod tests {
     #[test]
     fn only_the_owner_can_read_the_token() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let path = dir.path().join("cli-token");
         write(&path, &Secret::parse(&"e".repeat(64)).unwrap()).unwrap();
         let mode = fs::metadata(&path).unwrap().permissions().mode();

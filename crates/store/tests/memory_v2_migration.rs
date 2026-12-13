@@ -864,7 +864,7 @@ async fn a_dangling_row_of_another_table_does_not_block_the_upgrade() {
 
 #[tokio::test]
 async fn a_dangling_source_reference_stops_the_upgrade_and_a_retry_after_the_fix_works() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let path = dir.path().join("nullradix.db");
     let pool = file_pool(&path).await;
     fill_old_database(&pool).await;

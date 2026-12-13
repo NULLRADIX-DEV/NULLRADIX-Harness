@@ -228,7 +228,7 @@ mod tests {
     #[tokio::test]
     async fn sessions_are_marked_listed_resumed_and_unmarked() {
         let api = test_api().await;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let cwd = dir.path().to_string_lossy().into_owned();
         start(&api, "s-1", &cwd, "startup").await;
         let (status, marked) = call(

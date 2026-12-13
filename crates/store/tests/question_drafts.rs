@@ -368,7 +368,7 @@ struct Fixture {
     board: Id<Board>,
     other: Id<Board>,
     folder: PathBuf,
-    dir: tempfile::TempDir,
+    dir: nullradix_testkit::TestDir,
 }
 
 fn picker(
@@ -485,7 +485,7 @@ async fn fixture() -> Fixture {
         memory_plugin: String::from("nullradix"),
         folder: folder.clone(),
     });
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let docs = Arc::new(DocsService::new(
         boards,
         runners,

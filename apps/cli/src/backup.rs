@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn a_profile_that_never_ran_is_restored_offline() {
-        let home = tempfile::tempdir().unwrap();
+        let home = nullradix_testkit::tempdir();
         let config =
             Config::load(Profile::Release, Some(home.path()), Overrides::default()).unwrap();
         assert!(!config.paths.data.exists());

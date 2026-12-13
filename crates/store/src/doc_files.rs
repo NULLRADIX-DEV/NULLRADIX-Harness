@@ -540,7 +540,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_write_waits_for_the_lock_of_its_file_and_then_sees_what_the_holder_did() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let file = dir.path().join("docs/adr/a.md");
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(&file, "old").unwrap();
@@ -575,7 +575,7 @@ mod tests {
 
     #[test]
     fn a_file_gone_after_the_write_still_counts_as_written_without_a_time() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let path = DocPath::parse("docs/adr/a.md").unwrap();
         assert_eq!(
             after_replace(dir.path(), &path).unwrap(),
@@ -585,7 +585,7 @@ mod tests {
 
     #[test]
     fn a_file_still_there_after_the_write_gives_its_own_modification_time() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let file = dir.path().join("docs/adr/a.md");
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(&file, "text").unwrap();
@@ -604,7 +604,7 @@ mod tests {
         );
     }
 
-    fn two_documents(dir: &tempfile::TempDir) -> [DocPath; 2] {
+    fn two_documents(dir: &nullradix_testkit::TestDir) -> [DocPath; 2] {
         for name in ["a", "b"] {
             let file = dir.path().join(format!("docs/adr/{name}.md"));
             fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -629,7 +629,7 @@ mod tests {
 
     #[test]
     fn a_document_the_system_will_not_open_is_left_out_of_the_list_and_the_rest_stays() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         two_documents(&dir);
         let head = |root: &Path, path: &DocPath| {
             if denied(path) {
@@ -650,7 +650,7 @@ mod tests {
 
     #[test]
     fn a_document_the_system_will_not_open_is_left_out_of_a_search_and_the_rest_is_read() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let paths = two_documents(&dir);
         let read_one = |root: &Path, path: &DocPath| {
             if denied(path) {
@@ -676,7 +676,7 @@ mod tests {
 
     #[test]
     fn a_comments_file_the_system_will_not_open_is_unreadable_and_the_scan_goes_on() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let paths = two_documents(&dir);
         fs::write(dir.path().join("docs/adr/b.comments.json"), "{}").unwrap();
         let read_one = |root: &Path, path: &DocPath| {
@@ -709,7 +709,7 @@ mod tests {
 
     #[test]
     fn a_comments_file_the_system_will_not_open_reads_as_unreadable_and_is_never_written_over() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let [path, _] = two_documents(&dir);
         let sidecar = dir.path().join(path.sidecar());
         fs::write(&sidecar, "{}").unwrap();
@@ -732,7 +732,7 @@ mod tests {
 
     #[test]
     fn a_comments_file_that_vanishes_while_it_is_opened_reads_as_missing() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let [path, _] = two_documents(&dir);
         let io = SidecarIo {
             open: vanished_open,
@@ -746,7 +746,7 @@ mod tests {
 
     #[test]
     fn a_document_the_system_will_not_look_at_has_comments_that_read_as_unreadable() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let [path, _] = two_documents(&dir);
         let io = SidecarIo {
             document_is_there: denied_look,
@@ -763,7 +763,7 @@ mod tests {
 
     #[test]
     fn two_spellings_of_one_checkout_share_the_lock_of_a_file() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         fs::create_dir_all(dir.path().join("elsewhere")).unwrap();
         let plain = dir.path().to_str().unwrap().to_owned();
         let dotted = dir.path().join(".").to_str().unwrap().to_owned();
@@ -786,7 +786,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_sidecar_write_waits_for_the_lock_of_its_file_and_then_sees_what_the_holder_did() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let [path, _] = two_documents(&dir);
         let sidecar = dir.path().join(path.sidecar());
         let root = dir.path().to_str().unwrap().to_owned();

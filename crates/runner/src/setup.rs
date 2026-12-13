@@ -134,7 +134,7 @@ mod tests {
 
     #[tokio::test]
     async fn steps_run_in_their_folder_one_after_the_other() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         std::fs::create_dir(temp.path().join("web")).unwrap();
         let outcome = run(&request(
             temp.path(),
@@ -152,7 +152,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_first_failing_step_stops_the_setup_with_its_output() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let outcome = run(&request(
             temp.path(),
             &[(".", failing_command()), (".", "echo never> late.txt")],
@@ -169,7 +169,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_folder_outside_the_worktree_is_refused() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let outcome = run(&request(
             temp.path(),
             &[("..", "echo x")],
@@ -185,7 +185,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_step_that_takes_too_long_is_killed() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let outcome = run(&request(
             temp.path(),
             &[(".", sleep_command())],
@@ -201,7 +201,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_command_that_starts_with_a_quote_runs_whole() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let line = if cfg!(windows) {
             "\"cmd\" /c echo hi>\"two words.txt\""
         } else {
@@ -219,7 +219,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_the_end_of_a_long_output_is_kept() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let line = if cfg!(windows) {
             "(for /L %i in (1,1,6000) do @echo line number %i padding padding padding) & exit 1"
         } else {
@@ -242,7 +242,7 @@ mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn a_missing_git_bash_fails_the_step_instead_of_using_cmd() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let mut asked = request(temp.path(), &[(".", "echo x")], Duration::from_secs(30));
         asked.git_bash = Some(
             temp.path()
@@ -267,7 +267,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_background_child_does_not_hold_the_step_open() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let asked = request(
             temp.path(),
             &[(".", background_command())],
@@ -281,7 +281,7 @@ mod tests {
 
     #[tokio::test]
     async fn cancelling_kills_the_running_step() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = nullradix_testkit::tempdir();
         let cancel = CancellationToken::new();
         let asked = request(
             temp.path(),
@@ -299,7 +299,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_worktree_on_an_unlisted_share_gets_no_setup_command() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let mut share = request(dir.path(), &[(".", "echo x")], Duration::from_secs(5));
         share.root = String::from("//srv/share/arches-worktrees/ARC-0001");
         let error = LocalSetup::default()
@@ -311,7 +311,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_step_folder_on_an_unlisted_share_is_refused_before_it_is_resolved() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         // a backslash separates folders on Windows only
         let other_spelling = if cfg!(windows) {
             "\\\\srv\\share\\tools"

@@ -21,7 +21,7 @@ struct Fixture {
     memory: MemoryService,
     store: Arc<Store>,
     raw: sqlx::SqlitePool,
-    _dir: tempfile::TempDir,
+    _dir: nullradix_testkit::TestDir,
 }
 
 async fn fixture() -> Fixture {
@@ -29,7 +29,7 @@ async fn fixture() -> Fixture {
 }
 
 async fn fixture_with(limits: Option<ScanLimits>) -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let path = dir.path().join("nullradix.db");
     let store = Arc::new(Store::open(&path).await.unwrap());
     let raw = sqlx::sqlite::SqlitePoolOptions::new()

@@ -1918,12 +1918,17 @@ mod tests {
         address: SocketAddr,
         token: Secret,
         stop: Option<tokio::sync::oneshot::Sender<()>>,
+        thread: Option<std::thread::JoinHandle<()>>,
     }
 
     impl Drop for TestDaemon {
         fn drop(&mut self) {
             if let Some(stop) = self.stop.take() {
                 let _ = stop.send(());
+            }
+            // the daemon removes its scratch folder before the thread ends
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
             }
         }
     }
@@ -2545,14 +2550,14 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let (ready, token) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
+        let thread = std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(1)
                 .enable_all()
                 .build()
                 .unwrap();
             runtime.block_on(async move {
-                let scratch = tempfile::tempdir().unwrap();
+                let scratch = nullradix_testkit::tempdir();
                 let state = test_state(ready, scratch.path()).await;
                 if usage_on {
                     let patch = nullradix_domain::InterfacePatch {
@@ -2579,6 +2584,7 @@ mod tests {
             address,
             token: token.recv().unwrap(),
             stop: Some(stop),
+            thread: Some(thread),
         }
     }
 
@@ -2714,7 +2720,7 @@ mod tests {
                 },
             )
             .unwrap();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = nullradix_testkit::tempdir();
         let init = std::process::Command::new("git")
             .args(["init", "-q"])
             .current_dir(dir.path())

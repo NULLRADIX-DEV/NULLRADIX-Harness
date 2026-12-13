@@ -1131,8 +1131,8 @@ mod tests {
     }
 
     /// A repository on main with one commit and a ticket branch with one more.
-    fn repository() -> (tempfile::TempDir, PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
+    fn repository() -> (nullradix_testkit::TestDir, PathBuf) {
+        let dir = nullradix_testkit::tempdir();
         let root = dir.path().join("arches");
         fs::create_dir_all(&root).unwrap();
         git_sync(&root, &["init", "-q", "-b", "main"]);

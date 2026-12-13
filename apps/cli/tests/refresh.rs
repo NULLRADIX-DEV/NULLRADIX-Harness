@@ -84,7 +84,7 @@ fn logged(home: &Path, text: &str) -> bool {
 
 #[test]
 fn a_daemon_of_a_newer_version_refreshes_the_copy_an_older_one_staged() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = nullradix_testkit::tempdir();
     let home = temp.path().join("home");
     let copy = stage_older(&home, "0.0.1");
     let this_program = fs::read(env!("CARGO_BIN_EXE_nullradix")).unwrap();
@@ -111,7 +111,7 @@ fn a_daemon_of_a_newer_version_refreshes_the_copy_an_older_one_staged() {
 
 #[test]
 fn a_daemon_never_replaces_a_copy_a_newer_program_staged() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = nullradix_testkit::tempdir();
     let home = temp.path().join("home");
     let copy = stage_older(&home, "99.0.0");
 

@@ -25,7 +25,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
+nullradix-testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]

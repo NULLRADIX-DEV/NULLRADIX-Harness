@@ -50,7 +50,7 @@ impl DiscoveryTargets for Targets {
 }
 
 struct World {
-    dir: tempfile::TempDir,
+    dir: nullradix_testkit::TestDir,
     store: Arc<Store>,
     memory: Arc<MemoryService>,
     sources: Arc<MemorySourceService>,
@@ -269,7 +269,7 @@ fn write(root: &Path, relative: &str, body: &str) {
 }
 
 async fn world() -> World {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let path = dir.path().join("nullradix.db");
     let store = Arc::new(Store::open(&path).await.unwrap());
     let raw = sqlx::sqlite::SqlitePoolOptions::new()

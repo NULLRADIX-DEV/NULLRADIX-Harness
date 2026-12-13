@@ -30,7 +30,7 @@ const TELEGRAM: RemoteChannel = RemoteChannel::Telegram;
 const DISCORD: RemoteChannel = RemoteChannel::Discord;
 
 struct Env {
-    _dir: tempfile::TempDir,
+    _dir: nullradix_testkit::TestDir,
     path: PathBuf,
     store: Arc<Store>,
     raw: SqlitePool,
@@ -69,7 +69,7 @@ async fn env() -> Env {
 
 /// A database without a vault row, for the service to create its own.
 async fn bare_env() -> Env {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let path = dir.path().join("nullradix.db");
     let store = Arc::new(Store::open(&path).await.unwrap());
     let raw = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&path))
@@ -449,7 +449,7 @@ async fn a_channel_secret_alone_counts_as_a_stored_secret() {
 
 #[tokio::test]
 async fn a_channel_secret_without_a_vault_row_blocks_a_new_vault() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nullradix_testkit::tempdir();
     let path = dir.path().join("nullradix.db");
     let store = Store::open(&path).await.unwrap();
     let raw = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&path))
