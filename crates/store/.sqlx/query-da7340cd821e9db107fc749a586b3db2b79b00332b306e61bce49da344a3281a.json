@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT m.id AS \"id: Uuid\", m.seq\n           FROM memory_entries m\n           WHERE m.state = 'active' AND m.kind <> 'journal' AND m.description IS NULL\n             AND m.origin <> 'file' AND m.seq > ?1\n             AND NOT EXISTS (SELECT 1 FROM memory_sources s\n                 WHERE s.id = m.source_id AND s.kind IN ('skills', 'scripts'))\n           ORDER BY m.seq LIMIT ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "seq",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_entries",
+            "name": "seq"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "da7340cd821e9db107fc749a586b3db2b79b00332b306e61bce49da344a3281a"
+}

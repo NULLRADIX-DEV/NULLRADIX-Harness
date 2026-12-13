@@ -112,7 +112,7 @@ async fn a_run_fills_missing_descriptions_and_keeps_the_ones_a_person_wrote() {
     assert!(report.manual);
     assert_eq!(
         description_of(&fx, bare).await.as_deref(),
-        Some("Use WAL for stores.")
+        Some("Use WAL for stores. More text.")
     );
     assert_eq!(description_of(&fx, written).await.as_deref(), Some("Mine"));
     assert_eq!(description_of(&fx, nothing).await, None);
@@ -195,6 +195,12 @@ async fn an_entry_nobody_used_for_ninety_days_is_a_candidate_until_an_agent_uses
     let fx = fixture().await;
     let old = create(&fx, "Old", "Never read.", Some("d")).await;
     let read = create(&fx, "Read", "Read once.", Some("d")).await;
+    // the first look starts the count; nothing is a candidate before 90 days of counting
+    let status = fx.memory.consolidation(&MemoryActor::Person).await.unwrap();
+    assert_eq!(
+        status.state.tracking_since,
+        Some(Timestamp::from_millis(START))
+    );
     fx.at(START + 89 * DAY);
     let status = fx.memory.consolidation(&MemoryActor::Person).await.unwrap();
     assert_eq!(status.unused.total, 0);
@@ -203,6 +209,98 @@ async fn an_entry_nobody_used_for_ninety_days_is_a_candidate_until_an_agent_uses
     let status = fx.memory.consolidation(&MemoryActor::Person).await.unwrap();
     assert_eq!(status.unused.total, 1);
     assert_eq!(status.unused.items[0].id, old);
+    // the start stays where it was
+    assert_eq!(
+        status.state.tracking_since,
+        Some(Timestamp::from_millis(START))
+    );
+}
+
+#[tokio::test]
+async fn old_entries_are_no_candidates_until_use_was_counted_for_ninety_days() {
+    let fx = fixture().await;
+    // created long before the count began
+    fx.at(START - 200 * DAY);
+    let old = create(&fx, "Old", "Never read.", Some("d")).await;
+    fx.at(START);
+    let status = fx.memory.consolidation(&MemoryActor::Person).await.unwrap();
+    assert_eq!(status.unused.total, 0);
+    fx.at(START + 60 * DAY);
+    let report = fx
+        .memory
+        .run_consolidation(&MemoryActor::Person)
+        .await
+        .unwrap();
+    assert_eq!(report.unused, 0);
+    fx.at(START + 91 * DAY);
+    let status = fx.memory.consolidation(&MemoryActor::Person).await.unwrap();
+    assert_eq!(status.unused.items[0].id, old);
+}
+
+#[tokio::test]
+async fn fills_keep_updated_at_walk_on_after_entries_without_text_and_review_dates_are_capped() {
+    let fx = fixture().await;
+    for n in 0..3 {
+        create(&fx, &format!("Bare {n}"), "# Only a heading\n", None).await;
+    }
+    let filled = create(&fx, "Filled", "Some usable text of the entry.", None).await;
+    let before = fx
+        .memory
+        .get(&MemoryActor::Person, &filled.to_string())
+        .await
+        .unwrap();
+    fx.at(START + DAY);
+    let report = fx
+        .memory
+        .run_consolidation(&MemoryActor::Person)
+        .await
+        .unwrap();
+    assert_eq!(report.descriptions_filled, 1);
+    let after = fx
+        .memory
+        .get(&MemoryActor::Person, &filled.to_string())
+        .await
+        .unwrap();
+    assert_eq!(
+        after.entry.record().updated_at,
+        before.entry.record().updated_at
+    );
+    assert_eq!(
+        after.entry.record().version.value(),
+        before.entry.record().version.value() + 1
+    );
+    let version = after.entry.record().version;
+    let far = START + 11 * 366 * DAY;
+    let refused = fx
+        .memory
+        .review(
+            &MemoryActor::Person,
+            &filled.to_string(),
+            Some(far),
+            version,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "memory-review-invalid");
+    let near = START + 9 * 366 * DAY;
+    fx.memory
+        .review(
+            &MemoryActor::Person,
+            &filled.to_string(),
+            Some(near),
+            version,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_clock_that_went_back_does_not_run_a_day_twice() {
+    let fx = fixture().await;
+    fx.at(START + 5 * DAY);
+    assert!(fx.memory.consolidate_if_due().await.unwrap().is_some());
+    fx.at(START + 2 * DAY);
+    assert!(fx.memory.consolidate_if_due().await.unwrap().is_none());
 }
 
 #[tokio::test]

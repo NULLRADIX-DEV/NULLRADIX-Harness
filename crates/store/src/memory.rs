@@ -2,11 +2,10 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use nullradix_app::memory::{
-    AreaCount, CONTEXT_BUDGET_FEED_ID, DESCRIBE_HEAD_MAX, DuplicateCandidates, GapRow, GraphFilter,
-    GraphLookup, GraphNode, GraphRows, MATCH_END, MATCH_START, MemoryCursor, MemoryFilter,
-    MemoryPage, MemoryRepository, MemorySummary, MemoryView, MemoryWrite, ScopeFilter,
-    SourceFileState, Undescribed, UpkeepList, UsageRow, VersionDetail, VersionPage, WriteTotals,
-    missing,
+    AreaCount, CONTEXT_BUDGET_FEED_ID, DuplicateCandidates, GapRow, GraphFilter, GraphLookup,
+    GraphNode, GraphRows, MATCH_END, MATCH_START, MemoryCursor, MemoryFilter, MemoryPage,
+    MemoryRepository, MemorySummary, MemoryView, MemoryWrite, ScopeFilter, SourceFileState,
+    Undescribed, UpkeepList, UsageRow, VersionDetail, VersionPage, WriteTotals, missing,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
@@ -1200,6 +1199,7 @@ impl MemoryRepository for Store {
                FROM memory_entries m
                LEFT JOIN projects p ON p.id = m.project_id
                WHERE m.state = 'active' AND m.always = 0 AND m.kind <> 'journal'
+                 AND (m.review_at IS NULL OR m.review_at > ?3)
                  AND NOT EXISTS (SELECT 1 FROM memory_sources s
                      WHERE s.id = m.source_id AND s.kind IN ('skills', 'scripts'))
                  AND (m.valid_from IS NULL OR m.valid_from <= ?3)
@@ -1563,9 +1563,13 @@ impl MemoryRepository for Store {
         Ok(found)
     }
 
-    async fn upkeep_undescribed(&self, limit: usize) -> Result<Vec<Undescribed>, AppError> {
+    async fn upkeep_undescribed(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> Result<Vec<Undescribed>, AppError> {
         let mut read = self.reader.begin().await.map_err(database)?;
-        let found = memory_upkeep::undescribed(&mut read, DESCRIBE_HEAD_MAX, limit).await?;
+        let found = memory_upkeep::undescribed(&mut read, after, limit).await?;
         read.commit().await.map_err(database)?;
         Ok(found)
     }

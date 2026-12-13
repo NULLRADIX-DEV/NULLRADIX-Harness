@@ -26865,6 +26865,14 @@
                 "type": "null"
               }
             ]
+          },
+          "trackingSince": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix milliseconds from which use is counted; unused entries are listed 90 days after it."
           }
         }
       },
@@ -31304,7 +31312,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Unix milliseconds in the future; left out or null clears the date, so the entry is reviewed."
+            "description": "Unix milliseconds in the future, at most 10 years ahead; left out or null clears the date, so the entry is reviewed."
           },
           "version": {
             "type": "integer",

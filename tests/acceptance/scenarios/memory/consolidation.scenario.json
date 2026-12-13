@@ -198,12 +198,23 @@
       }
     },
     {
-      "name": "a review date ahead is kept",
+      "name": "a review date over ten years ahead is refused",
       "http": {
         "method": "POST",
         "path": "/api/v1/memory/{{ports}}/review",
         "body": {
           "reviewAt": 4102444800000,
+          "version": 2
+        }
+      }
+    },
+    {
+      "name": "a review date ahead is kept",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{ports}}/review",
+        "body": {
+          "reviewAt": 1893456000000,
           "version": 2
         },
         "keep": ["reviewAt", "version", "description"]

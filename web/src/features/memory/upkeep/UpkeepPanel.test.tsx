@@ -59,6 +59,16 @@ describe('the consolidation panel', () => {
     expect(screen.getByRole('button', { name: 'New entry' })).toBeDisabled();
   });
 
+  it('says since when use is tracked instead of listing unused entries too early', async () => {
+    memoryServer({
+      [`GET ${STATUS}`]: () =>
+        json(200, status({ trackingSince: Date.now() - 5 * 24 * 60 * 60 * 1000 })),
+    });
+    renderApp('/memory?view=upkeep');
+    expect(await screen.findByText(/Use is tracked since/)).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Unused entries' })).not.toBeInTheDocument();
+  });
+
   it('says so before the first run', async () => {
     memoryServer({
       [`GET ${STATUS}`]: () =>

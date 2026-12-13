@@ -150,6 +150,7 @@ export function UpkeepPanel({ onDuplicates }: { onDuplicates: () => void }) {
   const toggle = useSwitchConsolidation();
   const run = useRunConsolidation();
   const switchId = useId();
+  const [now] = useState(() => Date.now());
   const [problem, setProblem] = useState<string | null>(null);
 
   if (status.status === 'pending') {
@@ -173,7 +174,9 @@ export function UpkeepPanel({ onDuplicates }: { onDuplicates: () => void }) {
       />
     );
   }
-  const { enabled, lastRun, stale, unused } = status.data;
+  const { enabled, lastRun, stale, unused, trackingSince } = status.data;
+  // use was counted for less than 90 days: an empty list would only mislead
+  const counting = trackingSince != null && now < reviewIn(REVIEW_DAYS, trackingSince);
   return (
     <section className="mem-upkeep" aria-label="Memory consolidation">
       <div className="mem-upkeep-head">
@@ -252,7 +255,12 @@ export function UpkeepPanel({ onDuplicates }: { onDuplicates: () => void }) {
       </div>
       <div className="mem-upkeep-list">
         <h2>Unused for 90 days ({unused.total.toLocaleString()})</h2>
-        {unused.items.length === 0 ? (
+        {counting ? (
+          <p className="mem-upkeep-last">
+            Use is tracked since {DAY.format(trackingSince)}. Entries are listed here once use has
+            been counted for 90 days.
+          </p>
+        ) : unused.items.length === 0 ? (
           <EmptyState
             title="No unused entry."
             hint="Entries older than 90 days that no agent read or found are candidates for archiving."

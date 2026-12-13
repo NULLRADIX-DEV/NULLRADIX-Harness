@@ -1,8 +1,8 @@
 //! The daily pass over memory: stale and unused entries, duplicates and missing descriptions.
 
 use nullradix_domain::{
-    Id, MemoryChanges, MemoryDetails, MemoryEntry, MemoryKind, Revision, Timestamp, Version,
-    VersionActor, Via, derived_description, local_day_of, memory_description,
+    Id, MemoryChanges, MemoryDetails, MemoryEntry, MemoryKind, MemoryState, Revision, Timestamp,
+    Version, VersionActor, Via, derived_description, local_day_of, memory_description,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -26,10 +26,12 @@ pub const UNUSED_DAYS: i64 = 90;
 pub const UPKEEP_LIST_MAX: usize = 50;
 /// Descriptions one pass writes at most; the rest follow on the next pass.
 pub const DESCRIBE_MAX: usize = 200;
-/// Entries without a description one pass looks at, so entries that offer no text cannot block.
+/// Entries without a description one pass looks at; the next pass goes on after the last one.
 pub const DESCRIBE_SCAN_MAX: usize = 1000;
-/// Bytes of an entry's start the description is derived from.
-pub const DESCRIBE_HEAD_MAX: usize = 4096;
+/// Descriptions written in one transaction.
+pub const DESCRIBE_BATCH: usize = 25;
+/// Years ahead a review date may lie at most.
+pub const REVIEW_YEARS_MAX: i64 = 10;
 const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 
 /// An entry a list of the pass names.
@@ -51,11 +53,11 @@ pub struct UpkeepList {
     pub items: Vec<UpkeepEntry>,
 }
 
-/// An entry without a description and the start of its text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// An entry without a description, with its place in the order a pass walks them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Undescribed {
     pub id: Id<MemoryEntry>,
-    pub head: String,
+    pub seq: i64,
 }
 
 /// What one pass found and did.
@@ -80,6 +82,12 @@ pub struct ConsolidationReport {
 pub struct ConsolidationState {
     pub enabled: bool,
     pub last: Option<ConsolidationReport>,
+    /// When use counting was first seen by the consolidation; unused counts start here.
+    pub tracking_since: Option<Timestamp>,
+    /// The sequence of the last entry a pass looked at for a description; 0 starts over.
+    pub describe_cursor: i64,
+    /// The local day a scheduled pass failed, so it does not rerun every ten minutes.
+    pub failed_day: Option<String>,
 }
 
 impl Default for ConsolidationState {
@@ -87,6 +95,9 @@ impl Default for ConsolidationState {
         Self {
             enabled: true,
             last: None,
+            tracking_since: None,
+            describe_cursor: 0,
+            failed_day: None,
         }
     }
 }
@@ -117,6 +128,12 @@ struct StoredReport {
 struct StoredState {
     enabled: bool,
     last: Option<StoredReport>,
+    #[serde(default)]
+    tracking_since: Option<i64>,
+    #[serde(default)]
+    describe_cursor: i64,
+    #[serde(default)]
+    failed_day: Option<String>,
 }
 
 impl ConsolidationState {
@@ -129,6 +146,9 @@ impl ConsolidationState {
         };
         Self {
             enabled: stored.enabled,
+            tracking_since: stored.tracking_since.map(Timestamp::from_millis),
+            describe_cursor: stored.describe_cursor,
+            failed_day: stored.failed_day,
             last: stored.last.map(|report| ConsolidationReport {
                 ran_at: Timestamp::from_millis(report.ran_at),
                 day: report.day,
@@ -147,6 +167,9 @@ impl ConsolidationState {
     pub fn to_text(&self) -> String {
         let stored = StoredState {
             enabled: self.enabled,
+            tracking_since: self.tracking_since.map(Timestamp::as_millis),
+            describe_cursor: self.describe_cursor,
+            failed_day: self.failed_day.clone(),
             last: self.last.as_ref().map(|report| StoredReport {
                 ran_at: report.ran_at.as_millis(),
                 day: report.day.clone(),
@@ -176,7 +199,27 @@ fn review_invalid(message: &str) -> AppError {
 impl MemoryService {
     async fn consolidation_state(&self) -> Result<ConsolidationState, AppError> {
         let text = self.repository.consolidation_state().await?;
-        Ok(ConsolidationState::from_text(text.as_deref()))
+        let mut state = ConsolidationState::from_text(text.as_deref());
+        // the first look starts the count: older installs have no record of when use was counted
+        if state.tracking_since.is_none() {
+            state.tracking_since = Some(self.clock.now());
+            self.save_consolidation_state(&state).await?;
+        }
+        Ok(state)
+    }
+
+    /// Entries nobody used for 90 days; none until use has been counted for that long.
+    async fn unused_entries(
+        &self,
+        state: &ConsolidationState,
+        now: Timestamp,
+        limit: usize,
+    ) -> Result<UpkeepList, AppError> {
+        let before = Self::unused_before(now);
+        match state.tracking_since {
+            Some(since) if since < before => self.repository.upkeep_unused(before, limit).await,
+            _ => Ok(UpkeepList::default()),
+        }
     }
 
     async fn save_consolidation_state(&self, state: &ConsolidationState) -> Result<(), AppError> {
@@ -202,13 +245,12 @@ impl MemoryService {
         actor.require_person("reading the memory consolidation")?;
         self.flush_quietly().await;
         let now = self.clock.now();
+        let state = self.consolidation_state().await?;
+        let unused = self.unused_entries(&state, now, UPKEEP_LIST_MAX).await?;
         Ok(ConsolidationStatus {
-            state: self.consolidation_state().await?,
             stale: self.repository.upkeep_stale(now, UPKEEP_LIST_MAX).await?,
-            unused: self
-                .repository
-                .upkeep_unused(Self::unused_before(now), UPKEEP_LIST_MAX)
-                .await?,
+            unused,
+            state,
         })
     }
 
@@ -249,26 +291,36 @@ impl MemoryService {
             return Ok(None);
         }
         let today = day_text(local_day_of(now, offset));
-        if state.last.as_ref().is_some_and(|last| last.day == today) {
+        // a clock that went back must not run a day twice
+        let done = |day: &str| day >= today.as_str();
+        if state.last.as_ref().is_some_and(|last| done(&last.day))
+            || state.failed_day.as_deref().is_some_and(done)
+        {
             return Ok(None);
         }
         let Ok(_turn) = self.consolidating.try_lock() else {
             return Ok(None);
         };
-        self.consolidate(false).await.map(Some)
+        match self.consolidate(false).await {
+            Ok(report) => Ok(Some(report)),
+            Err(error) => {
+                // one failure per day: the next try is tomorrow or a person's "Run now"
+                let mut failed = self.consolidation_state().await?;
+                failed.failed_day = Some(today);
+                self.save_consolidation_state(&failed).await?;
+                Err(error)
+            }
+        }
     }
 
     async fn consolidate(&self, manual: bool) -> Result<ConsolidationReport, AppError> {
         self.flush_quietly().await;
         let now = self.clock.now();
         let offset = self.local.offset_minutes(now).await;
-        let descriptions_filled = self.fill_descriptions().await?;
+        let before = self.consolidation_state().await?;
+        let (descriptions_filled, cursor) = self.fill_descriptions(before.describe_cursor).await?;
         let stale = self.repository.upkeep_stale(now, 0).await?.total;
-        let unused = self
-            .repository
-            .upkeep_unused(Self::unused_before(now), 0)
-            .await?
-            .total;
+        let unused = self.unused_entries(&before, now, 0).await?.total;
         let (duplicate_groups, duplicates_truncated) =
             match self.duplicates(&MemoryActor::Person).await {
                 Ok(report) => (Some(report.clusters.len() as u64), report.truncated),
@@ -289,38 +341,56 @@ impl MemoryService {
         };
         let mut saved = self.consolidation_state().await?;
         saved.last = Some(report.clone());
+        saved.describe_cursor = cursor;
+        saved.failed_day = None;
         self.save_consolidation_state(&saved).await?;
         Ok(report)
     }
 
-    /// Gives entries without a description the one their text offers; never replaces one.
-    async fn fill_descriptions(&self) -> Result<u64, AppError> {
+    /// Fills missing descriptions after `cursor`; returns the count and where the walk stopped.
+    async fn fill_descriptions(&self, cursor: i64) -> Result<(u64, i64), AppError> {
         let candidates = self
             .repository
-            .upkeep_undescribed(DESCRIBE_SCAN_MAX)
+            .upkeep_undescribed(cursor, DESCRIBE_SCAN_MAX)
             .await?;
-        if candidates.is_empty() {
-            return Ok(0);
+        let Some(last) = candidates.last().map(|candidate| candidate.seq) else {
+            return Ok((0, 0));
+        };
+        let mut filled = 0;
+        let mut reached = cursor;
+        for batch in candidates.chunks(DESCRIBE_BATCH) {
+            if filled >= DESCRIBE_MAX as u64 {
+                break;
+            }
+            filled += self.describe_batch(batch).await?;
+            reached = batch.last().map_or(reached, |candidate| candidate.seq);
         }
+        // the whole walk was done when the batches ran out of candidates
+        let next = if reached == last && candidates.len() < DESCRIBE_SCAN_MAX {
+            0
+        } else {
+            reached
+        };
+        Ok((filled, next))
+    }
+
+    async fn describe_batch(&self, batch: &[Undescribed]) -> Result<u64, AppError> {
         let revision = Revision::new(
             VersionActor::Agent(CONSOLIDATION_ACTOR.to_owned()),
             Via::Direct,
         );
         let mut write = self.repository.begin(&revision).await?;
-        let now = self.clock.now();
         let mut changes: Vec<Change> = Vec::new();
-        for candidate in candidates {
-            if changes.len() >= DESCRIBE_MAX {
-                break;
-            }
+        for candidate in batch {
             let Some(entry) = write.entry(candidate.id).await? else {
                 continue;
             };
             let record = entry.record();
-            if record.details.description.is_some() {
+            if record.details.description.is_some() || record.state != MemoryState::Active {
                 continue;
             }
-            let Some(text) = derived_description(&candidate.head) else {
+            // the entry as read in this transaction, not as it was when the walk listed it
+            let Some(text) = derived_description(&record.body) else {
                 continue;
             };
             // the text came from the body, but a flagged text never becomes a description
@@ -330,7 +400,7 @@ impl MemoryService {
             if scan(&description).is_some() {
                 continue;
             }
-            let version = record.version;
+            let (version, kept) = (record.version, record.updated_at);
             let details = MemoryDetails {
                 description: Some(description),
                 ..record.details.clone()
@@ -339,7 +409,7 @@ impl MemoryService {
                 details: Some(details),
                 ..MemoryChanges::default()
             };
-            let updated = invalid(entry.edited(edit, now))?;
+            let updated = invalid(entry.edited(edit, kept))?;
             changes.push(write.update(&updated, version).await?);
         }
         write.commit().await?;
@@ -362,6 +432,14 @@ impl MemoryService {
         let review_at = review_at.map(Timestamp::from_millis);
         if review_at.is_some_and(|at| at <= now) {
             return Err(review_invalid("the review date must lie in the future"));
+        }
+        let farthest = now
+            .as_millis()
+            .saturating_add(REVIEW_YEARS_MAX * 366 * DAY_MILLIS);
+        if review_at.is_some_and(|at| at.as_millis() > farthest) {
+            return Err(review_invalid(
+                "the review date lies more than 10 years ahead",
+            ));
         }
         self.change(actor, id, expected, move |entry, at| {
             let details = MemoryDetails {

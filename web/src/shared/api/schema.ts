@@ -5886,6 +5886,11 @@ export interface components {
             /** @description Whether the daily pass runs by itself; "Run now" works either way. */
             enabled: boolean;
             lastRun?: components["schemas"]["MemoryConsolidationReport"] | null;
+            /**
+             * Format: int64
+             * @description Unix milliseconds from which use is counted; unused entries are listed 90 days after it.
+             */
+            trackingSince?: number | null;
         };
         MemoryCounts: {
             /** @description General first, then the projects by key; areas without entries are left out. */
@@ -7338,7 +7343,7 @@ export interface components {
         ReviewMemory: {
             /**
              * Format: int64
-             * @description Unix milliseconds in the future; left out or null clears the date, so the entry is reviewed.
+             * @description Unix milliseconds in the future, at most 10 years ahead; left out or null clears the date, so the entry is reviewed.
              */
             reviewAt?: number | null;
             /**

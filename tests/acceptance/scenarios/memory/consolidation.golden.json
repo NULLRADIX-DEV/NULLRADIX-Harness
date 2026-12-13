@@ -327,6 +327,33 @@
     }
   },
   {
+    "name": "a review date over ten years ahead is refused",
+    "request": {
+      "body": {
+        "reviewAt": "<TIME>",
+        "version": 2
+      },
+      "method": "POST",
+      "path": "/api/v1/memory/<ID-1>/review"
+    },
+    "response": {
+      "json": {
+        "code": "memory-review-invalid",
+        "detail": "the review date lies more than 10 years ahead",
+        "errors": [
+          {
+            "field": "reviewAt",
+            "message": "the review date lies more than 10 years ahead"
+          }
+        ],
+        "status": 422,
+        "title": "Unprocessable Entity",
+        "type": "urn:nullradix:problem:memory-review-invalid"
+      },
+      "status": 422
+    }
+  },
+  {
     "name": "a review date ahead is kept",
     "request": {
       "body": {

@@ -163,19 +163,19 @@ pub(crate) async fn unused(
 
 pub(crate) async fn undescribed(
     connection: &mut SqliteConnection,
-    head_max: usize,
+    after: i64,
     limit: usize,
 ) -> Result<Vec<Undescribed>, AppError> {
-    let (head_max, limit) = (rows_limit(head_max), rows_limit(limit));
+    let limit = rows_limit(limit);
     let rows = sqlx::query!(
-        r#"SELECT m.id AS "id: Uuid", substr(m.body, 1, ?1) AS "head!: String"
+        r#"SELECT m.id AS "id: Uuid", m.seq
            FROM memory_entries m
            WHERE m.state = 'active' AND m.kind <> 'journal' AND m.description IS NULL
-             AND m.origin <> 'file'
+             AND m.origin <> 'file' AND m.seq > ?1
              AND NOT EXISTS (SELECT 1 FROM memory_sources s
                  WHERE s.id = m.source_id AND s.kind IN ('skills', 'scripts'))
            ORDER BY m.seq LIMIT ?2"#,
-        head_max,
+        after,
         limit,
     )
     .fetch_all(&mut *connection)
@@ -185,7 +185,7 @@ pub(crate) async fn undescribed(
         .into_iter()
         .map(|row| Undescribed {
             id: Id::from_uuid(row.id),
-            head: row.head,
+            seq: row.seq,
         })
         .collect())
 }

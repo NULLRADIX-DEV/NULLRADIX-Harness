@@ -30,8 +30,9 @@ mod usage;
 
 pub use consolidation::{
     CONSOLIDATION_ACTOR, CONSOLIDATION_FEED_ID, CONSOLIDATION_KEY, CONSOLIDATION_QUIET_MINUTE,
-    ConsolidationReport, ConsolidationState, ConsolidationStatus, DESCRIBE_HEAD_MAX, DESCRIBE_MAX,
-    DESCRIBE_SCAN_MAX, UNUSED_DAYS, UPKEEP_LIST_MAX, Undescribed, UpkeepEntry, UpkeepList,
+    ConsolidationReport, ConsolidationState, ConsolidationStatus, DESCRIBE_BATCH, DESCRIBE_MAX,
+    DESCRIBE_SCAN_MAX, REVIEW_YEARS_MAX, UNUSED_DAYS, UPKEEP_LIST_MAX, Undescribed, UpkeepEntry,
+    UpkeepList,
 };
 pub use context::{
     CONTEXT_BUDGET_FEED_ID, ContextBudget, ContextPreview, ContextText, LARGEST_PARTS,
@@ -420,8 +421,12 @@ pub trait MemoryRepository: Send + Sync {
     ) -> Result<UpkeepList, AppError> {
         Ok(UpkeepList::default())
     }
-    /// Active entries of the index without a description, with the start of their text.
-    async fn upkeep_undescribed(&self, _limit: usize) -> Result<Vec<Undescribed>, AppError> {
+    /// Active entries without a description after sequence `after`, in sequence order.
+    async fn upkeep_undescribed(
+        &self,
+        _after: i64,
+        _limit: usize,
+    ) -> Result<Vec<Undescribed>, AppError> {
         Ok(Vec::new())
     }
 }

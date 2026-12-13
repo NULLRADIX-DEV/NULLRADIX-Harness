@@ -7,6 +7,7 @@ use nullradix_app::AppError;
 use nullradix_app::memory::{
     ConsolidationReport, ConsolidationState, ConsolidationStatus, UpkeepEntry, UpkeepList,
 };
+use nullradix_domain::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -101,6 +102,8 @@ pub struct MemoryConsolidationSettings {
     /// Whether the daily pass runs by itself; "Run now" works either way.
     pub enabled: bool,
     pub last_run: Option<MemoryConsolidationReport>,
+    /// Unix milliseconds from which use is counted; unused entries are listed 90 days after it.
+    pub tracking_since: Option<i64>,
 }
 
 impl From<ConsolidationState> for MemoryConsolidationSettings {
@@ -108,6 +111,7 @@ impl From<ConsolidationState> for MemoryConsolidationSettings {
         Self {
             enabled: state.enabled,
             last_run: state.last.map(Into::into),
+            tracking_since: state.tracking_since.map(Timestamp::as_millis),
         }
     }
 }
@@ -144,7 +148,7 @@ pub struct SwitchMemoryConsolidation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewMemory {
-    /// Unix milliseconds in the future; left out or null clears the date, so the entry is reviewed.
+    /// Unix milliseconds, in the future and at most 10 years ahead; none clears the date.
     pub review_at: Option<i64>,
     /// Version the change is based on.
     pub version: i64,
