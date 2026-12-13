@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: i64\", repository_id AS \"repository!: Uuid\", kind,\n                  target AS \"target!\", symbol_name, fingerprint AS \"fingerprint!\",\n                  missing_at, created_at\n           FROM memory_links WHERE from_entry = ? AND kind <> 'supersedes'\n           ORDER BY id",
+  "query": "SELECT id AS \"id!: i64\", kind, target AS \"target!\", symbol_name,\n                  fingerprint AS \"fingerprint!\", missing_at, changed_at, created_at\n           FROM memory_links WHERE from_entry = ? AND repository_id = ?\n           ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -15,19 +15,8 @@
         }
       },
       {
-        "name": "repository!: Uuid",
-        "ordinal": 1,
-        "type_info": "Blob",
-        "origin": {
-          "Table": {
-            "table": "memory_links",
-            "name": "repository_id"
-          }
-        }
-      },
-      {
         "name": "kind",
-        "ordinal": 2,
+        "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +27,7 @@
       },
       {
         "name": "target!",
-        "ordinal": 3,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +38,7 @@
       },
       {
         "name": "symbol_name",
-        "ordinal": 4,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,7 +49,7 @@
       },
       {
         "name": "fingerprint!",
-        "ordinal": 5,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,12 +60,23 @@
       },
       {
         "name": "missing_at",
-        "ordinal": 6,
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "memory_links",
             "name": "missing_at"
+          }
+        }
+      },
+      {
+        "name": "changed_at",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "changed_at"
           }
         }
       },
@@ -93,12 +93,12 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false,
-      true,
       false,
+      true,
       true,
       true,
       true,
@@ -106,5 +106,5 @@
       false
     ]
   },
-  "hash": "26ac291c4ee009262956b91dd41104c154856824116f19ce0654761c6faa3b82"
+  "hash": "4f723e9254a2b059dc6abe5843832d44b2f139a9f18a6eaeee5c9ce8ea86e6d5"
 }

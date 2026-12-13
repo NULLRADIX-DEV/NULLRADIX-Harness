@@ -3,8 +3,8 @@
 use nullradix_app::AppError;
 use nullradix_app::memory::CodeTarget;
 use nullradix_domain::{
-    CodeLink, CodeLinkId, CodeLinkTarget, Id, MemoryEntry, MemoryLinkKind, NewCodeLink, Project,
-    Repository, Timestamp,
+    CodeLink, CodeLinkId, CodeLinkTarget, Id, LinkCheck, MemoryEntry, MemoryLinkKind, NewCodeLink,
+    Project, Repository, Timestamp,
 };
 use sqlx::SqliteConnection;
 use uuid::Uuid;
@@ -43,7 +43,7 @@ pub(crate) async fn list(
     let rows = sqlx::query!(
         r#"SELECT id AS "id!: i64", repository_id AS "repository!: Uuid", kind,
                   target AS "target!", symbol_name, fingerprint AS "fingerprint!",
-                  missing_at, created_at
+                  missing_at, changed_at, created_at
            FROM memory_links WHERE from_entry = ? AND kind <> 'supersedes'
            ORDER BY id"#,
         entry,
@@ -53,19 +53,160 @@ pub(crate) async fn list(
     .map_err(database)?;
     rows.into_iter()
         .map(|row| {
-            let kind = MemoryLinkKind::parse(&row.kind).map_err(|_| corrupt("an unknown kind"))?;
-            let target = CodeLinkTarget::new(kind, &row.target, row.symbol_name.as_deref())
-                .map_err(|_| corrupt("a target that is not one"))?;
-            Ok(CodeLink {
-                id: CodeLinkId::new(row.id),
-                repository: Id::from_uuid(row.repository),
-                target,
+            link(Row {
+                id: row.id,
+                repository: row.repository,
+                kind: &row.kind,
+                target: &row.target,
+                symbol: row.symbol_name.as_deref(),
                 fingerprint: row.fingerprint,
-                missing_at: row.missing_at.map(Timestamp::from_millis),
-                created_at: Timestamp::from_millis(row.created_at),
+                missing_at: row.missing_at,
+                changed_at: row.changed_at,
+                created_at: row.created_at,
             })
         })
         .collect()
+}
+
+/// The columns of one stored code link.
+struct Row<'a> {
+    id: i64,
+    repository: Uuid,
+    kind: &'a str,
+    target: &'a str,
+    symbol: Option<&'a str>,
+    fingerprint: String,
+    missing_at: Option<i64>,
+    changed_at: Option<i64>,
+    created_at: i64,
+}
+
+fn link(row: Row<'_>) -> Result<CodeLink, AppError> {
+    let kind = MemoryLinkKind::parse(row.kind).map_err(|_| corrupt("an unknown kind"))?;
+    let target = CodeLinkTarget::new(kind, row.target, row.symbol)
+        .map_err(|_| corrupt("a target that is not one"))?;
+    Ok(CodeLink {
+        id: CodeLinkId::new(row.id),
+        repository: Id::from_uuid(row.repository),
+        target,
+        fingerprint: row.fingerprint,
+        missing_at: row.missing_at.map(Timestamp::from_millis),
+        changed_at: row.changed_at.map(Timestamp::from_millis),
+        created_at: Timestamp::from_millis(row.created_at),
+    })
+}
+
+/// The entries that link into the repository.
+pub(crate) async fn entries_into(
+    connection: &mut SqliteConnection,
+    repository: Id<Repository>,
+) -> Result<Vec<Id<MemoryEntry>>, AppError> {
+    let repository = repository.as_uuid();
+    let entries = sqlx::query_scalar!(
+        r#"SELECT DISTINCT from_entry AS "entry!: Uuid" FROM memory_links
+           WHERE repository_id = ? ORDER BY 1"#,
+        repository,
+    )
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(database)?;
+    Ok(entries.into_iter().map(Id::from_uuid).collect())
+}
+
+/// The links of the entry into the repository, each with what the code map holds for it now.
+pub(crate) async fn checks(
+    connection: &mut SqliteConnection,
+    entry: Id<MemoryEntry>,
+    repository: Id<Repository>,
+) -> Result<Vec<(CodeLink, CodeTarget)>, AppError> {
+    let (from, into) = (entry.as_uuid(), repository.as_uuid());
+    let rows = sqlx::query!(
+        r#"SELECT id AS "id!: i64", kind, target AS "target!", symbol_name,
+                  fingerprint AS "fingerprint!", missing_at, changed_at, created_at
+           FROM memory_links WHERE from_entry = ? AND repository_id = ?
+           ORDER BY id"#,
+        from,
+        into,
+    )
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(database)?;
+    let mut checked = Vec::with_capacity(rows.len());
+    for row in rows {
+        let stored = link(Row {
+            id: row.id,
+            repository: into,
+            kind: &row.kind,
+            target: &row.target,
+            symbol: row.symbol_name.as_deref(),
+            fingerprint: row.fingerprint,
+            missing_at: row.missing_at,
+            changed_at: row.changed_at,
+            created_at: row.created_at,
+        })?;
+        let now = current(connection, repository, &stored.target).await?;
+        checked.push((stored, now));
+    }
+    Ok(checked)
+}
+
+/// The repositories the boards of the project work in, by name.
+pub(crate) async fn project_repositories(
+    connection: &mut SqliteConnection,
+    project: Id<Project>,
+) -> Result<Vec<(Id<Repository>, String)>, AppError> {
+    let project = project.as_uuid();
+    let rows = sqlx::query!(
+        r#"SELECT DISTINCT r.id AS "id!: Uuid", r.name FROM repositories r
+           JOIN boards b ON b.repository_id = r.id
+           WHERE b.project_id = ? ORDER BY r.name"#,
+        project,
+    )
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(database)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (Id::from_uuid(row.id), row.name))
+        .collect())
+}
+
+/// Stores what an index run made of the link.
+pub(crate) async fn settle(
+    connection: &mut SqliteConnection,
+    link: CodeLinkId,
+    check: &LinkCheck,
+    now: Timestamp,
+) -> Result<(), AppError> {
+    let (id, now) = (link.value(), now.as_millis());
+    match check {
+        LinkCheck::Same => return Ok(()),
+        LinkCheck::Back => {
+            sqlx::query!("UPDATE memory_links SET missing_at = NULL WHERE id = ?", id)
+                .execute(&mut *connection)
+                .await
+                .map_err(database)?
+        }
+        LinkCheck::Changed(fingerprint) => sqlx::query!(
+            "UPDATE memory_links SET fingerprint = ?, missing_at = NULL, changed_at = ?
+             WHERE id = ?",
+            fingerprint,
+            now,
+            id,
+        )
+        .execute(&mut *connection)
+        .await
+        .map_err(database)?,
+        LinkCheck::Gone => sqlx::query!(
+            "UPDATE memory_links SET missing_at = ? WHERE id = ? AND missing_at IS NULL",
+            now,
+            id,
+        )
+        .execute(&mut *connection)
+        .await
+        .map_err(database)?,
+    };
+    Ok(())
 }
 
 /// What the code map holds for the target, and whether a board of the project uses the repository.
@@ -88,6 +229,16 @@ pub(crate) async fn target(
     if used == 0 {
         return Ok(CodeTarget::NotInProject);
     }
+    current(connection, Id::from_uuid(repository), target).await
+}
+
+/// What the code map of the repository holds for the target now.
+async fn current(
+    connection: &mut SqliteConnection,
+    repository: Id<Repository>,
+    target: &CodeLinkTarget,
+) -> Result<CodeTarget, AppError> {
+    let repository = repository.as_uuid();
     let path = target.path();
     let Some(name) = target.symbol() else {
         let hash = sqlx::query_scalar!(
@@ -177,6 +328,7 @@ pub(crate) async fn insert(
         target: link.target.clone(),
         fingerprint: link.fingerprint.clone(),
         missing_at: None,
+        changed_at: None,
         created_at: link.created_at,
     }))
 }

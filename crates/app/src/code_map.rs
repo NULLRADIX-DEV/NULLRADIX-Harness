@@ -324,6 +324,12 @@ pub struct CodeMapParts {
     pub extractors: ExtractorVersions,
 }
 
+/// Told when an index run of a repository finished and was stored.
+#[async_trait]
+pub trait IndexListener: Send + Sync {
+    async fn indexed(&self, repository: Id<Repository>);
+}
+
 /// Indexes repositories one at a time and keeps them current.
 pub struct CodeMapService {
     indexes: Arc<dyn CodeIndexRepository>,
@@ -341,6 +347,7 @@ pub struct CodeMapService {
     /// The state of the checkout each running or failed run started from.
     started: Mutex<HashMap<Id<Repository>, String>>,
     wake: Notify,
+    listener: Option<Arc<dyn IndexListener>>,
 }
 
 impl std::fmt::Debug for CodeMapService {
@@ -419,7 +426,15 @@ impl CodeMapService {
             retries: Mutex::new(Retries::default()),
             started: Mutex::new(HashMap::new()),
             wake: Notify::new(),
+            listener: None,
         }
+    }
+
+    /// The service that tells `listener` of every finished run.
+    #[must_use]
+    pub fn with_listener(mut self, listener: Arc<dyn IndexListener>) -> Self {
+        self.listener = Some(listener);
+        self
     }
 
     /// The index of a repository with its state and counts.
@@ -509,6 +524,9 @@ impl CodeMapService {
                 match self.settle(&finished, claimed.version()).await {
                     Ok(()) => {
                         self.succeeded(repository, fingerprint);
+                        if let Some(listener) = &self.listener {
+                            listener.indexed(repository).await;
+                        }
                         tracing::info!(
                             %repository,
                             parsed = report.parsed,

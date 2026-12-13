@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT from_entry AS \"entry!: Uuid\" FROM memory_links\n           WHERE repository_id = ? ORDER BY 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "entry!: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "from_entry"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "532c4f94d909c13c02a253375c59782228b5f364e42d0def6551679aa66e2121"
+}

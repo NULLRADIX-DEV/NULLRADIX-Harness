@@ -80,7 +80,11 @@ pub(crate) async fn stale(
     .map_err(database)?;
     let rows = sqlx::query!(
         r#"SELECT m.id AS "id: Uuid", m.title, m.kind, m.review_at AS "at!: i64",
-               p.key AS "project_key?"
+               p.key AS "project_key?",
+               EXISTS (SELECT 1 FROM memory_links l WHERE l.from_entry = m.id
+                         AND l.changed_at >= m.review_at) AS "code_changed!: bool",
+               EXISTS (SELECT 1 FROM memory_links l WHERE l.from_entry = m.id
+                         AND l.missing_at IS NOT NULL) AS "code_gone!: bool"
            FROM memory_entries m
            LEFT JOIN projects p ON p.id = m.project_id
            WHERE m.state = 'active' AND m.kind <> 'journal'
@@ -101,6 +105,8 @@ pub(crate) async fn stale(
                 kind: MemoryKind::parse(&row.kind).map_err(|_| corrupt())?,
                 project_key: row.project_key,
                 at: Timestamp::from_millis(row.at),
+                code_changed: row.code_changed,
+                code_gone: row.code_gone,
             })
         })
         .collect::<Result<_, AppError>>()?;
@@ -152,6 +158,8 @@ pub(crate) async fn unused(
                 kind: MemoryKind::parse(&row.kind).map_err(|_| corrupt())?,
                 project_key: row.project_key,
                 at: Timestamp::from_millis(row.at),
+                code_changed: false,
+                code_gone: false,
             })
         })
         .collect::<Result<_, AppError>>()?;

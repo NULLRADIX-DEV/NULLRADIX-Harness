@@ -14,7 +14,9 @@ use nullradix_app::backups::{RestoreRequest, spawn_schedule};
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::budgets::{BudgetPorts, BudgetService};
 use nullradix_app::claude_theme::ClaudeThemeService;
-use nullradix_app::code_map::{CHECK_EVERY, CodeMapParts, CodeMapService, ExtractorVersions};
+use nullradix_app::code_map::{
+    CHECK_EVERY, CodeMapParts, CodeMapService, ExtractorVersions, IndexListener,
+};
 use nullradix_app::code_query::{CodeQueryParts, CodeQueryService};
 use nullradix_app::comments::CommentService;
 use nullradix_app::customizations::CustomizationService;
@@ -344,8 +346,9 @@ async fn serve(
     .await;
     let notice_worker = notifications.start();
     let board = start_board(&store, &runners, &signal, &notifications).await?;
+    let memory = memory_service(&store, &signal);
     let (code_map_service, mut code_map) =
-        start_code_map(config, &store, &runners, &signal, &shutdown);
+        start_code_map(config, &store, &runners, &memory, &signal, &shutdown);
     let (runs, dispatch_runs) = start_runs(
         &store,
         runner.clone(),
@@ -393,7 +396,6 @@ async fn serve(
         runs: runs.clone(),
         sessions: sessions.clone(),
     }));
-    let memory = memory_service(&store, &signal);
     let session_context = Arc::new(session_context(memory.clone(), board.boards.clone()));
     let hooks = start_hooks(
         config,
@@ -689,20 +691,26 @@ fn start_code_map(
     config: &Config,
     store: &Store,
     runners: &RunnerService,
+    memory: &Arc<MemoryService>,
     signal: &ChangeSignal,
     shutdown: &CancellationToken,
 ) -> (Arc<CodeMapService>, task::JoinHandle<()>) {
-    let service = Arc::new(CodeMapService::new(CodeMapParts {
-        indexes: Arc::new(store.clone()),
-        checkouts: Arc::new(store.clone()),
-        source: Arc::new(FsCodeSource::default().with_shares(network_shares(config))),
-        parser: Arc::new(TreeSitterParser::default()),
-        clock: Arc::new(SystemClock),
-        local: runners.local().id(),
-        shutdown: shutdown.clone(),
-        check_every: CHECK_EVERY,
-        extractors: ExtractorVersions::default(),
-    }));
+    // entries linked to code that moved become due for review after each run
+    let listener: Arc<dyn IndexListener> = memory.clone();
+    let service = Arc::new(
+        CodeMapService::new(CodeMapParts {
+            indexes: Arc::new(store.clone()),
+            checkouts: Arc::new(store.clone()),
+            source: Arc::new(FsCodeSource::default().with_shares(network_shares(config))),
+            parser: Arc::new(TreeSitterParser::default()),
+            clock: Arc::new(SystemClock),
+            local: runners.local().id(),
+            shutdown: shutdown.clone(),
+            check_every: CHECK_EVERY,
+            extractors: ExtractorVersions::default(),
+        })
+        .with_listener(listener),
+    );
     let (feed, signal, stop) = (store.clone(), signal.clone(), shutdown.clone());
     let worker = Arc::clone(&service);
     let handle = tokio::spawn(async move {

@@ -6044,6 +6044,11 @@ export interface components {
         };
         /** @description One link of an entry to the code; timestamps are Unix milliseconds. */
         MemoryCodeLinkDto: {
+            /**
+             * Format: int64
+             * @description When an index run last found the target changed.
+             */
+            changedAt?: number | null;
             /** Format: int64 */
             createdAt: number;
             /** @description The file hash, or the body hash of the symbol, as the link last saw it. */
@@ -6531,6 +6536,10 @@ export interface components {
              * @description The review date of a stale entry, the creation of an unused one.
              */
             at: number;
+            /** @description Why a stale entry is due: code it links to changed since its review date. */
+            codeChanged: boolean;
+            /** @description Why a stale entry is due: code it links to is gone from the code map. */
+            codeGone: boolean;
             /** Format: uuid */
             id: string;
             kind: components["schemas"]["MemoryKindDto"];

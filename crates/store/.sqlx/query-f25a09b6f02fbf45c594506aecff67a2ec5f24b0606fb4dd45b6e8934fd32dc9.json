@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: i64\", repository_id AS \"repository!: Uuid\", kind,\n                  target AS \"target!\", symbol_name, fingerprint AS \"fingerprint!\",\n                  missing_at, changed_at, created_at\n           FROM memory_links WHERE from_entry = ? AND kind <> 'supersedes'\n           ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "repository!: Uuid",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "repository_id"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "target!",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "target"
+          }
+        }
+      },
+      {
+        "name": "symbol_name",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "symbol_name"
+          }
+        }
+      },
+      {
+        "name": "fingerprint!",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "fingerprint"
+          }
+        }
+      },
+      {
+        "name": "missing_at",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "missing_at"
+          }
+        }
+      },
+      {
+        "name": "changed_at",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "changed_at"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "f25a09b6f02fbf45c594506aecff67a2ec5f24b0606fb4dd45b6e8934fd32dc9"
+}
