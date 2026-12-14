@@ -8,9 +8,9 @@ use strum::IntoStaticStr;
 use super::stream::Pipe;
 
 /// Characters of the exact call or message kept in `detail`.
-const DETAIL_MAX: usize = 8000;
-const SAY_MAX: usize = 400;
-const FAIL_MAX: usize = 300;
+pub(super) const DETAIL_MAX: usize = 8000;
+pub(super) const SAY_MAX: usize = 400;
+pub(super) const FAIL_MAX: usize = 300;
 
 /// What a log line is about; the web UI colors by it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr)]
@@ -60,7 +60,7 @@ impl TranscriptLine {
         }
     }
 
-    fn with_detail(kind: LineKind, text: String, detail: String) -> Self {
+    pub(super) fn with_detail(kind: LineKind, text: String, detail: String) -> Self {
         Self {
             kind,
             text,
@@ -70,7 +70,7 @@ impl TranscriptLine {
     }
 }
 
-fn one_line(text: &str, max: usize) -> String {
+pub(super) fn one_line(text: &str, max: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= max {
         return flat;
@@ -79,7 +79,7 @@ fn one_line(text: &str, max: usize) -> String {
     format!("{cut}...")
 }
 
-fn clip(text: &str) -> String {
+pub(super) fn clip(text: &str) -> String {
     if text.chars().count() <= DETAIL_MAX {
         return text.to_owned();
     }
@@ -87,7 +87,7 @@ fn clip(text: &str) -> String {
     format!("{cut}\n... cut")
 }
 
-fn string<'a>(value: &'a Value, name: &str) -> &'a str {
+pub(super) fn string<'a>(value: &'a Value, name: &str) -> &'a str {
     value.get(name).and_then(Value::as_str).unwrap_or("")
 }
 
@@ -114,7 +114,7 @@ fn is_test_command(command: &str) -> bool {
 }
 
 /// A rough classification of a shell command; the exact command stays in `detail`.
-fn shell_kind(command: &str) -> LineKind {
+pub(super) fn shell_kind(command: &str) -> LineKind {
     let first = command.split_whitespace().next().unwrap_or("");
     if is_test_command(command) {
         LineKind::Test
@@ -132,6 +132,62 @@ fn shell_kind(command: &str) -> LineKind {
     }
 }
 
+/// A line with its text on one line and the whole text in `detail` when it was cut.
+pub(super) fn clipped_line(kind: LineKind, text: &str, max: usize) -> Option<TranscriptLine> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let short = one_line(trimmed, max);
+    let detail = (short.chars().count() < trimmed.chars().count()).then(|| clip(trimmed));
+    Some(TranscriptLine {
+        kind,
+        text: short,
+        reference: None,
+        detail,
+    })
+}
+
+/// The event of a stdout line holding a JSON object with a string `type`.
+pub(super) fn json_event(pipe: Pipe, trimmed: &str) -> Option<Value> {
+    (pipe == Pipe::Stdout && trimmed.starts_with('{'))
+        .then(|| serde_json::from_str::<Value>(trimmed).ok())
+        .flatten()
+        .filter(|event| event.get("type").is_some_and(Value::is_string))
+}
+
+/// A line that is not an event, clipped.
+pub(super) fn raw_line(trimmed: &str) -> TranscriptLine {
+    TranscriptLine::plain(LineKind::Raw, clip(trimmed))
+}
+
+pub(super) fn normalize_root(root: Option<&str>) -> Option<String> {
+    root.map(|root| root.replace('\\', "/").trim_end_matches('/').to_owned())
+}
+
+/// The path with forward slashes, relative when it lies below the root.
+pub(super) fn relative_path(root: Option<&str>, path: &str) -> String {
+    let slashed = path.replace('\\', "/");
+    match root {
+        Some(root) if !root.is_empty() => slashed
+            .strip_prefix(root)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .map_or(slashed.clone(), str::to_owned),
+        _ => slashed,
+    }
+}
+
+/// Turns the output lines of a run into log lines, one formatter per agent.
+pub trait RunLogFormatter: Send {
+    fn format(&mut self, pipe: Pipe, line: &str) -> Vec<TranscriptLine>;
+}
+
+impl RunLogFormatter for TranscriptFormatter {
+    fn format(&mut self, pipe: Pipe, line: &str) -> Vec<TranscriptLine> {
+        Self::format(self, pipe, line)
+    }
+}
+
 /// Reads output line by line and keeps which tool call a result belongs to.
 #[derive(Debug, Default)]
 pub struct TranscriptFormatter {
@@ -145,19 +201,12 @@ impl TranscriptFormatter {
     pub fn new(root: Option<&str>) -> Self {
         Self {
             tools: HashMap::new(),
-            root: root.map(|root| root.replace('\\', "/").trim_end_matches('/').to_owned()),
+            root: normalize_root(root),
         }
     }
 
     fn relative(&self, path: &str) -> String {
-        let slashed = path.replace('\\', "/");
-        match &self.root {
-            Some(root) if !root.is_empty() => slashed
-                .strip_prefix(root.as_str())
-                .and_then(|rest| rest.strip_prefix('/'))
-                .map_or(slashed.clone(), str::to_owned),
-            _ => slashed,
-        }
+        relative_path(self.root.as_deref(), path)
     }
 
     /// The log lines of one output line; unknown events give none.
@@ -166,13 +215,9 @@ impl TranscriptFormatter {
         if trimmed.is_empty() {
             return Vec::new();
         }
-        let event = (pipe == Pipe::Stdout && trimmed.starts_with('{'))
-            .then(|| serde_json::from_str::<Value>(trimmed).ok())
-            .flatten()
-            .filter(|event| event.get("type").is_some_and(Value::is_string));
-        match event {
+        match json_event(pipe, trimmed) {
             Some(event) => self.event(&event),
-            None => vec![TranscriptLine::plain(LineKind::Raw, clip(trimmed))],
+            None => vec![raw_line(trimmed)],
         }
     }
 
@@ -209,21 +254,9 @@ impl TranscriptFormatter {
 
     fn assistant_block(&mut self, block: &Value) -> Vec<TranscriptLine> {
         match string(block, "type") {
-            "text" => {
-                let text = string(block, "text");
-                if text.trim().is_empty() {
-                    return Vec::new();
-                }
-                let short = one_line(text, SAY_MAX);
-                let detail = (short.chars().count() < text.trim().chars().count())
-                    .then(|| clip(text.trim()));
-                vec![TranscriptLine {
-                    kind: LineKind::Say,
-                    text: short,
-                    reference: None,
-                    detail,
-                }]
-            }
+            "text" => clipped_line(LineKind::Say, string(block, "text"), SAY_MAX)
+                .into_iter()
+                .collect(),
             "tool_use" => {
                 let name = block.get("name").and_then(Value::as_str).unwrap_or("?");
                 let empty = Value::Object(serde_json::Map::new());
