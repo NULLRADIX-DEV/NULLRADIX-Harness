@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT l.from_entry AS \"entry!: Uuid\", r.name AS repository, l.kind,\n                  l.target AS \"target!\", l.symbol_name, l.missing_at, l.changed_at\n           FROM memory_links l JOIN repositories r ON r.id = l.repository_id\n           WHERE l.from_entry IN (SELECT unhex(j.value) FROM json_each(?1) j)\n           ORDER BY l.from_entry, l.id LIMIT ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "entry!: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "from_entry"
+          }
+        }
+      },
+      {
+        "name": "repository",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "target!",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "target"
+          }
+        }
+      },
+      {
+        "name": "symbol_name",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "symbol_name"
+          }
+        }
+      },
+      {
+        "name": "missing_at",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "missing_at"
+          }
+        }
+      },
+      {
+        "name": "changed_at",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "memory_links",
+            "name": "changed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "a2235aa361809be96cf2ecd6090dc3627f59e510c9884cc84df05b444f3b5165"
+}

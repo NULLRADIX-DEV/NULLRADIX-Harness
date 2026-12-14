@@ -4,15 +4,15 @@ use axum::Json;
 use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use nullradix_app::memory::{
-    AreaCount, GraphFilter, GraphNode, MEMORY_PAGE_DEFAULT, MemoryActor, MemoryCursor,
-    MemoryFilter, MemoryGraph, MemoryInput, MemoryPage, MemoryPatch, MemorySummary, MemoryView,
-    ScopeFilter, ScopeInput, memory_invalid, scope_refused, tag_filter_invalid,
+    AreaCount, GraphCodeLink, GraphFilter, GraphNode, MEMORY_PAGE_DEFAULT, MemoryActor,
+    MemoryCursor, MemoryFilter, MemoryGraph, MemoryInput, MemoryPage, MemoryPatch, MemorySummary,
+    MemoryView, ScopeFilter, ScopeInput, memory_invalid, scope_refused, tag_filter_invalid,
 };
 use nullradix_app::{AppError, ErrorKind};
 use nullradix_domain::{
-    Id, MemoryEdge, MemoryEdgeKind, MemoryError, MemoryKind, MemoryOrigin, MemoryQuery,
-    MemoryScope, MemoryState, Run, RunKind, Timestamp, claude_code_writer, memory_tags,
-    memory_writer,
+    Id, MemoryEdge, MemoryEdgeKind, MemoryError, MemoryKind, MemoryLinkKind, MemoryOrigin,
+    MemoryQuery, MemoryScope, MemoryState, Run, RunKind, Timestamp, claude_code_writer,
+    memory_tags, memory_writer,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -22,6 +22,7 @@ use crate::auth::{
     AgentContext, CLAUDE_CODE_CLIENT, CLIENT_HEADER, CWD_HEADER, RUN_HEADER, SESSION_HEADER,
     folder_of_header,
 };
+use crate::memory_code_links::MemoryCodeLinkKindDto;
 use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -355,7 +356,47 @@ impl From<MemoryEdge> for MemoryGraphEdge {
     }
 }
 
+/// A code link of a node: the entry points at a file or symbol of a repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryGraphCodeLink {
+    /// Id of the entry.
+    pub entry: Uuid,
+    /// Name of the repository.
+    pub repository: String,
+    pub kind: MemoryCodeLinkKindDto,
+    /// Path of the file in the repository.
+    pub path: String,
+    /// Qualified name of the symbol; none for a file.
+    pub symbol: Option<String>,
+    /// The target is gone from the code map.
+    pub missing: bool,
+    /// When an index run last found the target changed.
+    pub changed_at: Option<i64>,
+}
+
+impl From<GraphCodeLink> for MemoryGraphCodeLink {
+    fn from(link: GraphCodeLink) -> Self {
+        Self {
+            entry: link.entry.as_uuid(),
+            repository: link.repository,
+            kind: match link.kind {
+                MemoryLinkKind::Symbol => MemoryCodeLinkKindDto::Symbol,
+                MemoryLinkKind::File | MemoryLinkKind::Supersedes => MemoryCodeLinkKindDto::File,
+            },
+            path: link.path,
+            symbol: link.symbol,
+            missing: link.missing,
+            changed_at: link.changed_at.map(Timestamp::as_millis),
+        }
+    }
+}
+
 /// The entries and the references between them, derived from their text.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one flag per cap the graph may hit"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryGraphDto {
@@ -371,6 +412,10 @@ pub struct MemoryGraphDto {
     pub edges_truncated: bool,
     /// More entries are visible than the lookup of link targets holds.
     pub lookup_truncated: bool,
+    /// At most 1000 code links of the nodes, by entry.
+    pub code: Vec<MemoryGraphCodeLink>,
+    /// More code links exist than `code` holds.
+    pub code_truncated: bool,
 }
 
 impl From<MemoryGraph> for MemoryGraphDto {
@@ -382,6 +427,13 @@ impl From<MemoryGraph> for MemoryGraphDto {
             truncated: graph.truncated,
             edges_truncated: graph.edges_truncated,
             lookup_truncated: graph.lookup_truncated,
+            code_truncated: graph.code.more,
+            code: graph
+                .code
+                .items
+                .into_iter()
+                .map(MemoryGraphCodeLink::from)
+                .collect(),
         }
     }
 }

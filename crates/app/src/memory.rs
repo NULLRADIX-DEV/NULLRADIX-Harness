@@ -55,7 +55,10 @@ pub use duplicates::{
     DuplicateCluster, DuplicateOutcome, DuplicateRef, DuplicateReport, SCAN_TIME_MAX,
     SCAN_WORK_MAX, ScanLimits, find_clusters, similarity,
 };
-pub use graph::{GraphFilter, GraphLookup, GraphNode, GraphRows, MemoryGraph};
+pub use graph::{
+    GRAPH_CODE_LINKS_MAX, GraphCodeLink, GraphCodeRows, GraphFilter, GraphLookup, GraphNode,
+    GraphRows, MemoryGraph,
+};
 pub use history::{
     StoredVersion, SyncAndPrune, VERSION_PAGE_DEFAULT, VERSION_PAGE_MAX, VersionDetail,
     VersionPage, VersionSummary,
@@ -410,6 +413,14 @@ pub trait MemoryRepository: Send + Sync {
     /// The code links of the entry, oldest first.
     async fn code_links(&self, _id: Id<MemoryEntry>) -> Result<Vec<CodeLink>, AppError> {
         Ok(Vec::new())
+    }
+    /// The code links of the entries, at most `limit`, by entry and link.
+    async fn graph_code_links(
+        &self,
+        _ids: &[Id<MemoryEntry>],
+        _limit: usize,
+    ) -> Result<GraphCodeRows, AppError> {
+        Ok(GraphCodeRows::default())
     }
     /// The entries with a code link into the repository.
     async fn code_linked_entries(

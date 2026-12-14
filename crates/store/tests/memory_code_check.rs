@@ -11,8 +11,8 @@ use std::sync::Arc;
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::code_map::CodeIndexRepository;
 use nullradix_app::memory::{
-    AgentCodeLink, CODE_MAP_ACTOR, CodeLinkInput, MemoryActor, MemoryInput, MemoryRepository,
-    MemoryService, ScopeInput,
+    AgentCodeLink, CODE_MAP_ACTOR, CodeLinkInput, GraphFilter, MemoryActor, MemoryInput,
+    MemoryRepository, MemoryService, ScopeInput,
 };
 use nullradix_app::projects::ProjectService;
 use nullradix_app::{AppError, ChangeSignal, Clock as _, ErrorKind, SystemClock, UuidV7Generator};
@@ -564,4 +564,57 @@ async fn links_of_other_repositories_are_left_alone() {
     assert_eq!(version_of(&fx, &id).await, version);
     let entries = fx.store.code_linked_entries(fx.other).await.unwrap();
     assert!(entries.is_empty());
+}
+
+#[tokio::test]
+async fn the_graph_shows_the_code_links_of_its_entries_and_which_code_went() {
+    let fx = fixture().await;
+    let id = project_entry(&fx).await;
+    add(
+        &fx,
+        &id,
+        &symbol_link(fx.repository, "src/lib.rs", "arches::alpha"),
+    )
+    .await
+    .unwrap();
+    add(&fx, &id, &file_link(fx.repository, "src/main.rs"))
+        .await
+        .unwrap();
+    reindex(&fx, &["src/main.rs"], vec![lib_with_alpha(1)]).await;
+    fx.memory.check_code_links(fx.repository).await.unwrap();
+
+    let graph = fx
+        .memory
+        .graph(&MemoryActor::Person, &GraphFilter::default())
+        .await
+        .unwrap();
+    assert!(!graph.code.more);
+    let mut links: Vec<_> = graph
+        .code
+        .items
+        .iter()
+        .map(|link| {
+            (
+                link.entry.to_string(),
+                link.repository.as_str(),
+                link.path.as_str(),
+                link.symbol.as_deref(),
+                link.missing,
+            )
+        })
+        .collect();
+    links.sort_unstable();
+    assert_eq!(
+        links,
+        [
+            (
+                id.clone(),
+                "arches",
+                "src/lib.rs",
+                Some("arches::alpha"),
+                false
+            ),
+            (id, "arches", "src/main.rs", None, true),
+        ]
+    );
 }

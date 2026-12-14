@@ -11,15 +11,19 @@ import { NODE_HEIGHT, NODE_INSET, NODE_WIDTH } from '../graph/layout';
 import { useForceLayout } from '../graph/useForceLayout';
 import { useGraphView } from '../graph/useGraphView';
 import { KIND_LABELS, KINDS, isFiltering, type MemoryFilter } from './filter';
+import { linkLabel } from './code/queries';
 import {
   ENTRY_SEARCH_MAX,
   areaOf,
-  drawnReferences,
+  codeLabel,
+  drawnLines,
   entryLabel,
   findEntry,
   shortTitle,
   shownGraph,
+  type GraphCodeNode,
   type GraphEntryNode,
+  type GraphItem,
 } from './graph';
 import { memoryProblem } from './messages';
 import { memoryGraphQuery, type MemoryGraph as Graph } from './queries';
@@ -30,45 +34,78 @@ function plural(amount: number, one: string, many: string): string {
   return `${String(amount)} ${amount === 1 ? one : many}`;
 }
 
-function nodeClass(node: GraphEntryNode): string {
+function entryClass(node: GraphEntryNode): string {
   const names: string[] = [];
   if (node.state === 'proposed') names.push('mem-proposed');
   if (node.always) names.push('mem-always');
   return names.join(' ');
 }
 
+function codeClass(node: GraphCodeNode): string {
+  if (node.missing) return 'mem-code-node is-gone';
+  return node.changed ? 'mem-code-node is-changed' : 'mem-code-node';
+}
+
+function nodeClass(node: GraphItem): string {
+  return node.node === 'entry' ? entryClass(node) : codeClass(node);
+}
+
 function meta(node: GraphEntryNode): string {
   return `${KIND_LABELS[node.kind]}, ${areaOf(node)}`;
 }
 
-// The box of an entry: a stripe in the color of its kind, the title, and kind and area below.
-const LOOK: NodeLook<GraphEntryNode> = {
-  status: (node) => node.kind,
+function codeMeta(node: GraphCodeNode): string {
+  const what = node.kind === 'symbol' ? 'Symbol' : 'File';
+  if (node.missing) return `${what}, gone`;
+  return node.changed ? `${what}, changed` : `${what}, ${node.repository}`;
+}
+
+// An entry: a stripe in the color of its kind, the title, and kind and area below; code: its name.
+const LOOK: NodeLook<GraphItem> = {
+  status: (node) => (node.node === 'entry' ? node.kind : 'code'),
   className: nodeClass,
-  label: entryLabel,
-  title: (node) => `${node.title}\n${meta(node)}${node.always ? '\nAlways in the prompt' : ''}`,
-  content: (node) => (
-    <>
-      <rect className="mem-graph-stripe" width={4} height={NODE_HEIGHT - 16} y={8} rx={2} />
-      <text className="mem-graph-title" x={NODE_INSET} y={28}>
-        {shortTitle(node.title)}
-      </text>
-      <text className="mem-graph-meta" x={NODE_INSET} y={49}>
-        {meta(node)}
-      </text>
-      {node.always && (
-        <text className="mem-graph-always" x={NODE_WIDTH - NODE_INSET} y={49} textAnchor="end">
-          always
+  label: (node) => (node.node === 'entry' ? entryLabel(node) : codeLabel(node)),
+  title: (node) =>
+    node.node === 'entry'
+      ? `${node.title}\n${meta(node)}${node.always ? '\nAlways in the prompt' : ''}`
+      : `${linkLabel(node)}\n${codeMeta(node)}`,
+  content: (node) =>
+    node.node === 'entry' ? (
+      <>
+        <rect className="mem-graph-stripe" width={4} height={NODE_HEIGHT - 16} y={8} rx={2} />
+        <text className="mem-graph-title" x={NODE_INSET} y={28}>
+          {shortTitle(node.title)}
         </text>
-      )}
-    </>
-  ),
+        <text className="mem-graph-meta" x={NODE_INSET} y={49}>
+          {meta(node)}
+        </text>
+        {node.always && (
+          <text className="mem-graph-always" x={NODE_WIDTH - NODE_INSET} y={49} textAnchor="end">
+            always
+          </text>
+        )}
+      </>
+    ) : (
+      <>
+        <text className="mem-graph-title" x={NODE_INSET} y={28}>
+          {shortTitle(node.symbol ?? node.path)}
+        </text>
+        <text className="mem-graph-meta" x={NODE_INSET} y={49}>
+          {codeMeta(node)}
+        </text>
+      </>
+    ),
 };
 
-function Chips({ graph, loose }: { graph: Graph; loose: number }) {
+function Chips({ graph, loose, code }: { graph: Graph; loose: number; code: number }) {
   return (
     <div className="graph-chips">
       <span className="graph-chip">{plural(graph.nodes.length, 'entry', 'entries')}</span>
+      {code > 0 && (
+        <span className="graph-chip" title="Files and symbols the entries link to">
+          {plural(code, 'code target', 'code targets')}
+        </span>
+      )}
       <span className="graph-chip">{plural(graph.edges.length, 'reference', 'references')}</span>
       <span className="graph-chip" title="Entries that no entry refers to and that refer to none">
         {plural(loose, 'entry', 'entries')} without references
@@ -92,6 +129,14 @@ function Chips({ graph, loose }: { graph: Graph; loose: number }) {
           title="An entry keeps a limited number of references; the others are left out"
         >
           Some references left out
+        </span>
+      )}
+      {graph.codeTruncated && (
+        <span
+          className="graph-chip is-quiet"
+          title="The graph shows a limited number of code links"
+        >
+          Some code links left out
         </span>
       )}
       {graph.lookupTruncated && (
@@ -130,6 +175,9 @@ function Legend() {
         <li className="mem-legend-always" title="Always in the prompt">
           Always
         </li>
+        <li className="mem-legend-code" title="A file or symbol entries link to">
+          Code
+        </li>
       </ul>
       <ul aria-label="Edges">
         <li className="graph-legend-title" aria-hidden="true">
@@ -140,6 +188,9 @@ function Legend() {
         </li>
         <li className="legend-mention" title="The id of an entry in the text">
           Mention
+        </li>
+        <li className="legend-code" title="The entry links to this code">
+          Code link
         </li>
         <li className="legend-upstream" title="While pointing at an entry">
           Refers to it
@@ -164,26 +215,31 @@ function GraphView({
   const [missed, setMissed] = useState(false);
   const [showLegend, setShowLegend] = useState(true);
   const [hideLoose, setHideLoose] = useState(false);
-  const shown = useMemo(() => shownGraph(graph, hideLoose), [graph, hideLoose]);
-  const edges = useMemo(() => drawnReferences(graph), [graph]);
+  const [showCode, setShowCode] = useState(true);
+  const shown = useMemo(() => shownGraph(graph, hideLoose, showCode), [graph, hideLoose, showCode]);
+  const edges = useMemo(() => drawnLines(shown.lines), [shown.lines]);
   const keys = useMemo(() => shown.nodes.map((node) => node.key), [shown.nodes]);
-  const layout = useForceLayout(keys, graph.edges);
+  const layout = useForceLayout(keys, shown.lines);
   // the open entry is marked; the look changes with it, the layers draw again
-  const look = useMemo<NodeLook<GraphEntryNode>>(
+  const look = useMemo<NodeLook<GraphItem>>(
     () => ({
       ...LOOK,
       className: (node) =>
-        [nodeClass(node), node.id === selectedId ? 'is-selected' : ''].join(' ').trim(),
+        [nodeClass(node), node.key === selectedId ? 'is-selected' : ''].join(' ').trim(),
     }),
     [selectedId],
   );
+  // code nodes open nothing
+  const open = (key: string) => {
+    if (shown.nodes.some((node) => node.key === key && node.node === 'entry')) onOpen(key);
+  };
   const { size, view, fit, zoomCentered, actualSize, focusNode, onKeyDown, stageProps } =
     useGraphView(layout);
 
   return (
     <div className="mem-graph">
       <div className="mem-graph-head">
-        <Chips graph={graph} loose={shown.loose} />
+        <Chips graph={graph} loose={shown.loose} code={shown.code} />
         <div className="graph-tools">
           <GraphSearch
             label="Find an entry"
@@ -215,6 +271,18 @@ function GraphView({
         />
         <span>Hide entries without references ({shown.loose})</span>
       </label>
+      {shown.code > 0 && (
+        <label className="check mem-graph-loose">
+          <input
+            type="checkbox"
+            checked={showCode}
+            onChange={(event) => {
+              setShowCode(event.target.checked);
+            }}
+          />
+          <span>Show linked code ({shown.code})</span>
+        </label>
+      )}
       {showLegend && <Legend />}
       {missed && (
         <p className="muted graph-state" role="status">
@@ -243,7 +311,7 @@ function GraphView({
             look={look}
             label="Memory graph"
             className="mem-graph-canvas"
-            onOpen={onOpen}
+            onOpen={open}
           />
         </div>
       )}

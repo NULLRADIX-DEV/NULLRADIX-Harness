@@ -1,0 +1,37 @@
+.mem-code {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.mem-code-links,
+.mem-code-found {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mem-code-link,
+.mem-code-found li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.mem-code-target {
+  overflow-wrap: anywhere;
+}
+
+.mem-code-add {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+
+.mem-code-add label {
+  display: grid;
+  gap: var(--space-1);
+  width: 100%;
+}

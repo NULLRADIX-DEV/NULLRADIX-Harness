@@ -350,6 +350,36 @@ describe('the memory graph', () => {
     expect(await screen.findByRole('group', { name: 'Memory graph' })).toBeInTheDocument();
   });
 
+  it('shows the code entries link to as nodes of its own, and hides them on request', async () => {
+    serve(
+      graphOf({
+        code: [
+          {
+            entry: ENTRY_ID,
+            repository: 'arches',
+            kind: 'symbol',
+            path: 'src/lib.rs',
+            symbol: 'arches::alpha',
+            missing: false,
+            changedAt: 5,
+          },
+        ],
+        codeTruncated: true,
+      }),
+    );
+    const { svg } = await openGraph();
+
+    expect(
+      within(svg).getByRole('button', {
+        name: 'arches::alpha in src/lib.rs, Symbol, arches, changed',
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('1 code target')).toBeInTheDocument();
+    expect(screen.getByText('Some code links left out')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Show linked code (1)' }));
+    expect(within(svg).queryByRole('button', { name: /^arches::alpha/ })).not.toBeInTheDocument();
+  });
+
   it('says when more entries matched and when references were left out', async () => {
     serve(graphOf({ truncated: true, edgesTruncated: true }));
     await openGraph();

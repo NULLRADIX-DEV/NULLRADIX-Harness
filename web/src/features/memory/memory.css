@@ -563,6 +563,40 @@
   border-top-style: dotted;
 }
 
+/* Code an entry links to: a muted box with a dashed line to it; gone or changed code is marked */
+.mem-graph [data-status='code'] {
+  --node-status: var(--line-strong);
+}
+
+.mem-graph .graph-edge.is-code {
+  stroke-dasharray: 6 3;
+}
+
+.mem-graph .graph-legend .legend-code::before {
+  border-top-style: dashed;
+}
+
+.mem-graph .graph-node.mem-code-node .graph-box {
+  fill: var(--surface-alt);
+}
+
+.mem-graph .graph-node.mem-code-node.is-changed .graph-box {
+  stroke: var(--status-waiting);
+}
+
+.mem-graph .graph-node.mem-code-node.is-gone .graph-box {
+  stroke: var(--status-blocked);
+  stroke-dasharray: 4 3;
+}
+
+.mem-graph .graph-legend .mem-legend-code::before {
+  content: '';
+  width: 16px;
+  height: 10px;
+  border: 2px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+
 .mem-legend-dot {
   width: 10px;
   height: 10px;
