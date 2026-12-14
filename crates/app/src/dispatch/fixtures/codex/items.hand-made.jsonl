@@ -1,0 +1,10 @@
+{"type":"thread.started","thread_id":"01a273ae-0000-7000-8000-000000000004"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"plan the edit"}}
+{"type":"item.completed","item":{"id":"item_1","type":"file_change","changes":[{"path":"src/main.rs","kind":"update"}],"status":"completed"}}
+{"type":"item.started","item":{"id":"item_2","type":"mcp_tool_call","server":"nullradix","tool":"memory_search","arguments":{"query":"x"},"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_2","type":"mcp_tool_call","server":"nullradix","tool":"memory_search","arguments":{"query":"x"},"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_3","type":"web_search","query":"codex exec"}}
+{"type":"item.completed","item":{"id":"item_4","type":"error","message":"non fatal warning"}}
+{"type":"item.completed","item":{"id":"item_5","type":"agent_message","text":"all done"}}
+{"type":"turn.completed","usage":{"input_tokens":500,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":20,"reasoning_output_tokens":5}}

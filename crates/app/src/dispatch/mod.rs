@@ -7,6 +7,7 @@ pub mod assemble;
 pub mod candidates;
 pub mod check_port;
 pub mod checks;
+pub mod codex_stream;
 pub mod control;
 pub mod detached;
 pub mod draft_answer;

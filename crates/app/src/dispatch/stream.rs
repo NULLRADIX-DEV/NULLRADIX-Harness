@@ -150,15 +150,52 @@ impl ClaudeOutput {
 }
 
 /// Takes the lines of a run one by one; memory stays bounded however long the run is.
+pub trait AgentStream: Send {
+    fn feed(&mut self, pipe: Pipe, line: &str);
+
+    fn finish(self: Box<Self>) -> ClaudeOutput;
+
+    /// The text a one-shot run answered with, as far as seen so far.
+    fn answer(&self) -> Option<String>;
+}
+
+/// The end of the lines the stream could not read as events.
+#[derive(Debug, Default)]
+pub(super) struct StrayTail {
+    lines: Vec<String>,
+    chars: usize,
+}
+
+impl StrayTail {
+    pub(super) fn push(&mut self, line: &str) {
+        let line = line.trim_end();
+        if line.is_empty() {
+            return;
+        }
+        // one line may be huge, only its end can matter
+        let line = &tail(line);
+        self.chars += line.chars().count() + 1;
+        self.lines.push(line.to_owned());
+        while self.chars > ERROR_TAIL_CHARS && self.lines.len() > 1 {
+            let dropped = self.lines.remove(0);
+            self.chars = self.chars.saturating_sub(dropped.chars().count() + 1);
+        }
+    }
+
+    pub(super) fn joined(&self) -> String {
+        self.lines.join("\n")
+    }
+}
+
+/// Takes the lines of a Claude Code run one by one.
 #[derive(Debug, Default)]
 pub struct ClaudeStream {
     session_id: Option<String>,
     result: Option<Map<String, Value>>,
-    stray: Vec<String>,
-    stray_chars: usize,
+    stray: StrayTail,
 }
 
-fn event(line: &str) -> Option<Map<String, Value>> {
+pub(super) fn event(line: &str) -> Option<Map<String, Value>> {
     let trimmed = line.trim();
     if !trimmed.starts_with('{') {
         return None;
@@ -201,18 +238,20 @@ impl ClaudeStream {
     }
 
     fn stray(&mut self, line: &str) {
-        let line = line.trim_end();
-        if line.is_empty() {
-            return;
+        self.stray.push(line);
+    }
+
+    /// The result text of a run that did not fail.
+    #[must_use]
+    pub fn answer(&self) -> Option<String> {
+        let result = self.result.as_ref()?;
+        if result.get("is_error") == Some(&Value::Bool(true)) {
+            return None;
         }
-        // one line may be huge, only its end can matter
-        let line = &tail(line);
-        self.stray_chars += line.chars().count() + 1;
-        self.stray.push(line.to_owned());
-        while self.stray_chars > ERROR_TAIL_CHARS && self.stray.len() > 1 {
-            let dropped = self.stray.remove(0);
-            self.stray_chars = self.stray_chars.saturating_sub(dropped.chars().count() + 1);
-        }
+        result
+            .get("result")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
     }
 
     #[must_use]
@@ -220,12 +259,12 @@ impl ClaudeStream {
         let Some(result) = &self.result else {
             return ClaudeOutput {
                 session_id: self.session_id,
-                error_text: tail(&self.stray.join("\n")),
+                error_text: tail(&self.stray.joined()),
                 ..ClaudeOutput::default()
             };
         };
         let is_error = result.get("is_error") == Some(&Value::Bool(true));
-        let mut error_text = self.stray.join("\n");
+        let mut error_text = self.stray.joined();
         if is_error && let Some(text) = result.get("result").and_then(Value::as_str) {
             error_text = format!("{error_text}\n{text}");
         }
@@ -246,7 +285,21 @@ impl ClaudeStream {
     }
 }
 
-fn tail(text: &str) -> String {
+impl AgentStream for ClaudeStream {
+    fn feed(&mut self, pipe: Pipe, line: &str) {
+        Self::feed(self, pipe, line);
+    }
+
+    fn finish(self: Box<Self>) -> ClaudeOutput {
+        Self::finish(*self)
+    }
+
+    fn answer(&self) -> Option<String> {
+        Self::answer(self)
+    }
+}
+
+pub(super) fn tail(text: &str) -> String {
     let count = text.chars().count();
     if count <= ERROR_TAIL_CHARS {
         return text.to_owned();
@@ -262,7 +315,7 @@ fn whole(value: f64) -> i64 {
     value.round() as i64
 }
 
-fn count(value: Option<&Value>) -> Option<i64> {
+pub(super) fn count(value: Option<&Value>) -> Option<i64> {
     let value = value?;
     value.as_i64().or_else(|| {
         value
@@ -383,7 +436,7 @@ fn first_line(text: &str, max: usize) -> String {
     )
 }
 
-fn base_reason(ending: &Ending, output: &ClaudeOutput) -> Option<Abort> {
+fn base_reason(agent: &str, ending: &Ending, output: &ClaudeOutput) -> Option<Abort> {
     let abort = |category, reason: String| Some(Abort { category, reason });
     if ending.timed_out {
         return abort(
@@ -417,18 +470,18 @@ fn base_reason(ending: &Ending, output: &ClaudeOutput) -> Option<Abort> {
         Some(NOT_FOUND_CODE) => abort(
             AbortCategory::StartFailed,
             format!(
-                "claude could not be started: {}",
+                "{agent} could not be started: {}",
                 first_line(&output.error_text, 200)
             ),
         ),
         Some(code) if code != 0 => abort(
             AbortCategory::ExitCode,
-            format!("claude exited with code {code}"),
+            format!("{agent} exited with code {code}"),
         ),
         _ if output.is_error => abort(
             AbortCategory::ClaudeError,
             format!(
-                "claude reported an error ({})",
+                "{agent} reported an error ({})",
                 output.subtype.as_deref().unwrap_or("unknown")
             ),
         ),
@@ -436,10 +489,16 @@ fn base_reason(ending: &Ending, output: &ClaudeOutput) -> Option<Abort> {
     }
 }
 
-/// The abort of a run not ending well; none for a clean end.
+/// The abort of a Claude run not ending well; none for a clean end.
 #[must_use]
 pub fn classify(ending: &Ending, output: &ClaudeOutput) -> Option<Abort> {
-    let mut abort = base_reason(ending, output)?;
+    classify_agent("claude", ending, output)
+}
+
+/// The abort of a run of the named agent not ending well; none for a clean end.
+#[must_use]
+pub fn classify_agent(agent: &str, ending: &Ending, output: &ClaudeOutput) -> Option<Abort> {
+    let mut abort = base_reason(agent, ending, output)?;
     if !output.denied_examples.is_empty() {
         abort.reason = format!(
             "{}; denied tool calls: {} (check the allowed tools in the dispatcher settings)",
