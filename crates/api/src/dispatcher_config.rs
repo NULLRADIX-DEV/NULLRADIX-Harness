@@ -5,8 +5,9 @@ use nullradix_app::auth::Principal;
 use nullradix_app::dispatcher_config::ConfigView;
 use nullradix_domain::{
     AccountStrategy, AgentKind, AutopilotSettings, CheckStep, ClaudeSettings, CodexSettings,
-    DispatcherConfig, JoinWorktrees, MergeStrategy, PlanningSettings, Profile, PromptTemplates,
-    ResearchSettings, Rule, RuleCondition, TimeWindow, WorktreeSetupStep,
+    DispatcherConfig, EstimatorSettings, JoinWorktrees, LevelProfiles, MergeStrategy,
+    PlanningSettings, Profile, PromptTemplates, ResearchSettings, Rule, RuleCondition, Thinking,
+    TimeWindow, WorktreeSetupStep,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -400,6 +401,7 @@ impl From<ProfileDto> for Profile {
             accounts: profile.accounts,
             agent: AgentKind::Claude,
             fallback: None,
+            thinking: Thinking::Default,
         }
     }
 }
@@ -553,6 +555,8 @@ impl From<DispatcherConfigDto> for DispatcherConfig {
                 acceptance: config.planning.acceptance,
                 profile: config.planning.profile,
             },
+            estimator: EstimatorSettings::default(),
+            levels: LevelProfiles::default(),
             autopilot: AutopilotSettings {
                 enabled: config.autopilot.enabled,
                 except_label: config.autopilot.except_label,

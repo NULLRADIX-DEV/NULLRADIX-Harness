@@ -18,7 +18,8 @@ pub use account_choice::{
 };
 pub use attempts::{ABORT_PREFIX, failed_attempts, is_abort, is_abort_of};
 pub use escalation::{
-    AGENT_LABEL_PREFIX, LabelOverrides, escalate, label_agent, label_overrides, label_problem,
+    AGENT_LABEL_PREFIX, LabelOverrides, escalate, label_agent, label_level, label_overrides,
+    label_problem,
 };
 pub use known_tools::known_tools;
 pub use label_keywords::label_keywords;

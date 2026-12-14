@@ -1,4 +1,4 @@
-use crate::{AccountSlug, AgentKind, DispatcherConfig, EFFORT_LEVELS, allowed_models};
+use crate::{AccountSlug, AgentKind, DispatcherConfig, EFFORT_LEVELS, Level, allowed_models};
 
 use super::account_choice::ACCOUNT_LABEL_PREFIX;
 use super::escalation::{AGENT_LABEL_PREFIX, EFFORT_LABEL, MODEL_LABEL};
@@ -26,7 +26,9 @@ pub fn label_keywords(config: &DispatcherConfig, accounts: &[AccountSlug]) -> Ve
         .into_iter()
         .map(|model| format!("{MODEL_LABEL}{model}"));
     let efforts = EFFORT_LEVELS
-        .iter()
+        .into_iter()
+        .filter(|effort| effort.parse::<Level>().is_err())
+        .chain(Level::ALL.map(Level::as_str))
         .map(|effort| format!("{EFFORT_LABEL}{effort}"));
     let accounts = accounts
         .iter()
@@ -49,7 +51,9 @@ pub fn label_keywords(config: &DispatcherConfig, accounts: &[AccountSlug]) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dispatch_pass::{account_label, label_agent, label_overrides};
+    use crate::dispatch_pass::{
+        account_label, label_agent, label_level, label_overrides, label_problem,
+    };
 
     fn slugs(names: &[&str]) -> Vec<AccountSlug> {
         names
@@ -87,6 +91,30 @@ mod tests {
         assert!(at("agent:codex").is_some());
         assert!(at("agent:codex") > at("profile:large"));
         assert!(at("agent:codex") < at("model:opus"));
+    }
+
+    #[test]
+    fn the_efforts_come_first_then_the_levels_and_none_is_a_problem() {
+        let config = DispatcherConfig::default();
+        let keywords = label_keywords(&config, &[]);
+        let efforts: Vec<&str> = keywords
+            .iter()
+            .filter_map(|keyword| keyword.strip_prefix(EFFORT_LABEL))
+            .collect();
+        assert_eq!(
+            efforts,
+            ["low", "high", "xhigh", "max", "light", "medium", "strong"]
+        );
+        for keyword in keywords
+            .iter()
+            .filter(|word| word.starts_with(EFFORT_LABEL))
+        {
+            assert_eq!(
+                label_problem(&config, std::slice::from_ref(keyword)),
+                None,
+                "{keyword}"
+            );
+        }
     }
 
     #[test]
@@ -128,9 +156,12 @@ mod tests {
             let named = keyword
                 .strip_prefix(MODEL_LABEL)
                 .is_none_or(|model| read.model.as_deref() == Some(model))
-                && keyword
-                    .strip_prefix(EFFORT_LABEL)
-                    .is_none_or(|effort| read.effort.as_deref() == Some(effort))
+                && keyword.strip_prefix(EFFORT_LABEL).is_none_or(|effort| {
+                    match effort.parse::<Level>() {
+                        Ok(level) => label_level(&labels) == Some(level) && read.effort.is_none(),
+                        Err(_) => read.effort.as_deref() == Some(effort),
+                    }
+                })
                 && keyword
                     .strip_prefix(AGENT_LABEL_PREFIX)
                     .is_none_or(|name| label_agent(&labels).is_some_and(|a| a.as_str() == name))

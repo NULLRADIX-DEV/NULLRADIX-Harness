@@ -7,8 +7,12 @@ use super::config::{DispatcherConfig, FALLBACK_PROFILE};
 use super::prompt_check::{missing_parts, size_problem, unknown_placeholders};
 use super::values::{
     CHECK_COMMAND_MAX, CHECK_FOLDER_MAX, CHECK_STEPS_MAX, CHECK_TIMEOUT_MAX_MINUTES, CheckStep,
-    ClaudeSettings, CodexSettings, EFFORT_LEVELS, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES,
-    PROFILE_NAME_MAX, Profile, PromptKind, Rule, TimeWindow, WorktreeSetupStep,
+    ClaudeSettings, CodexSettings, EFFORT_LEVELS, ESTIMATOR_TIMEOUT_MAX_MINUTES, EstimatorSettings,
+    LevelProfiles, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES, PROFILE_NAME_MAX, Profile, PromptKind,
+    Rule, Thinking, TimeWindow, WorktreeSetupStep,
+};
+use crate::estimate::{
+    BUFFER_PERCENT_MAX, BUFFER_PERCENT_MIN, Level, SIMILAR_MIN_HIGHEST, SIMILAR_MIN_LOWEST,
 };
 
 /// A refused value and the field it was sent in, such as `profiles[1].maxTurns`.
@@ -246,6 +250,7 @@ fn profiles(config: &mut DispatcherConfig, check: &mut Checker) {
             timeout_minutes: config.claude.timeout_minutes,
             accounts: Vec::new(),
             fallback: None,
+            thinking: Thinking::Default,
         });
     }
     let allow_fable = config.allow_fable;
@@ -285,6 +290,12 @@ fn profiles(config: &mut DispatcherConfig, check: &mut Checker) {
             1,
             None,
         );
+        if profile.thinking == Thinking::Off && profile.agent != AgentKind::Claude {
+            check.add(
+                &format!("{field}.thinking"),
+                format!("off is possible for Claude only, not for {}", profile.agent),
+            );
+        }
         profile.accounts = accounts(&profile.accounts, &format!("{field}.accounts"), check);
         profile.fallback = trimmed_option(profile.fallback.as_deref());
     }
@@ -384,6 +395,50 @@ fn optional_profile(
     *profile = trimmed_option(profile.as_deref());
     if let Some(name) = profile {
         known(names, name, field, check);
+    }
+}
+
+fn estimator(settings: &mut EstimatorSettings, allow_fable: bool, check: &mut Checker) {
+    settings.model = trimmed_option(settings.model.as_deref());
+    settings.effort = trimmed_option(settings.effort.as_deref());
+    model_and_effort(
+        "estimator",
+        settings.agent,
+        (settings.model.as_deref(), settings.effort.as_deref()),
+        allow_fable,
+        check,
+    );
+    check.int(
+        "estimator.timeoutMinutes",
+        settings.timeout_minutes,
+        1,
+        Some(ESTIMATOR_TIMEOUT_MAX_MINUTES),
+    );
+    check.int(
+        "estimator.wip",
+        settings.wip,
+        1,
+        Some(MAX_PARALLEL_AUTO_RUNS),
+    );
+    check.int(
+        "estimator.bufferPercent",
+        settings.buffer_percent,
+        BUFFER_PERCENT_MIN,
+        Some(BUFFER_PERCENT_MAX),
+    );
+    check.int(
+        "estimator.similarMin",
+        settings.similar_min,
+        SIMILAR_MIN_LOWEST,
+        Some(SIMILAR_MIN_HIGHEST),
+    );
+}
+
+/// A level whose profile is gone has none and falls through to the next rule.
+fn levels(levels: &mut LevelProfiles, names: &[String]) {
+    for level in Level::ALL {
+        let kept = trimmed_option(levels.get(level)).filter(|name| names.contains(name));
+        levels.set(level, kept);
     }
 }
 
@@ -557,6 +612,8 @@ impl DispatcherConfig {
         ladder(&mut self.ladder, &names, &mut check);
         rules(&mut self.rules, &names, &mut check);
         self.auto_runs(&names, &mut check);
+        estimator(&mut self.estimator, self.allow_fable, &mut check);
+        levels(&mut self.levels, &names);
         self.stale(&mut check);
         setup_steps(&mut self.worktree_setup, &mut check);
         check_steps(&mut self.checks, &mut check);
@@ -1177,6 +1234,149 @@ mod tests {
             }
         });
         assert!(config.normalized().is_ok());
+    }
+
+    #[test]
+    fn the_estimator_and_the_levels_start_with_the_defaults_of_the_design() {
+        let config = DispatcherConfig::default().normalized().unwrap();
+        let estimator = &config.estimator;
+        assert!(estimator.enabled);
+        assert_eq!(estimator.agent, AgentKind::Claude);
+        assert_eq!(estimator.model.as_deref(), Some("haiku"));
+        assert_eq!(estimator.effort, None);
+        assert_eq!((estimator.timeout_minutes, estimator.wip), (3, 2));
+        assert_eq!((estimator.buffer_percent, estimator.similar_min), (150, 5));
+        for (level, profile) in [
+            (Level::Light, "small"),
+            (Level::Medium, "medium"),
+            (Level::Strong, "large"),
+        ] {
+            assert_eq!(config.levels.get(level), Some(profile));
+        }
+        assert!(
+            config
+                .profiles
+                .iter()
+                .all(|p| p.thinking == Thinking::Default)
+        );
+    }
+
+    #[test]
+    fn the_estimator_numbers_are_checked_against_their_ranges() {
+        let names = [
+            "estimator.timeoutMinutes",
+            "estimator.wip",
+            "estimator.bufferPercent",
+            "estimator.similarMin",
+        ];
+        let below = fields(changed(|config| {
+            config.estimator.timeout_minutes = 0;
+            config.estimator.wip = 0;
+            config.estimator.buffer_percent = 99;
+            config.estimator.similar_min = 0;
+        }));
+        assert_eq!(below, names);
+        let above = fields(changed(|config| {
+            config.estimator.timeout_minutes = ESTIMATOR_TIMEOUT_MAX_MINUTES + 1;
+            config.estimator.wip = MAX_PARALLEL_AUTO_RUNS + 1;
+            config.estimator.buffer_percent = 401;
+            config.estimator.similar_min = 51;
+        }));
+        assert_eq!(above, names);
+        for low in [true, false] {
+            let edges = changed(|config| {
+                let estimator = &mut config.estimator;
+                estimator.timeout_minutes = if low { 1 } else { 30 };
+                estimator.wip = if low { 1 } else { 5 };
+                estimator.buffer_percent = if low { 100 } else { 400 };
+                estimator.similar_min = if low { 1 } else { 50 };
+            });
+            assert!(edges.normalized().is_ok(), "low: {low}");
+        }
+    }
+
+    #[test]
+    fn the_estimator_model_and_effort_follow_its_own_agent() {
+        let with = |agent: AgentKind, model: Option<&str>, effort: Option<&str>| {
+            changed(|config| {
+                config.estimator.agent = agent;
+                config.estimator.model = model.map(str::to_owned);
+                config.estimator.effort = effort.map(str::to_owned);
+            })
+        };
+        assert!(
+            with(AgentKind::Codex, Some("gpt-6.2-sol"), Some("high"))
+                .normalized()
+                .is_ok()
+        );
+        assert!(
+            with(AgentKind::Claude, Some("sonnet"), Some("low"))
+                .normalized()
+                .is_ok()
+        );
+        assert_eq!(
+            fields(with(AgentKind::Codex, Some("haiku"), None)),
+            ["estimator.model"]
+        );
+        assert_eq!(
+            fields(with(
+                AgentKind::Claude,
+                Some("gpt-6.2-sol"),
+                Some("extreme")
+            )),
+            ["estimator.model", "estimator.effort"]
+        );
+        assert_eq!(
+            fields(with(AgentKind::Claude, Some("fable"), None)),
+            ["estimator.model"]
+        );
+        let blank = with(AgentKind::Claude, Some("  "), Some(" "))
+            .normalized()
+            .unwrap();
+        assert_eq!(
+            (blank.estimator.model, blank.estimator.effort),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn a_level_whose_profile_is_gone_has_none_and_the_rest_is_trimmed() {
+        let config = changed(|config| {
+            config.levels.light = Some(String::from(" small "));
+            config.levels.medium = Some(String::from("huge"));
+            config.levels.strong = Some(String::from(" "));
+        })
+        .normalized()
+        .unwrap();
+        assert_eq!(config.levels.get(Level::Light), Some("small"));
+        assert_eq!(config.levels.get(Level::Medium), None);
+        assert_eq!(config.levels.get(Level::Strong), None);
+        let removed = changed(|config| {
+            config.profiles.remove(0);
+            config.ladder.remove(0);
+            config.rules.remove(0);
+        })
+        .normalized()
+        .unwrap();
+        assert_eq!(removed.levels.get(Level::Light), None);
+        assert_eq!(removed.levels.get(Level::Strong), Some("large"));
+    }
+
+    #[test]
+    fn thinking_off_is_for_claude_profiles_only() {
+        let off = |agent: AgentKind| {
+            changed(|config| {
+                config.profiles[1].agent = agent;
+                config.profiles[1].model = None;
+                config.profiles[1].effort = None;
+                config.profiles[1].thinking = Thinking::Off;
+            })
+        };
+        assert!(off(AgentKind::Claude).normalized().is_ok());
+        assert_eq!(fields(off(AgentKind::Codex)), ["profiles[1].thinking"]);
+        assert_eq!(Thinking::Off.as_str(), "off");
+        assert_eq!("default".parse::<Thinking>(), Ok(Thinking::Default));
+        assert!("on".parse::<Thinking>().is_err());
     }
 
     fn codex_profile(name: &str, model: &str) -> Profile {

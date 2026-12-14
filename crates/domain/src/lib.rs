@@ -28,6 +28,7 @@ pub mod doc;
 pub mod doc_comment;
 pub mod doc_draft;
 pub mod doc_revision;
+pub mod estimate;
 mod favorite;
 mod git_remote;
 mod hook;
@@ -154,8 +155,8 @@ pub use dispatch_pass::{
     RunAgent, RunningWork, UsageSample, UsageSnapshot, account_label, allowed_accounts,
     choose_account, choose_profile, choose_with_fallback, clock_text, escalate, estimate_reserve,
     failed_attempts, fallback_for, idle_reason, is_abort, is_abort_of, known_tools, label_agent,
-    label_keywords, label_overrides, label_problem, minutes_of_day, not_ready, pending_reserve,
-    phase, plan_estimate, plan_file_count, run_agent,
+    label_keywords, label_level, label_overrides, label_problem, minutes_of_day, not_ready,
+    pending_reserve, phase, plan_estimate, plan_file_count, run_agent,
 };
 pub use dispatch_run::{
     Abort, AbortCategory, DeniedTool, DispatchOutcome, DispatchRun, ModelUsage, RunKind,
@@ -171,14 +172,15 @@ pub use dispatcher_config::{
     AccountStrategy, AnsweredQuestion, AutopilotSettings, CHECK_COMMAND_MAX, CHECK_FOLDER_MAX,
     CHECK_STEPS_MAX, CHECK_TIMEOUT_MAX_MINUTES, CLAUDE_TOOLS, CheckStep, ClaudeSettings,
     CodexSettings, ConfigError, ConfigFieldError, DEFAULT_ALLOWED_TOOLS, DispatcherConfig,
-    EFFORT_LEVELS, FALLBACK_PROFILE, FINGERPRINT_HASH_LEN, Fingerprint, JoinWorktrees,
-    MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES, MergeRun, MergeStrategy, PERMISSION_MODES,
-    PLAN_AGENT_PREFIX, PROFILE_NAME_MAX, PlaceholderInfo, PlanRun, PlanningSettings, Profile,
-    PromptKind, PromptRun, PromptTemplates, PromptValues, RESEARCH_AGENT_PREFIX, RequiredPart,
-    ResearchRun, ResearchSettings, Rule, RuleCondition, TimeWindow, UnknownPlaceholders, WorkRun,
-    WorktreeSetupStep, agent_effort_problem, agent_model_problem, allowed_models, default_template,
-    effort_problem, is_auto, missing_parts, model_problem, placeholder_names, placeholders,
-    render_prompt, render_template, required_parts, size_problem, unknown_placeholders,
+    EFFORT_LEVELS, ESTIMATOR_TIMEOUT_MAX_MINUTES, EstimatorSettings, FALLBACK_PROFILE,
+    FINGERPRINT_HASH_LEN, Fingerprint, JoinWorktrees, LevelProfiles, MAX_PARALLEL_AUTO_RUNS,
+    MODEL_ALIASES, MergeRun, MergeStrategy, PERMISSION_MODES, PLAN_AGENT_PREFIX, PROFILE_NAME_MAX,
+    PlaceholderInfo, PlanRun, PlanningSettings, Profile, PromptKind, PromptRun, PromptTemplates,
+    PromptValues, RESEARCH_AGENT_PREFIX, RequiredPart, ResearchRun, ResearchSettings, Rule,
+    RuleCondition, Thinking, TimeWindow, UnknownPlaceholders, WorkRun, WorktreeSetupStep,
+    agent_effort_problem, agent_model_problem, allowed_models, default_template, effort_problem,
+    is_auto, missing_parts, model_problem, placeholder_names, placeholders, render_prompt,
+    render_template, required_parts, size_problem, unknown_placeholders,
 };
 pub use doc::{
     DOC_BYTES_MAX, DOC_PATH_MAX, DOC_TITLE_BYTES, DOCS_MAX, DocGroup, DocPath, DocPathError,
@@ -189,6 +191,7 @@ pub use doc_comment::{
     COMMENTS_PER_DOC_MAX, CommentStatus, DocComment, DocCommentError, DocCommentId,
     DocCommentIdError, DocCommentRecord, NewDocComment, SIDECAR_BYTES_MAX, sidecar_hash,
 };
+pub use estimate::{EstimateMode, Level};
 pub use favorite::{
     FAVORITE_NOTE_MAX, Favorite, FavoriteRecord, Resumption, favorite_note, resume_command,
     resumed_favorite,

@@ -333,6 +333,7 @@ async fn profiles_rules_and_the_ladder_are_replaced_as_a_whole() {
         accounts: Vec::new(),
         agent: nullradix_domain::AgentKind::Claude,
         fallback: None,
+        thinking: nullradix_domain::Thinking::Default,
     });
     draft.default_profile = String::from("regular");
     draft.ladder = vec![String::from("huge"), String::from("regular")];

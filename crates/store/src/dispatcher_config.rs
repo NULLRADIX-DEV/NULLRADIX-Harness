@@ -8,9 +8,9 @@ use nullradix_app::dispatcher_config::{
 use nullradix_app::{AppError, Change, ChangeOp, Entity, FieldProblem, IdGenerator};
 use nullradix_domain::{
     AccountStrategy, AgentKind, AutopilotSettings, CheckStep, ClaudeSettings, CodexSettings,
-    DispatcherConfig, Fingerprint, JoinWorktrees, MergeStrategy, PlanningSettings, Profile,
-    PromptKind, PromptTemplates, ResearchSettings, Rule, RuleCondition, TimeWindow, Timestamp,
-    Version, WorktreeSetupStep,
+    DispatcherConfig, EstimatorSettings, Fingerprint, JoinWorktrees, LevelProfiles, MergeStrategy,
+    PlanningSettings, Profile, PromptKind, PromptTemplates, ResearchSettings, Rule, RuleCondition,
+    Thinking, TimeWindow, Timestamp, Version, WorktreeSetupStep,
 };
 use sqlx::SqliteConnection;
 use uuid::Uuid;
@@ -119,6 +119,7 @@ async fn profiles(connection: &mut SqliteConnection) -> Result<(Vec<Profile>, Na
             timeout_minutes: row.timeout_minutes,
             agent: AgentKind::Claude,
             fallback: None,
+            thinking: Thinking::Default,
         })
         .collect();
     Ok((profiles, names))
@@ -355,6 +356,8 @@ fn assemble(row: SettingsRow, lists: Lists, names: &Names) -> Result<StoredConfi
             acceptance: row.planning_acceptance != 0,
             profile: names.optional(row.planning_profile_id)?,
         },
+        estimator: EstimatorSettings::default(),
+        levels: LevelProfiles::default(),
         autopilot: AutopilotSettings {
             enabled: row.autopilot_enabled != 0,
             except_label: row.autopilot_except_label.clone(),

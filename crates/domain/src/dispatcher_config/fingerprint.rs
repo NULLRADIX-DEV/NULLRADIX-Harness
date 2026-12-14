@@ -4,7 +4,8 @@ use std::fmt::Write;
 use sha2::{Digest, Sha256};
 
 use super::config::DispatcherConfig;
-use super::values::PromptKind;
+use super::values::{LevelProfiles, PromptKind, Thinking};
+use crate::Level;
 
 /// Hex characters of a hash: short enough to show, long enough against collisions.
 pub const FINGERPRINT_HASH_LEN: usize = 16;
@@ -115,10 +116,22 @@ fn profiles_json(config: &DispatcherConfig) -> Json {
         ]);
         (
             profile.name.clone(),
-            with_accounts(entry, &profile.accounts),
+            with_thinking(with_accounts(entry, &profile.accounts), profile.thinking),
         )
     });
     Json::Map(entries.collect())
+}
+
+/// Only thinking turned off is named, so profiles without it keep the hash they had.
+fn with_thinking(mut entry: Json, thinking: Thinking) -> Json {
+    if let (Json::Map(fields), Thinking::Off) = (&mut entry, thinking) {
+        fields.insert(String::from("thinking"), text(thinking.as_str()));
+    }
+    entry
+}
+
+fn levels_json(config: &DispatcherConfig) -> Json {
+    map(Level::ALL.map(|level| (level.as_str(), optional(config.levels.get(level)))))
 }
 
 fn rules_json(config: &DispatcherConfig) -> Json {
@@ -227,6 +240,10 @@ impl DispatcherConfig {
         if !self.checks.is_empty() {
             parts.push(("checks", checks_json(self)));
         }
+        // so do configurations with the levels of a fresh installation
+        if self.levels != LevelProfiles::default() {
+            parts.push(("levels", levels_json(self)));
+        }
         let whole = map(parts);
         let mut content = String::new();
         whole.render(&mut content);
@@ -329,10 +346,28 @@ mod tests {
             Box::new(|config| config.claude.use_subscription = false),
             Box::new(|config| config.research.auto = true),
             Box::new(|config| config.autopilot.enabled = true),
+            Box::new(|config| config.estimator.model = Some(String::from("sonnet"))),
+            Box::new(|config| config.estimator.buffer_percent = 200),
+            Box::new(|config| config.profiles[0].thinking = Thinking::Default),
         ];
         for (at, change) in changes.iter().enumerate() {
             assert_eq!(hash(change), base, "change {at}");
         }
+    }
+
+    #[test]
+    fn thinking_off_and_other_levels_change_the_hash_and_the_defaults_do_not() {
+        let base = hash(|_| {});
+        let off = hash(|config| config.profiles[0].thinking = Thinking::Off);
+        assert_ne!(off, base);
+        let other = hash(|config| config.levels.light = Some(String::from("large")));
+        assert_ne!(other, base);
+        let unset = hash(|config| config.levels.strong = None);
+        assert_ne!(unset, base);
+        assert_ne!(unset, other);
+        let default = DispatcherConfig::default().fingerprint();
+        assert!(!default.content.contains("thinking"));
+        assert!(!default.content.contains("levels"));
     }
 
     #[test]
