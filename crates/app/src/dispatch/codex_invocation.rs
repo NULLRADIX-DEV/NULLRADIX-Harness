@@ -298,7 +298,7 @@ pub fn draft(input: &CodexDraftInput<'_>) -> CodexCall {
 
 #[cfg(test)]
 mod tests {
-    use nullradix_domain::{DispatcherConfig, PromptKind, default_template};
+    use nullradix_domain::{DispatcherConfig, PromptKind, Thinking, default_template};
 
     use super::*;
 
@@ -313,6 +313,7 @@ mod tests {
             timeout_minutes: 90,
             accounts: Vec::new(),
             fallback: None,
+            thinking: Thinking::Default,
         }
     }
 
