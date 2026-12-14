@@ -278,6 +278,10 @@ impl PlanningRuns {
             .map(|found| found.root.clone())
             .ok_or_else(|| no_repo(&text))?;
         let profile = Self::choice(config);
+        // before any pick, claim or worktree: every retry would repeat their side effects
+        if let Some(reason) = nullradix_domain::codex_hold(config, &profile, &[]) {
+            return Err(super::control::codex_unavailable(reason));
+        }
         let chosen = match self
             .parts
             .accounts
@@ -910,8 +914,13 @@ impl PlanningRuns {
                 }
                 // a held project leaves its tickets for later and the others go on
                 Err(error) if error.code() == "budget-reached" => {}
-                // a busy account or a pause ends the round without blaming anything
-                Err(error) if matches!(error.code(), "dispatch-paused" | "dispatch-no-account") => {
+                // a busy account, a pause or a Codex hold ends the round without blaming anything
+                Err(error)
+                    if matches!(
+                        error.code(),
+                        "dispatch-paused" | "dispatch-no-account" | "codex-unavailable"
+                    ) =>
+                {
                     break;
                 }
                 Err(error) => {

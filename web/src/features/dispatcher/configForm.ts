@@ -10,6 +10,9 @@ export interface ProfileRow {
   name: string;
   // The name references to this profile currently use; a rename carries them along.
   ref: string;
+  agent: NonNullable<ProfileDto['agent']>;
+  // Name of the fallback profile; empty means none.
+  fallback: string;
   model: string;
   effort: string;
   maxTurns: string;
@@ -135,6 +138,8 @@ export function toForm(config: DispatcherConfig): DispatcherForm {
       id: profile.id ?? null,
       name: profile.name,
       ref: profile.name,
+      agent: profile.agent ?? 'claude',
+      fallback: text(profile.fallback),
       model: text(profile.model),
       effort: text(profile.effort),
       maxTurns: text(profile.maxTurns),
@@ -183,6 +188,8 @@ function profileOf(row: ProfileRow): ProfileDto {
   return {
     ...(row.id === null ? {} : { id: row.id }),
     name: row.name.trim(),
+    agent: row.agent,
+    fallback: optional(row.fallback),
     model: optional(row.model),
     effort: optional(row.effort),
     maxTurns: number(row.maxTurns),
@@ -363,6 +370,7 @@ function retarget(form: DispatcherForm, from: string, to: string): DispatcherFor
     defaultProfile: follow(form.defaultProfile),
     researchProfile: follow(form.researchProfile),
     planningProfile: follow(form.planningProfile),
+    profiles: form.profiles.map((profile) => ({ ...profile, fallback: follow(profile.fallback) })),
     rules: form.rules.map((rule) => ({ ...rule, profile: follow(rule.profile) })),
     ladder: form.ladder.map((step) => ({ ...step, profile: follow(step.profile) })),
   };
@@ -397,6 +405,8 @@ export function addProfile(form: DispatcherForm, defaults: DispatcherConfig): Di
     id: null,
     name: '',
     ref: '',
+    agent: 'claude',
+    fallback: '',
     model: text(defaults.claude.model),
     effort: text(defaults.claude.effort),
     maxTurns: text(defaults.claude.maxTurns),

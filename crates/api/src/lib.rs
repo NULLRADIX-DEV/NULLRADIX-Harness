@@ -193,10 +193,10 @@ pub use dispatch_stats::{
     SeriesUnitDto, StatsFilterDto, StatsKpisDto, StatsLadderDto, StatsSeriesDto, StatsUsageDto,
 };
 pub use dispatcher_config::{
-    AccountStrategyDto, AutopilotSettingsDto, CheckStepDto, ClaudeSettingsDto, DispatcherConfigDto,
-    DispatcherConfigView, JoinWorktreesDto, MergeStrategyDto, PlanningSettingsDto, ProfileDto,
-    PromptTemplatesDto, ResearchSettingsDto, RuleConditionDto, RuleDto, TimeWindowDto,
-    UpdateDispatcherConfig, WorktreeSetupStepDto,
+    AccountStrategyDto, AgentKindDto, AutopilotSettingsDto, CheckStepDto, ClaudeSettingsDto,
+    CodexSettingsDto, DispatcherConfigDto, DispatcherConfigView, JoinWorktreesDto,
+    MergeStrategyDto, PlanningSettingsDto, ProfileDto, PromptTemplatesDto, ResearchSettingsDto,
+    RuleConditionDto, RuleDto, TimeWindowDto, UpdateDispatcherConfig, WorktreeSetupStepDto,
 };
 pub use dispatcher_control::{
     AccountPauseDto, DispatcherOverviewDto, DispatcherPhaseDto, DispatcherRunDto,

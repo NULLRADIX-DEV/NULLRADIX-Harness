@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id: Uuid\", label, status, pid, exit_code, error, created_at,\n                      started_at, finished_at, version, kind, triggered_by, subject_key,\n                      profile_id AS \"profile_id: Uuid\", profile_name, model, effort, max_turns,\n                      timeout_minutes, account_id AS \"account_id: Uuid\", config_hash, cwd,\n                      command_args, prompt, claude_session_id, abort_category, abort_reason,\n                      num_turns, cost_usd, input_tokens, output_tokens, cache_read_tokens,\n                      cache_write_tokens, model_usage, denied_count, outcome, agent\n               FROM runs WHERE id = ?",
+  "query": "SELECT id AS \"id: Uuid\", label, status, pid, exit_code, error, created_at,\n                      started_at, finished_at, version, kind, triggered_by, subject_key,\n                      profile_id AS \"profile_id: Uuid\", profile_name, model, effort, max_turns,\n                      timeout_minutes, account_id AS \"account_id: Uuid\", config_hash, cwd,\n                      command_args, prompt, claude_session_id, abort_category, abort_reason,\n                      num_turns, cost_usd, input_tokens, output_tokens, cache_read_tokens,\n                      cache_write_tokens, model_usage, denied_count, outcome, agent, agent_kind, fallback_from\n               FROM runs\n               WHERE kind IN ('work', 'merge', 'research', 'plan') AND subject_key IS NOT NULL\n                 AND outcome IS NULL\n                 AND status NOT IN ('starting', 'running')\n               ORDER BY finished_at, id LIMIT ?",
   "describe": {
     "columns": [
       {
@@ -409,6 +409,28 @@
             "name": "agent"
           }
         }
+      },
+      {
+        "name": "agent_kind",
+        "ordinal": 37,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "agent_kind"
+          }
+        }
+      },
+      {
+        "name": "fallback_from",
+        "ordinal": 38,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "fallback_from"
+          }
+        }
       }
     ],
     "parameters": {
@@ -451,8 +473,10 @@
       true,
       true,
       true,
+      true,
+      false,
       true
     ]
   },
-  "hash": "3241d9f56e44fccaf1feb4cea7e15358a0b621af3fa6f4ed4a92792e5849adfa"
+  "hash": "3f1a7ee619ef907dcd541c451ac6be88b34664e6a4311e82fd3172396d3cb691"
 }

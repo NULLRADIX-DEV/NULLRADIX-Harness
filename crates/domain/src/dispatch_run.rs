@@ -3,6 +3,8 @@
 use strum::{EnumString, IntoStaticStr};
 use uuid::Uuid;
 
+use crate::AgentKind;
+
 /// What a run does; `work` implements a ticket, `merge` resolves a merge conflict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumString)]
 #[strum(serialize_all = "kebab-case")]
@@ -111,6 +113,10 @@ pub struct RunProfile {
     /// The stored profile; gone when the profile was deleted.
     pub id: Option<Uuid>,
     pub name: String,
+    /// The agent the run was started with.
+    pub agent: AgentKind,
+    /// The profile the run replaced because every account of its agent was out.
+    pub fallback_from: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub max_turns: u32,

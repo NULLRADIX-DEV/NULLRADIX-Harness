@@ -56,6 +56,28 @@ describe('toForm and toConfig', () => {
     expect(next.wip).toBe(4);
   });
 
+  it('carry the agent and the fallback of a profile through the form', () => {
+    const config = defaultConfig();
+    const first = at(config.profiles, 0);
+    config.profiles[0] = {
+      ...first,
+      agent: 'codex',
+      model: null,
+      effort: null,
+      fallback: 'medium',
+    };
+    const f = toForm(config);
+    expect(at(f.profiles, 0)).toMatchObject({ agent: 'codex', fallback: 'medium' });
+    const next = toConfig(f, config);
+    expect(at(next.profiles, 0)).toMatchObject({ agent: 'codex', fallback: 'medium' });
+    expect(at(next.profiles, 1)).toMatchObject({ agent: 'claude', fallback: null });
+    expect(next.codex).toEqual(config.codex);
+    // a rename of the fallback target is followed, a removal clears it
+    const renamed = changeProfile(f, at(f.profiles, 1).key, { name: 'mid' });
+    expect(at(renamed.profiles, 0).fallback).toBe('mid');
+    expect(at(removeProfile(f, at(f.profiles, 1).key).profiles, 0).fallback).toBe('');
+  });
+
   it('read a window and lists from text', () => {
     const config = defaultConfig();
     const edited: DispatcherForm = {

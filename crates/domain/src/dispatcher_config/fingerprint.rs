@@ -4,8 +4,8 @@ use std::fmt::Write;
 use sha2::{Digest, Sha256};
 
 use super::config::DispatcherConfig;
-use super::values::{LevelProfiles, PromptKind, Thinking};
-use crate::Level;
+use super::values::{CodexSettings, LevelProfiles, PromptKind, Thinking};
+use crate::{AgentKind, Level};
 
 /// Hex characters of a hash: short enough to show, long enough against collisions.
 pub const FINGERPRINT_HASH_LEN: usize = 16;
@@ -108,12 +108,21 @@ fn with_accounts(mut entry: Json, accounts: &[String]) -> Json {
 
 fn profiles_json(config: &DispatcherConfig) -> Json {
     let entries = config.profiles.iter().map(|profile| {
-        let entry = map([
+        let mut entry = map([
             ("model", optional(profile.model.as_deref())),
             ("effort", optional(profile.effort.as_deref())),
             ("maxTurns", Json::Int(profile.max_turns)),
             ("timeoutMinutes", Json::Int(profile.timeout_minutes)),
         ]);
+        // Claude and no fallback keep the hash profiles had before agents existed
+        if let Json::Map(fields) = &mut entry {
+            if profile.agent != AgentKind::Claude {
+                fields.insert(String::from("agent"), text(profile.agent.as_str()));
+            }
+            if let Some(fallback) = &profile.fallback {
+                fields.insert(String::from("fallback"), text(fallback));
+            }
+        }
         (
             profile.name.clone(),
             with_thinking(with_accounts(entry, &profile.accounts), profile.thinking),
@@ -172,6 +181,16 @@ fn claude_json(config: &DispatcherConfig) -> Json {
         ),
         ("allowedTools", texts(&claude.allowed_tools)),
         ("extraArgs", texts(&claude.extra_args)),
+    ])
+}
+
+/// The Codex values a run feels; the command stays out like the Claude command.
+fn codex_json(config: &DispatcherConfig) -> Json {
+    let codex = &config.codex;
+    map([
+        ("model", optional(codex.model.as_deref())),
+        ("effort", optional(codex.effort.as_deref())),
+        ("extraArgs", texts(&codex.extra_args)),
     ])
 }
 
@@ -245,6 +264,14 @@ impl DispatcherConfig {
         if self.levels != LevelProfiles::for_profiles(names) {
             parts.push(("levels", levels_json(self)));
         }
+        // the same holds for configurations that keep the Codex defaults
+        let codex_default = CodexSettings::default();
+        if self.codex.model != codex_default.model
+            || self.codex.effort != codex_default.effort
+            || self.codex.extra_args != codex_default.extra_args
+        {
+            parts.push(("codex", codex_json(self)));
+        }
         let whole = map(parts);
         let mut content = String::new();
         whole.render(&mut content);
@@ -315,6 +342,11 @@ mod tests {
             Box::new(|config| config.planning.profile = Some(String::from("large"))),
             Box::new(|config| config.profiles[0].thinking = Thinking::Off),
             Box::new(|config| config.levels.light = Some(String::from("large"))),
+            Box::new(|config| config.profiles[0].agent = AgentKind::Codex),
+            Box::new(|config| config.profiles[0].fallback = Some(String::from("large"))),
+            Box::new(|config| config.codex.model = Some(String::from("gpt-6.2-sol"))),
+            Box::new(|config| config.codex.effort = Some(String::from("high"))),
+            Box::new(|config| config.codex.extra_args = vec![String::from("--x")]),
             Box::new(|config| {
                 config.checks = vec![CheckStep {
                     cwd: String::from("."),
@@ -347,6 +379,7 @@ mod tests {
             Box::new(|config| config.account_limit_percent = 70),
             Box::new(|config| config.claude.command = String::from("/usr/bin/claude")),
             Box::new(|config| config.claude.use_subscription = false),
+            Box::new(|config| config.codex.command = String::from("/usr/bin/codex")),
             Box::new(|config| config.research.auto = true),
             Box::new(|config| config.autopilot.enabled = true),
             Box::new(|config| config.estimator.model = Some(String::from("sonnet"))),
@@ -404,6 +437,28 @@ mod tests {
                 .content
                 .contains("checks")
         );
+    }
+
+    #[test]
+    fn only_the_agent_or_only_the_fallback_of_one_profile_changes_the_hash() {
+        let plain = hash(|_| {});
+        let codex = hash(|config| config.profiles[0].agent = AgentKind::Codex);
+        let fallback = hash(|config| config.profiles[0].fallback = Some(String::from("large")));
+        let other = hash(|config| config.profiles[0].fallback = Some(String::from("medium")));
+        let all = [plain, codex, fallback, other];
+        for (at, first) in all.iter().enumerate() {
+            for second in &all[at + 1..] {
+                assert_ne!(first, second);
+            }
+        }
+    }
+
+    #[test]
+    fn old_style_configurations_keep_their_content() {
+        let content = DispatcherConfig::default().fingerprint().content;
+        for word in ["agent", "fallback", "codex"] {
+            assert!(!content.contains(word), "{word}");
+        }
     }
 
     #[test]

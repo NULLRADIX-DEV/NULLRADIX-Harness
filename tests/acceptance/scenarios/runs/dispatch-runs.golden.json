@@ -232,7 +232,9 @@
           "configHash": "99addd3c3d25a566",
           "kind": "work",
           "profile": {
+            "agent": "claude",
             "effort": "high",
+            "fallbackFrom": null,
             "id": "<ID-7>",
             "maxTurns": 80,
             "model": "opus",
@@ -357,7 +359,9 @@
           "configHash": "99addd3c3d25a566",
           "kind": "work",
           "profile": {
+            "agent": "claude",
             "effort": "high",
+            "fallbackFrom": null,
             "id": "<ID-7>",
             "maxTurns": 80,
             "model": "opus",
@@ -435,7 +439,9 @@
           "configHash": "99addd3c3d25a566",
           "kind": "merge",
           "profile": {
+            "agent": "claude",
             "effort": "max",
+            "fallbackFrom": null,
             "id": "<ID-9>",
             "maxTurns": 150,
             "model": "opus",
@@ -562,7 +568,9 @@
           "configHash": "99addd3c3d25a566",
           "kind": "merge",
           "profile": {
+            "agent": "claude",
             "effort": "max",
+            "fallbackFrom": null,
             "id": "<ID-9>",
             "maxTurns": 150,
             "model": "opus",
@@ -625,7 +633,9 @@
           "configHash": "99addd3c3d25a566",
           "kind": "research",
           "profile": {
+            "agent": "claude",
             "effort": "high",
+            "fallbackFrom": null,
             "id": "<ID-7>",
             "maxTurns": 80,
             "model": "opus",
@@ -726,7 +736,9 @@
           "configHash": "99addd3c3d25a566",
           "kind": "research",
           "profile": {
+            "agent": "claude",
             "effort": "high",
+            "fallbackFrom": null,
             "id": "<ID-7>",
             "maxTurns": 80,
             "model": "opus",
@@ -807,7 +819,9 @@
           "configHash": "99addd3c3d25a566",
           "kind": "plan",
           "profile": {
+            "agent": "claude",
             "effort": "high",
+            "fallbackFrom": null,
             "id": "<ID-12>",
             "maxTurns": 40,
             "model": "sonnet",
@@ -935,7 +949,9 @@
           "configHash": "99addd3c3d25a566",
           "kind": "plan",
           "profile": {
+            "agent": "claude",
             "effort": "high",
+            "fallbackFrom": null,
             "id": "<ID-12>",
             "maxTurns": 40,
             "model": "sonnet",
@@ -1012,7 +1028,9 @@
           "configHash": "99addd3c3d25a566",
           "kind": "work",
           "profile": {
+            "agent": "claude",
             "effort": "high",
+            "fallbackFrom": null,
             "id": "<ID-7>",
             "maxTurns": 80,
             "model": "opus",
@@ -1079,7 +1097,9 @@
               "configHash": "99addd3c3d25a566",
               "kind": "merge",
               "profile": {
+                "agent": "claude",
                 "effort": "max",
+                "fallbackFrom": null,
                 "id": "<ID-9>",
                 "maxTurns": 150,
                 "model": "opus",
@@ -1124,7 +1144,9 @@
               "configHash": "99addd3c3d25a566",
               "kind": "work",
               "profile": {
+                "agent": "claude",
                 "effort": "high",
+                "fallbackFrom": null,
                 "id": "<ID-7>",
                 "maxTurns": 80,
                 "model": "opus",
@@ -1197,7 +1219,9 @@
               "configHash": "99addd3c3d25a566",
               "kind": "merge",
               "profile": {
+                "agent": "claude",
                 "effort": "max",
+                "fallbackFrom": null,
                 "id": "<ID-9>",
                 "maxTurns": 150,
                 "model": "opus",
@@ -1242,7 +1266,9 @@
               "configHash": "99addd3c3d25a566",
               "kind": "work",
               "profile": {
+                "agent": "claude",
                 "effort": "high",
+                "fallbackFrom": null,
                 "id": "<ID-7>",
                 "maxTurns": 80,
                 "model": "opus",
@@ -1315,7 +1341,9 @@
               "configHash": "99addd3c3d25a566",
               "kind": "plan",
               "profile": {
+                "agent": "claude",
                 "effort": "high",
+                "fallbackFrom": null,
                 "id": "<ID-12>",
                 "maxTurns": 40,
                 "model": "sonnet",
@@ -1388,7 +1416,9 @@
               "configHash": "99addd3c3d25a566",
               "kind": "research",
               "profile": {
+                "agent": "claude",
                 "effort": "high",
+                "fallbackFrom": null,
                 "id": "<ID-7>",
                 "maxTurns": 80,
                 "model": "opus",

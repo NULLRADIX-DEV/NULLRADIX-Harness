@@ -2,9 +2,9 @@ use async_trait::async_trait;
 use nullradix_app::runs::{self, RunArtifact, RunDetails, RunFilter, RunRepository};
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
-    Abort, AbortCategory, DeniedTool, DispatchOutcome, DispatchRun, Id, ModelUsage, Run, RunKind,
-    RunLabel, RunProfile, RunRecord, RunResult, RunStatus, RunTrigger, RunUsage, Screenshot,
-    Timestamp, Version,
+    Abort, AbortCategory, AgentKind, DeniedTool, DispatchOutcome, DispatchRun, Id, ModelUsage, Run,
+    RunKind, RunLabel, RunProfile, RunRecord, RunResult, RunStatus, RunTrigger, RunUsage,
+    Screenshot, Timestamp, Version,
 };
 use serde_json::{Map, Value, json};
 use sqlx::SqliteConnection;
@@ -36,6 +36,8 @@ struct Row {
     account_id: Option<Uuid>,
     config_hash: Option<String>,
     agent: Option<String>,
+    agent_kind: String,
+    fallback_from: Option<String>,
     cwd: Option<String>,
     command_args: Option<String>,
     prompt: Option<String>,
@@ -127,6 +129,11 @@ impl Row {
             profile: RunProfile {
                 id: self.profile_id,
                 name: self.profile_name.clone().unwrap_or_default(),
+                agent: self
+                    .agent_kind
+                    .parse::<AgentKind>()
+                    .map_err(|_| corrupt("agent kind"))?,
+                fallback_from: self.fallback_from.clone(),
                 model: self.model.clone(),
                 effort: self.effort.clone(),
                 max_turns: small(self.max_turns, "max turns")?.unwrap_or(0),
@@ -340,7 +347,7 @@ async fn runs_by_rowid(
                   timeout_minutes, account_id AS "account_id: Uuid", config_hash, cwd,
                   command_args, prompt, claude_session_id, abort_category, abort_reason,
                   num_turns, cost_usd, input_tokens, output_tokens, cache_read_tokens,
-                  cache_write_tokens, model_usage, denied_count, outcome, agent
+                  cache_write_tokens, model_usage, denied_count, outcome, agent, agent_kind, fallback_from
            FROM runs WHERE rowid IN (SELECT value FROM json_each(?1))
            ORDER BY created_at DESC, id DESC"#,
         rowids,
@@ -428,6 +435,9 @@ impl RunRepository for Store {
         let account_id = dispatch.and_then(|dispatch| dispatch.account);
         let config_hash = dispatch.map(|dispatch| dispatch.config_hash.as_str());
         let agent = dispatch.and_then(|dispatch| dispatch.agent.as_deref());
+        let agent_kind = dispatch.map_or(AgentKind::Claude, |dispatch| dispatch.profile.agent);
+        let agent_kind = agent_kind.as_str();
+        let fallback_from = dispatch.and_then(|dispatch| dispatch.profile.fallback_from.as_deref());
         let cwd = dispatch.map(|dispatch| dispatch.cwd.as_str());
         let command_args = dispatch
             .map(|dispatch| serde_json::to_string(&dispatch.args))
@@ -439,8 +449,9 @@ impl RunRepository for Store {
             "INSERT INTO runs (id, label, status, pid, exit_code, error, created_at, started_at,
                                finished_at, version, kind, triggered_by, subject_key, profile_id,
                                profile_name, model, effort, max_turns, timeout_minutes, account_id,
-                               config_hash, cwd, command_args, prompt, agent)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                               config_hash, cwd, command_args, prompt, agent, agent_kind,
+                               fallback_from)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             id,
             label,
             status,
@@ -466,6 +477,8 @@ impl RunRepository for Store {
             command_args,
             prompt,
             agent,
+            agent_kind,
+            fallback_from,
         )
         .execute(&mut *tx)
         .await
@@ -566,7 +579,7 @@ impl RunRepository for Store {
                       timeout_minutes, account_id AS "account_id: Uuid", config_hash, cwd,
                       command_args, prompt, claude_session_id, abort_category, abort_reason,
                       num_turns, cost_usd, input_tokens, output_tokens, cache_read_tokens,
-                      cache_write_tokens, model_usage, denied_count, outcome, agent
+                      cache_write_tokens, model_usage, denied_count, outcome, agent, agent_kind, fallback_from
                FROM runs WHERE id = ?"#,
             uuid
         )
@@ -614,7 +627,7 @@ impl RunRepository for Store {
                       timeout_minutes, account_id AS "account_id: Uuid", config_hash, cwd,
                       command_args, prompt, claude_session_id, abort_category, abort_reason,
                       num_turns, cost_usd, input_tokens, output_tokens, cache_read_tokens,
-                      cache_write_tokens, model_usage, denied_count, outcome, agent
+                      cache_write_tokens, model_usage, denied_count, outcome, agent, agent_kind, fallback_from
                FROM runs WHERE status IN ('starting', 'running') ORDER BY created_at"#
         )
         .fetch_all(&self.reader)
@@ -632,7 +645,7 @@ impl RunRepository for Store {
                       timeout_minutes, account_id AS "account_id: Uuid", config_hash, cwd,
                       command_args, prompt, claude_session_id, abort_category, abort_reason,
                       num_turns, cost_usd, input_tokens, output_tokens, cache_read_tokens,
-                      cache_write_tokens, model_usage, denied_count, outcome, agent
+                      cache_write_tokens, model_usage, denied_count, outcome, agent, agent_kind, fallback_from
                FROM runs
                WHERE kind IN ('work', 'merge', 'research', 'plan') AND subject_key IS NOT NULL
                  AND outcome IS NULL

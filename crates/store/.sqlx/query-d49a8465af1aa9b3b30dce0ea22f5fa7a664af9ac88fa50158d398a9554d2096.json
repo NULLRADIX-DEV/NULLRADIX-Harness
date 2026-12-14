@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT enabled, wip, window_from, window_to, opt_in_label, opt_out_label, agent_prefix,\n                  stale_minutes, max_attempts, pause_minutes_on_limit, prompt_extra, merge_strategy,\n                  review_before_merge, join_worktrees, worktree_setup_timeout_min,\n                  claude_command, claude_model, claude_effort, claude_max_turns,\n                  claude_timeout_minutes, claude_permission_mode, claude_allowed_tools,\n                  claude_extra_args, claude_use_subscription, git_bash_path,\n                  default_profile_id AS \"default_profile_id: Uuid\", escalate, allow_fable,\n                  research_auto, research_wip, research_max_per_day,\n                  research_profile_id AS \"research_profile_id: Uuid\",\n                  planning_auto, planning_wip, planning_acceptance,\n                  planning_profile_id AS \"planning_profile_id: Uuid\",\n                  autopilot_enabled, autopilot_except_label, autopilot_max_merge_sessions,\n                  account_strategy, account_limit_pct, account_reserve_five_hour,\n                  account_reserve_week, account_reset_grace_min, config_hash, updated_at, version\n           FROM dispatcher_settings WHERE id = 1",
+  "query": "SELECT enabled, wip, window_from, window_to, opt_in_label, opt_out_label, agent_prefix,\n                  stale_minutes, max_attempts, pause_minutes_on_limit, prompt_extra, merge_strategy,\n                  review_before_merge, join_worktrees, worktree_setup_timeout_min,\n                  claude_command, claude_model, claude_effort, claude_max_turns,\n                  claude_timeout_minutes, claude_permission_mode, claude_allowed_tools,\n                  claude_extra_args, claude_use_subscription, git_bash_path,\n                  codex_command, codex_model, codex_effort, codex_extra_args,\n                  default_profile_id AS \"default_profile_id: Uuid\", escalate, allow_fable,\n                  research_auto, research_wip, research_max_per_day,\n                  research_profile_id AS \"research_profile_id: Uuid\",\n                  planning_auto, planning_wip, planning_acceptance,\n                  planning_profile_id AS \"planning_profile_id: Uuid\",\n                  autopilot_enabled, autopilot_except_label, autopilot_max_merge_sessions,\n                  account_strategy, account_limit_pct, account_reserve_five_hour,\n                  account_reserve_week, account_reset_grace_min, config_hash, updated_at, version\n           FROM dispatcher_settings WHERE id = 1",
   "describe": {
     "columns": [
       {
@@ -279,8 +279,52 @@
         }
       },
       {
-        "name": "default_profile_id: Uuid",
+        "name": "codex_command",
         "ordinal": 25,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_settings",
+            "name": "codex_command"
+          }
+        }
+      },
+      {
+        "name": "codex_model",
+        "ordinal": 26,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_settings",
+            "name": "codex_model"
+          }
+        }
+      },
+      {
+        "name": "codex_effort",
+        "ordinal": 27,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_settings",
+            "name": "codex_effort"
+          }
+        }
+      },
+      {
+        "name": "codex_extra_args",
+        "ordinal": 28,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_settings",
+            "name": "codex_extra_args"
+          }
+        }
+      },
+      {
+        "name": "default_profile_id: Uuid",
+        "ordinal": 29,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -291,7 +335,7 @@
       },
       {
         "name": "escalate",
-        "ordinal": 26,
+        "ordinal": 30,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -302,7 +346,7 @@
       },
       {
         "name": "allow_fable",
-        "ordinal": 27,
+        "ordinal": 31,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -313,7 +357,7 @@
       },
       {
         "name": "research_auto",
-        "ordinal": 28,
+        "ordinal": 32,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -324,7 +368,7 @@
       },
       {
         "name": "research_wip",
-        "ordinal": 29,
+        "ordinal": 33,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -335,7 +379,7 @@
       },
       {
         "name": "research_max_per_day",
-        "ordinal": 30,
+        "ordinal": 34,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -346,7 +390,7 @@
       },
       {
         "name": "research_profile_id: Uuid",
-        "ordinal": 31,
+        "ordinal": 35,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -357,7 +401,7 @@
       },
       {
         "name": "planning_auto",
-        "ordinal": 32,
+        "ordinal": 36,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -368,7 +412,7 @@
       },
       {
         "name": "planning_wip",
-        "ordinal": 33,
+        "ordinal": 37,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -379,7 +423,7 @@
       },
       {
         "name": "planning_acceptance",
-        "ordinal": 34,
+        "ordinal": 38,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -390,7 +434,7 @@
       },
       {
         "name": "planning_profile_id: Uuid",
-        "ordinal": 35,
+        "ordinal": 39,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -401,7 +445,7 @@
       },
       {
         "name": "autopilot_enabled",
-        "ordinal": 36,
+        "ordinal": 40,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -412,7 +456,7 @@
       },
       {
         "name": "autopilot_except_label",
-        "ordinal": 37,
+        "ordinal": 41,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -423,7 +467,7 @@
       },
       {
         "name": "autopilot_max_merge_sessions",
-        "ordinal": 38,
+        "ordinal": 42,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -434,7 +478,7 @@
       },
       {
         "name": "account_strategy",
-        "ordinal": 39,
+        "ordinal": 43,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -445,7 +489,7 @@
       },
       {
         "name": "account_limit_pct",
-        "ordinal": 40,
+        "ordinal": 44,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -456,7 +500,7 @@
       },
       {
         "name": "account_reserve_five_hour",
-        "ordinal": 41,
+        "ordinal": 45,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -467,7 +511,7 @@
       },
       {
         "name": "account_reserve_week",
-        "ordinal": 42,
+        "ordinal": 46,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -478,7 +522,7 @@
       },
       {
         "name": "account_reset_grace_min",
-        "ordinal": 43,
+        "ordinal": 47,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -489,7 +533,7 @@
       },
       {
         "name": "config_hash",
-        "ordinal": 44,
+        "ordinal": 48,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -500,7 +544,7 @@
       },
       {
         "name": "updated_at",
-        "ordinal": 45,
+        "ordinal": 49,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -511,7 +555,7 @@
       },
       {
         "name": "version",
-        "ordinal": 46,
+        "ordinal": 50,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -551,6 +595,10 @@
       false,
       true,
       false,
+      true,
+      true,
+      false,
+      false,
       false,
       false,
       false,
@@ -574,5 +622,5 @@
       false
     ]
   },
-  "hash": "73f2c746cc8e397e5b77924f594cecade7a0116b3fb3fd46b48012652559c74a"
+  "hash": "d49a8465af1aa9b3b30dce0ea22f5fa7a664af9ac88fa50158d398a9554d2096"
 }

@@ -5,6 +5,7 @@ use crate::{Account, AccountSlug, AccountStrategy, AgentKind, DispatcherConfig, 
 
 use super::escalation::label_agent_text;
 use super::profile_choice::{ProfileChoice, ProfileReason};
+use super::readiness::codex_hold;
 
 /// Label pinning a ticket to one account, such as `account:max`.
 pub const ACCOUNT_LABEL_PREFIX: &str = "account:";
@@ -288,6 +289,10 @@ pub fn fallback_for<'a>(
         return None;
     }
     let found = config.fallback_profile(profile)?;
+    // no run reaches Codex until A1 S6 lands, a fallback included
+    if codex_hold(config, &found.name, &[]).is_some() {
+        return None;
+    }
     Some(FallbackProfile {
         name: &found.name,
         agent: found.agent,
@@ -1348,6 +1353,17 @@ mod tests {
         looped.profiles[1].fallback = Some(String::from("small"));
         let hop = fallback_for(&looped, "small", &[], AccountReserve::default()).unwrap();
         assert_eq!(hop.name, "medium");
+    }
+
+    #[test]
+    fn a_fallback_never_hops_onto_a_codex_profile_before_codex_runs() {
+        let mut config = two_agents();
+        config.profiles[0].agent = AgentKind::Claude;
+        config.profiles[0].model = None;
+        assert!(fallback_for(&config, "small", &[], AccountReserve::default()).is_some());
+        config.profiles[1].agent = AgentKind::Codex;
+        config.profiles[1].model = None;
+        assert!(fallback_for(&config, "small", &[], AccountReserve::default()).is_none());
     }
 
     #[test]

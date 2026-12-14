@@ -457,7 +457,9 @@
               "configHash": "99addd3c3d25a566",
               "kind": "plan",
               "profile": {
+                "agent": "claude",
                 "effort": "high",
+                "fallbackFrom": null,
                 "id": "<ID-11>",
                 "maxTurns": 80,
                 "model": "opus",
@@ -669,7 +671,9 @@
               "configHash": "99addd3c3d25a566",
               "kind": "plan",
               "profile": {
+                "agent": "claude",
                 "effort": "high",
+                "fallbackFrom": null,
                 "id": "<ID-11>",
                 "maxTurns": 80,
                 "model": "opus",
@@ -952,7 +956,9 @@
           "configHash": "99addd3c3d25a566",
           "kind": "plan",
           "profile": {
+            "agent": "claude",
             "effort": "high",
+            "fallbackFrom": null,
             "id": "<ID-11>",
             "maxTurns": 80,
             "model": "opus",
@@ -1008,7 +1014,9 @@
               "configHash": "99addd3c3d25a566",
               "kind": "plan",
               "profile": {
+                "agent": "claude",
                 "effort": "high",
+                "fallbackFrom": null,
                 "id": "<ID-11>",
                 "maxTurns": 80,
                 "model": "opus",
@@ -1193,7 +1201,9 @@
               "configHash": "99addd3c3d25a566",
               "kind": "plan",
               "profile": {
+                "agent": "claude",
                 "effort": "high",
+                "fallbackFrom": null,
                 "id": "<ID-11>",
                 "maxTurns": 80,
                 "model": "opus",
@@ -1234,7 +1244,9 @@
               "configHash": "99addd3c3d25a566",
               "kind": "plan",
               "profile": {
+                "agent": "claude",
                 "effort": "high",
+                "fallbackFrom": null,
                 "id": "<ID-11>",
                 "maxTurns": 80,
                 "model": "opus",

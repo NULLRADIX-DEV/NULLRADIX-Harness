@@ -27,11 +27,20 @@ async fn pool() -> SqlitePool {
 }
 
 fn before_migration() -> Migrator {
+    up_to(|version| version < MIGRATION)
+}
+
+/// The migrations up to the rebuild itself; later ones may add columns.
+fn through_migration() -> Migrator {
+    up_to(|version| version <= MIGRATION)
+}
+
+fn up_to(keep: impl Fn(i64) -> bool) -> Migrator {
     let all = sqlx::migrate!("./migrations");
     let kept = all
         .migrations
         .iter()
-        .filter(|migration| migration.version < MIGRATION)
+        .filter(|migration| keep(migration.version))
         .cloned()
         .collect::<Vec<_>>();
     Migrator {
@@ -82,7 +91,7 @@ async fn the_rebuild_keeps_runs_and_what_refers_to_them_and_accepts_the_new_outc
         .await;
     assert!(rejected.is_err(), "the old list does not know the value");
 
-    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    through_migration().run(&pool).await.unwrap();
 
     assert_eq!(columns(&pool).await, before);
     let rows: Vec<(i64, Option<String>, String, f64)> = sqlx::query_as(
@@ -124,7 +133,6 @@ async fn the_rebuild_keeps_runs_and_what_refers_to_them_and_accepts_the_new_outc
     assert_eq!(
         indexes,
         [
-            "ix_runs_account_created",
             "ix_runs_active",
             "ix_runs_claude_session",
             "ix_runs_config",

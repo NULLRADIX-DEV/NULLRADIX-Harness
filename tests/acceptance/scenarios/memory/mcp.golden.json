@@ -768,7 +768,9 @@
           "configHash": "99addd3c3d25a566",
           "kind": "work",
           "profile": {
+            "agent": "claude",
             "effort": "high",
+            "fallbackFrom": null,
             "id": "<ID-9>",
             "maxTurns": 80,
             "model": "opus",

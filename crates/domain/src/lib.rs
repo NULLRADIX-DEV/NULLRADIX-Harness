@@ -153,10 +153,10 @@ pub use dispatch_pass::{
     LabelOverrides, MAX_SAMPLES, MIN_SAMPLES, NotReady, PROFILE_LABEL_PREFIX, Placement,
     ProfileChoice, ProfileReason, ReadinessFacts, ReadinessMode, RepositoryFact, ReserveFor,
     RunAgent, RunningWork, UsageSample, UsageSnapshot, account_label, allowed_accounts,
-    choose_account, choose_profile, choose_with_fallback, clock_text, escalate, estimate_reserve,
-    failed_attempts, fallback_for, idle_reason, is_abort, is_abort_of, known_tools, label_agent,
-    label_keywords, label_level, label_overrides, label_problem, minutes_of_day, not_ready,
-    pending_reserve, phase, plan_estimate, plan_file_count, run_agent,
+    choose_account, choose_profile, choose_with_fallback, clock_text, codex_hold, escalate,
+    estimate_reserve, failed_attempts, fallback_for, idle_reason, is_abort, is_abort_of,
+    known_tools, label_agent, label_keywords, label_level, label_overrides, label_problem,
+    minutes_of_day, not_ready, pending_reserve, phase, plan_estimate, plan_file_count, run_agent,
 };
 pub use dispatch_run::{
     Abort, AbortCategory, DeniedTool, DispatchOutcome, DispatchRun, ModelUsage, RunKind,
@@ -170,7 +170,8 @@ pub use dispatch_stats::{
 };
 pub use dispatcher_config::{
     AccountStrategy, AnsweredQuestion, AutopilotSettings, CHECK_COMMAND_MAX, CHECK_FOLDER_MAX,
-    CHECK_STEPS_MAX, CHECK_TIMEOUT_MAX_MINUTES, CLAUDE_TOOLS, CheckStep, ClaudeSettings,
+    CHECK_STEPS_MAX, CHECK_TIMEOUT_MAX_MINUTES, CLAUDE_TOOLS, CODEX_COMMAND_MAX,
+    CODEX_EXTRA_ARG_MAX, CODEX_EXTRA_ARGS_MAX, CODEX_MODEL_MAX, CheckStep, ClaudeSettings,
     CodexSettings, ConfigError, ConfigFieldError, DEFAULT_ALLOWED_TOOLS, DispatcherConfig,
     EFFORT_LEVELS, ESTIMATOR_TIMEOUT_MAX_MINUTES, EstimatorSettings, FALLBACK_PROFILE,
     FINGERPRINT_HASH_LEN, Fingerprint, JoinWorktrees, LevelProfiles, MAX_PARALLEL_AUTO_RUNS,

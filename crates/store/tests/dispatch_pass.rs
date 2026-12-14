@@ -8528,6 +8528,8 @@ async fn a_retry_is_refused_while_a_merge_session_runs_for_a_sibling() {
         profile: nullradix_domain::RunProfile {
             id: None,
             name: String::from("medium"),
+            agent: nullradix_domain::AgentKind::Claude,
+            fallback_from: None,
             model: None,
             effort: None,
             max_turns: 10,
@@ -11180,4 +11182,117 @@ async fn an_account_budget_sends_the_next_run_to_another_account() {
         body.contains("skipped default: disabled; max: day budget of account Max reached"),
         "{body}"
     );
+}
+
+/// A profile of the configuration runs Codex, with the settings Codex allows.
+fn make_codex(config: &mut nullradix_domain::DispatcherConfig, name: &str) {
+    for profile in &mut config.profiles {
+        if profile.name == name {
+            profile.agent = nullradix_domain::AgentKind::Codex;
+            profile.model = None;
+            profile.effort = None;
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_agent_claude_label_does_not_lift_the_hold_on_a_codex_profile() {
+    let f = fixture().await;
+    f.enable().await;
+    f.configure(|config| make_codex(config, "medium")).await;
+    let key = f.ready("Labelled", &["auto", "agent:claude"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.started.is_empty(), "{report:?}");
+    assert!(report.errors.is_empty(), "{report:?}");
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Planned);
+    assert_eq!(record.assignee, None);
+    assert!(f.started_cwds().is_empty());
+    assert!(f.abort_bodies(&key).await.is_empty());
+    let row = f.status_row(&key).await;
+    assert!(row.contains("profile medium runs Codex"), "{row}");
+}
+
+#[tokio::test]
+async fn a_ladder_lift_onto_a_codex_profile_says_why_and_counts_no_attempt() {
+    let f = fixture().await;
+    f.configure(|config| {
+        config.enabled = true;
+        config.max_attempts = 3;
+    })
+    .await;
+    let key = f.ready("Build", &["auto"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [key.clone()]);
+    f.time_out(&key).await;
+    // the second attempt climbs to large, which now runs Codex
+    f.configure(|config| make_codex(config, "large")).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.started.is_empty(), "{report:?}");
+    let idle = report.idle.unwrap_or_default();
+    assert!(idle.contains("profile large runs Codex"), "{idle}");
+    assert!(idle.contains(&key), "{idle}");
+    let row = f.status_row(&key).await;
+    assert!(row.contains("profile large runs Codex"), "{row}");
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Planned);
+    assert_eq!(record.assignee, None);
+    assert_eq!(f.machine.specs.lock().unwrap().len(), 1);
+    // only the timeout counted; the held start is no attempt
+    assert_eq!(f.abort_bodies(&key).await.len(), 1);
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.abort_bodies(&key).await.len(), 1);
+    assert_eq!(f.machine.specs.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_manual_work_start_on_a_codex_profile_answers_codex_unavailable() {
+    let f = fixture().await;
+    f.configure(|config| make_codex(config, "medium")).await;
+    let key = f.ready("Build", &["auto"]).await;
+    let error = f.dispatcher.service.start_work(&key).await.unwrap_err();
+    assert_eq!(error.code(), "codex-unavailable");
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Planned);
+    assert_eq!(record.assignee, None);
+    assert!(f.machine.specs.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_merge_session_on_a_codex_profile_does_not_start() {
+    let f = fixture().await;
+    let key = f.finished_ticket().await;
+    f.configure(|config| make_codex(config, "medium")).await;
+    f.conflict_in(&["a.rs"]);
+    let started = f.machine.specs.lock().unwrap().len();
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.sessions_of(&key).await, 0);
+    assert_eq!(f.machine.specs.lock().unwrap().len(), started);
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Blocked);
+    let reason = record.blocked_reason.unwrap();
+    assert!(reason.contains("runs Codex"), "{reason}");
+}
+
+#[tokio::test]
+async fn planning_on_a_codex_profile_is_refused_before_a_claim_or_a_worktree() {
+    let f = fixture().await;
+    f.configure(|config| make_codex(config, "medium")).await;
+    let key = f.unplanned("Plan me", None).await;
+    assert_eq!(f.plan_error(&key).await, "codex-unavailable");
+    assert_eq!(f.record(&key).await.planning_claim, None);
+    assert!(f.detached.created.lock().unwrap().is_empty());
+    assert!(f.machine.specs.lock().unwrap().is_empty());
+    assert!(f.plan_runs(&key).await.is_empty());
+}
+
+#[tokio::test]
+async fn research_on_a_codex_profile_is_refused_before_a_worktree() {
+    let f = fixture().await;
+    f.configure(|config| make_codex(config, "medium")).await;
+    let key = f.open_question("Which database?").await;
+    assert_eq!(f.error_code(&key).await, "codex-unavailable");
+    assert!(f.detached.created.lock().unwrap().is_empty());
+    assert!(f.machine.specs.lock().unwrap().is_empty());
+    assert!(f.research_runs(&key).await.is_empty());
 }

@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use nullradix_domain::{Id, Run, RunStatus};
+use nullradix_domain::{Id, Run, RunStatus, codex_hold};
 use parking_lot::Mutex;
 use serde_json::Value;
 
@@ -163,6 +163,15 @@ impl AnswerRuns {
             return Err(running);
         }
         let config = self.parts.config.get().await?.config;
+        let name = config
+            .planning
+            .profile
+            .as_deref()
+            .unwrap_or(&config.default_profile);
+        let profile = config.profile(name).ok_or_else(|| profile_unknown(name))?;
+        if let Some(reason) = codex_hold(&config, name, &[]) {
+            return Err(super::control::codex_unavailable(reason));
+        }
         let chosen = match self
             .parts
             .picker
@@ -174,12 +183,6 @@ impl AnswerRuns {
                 return Err(super::control::no_account_free(reason));
             }
         };
-        let name = config
-            .planning
-            .profile
-            .as_deref()
-            .unwrap_or(&config.default_profile);
-        let profile = config.profile(name).ok_or_else(|| profile_unknown(name))?;
         let account = self.parts.accounts.get(chosen.account).await?;
         let id = self.parts.runs.next_id();
         let run_id = id.to_string();

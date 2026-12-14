@@ -812,6 +812,28 @@ async fn no_free_account_is_a_conflict_and_leaves_no_run() {
 }
 
 #[tokio::test]
+async fn a_codex_profile_is_refused_before_an_account_is_picked() {
+    let fx = fixture().await;
+    let view = fx.config.get().await.unwrap();
+    let mut config = view.config;
+    let name = config.default_profile.clone();
+    for profile in &mut config.profiles {
+        if profile.name == name {
+            profile.agent = nullradix_domain::AgentKind::Codex;
+            profile.model = None;
+            profile.effort = None;
+        }
+    }
+    fx.config.update(config, view.version, None).await.unwrap();
+    // no account is free either; the Codex hold comes first
+    fx.no_default_account().await;
+    let error = fx.start().await.unwrap_err();
+    assert_eq!(code(&error), (ErrorKind::Conflict, "codex-unavailable"));
+    assert_eq!(fx.runs.list(10).await.unwrap(), Vec::new());
+    assert!(fx.runner.specs.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn the_board_and_the_document_are_checked_before_a_run_starts() {
     let fx = fixture().await;
     for path in [
@@ -1080,6 +1102,8 @@ async fn runs_that_are_no_question_drafts_are_not_found_and_their_label_is_kept(
         profile: RunProfile {
             id: None,
             name: String::from("medium"),
+            agent: nullradix_domain::AgentKind::Claude,
+            fallback_from: None,
             model: None,
             effort: None,
             max_turns: 1,
