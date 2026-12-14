@@ -230,6 +230,15 @@ pub struct ClaudeSettings {
     pub git_bash_path: Option<String>,
 }
 
+/// Longest Codex command, in characters.
+pub const CODEX_COMMAND_MAX: usize = 400;
+/// Longest Codex model name, in characters.
+pub const CODEX_MODEL_MAX: usize = 100;
+/// Most extra arguments of the Codex command.
+pub const CODEX_EXTRA_ARGS_MAX: usize = 50;
+/// Longest extra argument of the Codex command, in characters.
+pub const CODEX_EXTRA_ARG_MAX: usize = 2000;
+
 /// How the dispatcher calls Codex and the model and effort it uses without a profile's own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexSettings {

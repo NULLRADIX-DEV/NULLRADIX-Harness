@@ -418,6 +418,8 @@ mod tests {
             profile: crate::RunProfile {
                 id: None,
                 name: String::from("medium"),
+                agent: crate::AgentKind::Claude,
+                fallback_from: None,
                 model: Some(String::from("opus")),
                 effort: None,
                 max_turns: 80,

@@ -1219,6 +1219,8 @@ mod tests {
             "claude.permissionMode" => config["claude"]["permissionMode"] = json!("plan"),
             "claude.allowedTools" => config["claude"]["allowedTools"] = json!(["Read"]),
             "claude.gitBashPath" => config["claude"]["gitBashPath"] = json!("C:/bash.exe"),
+            "codex.command" => config["codex"]["command"] = json!("/opt/codex"),
+            "codex.extraArgs" => config["codex"]["extraArgs"] = json!(["--x"]),
             "worktreeSetup" => {
                 config["worktreeSetup"] = json!([{ "cwd": ".", "run": "npm ci" }]);
             }
@@ -1230,12 +1232,14 @@ mod tests {
         json!({ "version": view["version"], "config": config })
     }
 
-    const COMMAND_FIELDS: [&str; 7] = [
+    const COMMAND_FIELDS: [&str; 9] = [
         "claude.command",
         "claude.extraArgs",
         "claude.permissionMode",
         "claude.allowedTools",
         "claude.gitBashPath",
+        "codex.command",
+        "codex.extraArgs",
         "worktreeSetup",
         "checks",
     ];

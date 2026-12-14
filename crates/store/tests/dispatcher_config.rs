@@ -10,9 +10,9 @@ use nullradix_app::{
     AppError, ChangeFeed, ChangeOp, ChangeSignal, Entity, ErrorKind, SystemClock, UuidV7Generator,
 };
 use nullradix_domain::{
-    Account, AccountName, AccountSlug, ConfigDir, DispatcherConfig, Id, JoinWorktrees,
-    MergeStrategy, PromptKind, RuleCondition, TimeWindow, Version, WorktreeSetupStep,
-    default_template,
+    Account, AccountName, AccountSlug, AgentKind, CodexSettings, ConfigDir, DispatcherConfig, Id,
+    JoinWorktrees, MergeStrategy, PromptKind, RuleCondition, TimeWindow, Version,
+    WorktreeSetupStep, default_template,
 };
 use nullradix_store::Store;
 use uuid::Uuid;
@@ -735,4 +735,147 @@ async fn a_profile_named_like_a_renamed_rows_hex_id_is_kept() {
     let after = f.current().await;
     assert!(after.profiles.iter().any(|p| p.name == hex));
     assert!(after.profiles.iter().any(|p| p.name == "tiny"));
+}
+
+fn codex_profile(draft: &DispatcherConfig, name: &str) -> nullradix_domain::Profile {
+    let mut profile = draft.profiles[0].clone();
+    profile.id = None;
+    name.clone_into(&mut profile.name);
+    profile.agent = AgentKind::Codex;
+    profile.model = Some(String::from("gpt-6.2-sol"));
+    profile.effort = Some(String::from("max"));
+    profile
+}
+
+#[tokio::test]
+async fn agents_fallbacks_and_codex_settings_round_trip() {
+    let f = fixture().await;
+    let mut draft = f.current().await;
+    draft.profiles.push(codex_profile(&draft, "codex-small"));
+    draft.profiles[0].fallback = Some(String::from("codex-small"));
+    draft.codex = CodexSettings {
+        command: String::from("/opt/codex"),
+        model: Some(String::from("gpt-6.2-sol")),
+        effort: Some(String::from("high")),
+        extra_args: vec![String::from("--add-dir"), String::from("../x")],
+    };
+    let saved = f
+        .config
+        .update(draft.clone(), Version::INITIAL, None)
+        .await
+        .unwrap();
+    let read = f.current().await;
+    assert_eq!(read.clone().without_ids(), draft.clone().without_ids());
+    assert_eq!(read.profiles[3].agent, AgentKind::Codex);
+    assert_eq!(read.profiles[0].fallback.as_deref(), Some("codex-small"));
+    assert_eq!(read.codex.extra_args, ["--add-dir", "../x"]);
+    assert_eq!(saved.hash, draft.fingerprint().hash);
+    assert_ne!(saved.hash, DispatcherConfig::default().fingerprint().hash);
+}
+
+#[tokio::test]
+async fn removing_a_fallback_profile_with_its_link_keeps_the_other_profiles() {
+    let f = fixture().await;
+    let mut draft = f.current().await;
+    draft.profiles.push(codex_profile(&draft, "codex-small"));
+    draft.profiles[0].fallback = Some(String::from("codex-small"));
+    let view = f
+        .config
+        .update(draft, Version::INITIAL, None)
+        .await
+        .unwrap();
+    let mut draft = view.config.clone();
+    draft.profiles.pop();
+    draft.profiles[0].fallback = None;
+    f.config.update(draft, view.version, None).await.unwrap();
+    let read = f.current().await;
+    assert_eq!(read.profiles.len(), 3);
+    assert!(
+        read.profiles
+            .iter()
+            .all(|profile| profile.fallback.is_none())
+    );
+}
+
+#[tokio::test]
+async fn only_the_agent_or_only_the_fallback_of_a_profile_changes_the_stored_hash() {
+    let f = fixture().await;
+    let mut draft = f.current().await;
+    let mut alt = draft.profiles[0].clone();
+    alt.id = None;
+    alt.name = String::from("alt");
+    alt.model = None;
+    draft.profiles.push(alt);
+    let mut hashes = Vec::new();
+    let mut version = Version::INITIAL;
+    for step in 0..3 {
+        match step {
+            1 => draft.profiles[3].agent = AgentKind::Codex,
+            2 => draft.profiles[3].fallback = Some(String::from("small")),
+            _ => {}
+        }
+        let view = f.config.update(draft.clone(), version, None).await.unwrap();
+        assert_eq!(view.hash, f.stored_hash().await);
+        hashes.push(view.hash);
+        version = view.version;
+    }
+    hashes.sort();
+    hashes.dedup();
+    assert_eq!(hashes.len(), 3);
+}
+
+#[tokio::test]
+async fn the_codex_command_and_arguments_need_the_step_up_but_the_model_does_not() {
+    use nullradix_app::auth::CommandRefusal;
+    let f = fixture().await;
+    let mut draft = f.current().await;
+    draft.codex.model = Some(String::from("gpt-6.2-sol"));
+    draft.codex.effort = Some(String::from("high"));
+    let view = f
+        .config
+        .update(draft, Version::INITIAL, Some(CommandRefusal::NeedsStepUp))
+        .await
+        .unwrap();
+    assert_eq!(view.version, Version::from_stored(2));
+    let mut command = view.config.clone();
+    command.codex.command = String::from("/opt/codex");
+    let mut args = view.config.clone();
+    args.codex.extra_args = vec![String::from("--x")];
+    for (field, draft) in [("codex.command", command), ("codex.extraArgs", args)] {
+        for refusal in [CommandRefusal::NeedsStepUp, CommandRefusal::NeedsPerson] {
+            let error = f
+                .config
+                .update(draft.clone(), view.version, Some(refusal))
+                .await
+                .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Forbidden);
+            assert_eq!(fields(&error), [field]);
+        }
+        assert_eq!(f.current().await.codex, view.config.codex);
+    }
+}
+
+#[tokio::test]
+async fn renaming_a_fallback_target_in_the_same_save_keeps_the_link_to_its_row() {
+    let f = fixture().await;
+    let mut draft = f.current().await;
+    draft.profiles[1].fallback = Some(String::from("small"));
+    let view = f
+        .config
+        .update(draft, Version::INITIAL, None)
+        .await
+        .unwrap();
+    let small = view.config.profiles[0].id;
+
+    let mut draft = view.config.clone();
+    draft.profiles[0].name = String::from("tiny");
+    draft.ladder[0] = String::from("tiny");
+    draft.rules[0].profile = String::from("tiny");
+    draft.profiles[1].fallback = Some(String::from("tiny"));
+    f.config.update(draft, view.version, None).await.unwrap();
+
+    let after = f.current().await;
+    assert_eq!(after.profiles[0].id, small);
+    assert_eq!(after.profiles[0].name, "tiny");
+    assert_eq!(after.profiles[1].fallback.as_deref(), Some("tiny"));
 }

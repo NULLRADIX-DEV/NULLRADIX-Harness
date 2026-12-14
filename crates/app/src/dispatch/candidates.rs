@@ -153,6 +153,7 @@ impl Candidates {
                     assignee: record.assignee.as_deref(),
                     needs_planning: record.needs_planning,
                     labels: &record.labels,
+                    priority: record.priority,
                     plan: &record.plan,
                     handbook: &record.handbook,
                     acceptance: &record.acceptance,

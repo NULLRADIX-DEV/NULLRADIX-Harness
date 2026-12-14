@@ -329,7 +329,9 @@
               "configHash": "b0c2ab5e3fb4c2da",
               "kind": "work",
               "profile": {
+                "agent": "claude",
                 "effort": "max",
+                "fallbackFrom": null,
                 "id": "<ID-8>",
                 "maxTurns": 150,
                 "model": "opus",
@@ -391,7 +393,9 @@
               "configHash": "b0c2ab5e3fb4c2da",
               "kind": "work",
               "profile": {
+                "agent": "claude",
                 "effort": "max",
+                "fallbackFrom": null,
                 "id": "<ID-8>",
                 "maxTurns": 150,
                 "model": "opus",
@@ -453,7 +457,9 @@
               "configHash": "b0c2ab5e3fb4c2da",
               "kind": "work",
               "profile": {
+                "agent": "claude",
                 "effort": "high",
+                "fallbackFrom": null,
                 "id": "<ID-11>",
                 "maxTurns": 80,
                 "model": "opus",

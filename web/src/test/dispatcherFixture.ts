@@ -33,9 +33,12 @@ export function defaultConfig(): DispatcherConfig {
       extraArgs: [],
       gitBashPath: null,
     },
+    codex: { command: 'codex', model: 'default', effort: null, extraArgs: [] },
     profiles: [
       {
         name: 'small',
+        agent: 'claude',
+        fallback: null,
         model: 'sonnet',
         effort: 'high',
         maxTurns: 40,
@@ -44,6 +47,8 @@ export function defaultConfig(): DispatcherConfig {
       },
       {
         name: 'medium',
+        agent: 'claude',
+        fallback: null,
         model: 'opus',
         effort: 'high',
         maxTurns: 80,
@@ -52,6 +57,8 @@ export function defaultConfig(): DispatcherConfig {
       },
       {
         name: 'large',
+        agent: 'claude',
+        fallback: null,
         model: 'opus',
         effort: 'max',
         maxTurns: 150,

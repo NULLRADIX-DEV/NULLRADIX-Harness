@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use nullradix_domain::{
     ActorKind, DispatchOutcome, IdleReason, LabelOverrides, MergePhase, ProfileChoice,
     ReportComment, Run, RunKind, RunStatus, RunTrigger, SystemMarker, TicketStatus, choose_profile,
-    escalate, failed_attempts, hold_files, label_overrides, merge_session_choice,
+    codex_hold, escalate, failed_attempts, hold_files, label_overrides, merge_session_choice,
     merge_session_limit, previous_attempts, run_agent, session_failed_note, session_started_note,
 };
 
@@ -217,6 +217,9 @@ impl MergeAll {
         );
         let autopilot = config.autopilot_applies(&record.labels);
         let choice = merge_session_choice(config, base.clone(), session, autopilot);
+        if let Some(reason) = codex_hold(config, &choice.profile, &record.labels) {
+            return Err(crate::dispatch::control::codex_unavailable(reason));
+        }
         // a profile the session replaced takes no label override with it
         let overrides = if choice.profile == base.profile {
             label_overrides(

@@ -91,6 +91,33 @@ impl From<AccountStrategyDto> for AccountStrategy {
     }
 }
 
+/// The coding agent CLI that runs a ticket.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum AgentKindDto {
+    #[default]
+    Claude,
+    Codex,
+}
+
+impl From<AgentKind> for AgentKindDto {
+    fn from(value: AgentKind) -> Self {
+        match value {
+            AgentKind::Claude => Self::Claude,
+            AgentKind::Codex => Self::Codex,
+        }
+    }
+}
+
+impl From<AgentKindDto> for AgentKind {
+    fn from(value: AgentKindDto) -> Self {
+        match value {
+            AgentKindDto::Claude => Self::Claude,
+            AgentKindDto::Codex => Self::Codex,
+        }
+    }
+}
+
 /// Local time window for starting new runs; `to` before `from` wraps past midnight.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -176,13 +203,31 @@ pub struct ClaudeSettingsDto {
     pub git_bash_path: Option<String>,
 }
 
-/// Model, effort and limits of a run; the order of profiles is the escalation order.
+/// How the dispatcher calls Codex and the model and effort it uses without a profile's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodexSettingsDto {
+    /// `codex` or a full path.
+    pub command: String,
+    /// `default`, or a model name such as `gpt-6.2-sol`.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub extra_args: Vec<String>,
+}
+
+/// Agent, model, effort and limits of a run; the order of profiles is the escalation order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProfileDto {
     /// Stable id of a stored profile; leave it out for a new one.
     pub id: Option<Uuid>,
     pub name: String,
+    /// The agent that runs with this profile; `claude` when left out.
+    #[serde(default)]
+    pub agent: AgentKindDto,
+    /// Name of the profile a run starts with when every account of this one is out.
+    #[serde(default)]
+    pub fallback: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub max_turns: i64,
@@ -286,6 +331,9 @@ pub struct DispatcherConfigDto {
     /// Run in order after a work run finished its ticket, before the review or the merge.
     pub checks: Vec<CheckStepDto>,
     pub claude: ClaudeSettingsDto,
+    /// The defaults of Codex runs; the default settings when left out.
+    #[serde(default = "default_codex")]
+    pub codex: CodexSettingsDto,
     /// In escalation order, cheapest first.
     pub profiles: Vec<ProfileDto>,
     pub default_profile: String,
@@ -375,11 +423,39 @@ impl From<ClaudeSettingsDto> for ClaudeSettings {
     }
 }
 
+impl From<CodexSettings> for CodexSettingsDto {
+    fn from(codex: CodexSettings) -> Self {
+        Self {
+            command: codex.command,
+            model: codex.model,
+            effort: codex.effort,
+            extra_args: codex.extra_args,
+        }
+    }
+}
+
+impl From<CodexSettingsDto> for CodexSettings {
+    fn from(codex: CodexSettingsDto) -> Self {
+        Self {
+            command: codex.command,
+            model: codex.model,
+            effort: codex.effort,
+            extra_args: codex.extra_args,
+        }
+    }
+}
+
+fn default_codex() -> CodexSettingsDto {
+    CodexSettings::default().into()
+}
+
 impl From<Profile> for ProfileDto {
     fn from(profile: Profile) -> Self {
         Self {
             id: profile.id,
             name: profile.name,
+            agent: profile.agent.into(),
+            fallback: profile.fallback,
             model: profile.model,
             effort: profile.effort,
             max_turns: profile.max_turns,
@@ -399,8 +475,8 @@ impl From<ProfileDto> for Profile {
             max_turns: profile.max_turns,
             timeout_minutes: profile.timeout_minutes,
             accounts: profile.accounts,
-            agent: AgentKind::Claude,
-            fallback: None,
+            agent: profile.agent.into(),
+            fallback: profile.fallback,
             thinking: Thinking::Default,
         }
     }
@@ -471,6 +547,7 @@ impl From<DispatcherConfig> for DispatcherConfigDto {
             worktree_setup_timeout_minutes: config.worktree_setup_timeout_minutes,
             checks: config.checks.into_iter().map(Into::into).collect(),
             claude: config.claude.into(),
+            codex: config.codex.into(),
             profiles: config.profiles.into_iter().map(Into::into).collect(),
             default_profile: config.default_profile,
             rules: config.rules.into_iter().map(Into::into).collect(),
@@ -537,7 +614,7 @@ impl From<DispatcherConfigDto> for DispatcherConfig {
             worktree_setup_timeout_minutes: config.worktree_setup_timeout_minutes,
             checks: config.checks.into_iter().map(Into::into).collect(),
             claude: config.claude.into(),
-            codex: CodexSettings::default(),
+            codex: config.codex.into(),
             profiles: config.profiles.into_iter().map(Into::into).collect(),
             default_profile: config.default_profile,
             rules: config.rules.into_iter().map(Into::into).collect(),
@@ -798,6 +875,84 @@ mod tests {
         assert_eq!(problem["errors"][0]["field"], "profiles[0].accounts[0]");
         let message = problem["errors"][0]["message"].as_str().unwrap();
         assert!(message.contains("is a codex account"), "{message}");
+        assert_eq!(get(&api).await["version"], 1);
+    }
+
+    #[tokio::test]
+    async fn shows_the_agent_fallback_and_codex_settings_and_saves_them() {
+        let api = test_api().await;
+        let view = get(&api).await;
+        let config = &view["config"];
+        assert_eq!(config["profiles"][0]["agent"], "claude");
+        assert_eq!(config["profiles"][0]["fallback"], serde_json::Value::Null);
+        assert_eq!(
+            config["codex"],
+            json!({ "command": "codex", "model": "default", "effort": null, "extraArgs": [] })
+        );
+
+        let mut config = config.clone();
+        config["profiles"].as_array_mut().unwrap().push(json!({
+            "name": "codex-small", "agent": "codex", "fallback": "small", "model": "gpt-6.2-sol",
+            "effort": "max", "maxTurns": 40, "timeoutMinutes": 45, "accounts": []
+        }));
+        config["codex"] = json!({
+            "command": "codex", "model": "gpt-6.2-sol", "effort": "high", "extraArgs": ["--x"]
+        });
+        let (status, refused) = put(&api, 1, &config).await;
+        assert_eq!(status, 403, "{refused}");
+        assert_eq!(refused["errors"][0]["field"], "codex.extraArgs");
+        config["codex"]["extraArgs"] = json!([]);
+        let (status, saved) = put(&api, 1, &config).await;
+        assert_eq!(status, 200, "{saved}");
+        let read = get(&api).await["config"].clone();
+        assert_eq!(read["profiles"][3]["agent"], "codex");
+        assert_eq!(read["profiles"][3]["fallback"], "small");
+        assert_eq!(read["codex"], config["codex"]);
+    }
+
+    #[tokio::test]
+    async fn a_body_without_agent_or_codex_means_claude_and_the_default_settings() {
+        let api = test_api().await;
+        let mut config = get(&api).await["config"].clone();
+        config.as_object_mut().unwrap().remove("codex");
+        config["profiles"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("agent");
+        config["profiles"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("fallback");
+        let (status, saved) = put(&api, 1, &config).await;
+        assert_eq!(status, 200, "{saved}");
+        assert_eq!(saved["version"], 1);
+    }
+
+    #[tokio::test]
+    async fn refuses_codex_values_per_field() {
+        let api = test_api().await;
+        let mut config = get(&api).await["config"].clone();
+        config["profiles"][0]["agent"] = json!("codex");
+        config["profiles"][1]["agent"] = json!("opencode");
+        config["profiles"][2]["fallback"] = json!("large");
+        config["codex"]["model"] = json!("sonnet");
+        config["codex"]["extraArgs"] = json!(vec!["-x"; 51]);
+        let (status, problem) = put(&api, 1, &config).await;
+        assert_eq!(status, 422, "{problem}");
+        assert_eq!(problem["code"], "input-invalid");
+        config["profiles"][1]["agent"] = json!("claude");
+        let (status, problem) = put(&api, 1, &config).await;
+        assert_eq!(status, 422, "{problem}");
+        let fields: Vec<&str> = problem["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|error| error["field"].as_str().unwrap())
+            .collect();
+        assert!(fields.contains(&"profiles[0].model"), "{fields:?}");
+        assert!(fields.contains(&"profiles[2].fallback"), "{fields:?}");
+        assert!(fields.contains(&"codex.model"), "{fields:?}");
+        assert!(fields.contains(&"codex.extraArgs"), "{fields:?}");
         assert_eq!(get(&api).await["version"], 1);
     }
 

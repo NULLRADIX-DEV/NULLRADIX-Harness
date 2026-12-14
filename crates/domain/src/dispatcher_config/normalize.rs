@@ -6,7 +6,8 @@ use crate::{AccountSlug, AgentKind, TextError, required_text};
 use super::config::{DispatcherConfig, FALLBACK_PROFILE};
 use super::prompt_check::{missing_parts, size_problem, unknown_placeholders};
 use super::values::{
-    CHECK_COMMAND_MAX, CHECK_FOLDER_MAX, CHECK_STEPS_MAX, CHECK_TIMEOUT_MAX_MINUTES, CheckStep,
+    CHECK_COMMAND_MAX, CHECK_FOLDER_MAX, CHECK_STEPS_MAX, CHECK_TIMEOUT_MAX_MINUTES,
+    CODEX_COMMAND_MAX, CODEX_EXTRA_ARG_MAX, CODEX_EXTRA_ARGS_MAX, CODEX_MODEL_MAX, CheckStep,
     ClaudeSettings, CodexSettings, EFFORT_LEVELS, ESTIMATOR_TIMEOUT_MAX_MINUTES, EstimatorSettings,
     LevelProfiles, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES, PROFILE_NAME_MAX, Profile, PromptKind,
     Rule, Thinking, TimeWindow, WorktreeSetupStep,
@@ -112,7 +113,8 @@ fn codex_model_problem(model: &str) -> Option<String> {
             .strip_prefix(prefix)
             .is_some_and(|rest| !rest.is_empty())
     }) || matches!(model.as_bytes(), [b'o', digit, ..] if digit.is_ascii_digit());
-    (model != "default" && !(named && family)).then(|| {
+    let short = model.chars().count() <= CODEX_MODEL_MAX;
+    (model != "default" && !(named && family && short)).then(|| {
         format!(
             "unknown Codex model \"{model}\" (default, or a name such as gpt-..., o3 or codex-...)"
         )
@@ -188,7 +190,9 @@ fn model_and_effort(
 
 fn codex(settings: &mut CodexSettings, check: &mut Checker) {
     settings.command = trimmed(&settings.command).unwrap_or_else(|| String::from("codex"));
-    settings.model = trimmed_option(settings.model.as_deref());
+    // no model and "default" mean the same, so they share one spelling and one hash
+    settings.model =
+        trimmed_option(settings.model.as_deref()).or_else(|| Some(String::from("default")));
     settings.effort = trimmed_option(settings.effort.as_deref());
     model_and_effort(
         "codex",
@@ -197,6 +201,27 @@ fn codex(settings: &mut CodexSettings, check: &mut Checker) {
         false,
         check,
     );
+    if settings.command.chars().count() > CODEX_COMMAND_MAX {
+        check.add(
+            "codex.command",
+            format!("is longer than {CODEX_COMMAND_MAX} characters"),
+        );
+    }
+    if settings.extra_args.len() > CODEX_EXTRA_ARGS_MAX {
+        check.add(
+            "codex.extraArgs",
+            format!("holds at most {CODEX_EXTRA_ARGS_MAX} arguments"),
+        );
+    } else if let Some(at) = settings
+        .extra_args
+        .iter()
+        .position(|arg| arg.chars().count() > CODEX_EXTRA_ARG_MAX)
+    {
+        check.add(
+            &format!("codex.extraArgs[{at}]"),
+            format!("is longer than {CODEX_EXTRA_ARG_MAX} characters"),
+        );
+    }
 }
 
 fn claude(settings: &mut ClaudeSettings, allow_fable: bool, check: &mut Checker) {
@@ -1461,6 +1486,52 @@ mod tests {
             config.profiles[0].model = Some(String::from("gpt-6.2-sol"));
         });
         assert!(config.normalized().is_ok());
+    }
+
+    #[test]
+    fn the_codex_settings_are_bounded_one_above_the_limit() {
+        let long_model = |len: usize| format!("gpt-{}", "x".repeat(len - 4));
+        let ok = changed(|config| {
+            config.codex.command = "c".repeat(CODEX_COMMAND_MAX);
+            config.codex.model = Some(long_model(CODEX_MODEL_MAX));
+            config.codex.extra_args = vec!["a".repeat(CODEX_EXTRA_ARG_MAX); CODEX_EXTRA_ARGS_MAX];
+        });
+        assert!(ok.normalized().is_ok());
+        let command = changed(|config| config.codex.command = "c".repeat(CODEX_COMMAND_MAX + 1));
+        assert_eq!(fields(command), ["codex.command"]);
+        let model = changed(|config| config.codex.model = Some(long_model(CODEX_MODEL_MAX + 1)));
+        assert_eq!(fields(model), ["codex.model"]);
+        let profile_model = changed(|config| {
+            config
+                .profiles
+                .push(codex_profile("cx", &long_model(CODEX_MODEL_MAX + 1)));
+        });
+        assert_eq!(fields(profile_model), ["profiles[3].model"]);
+        let many = changed(|config| {
+            config.codex.extra_args = vec![String::from("-x"); CODEX_EXTRA_ARGS_MAX + 1];
+        });
+        assert_eq!(fields(many), ["codex.extraArgs"]);
+        let long = changed(|config| {
+            config.codex.extra_args = vec![String::new(), "a".repeat(CODEX_EXTRA_ARG_MAX + 1)];
+        });
+        assert_eq!(fields(long), ["codex.extraArgs[1]"]);
+    }
+
+    #[test]
+    fn no_codex_model_and_default_are_one_setting_with_one_hash() {
+        let none = changed(|config| config.codex.model = None);
+        let blank = changed(|config| config.codex.model = Some(String::from("  ")));
+        let named = changed(|config| config.codex.model = Some(String::from("default")));
+        let none = none.normalized().unwrap();
+        assert_eq!(none.codex.model.as_deref(), Some("default"));
+        assert_eq!(
+            blank.normalized().unwrap().codex.model.as_deref(),
+            Some("default")
+        );
+        assert_eq!(
+            none.fingerprint().hash,
+            named.normalized().unwrap().fingerprint().hash
+        );
     }
 
     #[test]

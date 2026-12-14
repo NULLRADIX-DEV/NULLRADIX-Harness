@@ -77,12 +77,15 @@ struct ProfileRow {
     effort: Option<String>,
     max_turns: i64,
     timeout_minutes: i64,
+    agent: String,
+    fallback_profile_id: Option<Uuid>,
 }
 
 async fn profile_rows(connection: &mut SqliteConnection) -> Result<Vec<ProfileRow>, AppError> {
     sqlx::query_as!(
         ProfileRow,
-        r#"SELECT id AS "id: Uuid", name, model, effort, max_turns, timeout_minutes
+        r#"SELECT id AS "id: Uuid", name, model, effort, max_turns, timeout_minutes, agent,
+                  fallback_profile_id AS "fallback_profile_id: Uuid"
            FROM dispatch_profiles ORDER BY position, name"#
     )
     .fetch_all(connection)
@@ -103,25 +106,25 @@ async fn profiles(connection: &mut SqliteConnection) -> Result<(Vec<Profile>, Na
     let names = Names {
         by_id: rows.iter().map(|row| (row.id, row.name.clone())).collect(),
     };
-    let profiles = rows
-        .into_iter()
-        .map(|row| Profile {
+    let mut profiles = Vec::with_capacity(rows.len());
+    for row in rows {
+        profiles.push(Profile {
             id: Some(row.id),
             accounts: accounts
                 .iter()
                 .filter(|link| link.profile_id == row.id)
                 .map(|link| link.slug.clone())
                 .collect(),
+            fallback: names.optional(row.fallback_profile_id)?,
             name: row.name,
             model: row.model,
             effort: row.effort,
             max_turns: row.max_turns,
             timeout_minutes: row.timeout_minutes,
-            agent: AgentKind::Claude,
-            fallback: None,
+            agent: parsed::<AgentKind>(&row.agent, "profile agent")?,
             thinking: Thinking::Default,
-        })
-        .collect();
+        });
+    }
     Ok((profiles, names))
 }
 
@@ -233,6 +236,10 @@ struct SettingsRow {
     claude_extra_args: String,
     claude_use_subscription: i64,
     git_bash_path: Option<String>,
+    codex_command: String,
+    codex_model: Option<String>,
+    codex_effort: Option<String>,
+    codex_extra_args: String,
     default_profile_id: Uuid,
     escalate: i64,
     allow_fable: i64,
@@ -266,6 +273,7 @@ async fn settings_row(connection: &mut SqliteConnection) -> Result<SettingsRow, 
                   claude_command, claude_model, claude_effort, claude_max_turns,
                   claude_timeout_minutes, claude_permission_mode, claude_allowed_tools,
                   claude_extra_args, claude_use_subscription, git_bash_path,
+                  codex_command, codex_model, codex_effort, codex_extra_args,
                   default_profile_id AS "default_profile_id: Uuid", escalate, allow_fable,
                   research_auto, research_wip, research_max_per_day,
                   research_profile_id AS "research_profile_id: Uuid",
@@ -294,6 +302,15 @@ impl SettingsRow {
             use_subscription: self.claude_use_subscription != 0,
             extra_args: list(&self.claude_extra_args, "extra arguments")?,
             git_bash_path: self.git_bash_path.clone(),
+        })
+    }
+
+    fn codex(&self) -> Result<CodexSettings, StoreError> {
+        Ok(CodexSettings {
+            command: self.codex_command.clone(),
+            model: self.codex_model.clone(),
+            effort: self.codex_effort.clone(),
+            extra_args: list(&self.codex_extra_args, "codex extra arguments")?,
         })
     }
 
@@ -338,7 +355,7 @@ fn assemble(row: SettingsRow, lists: Lists, names: &Names) -> Result<StoredConfi
         worktree_setup_timeout_minutes: row.worktree_setup_timeout_min,
         checks: lists.checks,
         claude: row.claude()?,
-        codex: CodexSettings::default(),
+        codex: row.codex()?,
         profiles: lists.profiles,
         default_profile: names.name(row.default_profile_id)?,
         rules: lists.rules,
@@ -418,6 +435,7 @@ fn unknown_account(field: &str, slug: &str) -> Stop {
     })
 }
 
+// a fallback is held by name, so renaming a target bumps the version of its referrers too
 fn profile_changed(old: &Profile, new: &Profile) -> bool {
     old.name != new.name
         || old.model != new.model
@@ -425,6 +443,8 @@ fn profile_changed(old: &Profile, new: &Profile) -> bool {
         || old.max_turns != new.max_turns
         || old.timeout_minutes != new.timeout_minutes
         || old.accounts != new.accounts
+        || old.agent != new.agent
+        || old.fallback != new.fallback
 }
 
 /// The stored profile each draft profile stands for: by id, else by name.
@@ -485,18 +505,20 @@ async fn write_profiles(
             Some(row) => row.id.ok_or_else(|| corrupt("profile id"))?,
             None => ids.next_uuid(),
         };
+        let agent = profile.agent.as_str();
         if let Some(row) = found {
             let bump = i64::from(profile_changed(row, profile));
             sqlx::query!(
                 "UPDATE dispatch_profiles
                  SET name = ?, model = ?, effort = ?, max_turns = ?, timeout_minutes = ?,
-                     position = ?, version = version + ?
+                     agent = ?, position = ?, version = version + ?
                  WHERE id = ?",
                 profile.name,
                 profile.model,
                 profile.effort,
                 profile.max_turns,
                 profile.timeout_minutes,
+                agent,
                 position,
                 bump,
                 id,
@@ -507,14 +529,15 @@ async fn write_profiles(
         } else {
             sqlx::query!(
                 "INSERT INTO dispatch_profiles
-                   (id, name, model, effort, max_turns, timeout_minutes, position)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+                   (id, name, model, effort, max_turns, timeout_minutes, agent, position)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 id,
                 profile.name,
                 profile.model,
                 profile.effort,
                 profile.max_turns,
                 profile.timeout_minutes,
+                agent,
                 position,
             )
             .execute(&mut *connection)
@@ -523,7 +546,33 @@ async fn write_profiles(
         }
         by_name.insert(profile.name.clone(), id);
     }
+    write_fallbacks(connection, config, &by_name).await?;
     Ok(by_name)
+}
+
+/// Links each profile to its fallback once every profile row exists.
+async fn write_fallbacks(
+    connection: &mut SqliteConnection,
+    config: &DispatcherConfig,
+    ids: &HashMap<String, Uuid>,
+) -> Result<(), AppError> {
+    for profile in &config.profiles {
+        let id = id_of(ids, &profile.name)?;
+        let fallback = profile
+            .fallback
+            .as_deref()
+            .map(|name| id_of(ids, name))
+            .transpose()?;
+        sqlx::query!(
+            "UPDATE dispatch_profiles SET fallback_profile_id = ? WHERE id = ?",
+            fallback,
+            id,
+        )
+        .execute(&mut *connection)
+        .await
+        .map_err(database)?;
+    }
+    Ok(())
 }
 
 async fn remove_other_profiles(
@@ -799,6 +848,8 @@ async fn write_settings(
     });
     let allowed_tools = json(&claude.allowed_tools)?;
     let extra_args = json(&claude.extra_args)?;
+    let codex = &config.codex;
+    let codex_extra_args = json(&codex.extra_args)?;
     let profile_id = |name: &str| profiles.get(name).copied();
     let default_profile = profile_id(&config.default_profile);
     let research_profile = config.research.profile.as_deref().and_then(profile_id);
@@ -812,6 +863,7 @@ async fn write_settings(
            claude_command = ?, claude_model = ?, claude_effort = ?, claude_max_turns = ?,
            claude_timeout_minutes = ?, claude_permission_mode = ?, claude_allowed_tools = ?,
            claude_extra_args = ?, claude_use_subscription = ?, git_bash_path = ?,
+           codex_command = ?, codex_model = ?, codex_effort = ?, codex_extra_args = ?,
            default_profile_id = ?, escalate = ?, allow_fable = ?, research_auto = ?,
            research_wip = ?, research_max_per_day = ?, research_profile_id = ?,
            planning_auto = ?, planning_wip = ?, planning_acceptance = ?, planning_profile_id = ?,
@@ -845,6 +897,10 @@ async fn write_settings(
         extra_args,
         flag(claude.use_subscription),
         claude.git_bash_path,
+        codex.command,
+        codex.model,
+        codex.effort,
+        codex_extra_args,
         default_profile,
         flag(config.escalate),
         flag(config.allow_fable),
@@ -1062,6 +1118,8 @@ mod tests {
     #[tokio::test]
     async fn the_schema_guards_profiles_rules_and_templates() {
         assert!(refused("UPDATE dispatch_profiles SET max_turns = 0").await);
+        assert!(refused("UPDATE dispatch_profiles SET agent = 'opencode'").await);
+        assert!(!refused("UPDATE dispatch_profiles SET agent = 'codex'").await);
         assert!(refused("UPDATE dispatch_profiles SET name = 'small' WHERE name = 'large'").await);
         assert!(refused("DELETE FROM dispatch_profiles WHERE name = 'medium'").await);
         assert!(refused("UPDATE dispatch_rules SET when_labels = NULL WHERE position = 1").await);
@@ -1135,6 +1193,55 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(rules_after, rules_before[..3]);
+    }
+
+    async fn save_next(store: &Store, config: &DispatcherConfig, expected: i64) {
+        let ids = nullradix_app::UuidV7Generator;
+        let fingerprint = config.fingerprint();
+        let save = ConfigSave {
+            config,
+            fingerprint: &fingerprint,
+            expected: Version::from_stored(expected),
+            at: Timestamp::from_millis(5),
+            ids: &ids,
+        };
+        assert!(matches!(
+            store.save(&save).await.unwrap(),
+            SaveOutcome::Saved(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_profile_version_moves_when_only_its_agent_or_fallback_changes() {
+        let store = Store::in_memory().await.unwrap();
+        let versions = || async {
+            sqlx::query_as::<_, (String, i64, String, Option<Uuid>)>(
+                "SELECT name, version, agent, fallback_profile_id FROM dispatch_profiles
+                 ORDER BY name",
+            )
+            .fetch_all(&store.writer)
+            .await
+            .unwrap()
+        };
+        let mut config = DispatcherConfig::default();
+        config.profiles[0].fallback = Some(String::from("large"));
+        save_next(&store, &config, 1).await;
+        let after = versions().await;
+        let small = after.iter().find(|row| row.0 == "small").unwrap();
+        assert_eq!((small.1, small.2.as_str()), (2, "claude"));
+        assert!(small.3.is_some());
+        assert!(
+            after
+                .iter()
+                .filter(|row| row.0 != "small")
+                .all(|row| row.1 == 1)
+        );
+
+        config.profiles[0].agent = AgentKind::Codex;
+        save_next(&store, &config, 2).await;
+        let small = versions().await.into_iter().find(|row| row.0 == "small");
+        let small = small.unwrap();
+        assert_eq!((small.1, small.2.as_str()), (3, "codex"));
     }
 
     #[tokio::test]

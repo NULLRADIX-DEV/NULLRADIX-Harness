@@ -54,6 +54,11 @@ pub(super) fn budget_reached(reason: String) -> AppError {
     AppError::conflict("budget-reached", reason)
 }
 
+/// The refusal of a start on a Codex profile, which cannot run until A1 S6 lands.
+pub(super) fn codex_unavailable(reason: String) -> AppError {
+    AppError::conflict("codex-unavailable", reason)
+}
+
 /// The refusal of a start when no Claude account is free; `reason` is the text of the choice.
 pub(super) fn no_account_free(reason: String) -> AppError {
     AppError::conflict("dispatch-no-account", reason)
@@ -321,6 +326,7 @@ impl DispatcherService {
             StartOutcome::FolderBusy(reason) => Err(AppError::conflict("work-folder-busy", reason)),
             StartOutcome::WaitsForAccount(reason) => Err(no_account_free(reason)),
             StartOutcome::BudgetReached(reason) => Err(budget_reached(reason)),
+            StartOutcome::CodexHeld(reason) => Err(codex_unavailable(reason)),
             StartOutcome::Conflict(reason) => {
                 Err(AppError::conflict("work-start-conflict", reason))
             }
@@ -520,10 +526,16 @@ impl DispatcherService {
         let mut tickets = Vec::new();
         let context = self.accounts.load(None, PickMode::Preview).await?;
         for candidate in self.candidates.scan(&config, board).await? {
-            let (reason, ready) = match &candidate.not_ready {
-                Some(reason) => (reason.to_string(), false),
+            // the ladder lifted the ticket onto a Codex profile at its last start
+            let lifted = self.starter.codex_held(
+                &candidate.key().to_string(),
+                candidate.ticket().record().version,
+            );
+            let (reason, ready) = match (&candidate.not_ready, lifted) {
+                (Some(reason), _) => (reason.to_string(), false),
+                (None, Some(held)) => (held, false),
                 // with no account free the ticket waits without taking a place
-                None => match self
+                (None, None) => match self
                     .waits_for_account(&context, &config, &candidate)
                     .await?
                 {

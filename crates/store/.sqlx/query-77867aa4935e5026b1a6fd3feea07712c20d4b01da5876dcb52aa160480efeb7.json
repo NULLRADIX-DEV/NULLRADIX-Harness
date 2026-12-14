@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE dispatch_profiles SET fallback_profile_id = ? WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "77867aa4935e5026b1a6fd3feea07712c20d4b01da5876dcb52aa160480efeb7"
+}

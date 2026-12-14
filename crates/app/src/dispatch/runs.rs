@@ -7,7 +7,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nullradix_domain::{
     CheckReport, DeniedTool, DispatchRun, Id, LabelOverrides, Profile, QuestionKey, Run, RunKind,
-    RunProfile, RunTrigger, TicketKey,
+    RunProfile, RunTrigger, TicketKey, codex_hold,
 };
 use tokio::sync::Semaphore;
 use uuid::Uuid;
@@ -146,6 +146,8 @@ fn run_profile(config: &nullradix_domain::DispatcherConfig, profile: &Profile) -
     RunProfile {
         id: profile.id,
         name: profile.name.clone(),
+        agent: profile.agent,
+        fallback_from: None,
         model: effective_model(&config.claude, profile),
         effort: effective_effort(&config.claude, profile),
         max_turns: u32::try_from(profile.max_turns).unwrap_or(u32::MAX),
@@ -217,6 +219,10 @@ impl DispatchRuns {
             profile.effort = Some(effort.clone());
         }
         let profile = &profile;
+        // the backstop of dispatch runs: a Codex profile never runs as Claude
+        if let Some(reason) = codex_hold(&view.config, &profile.name, &[]) {
+            return Err(super::control::codex_unavailable(reason));
+        }
         let account = match request.account {
             Some(id) => Some(self.accounts.get(id).await?),
             None => None,

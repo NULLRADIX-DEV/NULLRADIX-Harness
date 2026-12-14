@@ -1024,6 +1024,8 @@ async fn runs_that_are_no_drafts_are_not_found() {
         profile: RunProfile {
             id: None,
             name: String::from("medium"),
+            agent: nullradix_domain::AgentKind::Claude,
+            fallback_from: None,
             model: None,
             effort: None,
             max_turns: 1,

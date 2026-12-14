@@ -320,6 +320,10 @@ impl ResearchRuns {
             .await?
             .ok_or_else(|| no_repo(&record.key))?;
         let choice = Self::choice(config, attempt);
+        // before any pick or worktree: every retry would repeat their side effects
+        if let Some(reason) = nullradix_domain::codex_hold(config, &choice.profile, &[]) {
+            return Err(super::control::codex_unavailable(reason));
+        }
         let chosen = match self
             .parts
             .accounts
@@ -984,8 +988,13 @@ impl ResearchRuns {
             }
             // a held project leaves its question for later and the others go on
             Err(error) if error.code() == "budget-reached" => Ok(None),
-            // a busy account or a pause ends the round without blaming anything
-            Err(error) if matches!(error.code(), "dispatch-paused" | "dispatch-no-account") => {
+            // a busy account, a pause or a Codex hold ends the round without blaming anything
+            Err(error)
+                if matches!(
+                    error.code(),
+                    "dispatch-paused" | "dispatch-no-account" | "codex-unavailable"
+                ) =>
+            {
                 Err(error)
             }
             Err(error) => {

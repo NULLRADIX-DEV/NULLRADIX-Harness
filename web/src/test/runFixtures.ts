@@ -24,6 +24,8 @@ export function dispatchRun(overrides: Partial<Run> = {}): Run {
       profile: {
         id: null,
         name: 'standard',
+        agent: 'claude',
+        fallbackFrom: null,
         model: 'claude-sonnet-5',
         effort: 'high',
         maxTurns: 40,

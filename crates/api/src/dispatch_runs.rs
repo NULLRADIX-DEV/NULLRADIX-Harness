@@ -19,6 +19,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::auth::{AgentContext, require_person, require_token};
+use crate::dispatcher_config::AgentKindDto;
 use crate::run_log::json_page;
 use crate::runs::{RunDto, RunPath};
 use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
@@ -168,6 +169,10 @@ pub struct RunProfileDto {
     /// Gone when the profile was deleted since.
     pub id: Option<Uuid>,
     pub name: String,
+    /// The agent kind the run was started with, not the worker name in `agent` of the run.
+    pub agent: AgentKindDto,
+    /// Name of the profile this run replaced because every account of its agent was out.
+    pub fallback_from: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub max_turns: u32,
@@ -179,6 +184,8 @@ impl From<RunProfile> for RunProfileDto {
         Self {
             id: profile.id,
             name: profile.name,
+            agent: profile.agent.into(),
+            fallback_from: profile.fallback_from,
             model: profile.model,
             effort: profile.effort,
             max_turns: profile.max_turns,
@@ -708,6 +715,7 @@ pub struct StartDispatchRunBody {
         (status = 401, body = Problem),
         (status = 403, description = "Browser sessions cannot start runs", body = Problem),
         (status = 404, description = "The ticket or question does not exist", body = Problem),
+        (status = 409, description = "`codex-unavailable`: the profile runs Codex, which cannot run yet", body = Problem),
         (status = 422, body = Problem),
         (status = 503, description = "The runner could not start it", body = Problem),
     )
@@ -759,7 +767,7 @@ pub(crate) struct ResearchRunPath {
             headers(("Location" = String, description = "URL of the run"))),
         (status = 401, body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`research-running`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), or `dispatch-no-account` (no Claude account is free)", body = Problem),
+        (status = 409, description = "`research-running`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), or `codex-unavailable` (the profile runs Codex, which cannot run yet)", body = Problem),
         (status = 422, description = "The question is not open or has no board with a repository", body = Problem),
         (status = 503, description = "The runner could not start it", body = Problem),
     )
@@ -794,7 +802,7 @@ pub(crate) struct PlanRunPath {
             headers(("Location" = String, description = "URL of the run"))),
         (status = 401, body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`plan-running`, `plan-claimed`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), or `dispatch-no-account` (no Claude account is free)", body = Problem),
+        (status = 409, description = "`plan-running`, `plan-claimed`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), or `codex-unavailable` (the profile runs Codex, which cannot run yet)", body = Problem),
         (status = 422, description = "The ticket cannot be planned now: its status, an open question, another run or no board with a repository", body = Problem),
         (status = 503, description = "The runner could not start it", body = Problem),
     )
@@ -855,7 +863,7 @@ pub(crate) struct WorkRunPath {
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person`: tokens and agents may not start work by hand", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), `work-folder-busy` or `work-start-conflict`", body = Problem),
+        (status = 409, description = "`dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), `codex-unavailable` (the profile runs Codex, which cannot run yet), `work-folder-busy` or `work-start-conflict`", body = Problem),
         (status = 422, description = "`work-not-ready`: the ticket is not planned or lacks a plan, handbook or acceptance, or its board has no repository", body = Problem),
         (status = 503, description = "`work-start-failed`: the runner could not start it or the daemon shuts down", body = Problem),
     )
@@ -1094,6 +1102,40 @@ mod tests {
             ),
             (json!([]), json!(true), json!(false))
         );
+    }
+
+    #[tokio::test]
+    async fn a_codex_profile_starts_no_run_and_says_why() {
+        let api = test_api().await;
+        add_ticket(&api).await;
+        let (_, view) = get(&api, "/api/v1/dispatcher/config").await;
+        let mut config = view["config"].clone();
+        config["profiles"][0]["agent"] = json!("codex");
+        config["profiles"][0]["model"] = Value::Null;
+        config["profiles"][0]["effort"] = Value::Null;
+        let request = bearer(Request::put("/api/v1/dispatcher/config"), &api.token)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "version": view["version"], "config": config }).to_string(),
+            ))
+            .unwrap();
+        assert_eq!(send(&api.router, request).await.0, 200);
+        let cwd = std::env::temp_dir();
+        let body = json!({
+            "kind": "work", "subjectKey": "arc-1", "prompt": "Go.", "cwd": cwd, "profile": "small"
+        });
+        let (status, problem) = start(&api, &body).await;
+        assert_eq!(
+            (status, problem["code"].as_str()),
+            (409, Some("codex-unavailable"))
+        );
+        assert_eq!(
+            problem["detail"],
+            "profile small runs Codex - Codex runs are not available yet"
+        );
+        // nothing was recorded as a failed Claude run
+        let (_, list) = get(&api, "/api/v1/runs?ticketKey=ARC-0001").await;
+        assert_eq!(list["items"], json!([]));
     }
 
     #[tokio::test]

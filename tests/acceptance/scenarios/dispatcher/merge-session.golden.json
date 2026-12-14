@@ -683,7 +683,9 @@
               "configHash": "f9adb12e57054fd8",
               "kind": "merge",
               "profile": {
+                "agent": "claude",
                 "effort": "high",
+                "fallbackFrom": null,
                 "id": "<ID-17>",
                 "maxTurns": 80,
                 "model": "opus",
@@ -971,7 +973,9 @@
               "configHash": "f9adb12e57054fd8",
               "kind": "merge",
               "profile": {
+                "agent": "claude",
                 "effort": "high",
+                "fallbackFrom": null,
                 "id": "<ID-17>",
                 "maxTurns": 80,
                 "model": "opus",
