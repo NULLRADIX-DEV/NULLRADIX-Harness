@@ -25,8 +25,12 @@ fn add(slot: &mut Option<i64>, value: Option<i64>) {
 impl Tokens {
     fn add(&mut self, usage: Option<&Value>) {
         let token = |name: &str| count(usage.and_then(|usage| usage.get(name)));
-        add(&mut self.input, token("input_tokens"));
-        add(&mut self.cache_read, token("cached_input_tokens"));
+        let cached = token("cached_input_tokens");
+        // OpenAI input counts include the cached part; Claude's do not
+        let input =
+            token("input_tokens").map(|input| input.saturating_sub(cached.unwrap_or(0)).max(0));
+        add(&mut self.input, input);
+        add(&mut self.cache_read, cached);
         add(&mut self.cache_write, token("cache_write_input_tokens"));
         add(&mut self.output, token("output_tokens"));
     }
@@ -60,6 +64,8 @@ pub struct CodexStream {
     tokens: Tokens,
     model: Option<String>,
     // the last agent message of the turn running now
+    pending: Option<String>,
+    // the last agent message of the latest completed turn
     answer: Option<String>,
     // the kind of the failure the latest turn ended with
     failure: Option<&'static str>,
@@ -75,7 +81,9 @@ impl CodexStream {
     /// Names the model the run was asked for; the stream itself never learns it.
     #[must_use]
     pub fn with_model(mut self, model: Option<&str>) -> Self {
-        self.model = model.filter(|model| !model.is_empty()).map(str::to_owned);
+        self.model = model
+            .filter(|model| !model.is_empty() && *model != "default")
+            .map(str::to_owned);
         self
     }
 
@@ -98,11 +106,12 @@ impl CodexStream {
                     self.thread_id = text(object, "thread_id").map(str::to_owned);
                 }
             }
-            Some("turn.started") => self.answer = None,
+            Some("turn.started") => self.pending = None,
             Some("item.completed") => self.item(object.get("item")),
             Some("turn.completed") => {
                 self.turns += 1;
                 self.failure = None;
+                self.answer = self.pending.take();
                 self.tokens.add(object.get("usage"));
             }
             Some("turn.failed") => self.fail("turn_failed", message(object)),
@@ -116,20 +125,24 @@ impl CodexStream {
             return;
         };
         if text(item, "type") == Some("agent_message") {
-            self.answer = text(item, "text").map(str::to_owned);
+            self.pending = text(item, "text").map(str::to_owned);
         }
     }
 
     fn fail(&mut self, kind: &'static str, message: Option<&str>) {
         self.failure = Some(kind);
+        self.pending = None;
         if let Some(message) = message {
             self.stray.push(message);
         }
     }
 
-    /// The last agent message of the latest turn.
+    /// The last agent message of the latest completed turn; none after a failure.
     #[must_use]
     pub fn answer(&self) -> Option<String> {
+        if self.failure.is_some() {
+            return None;
+        }
         self.answer.clone()
     }
 
@@ -242,11 +255,19 @@ mod tests {
                 usage.cache_read_tokens,
                 usage.output_tokens
             ),
-            (Some(14404), Some(11136), Some(5))
+            (Some(3268), Some(11136), Some(5))
         );
         assert_eq!(usage.cache_write_tokens, Some(0));
         assert_eq!((usage.num_turns, usage.cost_usd), (Some(1), None));
         assert_eq!((usage.model, usage.models), (None, Vec::new()));
+    }
+
+    #[test]
+    fn the_default_model_is_not_named_as_a_model() {
+        let named = |model| run(MESSAGE).with_model(model).finish().usage.unwrap().model;
+        assert_eq!(named(Some("default")), None);
+        assert_eq!(named(Some("")), None);
+        assert_eq!(named(Some("gpt-6.2-sol")).as_deref(), Some("gpt-6.2-sol"));
     }
 
     #[test]
@@ -259,7 +280,7 @@ mod tests {
                 usage.cache_read_tokens,
                 usage.output_tokens
             ),
-            (Some(3000), Some(2100), Some(120))
+            (Some(900), Some(2100), Some(120))
         );
         assert_eq!(usage.num_turns, Some(2));
     }
@@ -274,11 +295,18 @@ mod tests {
         assert_eq!(run(TWO_TURNS).answer().as_deref(), Some("final answer"));
         let mut stream = run(TWO_TURNS);
         stream.feed(Pipe::Stdout, "{\"type\":\"turn.started\"}");
+        let half = r#"{"type":"item.completed","item":{"type":"agent_message","text":"half"}}"#;
+        stream.feed(Pipe::Stdout, half);
+        assert_eq!(stream.answer().as_deref(), Some("final answer"));
+        stream.feed(
+            Pipe::Stdout,
+            r#"{"type":"turn.failed","error":{"message":"x"}}"#,
+        );
         assert_eq!(stream.answer(), None);
     }
 
     #[test]
-    fn a_failed_turn_is_an_error_and_a_usage_limit_names_codex() {
+    fn a_failed_turn_is_an_error_that_classifies_as_usage_limit() {
         let output = run(TURN_FAILED).finish();
         assert!(output.is_error && !output.has_result);
         assert_eq!(output.subtype.as_deref(), Some("turn_failed"));
@@ -454,7 +482,7 @@ mod tests {
         let usage = output.usage.unwrap();
         assert_eq!(usage.model.as_deref(), Some("gpt-6.2-sol"));
         assert_eq!(usage.models.len(), 1);
-        assert_eq!(usage.models[0].input_tokens, Some(14404 + 36474));
+        assert_eq!(usage.models[0].input_tokens, Some(3268 + 10746));
     }
 
     #[test]
