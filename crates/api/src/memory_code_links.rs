@@ -48,6 +48,8 @@ pub struct MemoryCodeLinkDto {
     pub fingerprint: String,
     /// Since when the target has been gone from the code map.
     pub missing_at: Option<i64>,
+    /// When an index run last found the target changed.
+    pub changed_at: Option<i64>,
     pub created_at: i64,
 }
 
@@ -64,6 +66,7 @@ impl From<CodeLink> for MemoryCodeLinkDto {
             symbol: link.target.symbol().map(str::to_owned),
             fingerprint: link.fingerprint,
             missing_at: link.missing_at.map(Timestamp::as_millis),
+            changed_at: link.changed_at.map(Timestamp::as_millis),
             created_at: link.created_at.as_millis(),
         }
     }

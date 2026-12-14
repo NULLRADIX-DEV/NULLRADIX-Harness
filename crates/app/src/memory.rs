@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    Board, CONTEXT_BUDGET_DEFAULT, CodeLink, CodeLinkId, CodeLinkTarget, Id, MemoryChanges,
-    MemoryContext, MemoryDetails, MemoryDraft, MemoryEntry, MemoryError, MemoryKind, MemoryOrigin,
-    MemoryQuery, MemoryScope, MemorySource, MemoryState, NewCodeLink, OriginRef, Project,
-    Repository, Revision, SectionEntry, SectionLimit, Timestamp, Validity, Version, memory_body,
-    memory_context, memory_description, memory_how_to_apply, memory_note, memory_tags,
+    Board, CONTEXT_BUDGET_DEFAULT, CodeLink, CodeLinkId, CodeLinkTarget, Id, LinkCheck,
+    MemoryChanges, MemoryContext, MemoryDetails, MemoryDraft, MemoryEntry, MemoryError, MemoryKind,
+    MemoryOrigin, MemoryQuery, MemoryScope, MemorySource, MemoryState, NewCodeLink, OriginRef,
+    Project, Repository, Revision, SectionEntry, SectionLimit, Timestamp, Validity, Version,
+    memory_body, memory_context, memory_description, memory_how_to_apply, memory_note, memory_tags,
     memory_title, memory_why,
 };
 use uuid::Uuid;
@@ -38,7 +38,7 @@ pub use backup::{
     MIN_GAP, MemoryBackupService, PUSH_REJECTED, Pushed, REMOTE_DEFAULT, RETRY_AFTER, STOP_GRACE,
     StoredStatus, Synced, Timing, due,
 };
-pub use code_links::{CodeLinkInput, CodeLinked, CodeTarget};
+pub use code_links::{AgentCodeLink, CODE_MAP_ACTOR, CodeLinkInput, CodeLinked, CodeTarget};
 pub use consolidation::{
     CONSOLIDATION_ACTOR, CONSOLIDATION_FEED_ID, CONSOLIDATION_KEY, CONSOLIDATION_QUIET_MINUTE,
     ConsolidationReport, ConsolidationState, ConsolidationStatus, DESCRIBE_BATCH, DESCRIBE_MAX,
@@ -153,6 +153,30 @@ pub trait MemoryWrite: Send {
         _link: CodeLinkId,
     ) -> Result<bool, AppError> {
         Ok(false)
+    }
+    /// The links of the entry into the repository, with what the code map holds for each now.
+    async fn code_link_checks(
+        &mut self,
+        _entry: Id<MemoryEntry>,
+        _repository: Id<Repository>,
+    ) -> Result<Vec<(CodeLink, CodeTarget)>, AppError> {
+        Ok(Vec::new())
+    }
+    /// Stores what an index run made of the link.
+    async fn settle_code_link(
+        &mut self,
+        _link: CodeLinkId,
+        _check: &LinkCheck,
+        _now: Timestamp,
+    ) -> Result<(), AppError> {
+        Ok(())
+    }
+    /// The repositories the boards of the project work in, by name.
+    async fn project_repositories(
+        &mut self,
+        _project: Id<Project>,
+    ) -> Result<Vec<(Id<Repository>, String)>, AppError> {
+        Ok(Vec::new())
     }
     async fn commit(self: Box<Self>) -> Result<(), AppError>;
 }
@@ -385,6 +409,13 @@ pub trait MemoryRepository: Send + Sync {
     async fn prune_history(&self, now: Timestamp) -> Result<u64, AppError>;
     /// The code links of the entry, oldest first.
     async fn code_links(&self, _id: Id<MemoryEntry>) -> Result<Vec<CodeLink>, AppError> {
+        Ok(Vec::new())
+    }
+    /// The entries with a code link into the repository.
+    async fn code_linked_entries(
+        &self,
+        _repository: Id<Repository>,
+    ) -> Result<Vec<Id<MemoryEntry>>, AppError> {
         Ok(Vec::new())
     }
     /// Adds the counts to the use of their entries; entries that are gone are skipped.

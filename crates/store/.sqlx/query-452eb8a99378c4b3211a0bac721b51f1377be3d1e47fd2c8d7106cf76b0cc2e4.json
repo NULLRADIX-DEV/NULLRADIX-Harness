@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT m.id AS \"id: Uuid\", m.title, m.kind, m.review_at AS \"at!: i64\",\n               p.key AS \"project_key?\"\n           FROM memory_entries m\n           LEFT JOIN projects p ON p.id = m.project_id\n           WHERE m.state = 'active' AND m.kind <> 'journal'\n             AND m.review_at IS NOT NULL AND m.review_at <= ?1\n           ORDER BY m.review_at, m.id LIMIT ?2",
+  "query": "SELECT m.id AS \"id: Uuid\", m.title, m.kind, m.review_at AS \"at!: i64\",\n               p.key AS \"project_key?\",\n               EXISTS (SELECT 1 FROM memory_links l WHERE l.from_entry = m.id\n                         AND l.changed_at >= m.review_at) AS \"code_changed!: bool\",\n               EXISTS (SELECT 1 FROM memory_links l WHERE l.from_entry = m.id\n                         AND l.missing_at IS NOT NULL) AS \"code_gone!: bool\"\n           FROM memory_entries m\n           LEFT JOIN projects p ON p.id = m.project_id\n           WHERE m.state = 'active' AND m.kind <> 'journal'\n             AND m.review_at IS NOT NULL AND m.review_at <= ?1\n           ORDER BY m.review_at, m.id LIMIT ?2",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,18 @@
             "name": "key"
           }
         }
+      },
+      {
+        "name": "code_changed!: bool",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "code_gone!: bool",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -67,8 +79,10 @@
       false,
       false,
       true,
-      true
+      true,
+      false,
+      false
     ]
   },
-  "hash": "7de399fe8b75d0fb837de61cfc694e9a62357f758dc8595640f0c947cca84bb8"
+  "hash": "452eb8a99378c4b3211a0bac721b51f1377be3d1e47fd2c8d7106cf76b0cc2e4"
 }

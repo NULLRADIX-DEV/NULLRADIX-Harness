@@ -27568,6 +27568,14 @@
           "createdAt"
         ],
         "properties": {
+          "changedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When an index run last found the target changed."
+          },
           "createdAt": {
             "type": "integer",
             "format": "int64"
@@ -28913,13 +28921,23 @@
           "id",
           "title",
           "kind",
-          "at"
+          "at",
+          "codeChanged",
+          "codeGone"
         ],
         "properties": {
           "at": {
             "type": "integer",
             "format": "int64",
             "description": "The review date of a stale entry, the creation of an unused one."
+          },
+          "codeChanged": {
+            "type": "boolean",
+            "description": "Why a stale entry is due: code it links to changed since its review date."
+          },
+          "codeGone": {
+            "type": "boolean",
+            "description": "Why a stale entry is due: code it links to is gone from the code map."
           },
           "id": {
             "type": "string",

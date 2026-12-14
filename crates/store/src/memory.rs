@@ -11,10 +11,10 @@ use nullradix_app::memory::{
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
     Board, BodyReferences, CONTEXT_BUDGET_MAX, CONTEXT_BUDGET_MIN, CodeLink, CodeLinkId,
-    CodeLinkTarget, EntrySource, GraphEntry, GraphSource, Id, MemoryDetails, MemoryEntry,
-    MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope, MemorySource, MemoryState, NewCodeLink,
-    OriginRef, Project, Repository, Revision, SOURCE_KEPT_NOTE, SourceFrontMatter, Timestamp,
-    Validity, Version, memory_summary,
+    CodeLinkTarget, EntrySource, GraphEntry, GraphSource, Id, LinkCheck, MemoryDetails,
+    MemoryEntry, MemoryKind, MemoryOrigin, MemoryRecord, MemoryScope, MemorySource, MemoryState,
+    NewCodeLink, OriginRef, Project, Repository, Revision, SOURCE_KEPT_NOTE, SourceFrontMatter,
+    Timestamp, Validity, Version, memory_summary,
 };
 use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection, Transaction};
 use uuid::Uuid;
@@ -944,6 +944,30 @@ impl MemoryWrite for Write {
         memory_code_links::remove(&mut self.0, entry, link).await
     }
 
+    async fn code_link_checks(
+        &mut self,
+        entry: Id<MemoryEntry>,
+        repository: Id<Repository>,
+    ) -> Result<Vec<(CodeLink, CodeTarget)>, AppError> {
+        memory_code_links::checks(&mut self.0, entry, repository).await
+    }
+
+    async fn settle_code_link(
+        &mut self,
+        link: CodeLinkId,
+        check: &LinkCheck,
+        now: Timestamp,
+    ) -> Result<(), AppError> {
+        memory_code_links::settle(&mut self.0, link, check, now).await
+    }
+
+    async fn project_repositories(
+        &mut self,
+        project: Id<Project>,
+    ) -> Result<Vec<(Id<Repository>, String)>, AppError> {
+        memory_code_links::project_repositories(&mut self.0, project).await
+    }
+
     async fn commit(self: Box<Self>) -> Result<(), AppError> {
         self.0.commit().await.map_err(database)
     }
@@ -1541,6 +1565,16 @@ impl MemoryRepository for Store {
         let links = memory_code_links::list(&mut read, id).await?;
         read.commit().await.map_err(database)?;
         Ok(links)
+    }
+
+    async fn code_linked_entries(
+        &self,
+        repository: Id<Repository>,
+    ) -> Result<Vec<Id<MemoryEntry>>, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let entries = memory_code_links::entries_into(&mut read, repository).await?;
+        read.commit().await.map_err(database)?;
+        Ok(entries)
     }
 
     async fn duplicate_dismissals(

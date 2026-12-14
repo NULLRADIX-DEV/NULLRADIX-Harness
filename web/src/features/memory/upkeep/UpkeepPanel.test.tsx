@@ -15,6 +15,8 @@ function upkeep(overrides: Partial<UpkeepEntry> = {}): UpkeepEntry {
     kind: 'knowledge',
     projectKey: null,
     at: 1_800_000_000_000,
+    codeChanged: false,
+    codeGone: false,
     ...overrides,
   };
 }

@@ -44,6 +44,10 @@ pub struct UpkeepEntry {
     pub project_key: Option<String>,
     /// The review date of a stale entry, the creation of an unused one.
     pub at: Timestamp,
+    /// Code a link of the stale entry points at changed since its review date.
+    pub code_changed: bool,
+    /// Code a link of the entry points at is gone from the code map.
+    pub code_gone: bool,
 }
 
 /// Entries of one finding: how many there are and the first few.

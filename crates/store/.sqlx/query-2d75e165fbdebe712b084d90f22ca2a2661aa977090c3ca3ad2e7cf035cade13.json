@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE memory_links SET fingerprint = ?, missing_at = NULL, changed_at = ?\n             WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "2d75e165fbdebe712b084d90f22ca2a2661aa977090c3ca3ad2e7cf035cade13"
+}

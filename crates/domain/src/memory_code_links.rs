@@ -94,7 +94,44 @@ pub struct CodeLink {
     pub fingerprint: String,
     /// Since when the target has been gone from the code map.
     pub missing_at: Option<Timestamp>,
+    /// When an index run last found the target changed.
+    pub changed_at: Option<Timestamp>,
     pub created_at: Timestamp,
+}
+
+/// What an index run makes of a link, given what the code map holds for its target now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkCheck {
+    /// Nothing to store.
+    Same,
+    /// The target is back as it was: the link is no longer missing.
+    Back,
+    /// The target has this new fingerprint; the entry is to be looked at.
+    Changed(String),
+    /// The target is gone; the entry is to be looked at.
+    Gone,
+}
+
+impl LinkCheck {
+    /// Whether the entry of the link is to be looked at again.
+    #[must_use]
+    pub const fn marks(&self) -> bool {
+        matches!(self, Self::Changed(_) | Self::Gone)
+    }
+}
+
+impl CodeLink {
+    /// The link against `found`, the fingerprint of its target now; none when it is gone.
+    #[must_use]
+    pub fn check(&self, found: Option<&str>) -> LinkCheck {
+        match found {
+            None if self.missing_at.is_some() => LinkCheck::Same,
+            None => LinkCheck::Gone,
+            Some(now) if now != self.fingerprint => LinkCheck::Changed(now.to_owned()),
+            Some(_) if self.missing_at.is_some() => LinkCheck::Back,
+            Some(_) => LinkCheck::Same,
+        }
+    }
 }
 
 /// A code link before it is stored.
@@ -109,6 +146,36 @@ pub struct NewCodeLink {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn link(fingerprint: &str, missing_at: Option<i64>) -> CodeLink {
+        CodeLink {
+            id: CodeLinkId::new(1),
+            repository: Id::from_uuid(uuid::Uuid::from_u128(2)),
+            target: CodeLinkTarget::new(MemoryLinkKind::File, "a.rs", None).unwrap(),
+            fingerprint: fingerprint.to_owned(),
+            missing_at: missing_at.map(Timestamp::from_millis),
+            changed_at: None,
+            created_at: Timestamp::from_millis(1),
+        }
+    }
+
+    #[test]
+    fn a_link_is_checked_against_its_target_now() {
+        let seen = link("a", None);
+        assert_eq!(seen.check(Some("a")), LinkCheck::Same);
+        assert_eq!(seen.check(Some("b")), LinkCheck::Changed(String::from("b")));
+        assert_eq!(seen.check(None), LinkCheck::Gone);
+        let missing = link("a", Some(5));
+        // still gone marks nothing again; back as it was clears; back changed marks
+        assert_eq!(missing.check(None), LinkCheck::Same);
+        assert_eq!(missing.check(Some("a")), LinkCheck::Back);
+        assert_eq!(
+            missing.check(Some("c")),
+            LinkCheck::Changed(String::from("c"))
+        );
+        assert!(LinkCheck::Gone.marks() && LinkCheck::Changed(String::new()).marks());
+        assert!(!LinkCheck::Back.marks() && !LinkCheck::Same.marks());
+    }
 
     #[test]
     fn a_file_link_names_a_path_and_a_symbol_link_adds_the_symbol() {

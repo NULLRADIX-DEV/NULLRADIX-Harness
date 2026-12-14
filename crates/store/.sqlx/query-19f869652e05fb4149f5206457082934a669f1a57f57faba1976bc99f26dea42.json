@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE memory_links SET missing_at = ? WHERE id = ? AND missing_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "19f869652e05fb4149f5206457082934a669f1a57f57faba1976bc99f26dea42"
+}

@@ -670,6 +670,18 @@ impl MemoryEntry {
         Ok(Self::touched(self.0.clone(), now))
     }
 
+    /// The entry due for review now because code it links to moved; none if already due or closed.
+    #[must_use]
+    pub fn code_moved(&self, now: Timestamp) -> Option<Self> {
+        let open = matches!(self.0.state, MemoryState::Active | MemoryState::Proposed);
+        if !open || self.0.is_stale(now) {
+            return None;
+        }
+        let mut record = self.0.clone();
+        record.details.review_at = Some(now);
+        Some(Self::touched(record, now))
+    }
+
     /// The entry after one of its code links was removed: only version and time move.
     pub fn code_unlinked(&self, now: Timestamp) -> Result<Self, MemoryError> {
         if self.0.state == MemoryState::Rejected {
@@ -1384,6 +1396,33 @@ mod tests {
         assert_eq!(&same, entry.record());
         let unlinked = linked.code_unlinked(at(6)).unwrap();
         assert_eq!(unlinked.record().version, linked.record().version.next());
+    }
+
+    #[test]
+    fn moved_code_makes_an_entry_due_now_but_never_later() {
+        let entry = project_entry();
+        let due = entry.code_moved(at(50)).unwrap();
+        assert_eq!(due.record().details.review_at, Some(at(50)));
+        assert_eq!(due.record().version, entry.record().version.next());
+        assert!(due.is_stale(at(50)));
+        // an entry due already keeps its earlier date and is not written
+        assert_eq!(due.code_moved(at(80)), None);
+        let later = MemoryDraft {
+            details: MemoryDetails {
+                review_at: Some(at(1_000)),
+                ..MemoryDetails::default()
+            },
+            ..tagged(&[])
+        };
+        let dated = MemoryEntry::by_person(id(3), later, at(1));
+        assert_eq!(
+            dated.code_moved(at(60)).unwrap().record().details.review_at,
+            Some(at(60))
+        );
+        let rejected = proposal(2, MemoryKind::Rule, "No", false)
+            .rejected(None, at(2))
+            .unwrap();
+        assert_eq!(rejected.code_moved(at(3)), None);
     }
 
     #[test]

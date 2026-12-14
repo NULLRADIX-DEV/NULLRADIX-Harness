@@ -214,7 +214,9 @@ pub use memory::{
     estimate_tokens, memory_body, memory_context, memory_denied_tools, memory_note, memory_section,
     memory_tags, memory_title, memory_tools, memory_writer,
 };
-pub use memory_code_links::{CODE_LINKS_MAX, CodeLink, CodeLinkId, CodeLinkTarget, NewCodeLink};
+pub use memory_code_links::{
+    CODE_LINKS_MAX, CodeLink, CodeLinkId, CodeLinkTarget, LinkCheck, NewCodeLink,
+};
 pub use memory_details::{
     MemoryDetails, MemoryLinkKind, OriginRef, OriginRefKind, SplitBody, memory_description,
     memory_how_to_apply, memory_link_target, memory_why, split_why_how,
