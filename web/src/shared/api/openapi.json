@@ -6897,6 +6897,248 @@
         }
       }
     },
+    "/api/v1/memory/{id}/code-links": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "list_memory_code_links",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the entry.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryCodeLinkList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such entry, or one that is not in force and read by an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "add_memory_code_link",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the entry.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddMemoryCodeLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "URL of the links of the entry"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryCodeLinkAdded"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version, `memory-state-conflict` for a rejected entry, `memory-code-link-exists`, or `memory-code-link-not-ready` for a symbol the code map has no body hash of yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Bad field; `memory-code-link-scope` for an entry of General; `memory-code-links-full` past 50 links; `memory-code-link-repository` for a repository of another project; `memory-code-link-target-missing` for a path or symbol that is not in the code map",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/{id}/code-links/{link}": {
+      "delete": {
+        "tags": [
+          "memory"
+        ],
+        "operationId": "remove_memory_code_link",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the entry.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "link",
+            "in": "path",
+            "description": "Id of the link.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Version of the entry the removal is based on.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The entry without the link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such entry, or `memory-code-link-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version, or `memory-state-conflict` for a rejected entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/memory/{id}/confirm": {
       "post": {
         "tags": [
@@ -20388,6 +20630,43 @@
         },
         "additionalProperties": false
       },
+      "AddMemoryCodeLink": {
+        "type": "object",
+        "description": "A new link, to a file or to a symbol that is in the code map now.",
+        "required": [
+          "version",
+          "repositoryId",
+          "kind",
+          "path"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/MemoryCodeLinkKindDto"
+          },
+          "path": {
+            "type": "string",
+            "description": "Path of the file in the repository, with forward slashes; at most 1000 characters."
+          },
+          "repositoryId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "A repository of the project of the entry."
+          },
+          "symbol": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Qualified name of the symbol, as the code map shows it; only for kind `symbol`."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version the entry has now, as for every edit."
+          }
+        },
+        "additionalProperties": false
+      },
       "AddQuestionComment": {
         "type": "object",
         "description": "A new comment on a question; leading and trailing whitespace is dropped.",
@@ -27260,6 +27539,97 @@
           "sync",
           "import"
         ]
+      },
+      "MemoryCodeLinkAdded": {
+        "type": "object",
+        "description": "The link that was made and the entry it went to.",
+        "required": [
+          "link",
+          "entry"
+        ],
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/MemoryDto"
+          },
+          "link": {
+            "$ref": "#/components/schemas/MemoryCodeLinkDto"
+          }
+        }
+      },
+      "MemoryCodeLinkDto": {
+        "type": "object",
+        "description": "One link of an entry to the code; timestamps are Unix milliseconds.",
+        "required": [
+          "id",
+          "repositoryId",
+          "kind",
+          "path",
+          "fingerprint",
+          "createdAt"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "The file hash, or the body hash of the symbol, as the link last saw it."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Id of the link, for removing it."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MemoryCodeLinkKindDto"
+          },
+          "missingAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Since when the target has been gone from the code map."
+          },
+          "path": {
+            "type": "string",
+            "description": "Path of the file in the repository."
+          },
+          "repositoryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "symbol": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Qualified name of the symbol; none for a file."
+          }
+        }
+      },
+      "MemoryCodeLinkKindDto": {
+        "type": "string",
+        "enum": [
+          "file",
+          "symbol"
+        ]
+      },
+      "MemoryCodeLinkList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryCodeLinkDto"
+            },
+            "description": "Oldest first."
+          }
+        }
       },
       "MemoryConsolidation": {
         "allOf": [

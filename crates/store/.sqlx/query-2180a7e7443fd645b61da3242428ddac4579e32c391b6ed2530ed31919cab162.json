@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM memory_links WHERE id = ? AND from_entry = ? AND kind <> 'supersedes'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "2180a7e7443fd645b61da3242428ddac4579e32c391b6ed2530ed31919cab162"
+}

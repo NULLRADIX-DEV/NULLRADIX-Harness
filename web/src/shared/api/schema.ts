@@ -1404,6 +1404,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/memory/{id}/code-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_memory_code_links"];
+        put?: never;
+        post: operations["add_memory_code_link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memory/{id}/code-links/{link}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_memory_code_link"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/memory/{id}/confirm": {
         parameters: {
             query?: never;
@@ -3688,6 +3720,24 @@ export interface components {
             body: string;
             /** @description Agent session of the caller: the comment counts as delivered and names a session author. */
             session?: string | null;
+        };
+        /** @description A new link, to a file or to a symbol that is in the code map now. */
+        AddMemoryCodeLink: {
+            kind: components["schemas"]["MemoryCodeLinkKindDto"];
+            /** @description Path of the file in the repository, with forward slashes; at most 1000 characters. */
+            path: string;
+            /**
+             * Format: uuid
+             * @description A repository of the project of the entry.
+             */
+            repositoryId: string;
+            /** @description Qualified name of the symbol, as the code map shows it; only for kind `symbol`. */
+            symbol?: string | null;
+            /**
+             * Format: int64
+             * @description The version the entry has now, as for every edit.
+             */
+            version: number;
         };
         /** @description A new comment on a question; leading and trailing whitespace is dropped. */
         AddQuestionComment: {
@@ -5987,6 +6037,41 @@ export interface components {
          * @enum {string}
          */
         MemoryChangeKindDto: "edit" | "confirm" | "reject" | "archive" | "restore" | "rollback" | "sync" | "import";
+        /** @description The link that was made and the entry it went to. */
+        MemoryCodeLinkAdded: {
+            entry: components["schemas"]["MemoryDto"];
+            link: components["schemas"]["MemoryCodeLinkDto"];
+        };
+        /** @description One link of an entry to the code; timestamps are Unix milliseconds. */
+        MemoryCodeLinkDto: {
+            /** Format: int64 */
+            createdAt: number;
+            /** @description The file hash, or the body hash of the symbol, as the link last saw it. */
+            fingerprint: string;
+            /**
+             * Format: int64
+             * @description Id of the link, for removing it.
+             */
+            id: number;
+            kind: components["schemas"]["MemoryCodeLinkKindDto"];
+            /**
+             * Format: int64
+             * @description Since when the target has been gone from the code map.
+             */
+            missingAt?: number | null;
+            /** @description Path of the file in the repository. */
+            path: string;
+            /** Format: uuid */
+            repositoryId: string;
+            /** @description Qualified name of the symbol; none for a file. */
+            symbol?: string | null;
+        };
+        /** @enum {string} */
+        MemoryCodeLinkKindDto: "file" | "symbol";
+        MemoryCodeLinkList: {
+            /** @description Oldest first. */
+            items: components["schemas"]["MemoryCodeLinkDto"][];
+        };
         /** @description The settings with what waits for a person right now. */
         MemoryConsolidation: components["schemas"]["MemoryConsolidationSettings"] & {
             /** @description Entries whose review date has passed; they stay out of the compact index until reviewed. */
@@ -14531,6 +14616,187 @@ export interface operations {
                 };
             };
             /** @description Stale version, or `memory-state-conflict` when it is not active */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_memory_code_links: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the entry. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryCodeLinkList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such entry, or one that is not in force and read by an agent */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_memory_code_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the entry. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddMemoryCodeLink"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    /** @description URL of the links of the entry */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryCodeLinkAdded"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version, `memory-state-conflict` for a rejected entry, `memory-code-link-exists`, or `memory-code-link-not-ready` for a symbol the code map has no body hash of yet */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Bad field; `memory-code-link-scope` for an entry of General; `memory-code-links-full` past 50 links; `memory-code-link-repository` for a repository of another project; `memory-code-link-target-missing` for a path or symbol that is not in the code map */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_memory_code_link: {
+        parameters: {
+            query: {
+                /** @description Version of the entry the removal is based on. */
+                version: number;
+            };
+            header?: never;
+            path: {
+                /** @description Id of the entry. */
+                id: string;
+                /** @description Id of the link. */
+                link: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entry without the link */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such entry, or `memory-code-link-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Stale version, or `memory-state-conflict` for a rejected entry */
             409: {
                 headers: {
                     [name: string]: unknown;

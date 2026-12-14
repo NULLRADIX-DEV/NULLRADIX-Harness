@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.body_hash FROM code_symbols s\n           JOIN code_files f ON f.id = s.file_id\n           JOIN code_indexes i ON i.id = f.index_id\n           WHERE i.repository_id = ? AND f.path = ? AND s.qualified_name = ?\n           ORDER BY s.start_line, s.id LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "body_hash",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "code_symbols",
+            "name": "body_hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "0ac6bc80087467c4a0c536d65a30e27fd624a56829e8dd0f618a44fb47d21712"
+}

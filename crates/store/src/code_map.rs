@@ -167,18 +167,19 @@ async fn insert_file(
                     symbol.end_line,
                     symbol.signature,
                     symbol.doc,
+                    symbol.body_hash,
                 ])
             })
             .collect();
         let rows = serde_json::Value::Array(rows).to_string();
         sqlx::query!(
             "INSERT INTO code_symbols (id, file_id, parent_id, kind, name, qualified_name,
-                                       start_line, end_line, signature, doc)
+                                       start_line, end_line, signature, doc, body_hash)
              SELECT json_extract(value, '$[0]'), ?1, json_extract(value, '$[1]'),
                     json_extract(value, '$[2]'), json_extract(value, '$[3]'),
                     json_extract(value, '$[4]'), json_extract(value, '$[5]'),
                     json_extract(value, '$[6]'), json_extract(value, '$[7]'),
-                    json_extract(value, '$[8]')
+                    json_extract(value, '$[8]'), json_extract(value, '$[9]')
              FROM json_each(?2)",
             file_id,
             rows,

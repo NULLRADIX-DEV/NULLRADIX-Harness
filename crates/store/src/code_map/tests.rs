@@ -4,7 +4,7 @@ use nullradix_app::code_map::CodeIndexRepository;
 use nullradix_domain::{
     CodeIndex, CodeIndexId, CodeLanguage, DepsQuery, Direction, EdgeKind, Id, IndexCounts,
     IndexStamp, IndexState, IndexedFile, ParsedEdge, ParsedFile, ParsedSymbol, Repository,
-    Resolution, Resolver, SymbolId, SymbolKind, SymbolQuery, Timestamp, Version,
+    Resolution, Resolver, SymbolId, SymbolKind, SymbolQuery, Timestamp, Version, symbol_body_hash,
 };
 use uuid::Uuid;
 
@@ -37,6 +37,7 @@ fn symbol(kind: SymbolKind, name: &str, qualified: &str, parent: Option<usize>) 
         end_line: 3,
         signature: format!("fn {name}()"),
         doc: String::new(),
+        body_hash: symbol_body_hash(qualified.as_bytes()),
     }
 }
 
@@ -145,6 +146,24 @@ fn callers(found: &[nullradix_domain::Dependency]) -> Vec<(u8, String)> {
         .iter()
         .map(|dependency| (dependency.depth, dependency.from.qualified_name.clone()))
         .collect()
+}
+
+#[tokio::test]
+async fn the_body_hash_of_a_symbol_is_stored_with_it() {
+    let (store, _) = loaded().await;
+    let rows: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT qualified_name, body_hash FROM code_symbols ORDER BY id")
+            .fetch_all(&store.reader)
+            .await
+            .unwrap();
+    assert!(!rows.is_empty());
+    for (qualified, hash) in rows {
+        assert_eq!(
+            hash,
+            Some(symbol_body_hash(qualified.as_bytes())),
+            "{qualified}"
+        );
+    }
 }
 
 #[tokio::test]

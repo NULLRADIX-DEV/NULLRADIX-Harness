@@ -1,0 +1,333 @@
+{
+  "title": "The person links a memory entry to files and symbols of the code map; agents read the links",
+  "env": { "FAKE_CLAUDE_MODE": "sleep" },
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": { "key": "ARC", "name": "Arches" }
+      },
+      "save": { "project": "json.id" }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": { "name": "Main" }
+      },
+      "save": { "board": "json.id" }
+    },
+    {
+      "name": "the local runner",
+      "wait": { "path": "/api/v1/runners", "field": "items.0.local", "equals": true },
+      "save": { "runner": "json.items.0.id" }
+    },
+    {
+      "name": "init a repository",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git init",
+          "program": "git",
+          "args": ["init", "-q", "arches"],
+          "cwd": "{{WORK}}",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": { "init": "json.id" }
+    },
+    {
+      "name": "initialized",
+      "wait": { "path": "/api/v1/runs/{{init}}", "field": "status", "equals": "succeeded" }
+    },
+    {
+      "name": "the entry of the crate",
+      "file": {
+        "path": "{{WORK}}/arches/src/lib.rs",
+        "text": "pub mod store;\n\npub fn handle(request: &str) -> usize {\n    let found = store::Store::new();\n    found.lookup(request)\n}\n"
+      }
+    },
+    {
+      "name": "the store",
+      "file": {
+        "path": "{{WORK}}/arches/src/store.rs",
+        "text": "pub struct Store {\n    entries: Vec<String>,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Self { entries: Vec::new() }\n    }\n\n    pub fn lookup(&self, key: &str) -> usize {\n        self.entries.iter().filter(|entry| entry.as_str() == key).count()\n    }\n}\n"
+      }
+    },
+    {
+      "name": "the board points to the repository",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/projects/{{project}}/boards/{{board}}/repository",
+        "body": { "runnerId": "{{runner}}", "path": "{{WORK}}/arches", "version": 1 },
+        "keep": ["repositoryName"]
+      }
+    },
+    {
+      "name": "the daemon maps the repository",
+      "wait": {
+        "path": "/api/v1/projects/{{project}}/code-map",
+        "field": "repositories.0.map.indexedAt",
+        "notNull": true
+      },
+      "save": { "repository": "json.repositories.0.repository.id" }
+    },
+    {
+      "name": "an entry of the project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "scope": "project",
+          "project": "ARC",
+          "kind": "knowledge",
+          "title": "Lookups go through the store",
+          "body": "Requests are answered by Store::lookup."
+        }
+      },
+      "save": { "entry": "json.id" }
+    },
+    {
+      "name": "an entry of General",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory",
+        "body": {
+          "kind": "knowledge",
+          "title": "Keep requests short",
+          "body": "Every request fits one line."
+        }
+      },
+      "save": { "general": "json.id" }
+    },
+    {
+      "name": "a new entry has no links",
+      "http": { "method": "GET", "path": "/api/v1/memory/{{entry}}/code-links" }
+    },
+    {
+      "name": "link a file",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{entry}}/code-links",
+        "body": {
+          "version": 1,
+          "repositoryId": "{{repository}}",
+          "kind": "file",
+          "path": "src/store.rs"
+        },
+        "keep": [
+          "link.kind",
+          "link.path",
+          "link.symbol",
+          "link.missingAt",
+          "entry.version",
+          "entry.title"
+        ]
+      },
+      "save": { "fileLink": "json.link.id" }
+    },
+    {
+      "name": "link a symbol",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{entry}}/code-links",
+        "body": {
+          "version": 2,
+          "repositoryId": "{{repository}}",
+          "kind": "symbol",
+          "path": "src/store.rs",
+          "symbol": "crate::store::Store::lookup"
+        },
+        "keep": ["link.kind", "link.path", "link.symbol", "link.missingAt", "entry.version"]
+      },
+      "save": { "symbolLink": "json.link.id" }
+    },
+    {
+      "name": "the links of the entry",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{entry}}/code-links",
+        "keep": ["items.0.kind", "items.0.path", "items.1.kind", "items.1.symbol"]
+      }
+    },
+    {
+      "name": "the same target twice is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{entry}}/code-links",
+        "body": {
+          "version": 3,
+          "repositoryId": "{{repository}}",
+          "kind": "file",
+          "path": "src/store.rs"
+        }
+      }
+    },
+    {
+      "name": "a file the map does not hold is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{entry}}/code-links",
+        "body": {
+          "version": 3,
+          "repositoryId": "{{repository}}",
+          "kind": "file",
+          "path": "src/gone.rs"
+        }
+      }
+    },
+    {
+      "name": "a symbol the map does not hold is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{entry}}/code-links",
+        "body": {
+          "version": 3,
+          "repositoryId": "{{repository}}",
+          "kind": "symbol",
+          "path": "src/store.rs",
+          "symbol": "crate::store::Store::gone"
+        }
+      }
+    },
+    {
+      "name": "a repository the project does not use is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{entry}}/code-links",
+        "body": {
+          "version": 3,
+          "repositoryId": "0190a0b0-0000-7000-8000-00000000ffff",
+          "kind": "file",
+          "path": "src/store.rs"
+        }
+      }
+    },
+    {
+      "name": "a symbol link without a symbol is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{entry}}/code-links",
+        "body": {
+          "version": 3,
+          "repositoryId": "{{repository}}",
+          "kind": "symbol",
+          "path": "src/store.rs"
+        }
+      }
+    },
+    {
+      "name": "a path past the limit is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{entry}}/code-links",
+        "body": {
+          "version": 3,
+          "repositoryId": "{{repository}}",
+          "kind": "file",
+          "path": "src/pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp.rs"
+        }
+      }
+    },
+    {
+      "name": "an entry of General takes no links",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{general}}/code-links",
+        "body": {
+          "version": 1,
+          "repositoryId": "{{repository}}",
+          "kind": "file",
+          "path": "src/store.rs"
+        }
+      }
+    },
+    {
+      "name": "a stale version is refused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{entry}}/code-links",
+        "body": {
+          "version": 1,
+          "repositoryId": "{{repository}}",
+          "kind": "file",
+          "path": "src/lib.rs"
+        }
+      }
+    },
+    {
+      "name": "a session links nothing",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/memory/{{entry}}/code-links",
+        "headers": { "X-Nullradix-Session": "s-1" },
+        "body": {
+          "version": 3,
+          "repositoryId": "{{repository}}",
+          "kind": "file",
+          "path": "src/lib.rs"
+        }
+      }
+    },
+    {
+      "name": "a session reads the links",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{entry}}/code-links",
+        "headers": { "X-Nullradix-Session": "s-1" },
+        "keep": ["items.0.kind", "items.1.kind"]
+      }
+    },
+    {
+      "name": "a session removes nothing",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/memory/{{entry}}/code-links/{{fileLink}}?version=3",
+        "headers": { "X-Nullradix-Session": "s-1" }
+      }
+    },
+    {
+      "name": "a link of nobody is not found",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/memory/{{entry}}/code-links/999999?version=3"
+      }
+    },
+    {
+      "name": "remove the file link",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/memory/{{entry}}/code-links/{{fileLink}}?version=3",
+        "keep": ["version", "title"]
+      }
+    },
+    {
+      "name": "one link is left",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{entry}}/code-links",
+        "keep": ["items.0.kind", "items.0.symbol", "items.1"]
+      }
+    },
+    {
+      "name": "the changes are in the history",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/memory/{{entry}}/versions",
+        "keep": ["items.0.version", "items.0.change", "items.1.version", "items.2.version"]
+      }
+    },
+    {
+      "name": "delete the entry",
+      "http": { "method": "DELETE", "path": "/api/v1/memory/{{entry}}?version=4" }
+    },
+    {
+      "name": "its links go with it",
+      "http": { "method": "GET", "path": "/api/v1/memory/{{entry}}/code-links" }
+    }
+  ]
+}

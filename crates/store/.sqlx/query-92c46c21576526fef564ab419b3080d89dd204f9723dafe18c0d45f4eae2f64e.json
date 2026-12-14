@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO memory_links (from_entry, kind, target, created_at, repository_id,\n                                   symbol_name, fingerprint)\n         VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "92c46c21576526fef564ab419b3080d89dd204f9723dafe18c0d45f4eae2f64e"
+}

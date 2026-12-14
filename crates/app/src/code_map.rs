@@ -24,13 +24,13 @@ use crate::repositories::CheckoutRepository;
 use crate::{AppError, ChangeFeed, ChangeOp, ChangeSignal, Clock, Entity, FieldProblem};
 
 /// Version of what the Rust extraction makes of a file; bump it with every change to it.
-pub const RUST_EXTRACTOR_VERSION: u32 = 2;
+pub const RUST_EXTRACTOR_VERSION: u32 = 3;
 /// Version of what the TypeScript and JavaScript extraction makes of a file; bump it likewise.
-pub const SCRIPT_EXTRACTOR_VERSION: u32 = 2;
+pub const SCRIPT_EXTRACTOR_VERSION: u32 = 3;
 /// Version of what the C# extraction makes of a file; bump it likewise.
-pub const CSHARP_EXTRACTOR_VERSION: u32 = 3;
+pub const CSHARP_EXTRACTOR_VERSION: u32 = 4;
 /// Version of what the Python extraction makes of a file; bump it likewise.
-pub const PYTHON_EXTRACTOR_VERSION: u32 = 3;
+pub const PYTHON_EXTRACTOR_VERSION: u32 = 4;
 
 /// Version of the rules that pick the files of a checkout; bump it with every change to them.
 pub const SCAN_RULES_VERSION: u32 = 1;

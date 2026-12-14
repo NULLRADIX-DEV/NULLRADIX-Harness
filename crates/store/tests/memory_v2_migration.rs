@@ -43,6 +43,21 @@ fn before_migration() -> Migrator {
     }
 }
 
+/// The migrations up to the scripts one; later ones change tables these tests compare.
+fn through_scripts() -> Migrator {
+    let all = sqlx::migrate!("./migrations");
+    let kept = all
+        .migrations
+        .iter()
+        .filter(|migration| migration.version <= SCRIPTS_MIGRATION)
+        .cloned()
+        .collect::<Vec<_>>();
+    Migrator {
+        migrations: Cow::Owned(kept),
+        ..Migrator::DEFAULT
+    }
+}
+
 /// A 16 byte blob literal of one repeated byte.
 fn id(byte: u8) -> String {
     format!("X'{}'", format!("{byte:02x}").repeat(16))
@@ -586,19 +601,14 @@ async fn links_hold_their_rules_and_go_with_their_entries() {
     };
     run(&pool, &link(&b, "supersedes", &a, "NULL")).await;
     run(&pool, &link(&a, "supersedes", &b, "NULL")).await;
-    run(&pool, &link(&a, "symbol", "NULL", "'store::Store'")).await;
-    run(
-        &pool,
-        &link(&a, "file", "NULL", "'crates/store/src/lib.rs'"),
-    )
-    .await;
-    run(&pool, &link(&a, "file", "NULL", "'store::Store'")).await;
     for bad in [
         link(&b, "supersedes", &a, "NULL"),
         link(&a, "supersedes", &a, "NULL"),
         link(&a, "supersedes", &id(0x23), "'x'"),
         link(&a, "supersedes", "NULL", "NULL"),
+        // a code link names its repository, which the rules of the later migration check
         link(&a, "symbol", "NULL", "'store::Store'"),
+        link(&a, "file", "NULL", "'crates/store/src/lib.rs'"),
         link(&a, "symbol", &b, "'other'"),
         link(&a, "symbol", "NULL", "NULL"),
         link(&a, "symbol", "NULL", "''"),
@@ -726,7 +736,7 @@ async fn new_table_rows(pool: &SqlitePool) -> Vec<String> {
 #[tokio::test]
 async fn a_crash_before_sqlx_records_the_migration_makes_a_rerun_that_loses_nothing() {
     let pool = old_database().await;
-    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    through_scripts().run(&pool).await.unwrap();
     let (a, b) = (id(0x21), id(0x22));
     run(
         &pool,
@@ -768,7 +778,7 @@ async fn a_crash_before_sqlx_records_the_migration_makes_a_rerun_that_loses_noth
             ),
         )
         .await;
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        through_scripts().run(&pool).await.unwrap();
 
         assert_eq!(entry_snapshot(&pool).await, entries);
         assert_eq!(source_snapshot(&pool).await, sources);
