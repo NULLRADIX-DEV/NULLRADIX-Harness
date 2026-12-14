@@ -4,7 +4,7 @@ use crate::{
     AgentKind, DispatcherConfig, Priority, Rule, agent_effort_problem, agent_model_problem,
 };
 
-use super::escalation::{AGENT_LABEL_PREFIX, label_agent};
+use super::escalation::{AGENT_LABEL_PREFIX, EFFORT_LABEL, label_agent, label_level};
 use super::readiness::profile_label;
 
 /// Label prefix forcing a profile, such as `profile:large`.
@@ -16,6 +16,7 @@ pub const PROFILE_LABEL_PREFIX: &str = "profile:";
 pub enum ProfileReason {
     Default,
     Label,
+    Level,
     Plan,
     Rule,
 }
@@ -178,7 +179,7 @@ fn matches(rule: &Rule, labels: &[String], priority: Priority, plan: &str) -> bo
             .is_none_or(|min| i64::try_from(plan.chars().count()).is_ok_and(|count| count >= min))
 }
 
-/// The profile of a first attempt: `profile:` label, the plan's estimate, a rule, the default.
+/// The profile of a first attempt: `profile:` label, level label, plan estimate, rule, default.
 #[must_use]
 pub fn choose_profile(
     config: &DispatcherConfig,
@@ -192,6 +193,20 @@ pub fn choose_profile(
             reason: ProfileReason::Label,
             rule: None,
             why: format!("label {PROFILE_LABEL_PREFIX}{name}"),
+            escalated_from: None,
+        };
+    }
+    let by_level = label_level(labels).and_then(|level| {
+        let name = config.levels.get(level)?;
+        config.profile(name)?;
+        Some((level, name))
+    });
+    if let Some((level, name)) = by_level {
+        return ProfileChoice {
+            profile: name.to_owned(),
+            reason: ProfileReason::Level,
+            rule: None,
+            why: format!("label {EFFORT_LABEL}{level} -> {name}"),
             escalated_from: None,
         };
     }
@@ -384,6 +399,48 @@ mod tests {
         assert_eq!(own(&base, &["docs"]), AgentKind::Claude);
         assert_eq!(own(&lifted, &["docs"]), AgentKind::Codex);
         assert_eq!(own(&lifted, &["docs", "agent:claude"]), AgentKind::Claude);
+    }
+
+    #[test]
+    fn a_level_label_picks_the_profile_of_its_level_before_plan_and_rules() {
+        for (label, profile) in [
+            ("effort:light", "small"),
+            ("effort:medium", "medium"),
+            ("effort:strong", "large"),
+        ] {
+            let choice = choose(&[label, "architecture"], Priority::Urgent, "Effort: small");
+            assert_eq!(choice.profile, profile, "{label}");
+            assert_eq!(choice.reason, ProfileReason::Level);
+            assert_eq!(choice.rule, None);
+            assert_eq!(choice.why, format!("label {label} -> {profile}"));
+        }
+        // the profile label stays first
+        let both = choose(&["effort:light", "profile:large"], Priority::Normal, "");
+        assert_eq!(
+            (both.profile.as_str(), both.reason),
+            ("large", ProfileReason::Label)
+        );
+    }
+
+    #[test]
+    fn a_level_without_an_existing_profile_falls_through() {
+        let mut config = DispatcherConfig::default();
+        let labels = labels(&["effort:light", "docs"]);
+        config.levels.light = None;
+        let none = choose_profile(&config, &labels, Priority::Normal, "");
+        assert_eq!(
+            (none.profile.as_str(), none.reason),
+            ("small", ProfileReason::Rule)
+        );
+        config.levels.light = Some(String::from("gone"));
+        let gone = choose_profile(&config, &labels, Priority::Normal, "Effort: large");
+        assert_eq!(
+            (gone.profile.as_str(), gone.reason),
+            ("large", ProfileReason::Plan)
+        );
+        // a Claude effort label is no level
+        let effort = choose(&["effort:high"], Priority::Normal, "");
+        assert_eq!(effort.reason, ProfileReason::Default);
     }
 
     #[test]

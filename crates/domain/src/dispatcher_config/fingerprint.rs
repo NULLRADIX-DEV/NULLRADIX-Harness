@@ -240,8 +240,9 @@ impl DispatcherConfig {
         if !self.checks.is_empty() {
             parts.push(("checks", checks_json(self)));
         }
-        // so do configurations with the levels of a fresh installation
-        if self.levels != LevelProfiles::default() {
+        // so do configurations whose levels name the default profiles that exist
+        let names = self.profiles.iter().map(|profile| profile.name.as_str());
+        if self.levels != LevelProfiles::for_profiles(names) {
             parts.push(("levels", levels_json(self)));
         }
         let whole = map(parts);
@@ -312,6 +313,8 @@ mod tests {
             Box::new(|config| config.claude.extra_args = vec![String::from("--x")]),
             Box::new(|config| config.research.profile = Some(String::from("large"))),
             Box::new(|config| config.planning.profile = Some(String::from("large"))),
+            Box::new(|config| config.profiles[0].thinking = Thinking::Off),
+            Box::new(|config| config.levels.light = Some(String::from("large"))),
             Box::new(|config| {
                 config.checks = vec![CheckStep {
                     cwd: String::from("."),
@@ -348,7 +351,6 @@ mod tests {
             Box::new(|config| config.autopilot.enabled = true),
             Box::new(|config| config.estimator.model = Some(String::from("sonnet"))),
             Box::new(|config| config.estimator.buffer_percent = 200),
-            Box::new(|config| config.profiles[0].thinking = Thinking::Default),
         ];
         for (at, change) in changes.iter().enumerate() {
             assert_eq!(hash(change), base, "change {at}");
@@ -368,6 +370,18 @@ mod tests {
         let default = DispatcherConfig::default().fingerprint();
         assert!(!default.content.contains("thinking"));
         assert!(!default.content.contains("levels"));
+        // profiles renamed away from the defaults leave no levels and keep their old hash
+        let renamed = |levels: LevelProfiles| {
+            let mut config = DispatcherConfig::default();
+            for profile in &mut config.profiles {
+                profile.name = format!("{}-x", profile.name);
+            }
+            config.levels = levels;
+            config.fingerprint()
+        };
+        let cleared = renamed(LevelProfiles::for_profiles([]));
+        assert!(!cleared.content.contains("levels"));
+        assert!(renamed(LevelProfiles::default()).content.contains("levels"));
     }
 
     #[test]

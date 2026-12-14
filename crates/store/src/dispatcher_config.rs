@@ -318,6 +318,7 @@ struct Lists {
 }
 
 fn assemble(row: SettingsRow, lists: Lists, names: &Names) -> Result<StoredConfig, StoreError> {
+    let levels = LevelProfiles::for_profiles(lists.profiles.iter().map(|p| p.name.as_str()));
     let config = DispatcherConfig {
         enabled: row.enabled != 0,
         wip: row.wip,
@@ -357,7 +358,7 @@ fn assemble(row: SettingsRow, lists: Lists, names: &Names) -> Result<StoredConfi
             profile: names.optional(row.planning_profile_id)?,
         },
         estimator: EstimatorSettings::default(),
-        levels: LevelProfiles::default(),
+        levels,
         autopilot: AutopilotSettings {
             enabled: row.autopilot_enabled != 0,
             except_label: row.autopilot_except_label.clone(),

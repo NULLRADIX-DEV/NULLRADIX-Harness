@@ -345,6 +345,21 @@ pub struct LevelProfiles {
 }
 
 impl LevelProfiles {
+    /// The default of each level where a profile of that name exists, else none.
+    #[must_use]
+    pub fn for_profiles<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
+        let names: Vec<&str> = names.into_iter().map(str::trim).collect();
+        let mut levels = Self::default();
+        for level in Level::ALL {
+            let kept = levels
+                .get(level)
+                .filter(|name| names.contains(name))
+                .map(str::to_owned);
+            levels.set(level, kept);
+        }
+        levels
+    }
+
     #[must_use]
     pub fn get(&self, level: Level) -> Option<&str> {
         match level {

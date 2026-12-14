@@ -1,8 +1,6 @@
 use super::profile_choice::ProfileChoice;
 use super::readiness::profile_label;
-use crate::{
-    AgentKind, DispatcherConfig, EFFORT_LEVELS, Level, agent_effort_problem, agent_model_problem,
-};
+use crate::{AgentKind, DispatcherConfig, Level, agent_effort_problem, agent_model_problem};
 
 /// Label prefix choosing the agent of a run, such as `agent:codex`.
 pub const AGENT_LABEL_PREFIX: &str = "agent:";
@@ -43,16 +41,6 @@ pub fn label_level(labels: &[String]) -> Option<Level> {
 /// The first `effort:` label that names no level; those are Claude efforts.
 fn label_effort(labels: &[String]) -> Option<&str> {
     effort_values(labels).find(|value| value.parse::<Level>().is_err())
-}
-
-/// The efforts and levels `effort:` takes, as the problem of a wrong one lists them.
-fn effort_names() -> String {
-    let efforts = EFFORT_LEVELS
-        .into_iter()
-        .filter(|effort| effort.parse::<Level>().is_err());
-    let levels = Level::ALL.map(Level::as_str);
-    let names: Vec<&str> = efforts.chain(levels).collect();
-    names.join(", ")
 }
 
 /// The text of the first `agent:` label, valid or not.
@@ -140,11 +128,12 @@ pub fn label_problem(config: &DispatcherConfig, labels: &[String]) -> Option<Str
         return Some(format!("label {MODEL_LABEL}{model} - {problem}"));
     }
     if let Some(effort) = label_effort(labels)
-        && agent_effort_problem(agent.unwrap_or_default(), effort).is_some()
+        && let Some(problem) = agent_effort_problem(agent.unwrap_or_default(), effort)
     {
+        let levels: Vec<&str> = Level::ALL.map(Level::as_str).to_vec();
         return Some(format!(
-            "label {EFFORT_LABEL}{effort} - unknown effort \"{effort}\" ({})",
-            effort_names()
+            "label {EFFORT_LABEL}{effort} - {problem}, or a level ({})",
+            levels.join(", ")
         ));
     }
     None
@@ -370,7 +359,7 @@ mod tests {
         let problem = label_problem(&config, &labels).unwrap();
         assert_eq!(
             problem,
-            "label effort:extreme - unknown effort \"extreme\" (low, high, xhigh, max, light, medium, strong)"
+            "label effort:extreme - unknown effort \"extreme\" (low, medium, high, xhigh, max), or a level (light, medium, strong)"
         );
         assert_eq!(label_level(&labels), Some(Level::Light));
         // names are exact: a level in capitals is neither a level nor an effort

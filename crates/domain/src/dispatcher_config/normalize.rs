@@ -1363,6 +1363,25 @@ mod tests {
     }
 
     #[test]
+    fn levels_for_profiles_keep_a_default_only_where_its_profile_exists() {
+        let all = LevelProfiles::for_profiles(["small", "medium", "large"]);
+        assert_eq!(all, LevelProfiles::default());
+        let some = LevelProfiles::for_profiles([" medium ", "huge"]);
+        assert_eq!(some.get(Level::Light), None);
+        assert_eq!(some.get(Level::Medium), Some("medium"));
+        assert_eq!(some.get(Level::Strong), None);
+        assert_eq!(LevelProfiles::for_profiles([]).get(Level::Medium), None);
+        // normalize leaves what for_profiles made as it is
+        let config = changed(|config| {
+            config.profiles[0].name = String::from("tiny");
+            config.ladder[0] = String::from("tiny");
+            config.rules.remove(0);
+            config.levels = LevelProfiles::for_profiles(["tiny", "medium", "large"]);
+        });
+        assert_eq!(config.clone().normalized().unwrap().levels, config.levels);
+    }
+
+    #[test]
     fn thinking_off_is_for_claude_profiles_only() {
         let off = |agent: AgentKind| {
             changed(|config| {

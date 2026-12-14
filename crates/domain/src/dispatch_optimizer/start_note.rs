@@ -103,6 +103,9 @@ pub fn parse_start_note(body: &str, profile: &str) -> Option<StartNote> {
         )
     } else if let Some(name) = base.strip_prefix("label profile:") {
         (ProfileReason::Label, None, name)
+    } else if let Some(rest) = base.strip_prefix("label effort:") {
+        let (_, name) = rest.split_once(" -> ")?;
+        (ProfileReason::Level, None, name)
     } else if let Some(name) = base.strip_prefix("effort from the plan: ") {
         (ProfileReason::Plan, None, name)
     } else {
@@ -175,6 +178,17 @@ mod tests {
         assert_eq!(
             parse_start_note(&body, &profile).map(|n| n.reason),
             Some(ProfileReason::Label)
+        );
+        let (body, profile) = written(&["effort:light", "effort:high"], "Effort: large", 2);
+        let read = parse_start_note(&body, &profile).unwrap();
+        assert_eq!(read.reason, ProfileReason::Level);
+        assert_eq!(read.escalated_from.as_deref(), Some("small"));
+        assert_eq!(read.attempt, 2);
+        let (body, profile) = written(&["effort:strong"], "", 1);
+        assert_eq!(profile, "large");
+        assert_eq!(
+            parse_start_note(&body, &profile).map(|n| n.reason),
+            Some(ProfileReason::Level)
         );
         let (body, profile) = written(&[], "Effort: medium", 1);
         assert_eq!(
