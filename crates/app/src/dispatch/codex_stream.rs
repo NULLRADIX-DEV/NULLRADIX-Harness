@@ -25,7 +25,7 @@ fn add(slot: &mut Option<i64>, value: Option<i64>) {
 impl Tokens {
     fn add(&mut self, usage: Option<&Value>) {
         let token = |name: &str| count(usage.and_then(|usage| usage.get(name)));
-        let cached = token("cached_input_tokens");
+        let cached = token("cached_input_tokens").map(|cached| cached.max(0));
         // OpenAI input counts include the cached part; Claude's do not
         let input =
             token("input_tokens").map(|input| input.saturating_sub(cached.unwrap_or(0)).max(0));
@@ -131,7 +131,6 @@ impl CodexStream {
 
     fn fail(&mut self, kind: &'static str, message: Option<&str>) {
         self.failure = Some(kind);
-        self.pending = None;
         if let Some(message) = message {
             self.stray.push(message);
         }
@@ -263,6 +262,25 @@ mod tests {
     }
 
     #[test]
+    fn an_error_within_a_completed_turn_keeps_its_answer() {
+        let mut stream = CodexStream::new();
+        for line in [
+            r#"{"type":"turn.started"}"#,
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"kept"}}"#,
+            r#"{"type":"error","message":"retrying"}"#,
+            r#"{"type":"turn.completed","usage":{"input_tokens":5,"cached_input_tokens":-3}}"#,
+        ] {
+            stream.feed(Pipe::Stdout, line);
+        }
+        assert_eq!(stream.answer().as_deref(), Some("kept"));
+        let usage = stream.finish().usage.unwrap();
+        assert_eq!(
+            (usage.input_tokens, usage.cache_read_tokens),
+            (Some(5), Some(0))
+        );
+    }
+
+    #[test]
     fn the_default_model_is_not_named_as_a_model() {
         let named = |model| run(MESSAGE).with_model(model).finish().usage.unwrap().model;
         assert_eq!(named(Some("default")), None);
@@ -307,6 +325,7 @@ mod tests {
 
     #[test]
     fn a_failed_turn_is_an_error_that_classifies_as_usage_limit() {
+        assert_eq!(run(TURN_FAILED).answer(), None);
         let output = run(TURN_FAILED).finish();
         assert!(output.is_error && !output.has_result);
         assert_eq!(output.subtype.as_deref(), Some("turn_failed"));
@@ -357,10 +376,12 @@ mod tests {
         let output = run(ERROR).finish();
         assert!(output.is_error && !output.has_result);
         assert_eq!(output.error_text, "stream disconnected before completion");
+        assert_eq!(run(ERROR).answer(), None);
         let mut stream = run(ERROR);
         for line in MESSAGE.lines() {
             stream.feed(Pipe::Stdout, line);
         }
+        assert_eq!(stream.answer().as_deref(), Some("pong"));
         let output = stream.finish();
         assert!(output.has_result && !output.is_error);
         assert!(output.error_text.contains("stream disconnected"));
