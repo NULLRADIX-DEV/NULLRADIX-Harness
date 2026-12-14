@@ -15,6 +15,7 @@ import { Tabs, type TabItem } from '../../shared/ui/Tabs';
 import { useToast } from '../../shared/ui/Toast';
 import { MarkdownView } from '../markdown/lazy';
 import { KIND_LABELS, STATE_LABELS } from './filter';
+import { MemoryCodeLinks } from './code/MemoryCodeLinks';
 import { MemoryHistory } from './history/MemoryHistory';
 import { MemoryExtras } from './MemoryExtras';
 import { MemoryEditForm } from './MemoryEditForm';
@@ -36,10 +37,11 @@ import { useScopeLabel } from './useScopeLabel';
 
 const TIME = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-type Section = 'entry' | 'history';
+type Section = 'entry' | 'code' | 'history';
 
 const SECTIONS: readonly TabItem<Section>[] = [
   { id: 'entry', label: 'Entry' },
+  { id: 'code', label: 'Code' },
   { id: 'history', label: 'History' },
 ];
 
@@ -429,9 +431,9 @@ export function MemoryDetail({
             onChange={setSection}
             panelClassName="mem-section"
           >
-            {section === 'history' ? (
-              <MemoryHistory memory={memory} />
-            ) : (
+            {section === 'history' && <MemoryHistory memory={memory} />}
+            {section === 'code' && <MemoryCodeLinks memory={memory} />}
+            {section === 'entry' && (
               <>
                 <Facts memory={memory} />
                 {memory.tags.length > 0 && (

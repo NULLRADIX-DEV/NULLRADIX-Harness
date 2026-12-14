@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { json, problem } from '../../../test/fakeApi';
-import { DETAIL, ENTRY_ID, entry, memoryServer } from '../../../test/memoryServer';
+import { DETAIL, ENTRY_ID, OTHER_ID, entry, memoryServer } from '../../../test/memoryServer';
 import { renderApp } from '../../../test/renderApp';
 import type { Consolidation, UpkeepEntry } from './queries';
 
@@ -59,6 +59,30 @@ describe('the consolidation panel', () => {
       expect.stringContaining('project=ARC'),
     );
     expect(screen.getByRole('button', { name: 'New entry' })).toBeDisabled();
+  });
+
+  it('says when linked code changed or went away', async () => {
+    memoryServer({
+      [`GET ${STATUS}`]: () =>
+        json(
+          200,
+          status({
+            stale: {
+              total: 2,
+              items: [
+                upkeep({ title: 'Parser notes', codeChanged: true }),
+                upkeep({ id: OTHER_ID, title: 'Old module', codeGone: true }),
+              ],
+            },
+          }),
+        ),
+    });
+    renderApp('/memory?view=upkeep');
+    const stale = within(await screen.findByRole('list', { name: 'Stale entries' }));
+    const rows = stale.getAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent('Code changed');
+    expect(rows[0]).not.toHaveTextContent('Code gone');
+    expect(rows[1]).toHaveTextContent('Code gone');
   });
 
   it('says since when use is tracked instead of listing unused entries too early', async () => {

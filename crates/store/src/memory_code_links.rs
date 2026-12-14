@@ -1,7 +1,7 @@
 //! Code links of memory entries: the rows of `memory_links` that end in the code map.
 
 use nullradix_app::AppError;
-use nullradix_app::memory::CodeTarget;
+use nullradix_app::memory::{CodeTarget, GraphCodeLink, GraphCodeRows};
 use nullradix_domain::{
     CodeLink, CodeLinkId, CodeLinkTarget, Id, LinkCheck, MemoryEntry, MemoryLinkKind, NewCodeLink,
     Project, Repository, Timestamp,
@@ -94,6 +94,56 @@ fn link(row: Row<'_>) -> Result<CodeLink, AppError> {
         changed_at: row.changed_at.map(Timestamp::from_millis),
         created_at: Timestamp::from_millis(row.created_at),
     })
+}
+
+/// The code links of the entries for the graph, at most `limit`.
+pub(crate) async fn of_entries(
+    connection: &mut SqliteConnection,
+    ids: &[Id<MemoryEntry>],
+    limit: usize,
+) -> Result<GraphCodeRows, AppError> {
+    if ids.is_empty() || limit == 0 {
+        return Ok(GraphCodeRows::default());
+    }
+    // the ids as hex text: a JSON list holds no blobs
+    let list = ids
+        .iter()
+        .map(|id| format!("\"{}\"", id.as_uuid().simple()))
+        .collect::<Vec<_>>()
+        .join(",");
+    let list = format!("[{list}]");
+    // one more than asked tells whether the cap cut the list
+    let fetch = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
+    let rows = sqlx::query!(
+        r#"SELECT l.from_entry AS "entry!: Uuid", r.name AS repository, l.kind,
+                  l.target AS "target!", l.symbol_name, l.missing_at, l.changed_at
+           FROM memory_links l JOIN repositories r ON r.id = l.repository_id
+           WHERE l.from_entry IN (SELECT unhex(j.value) FROM json_each(?1) j)
+           ORDER BY l.from_entry, l.id LIMIT ?2"#,
+        list,
+        fetch,
+    )
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(database)?;
+    let more = rows.len() > limit;
+    let items = rows
+        .into_iter()
+        .take(limit)
+        .map(|row| {
+            let kind = MemoryLinkKind::parse(&row.kind).map_err(|_| corrupt("an unknown kind"))?;
+            Ok(GraphCodeLink {
+                entry: Id::from_uuid(row.entry),
+                repository: row.repository,
+                kind,
+                path: row.target,
+                symbol: row.symbol_name,
+                missing: row.missing_at.is_some(),
+                changed_at: row.changed_at.map(Timestamp::from_millis),
+            })
+        })
+        .collect::<Result<_, AppError>>()?;
+    Ok(GraphCodeRows { items, more })
 }
 
 /// The entries that link into the repository.

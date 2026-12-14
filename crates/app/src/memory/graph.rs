@@ -4,7 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use nullradix_domain::{
     BodyReferences, GRAPH_LOOKUP_MAX, GRAPH_NODES_MAX, GraphEntry, GraphSource, Id, MemoryEdge,
-    MemoryEntry, MemoryKind, MemoryScope, MemoryState, Timestamp, memory_edges, memory_references,
+    MemoryEntry, MemoryKind, MemoryLinkKind, MemoryScope, MemoryState, Timestamp, memory_edges,
+    memory_references,
 };
 
 use super::{MemoryActor, MemoryService, ScopeFilter};
@@ -57,6 +58,31 @@ pub struct GraphLookup {
     pub more: bool,
 }
 
+/// Code links the graph shows at most.
+pub const GRAPH_CODE_LINKS_MAX: usize = 1000;
+
+/// A code link of an entry of the graph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphCodeLink {
+    pub entry: Id<MemoryEntry>,
+    /// Name of the repository.
+    pub repository: String,
+    /// `file` or `symbol`.
+    pub kind: MemoryLinkKind,
+    pub path: String,
+    pub symbol: Option<String>,
+    /// The target is gone from the code map.
+    pub missing: bool,
+    pub changed_at: Option<Timestamp>,
+}
+
+/// The code links of some entries; `more` when a cap cut them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GraphCodeRows {
+    pub items: Vec<GraphCodeLink>,
+    pub more: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryGraph {
     pub nodes: Vec<GraphNode>,
@@ -69,6 +95,8 @@ pub struct MemoryGraph {
     pub edges_truncated: bool,
     /// So many entries are visible that the lookup of link targets left the oldest out.
     pub lookup_truncated: bool,
+    /// The code links of the nodes; `more` when the cap left some out.
+    pub code: GraphCodeRows,
 }
 
 impl MemoryService {
@@ -134,6 +162,11 @@ impl MemoryService {
             .filter(|entry| !shown.contains(&entry.id))
             .take(GRAPH_LOOKUP_MAX)
             .collect();
+        let ids: Vec<Id<MemoryEntry>> = rows.items.iter().map(|node| node.id).collect();
+        let code = self
+            .repository
+            .graph_code_links(&ids, GRAPH_CODE_LINKS_MAX)
+            .await?;
         let edges = tokio::task::spawn_blocking(move || memory_edges(&entries, &others))
             .await
             .map_err(AppError::internal)?;
@@ -144,6 +177,7 @@ impl MemoryService {
             truncated: rows.more,
             edges_truncated: edges.truncated,
             lookup_truncated: known.more,
+            code,
         })
     }
 }

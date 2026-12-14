@@ -2,11 +2,11 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use nullradix_app::memory::{
-    AreaCount, CONTEXT_BUDGET_FEED_ID, CodeTarget, DuplicateCandidates, GapRow, GraphFilter,
-    GraphLookup, GraphNode, GraphRows, MATCH_END, MATCH_START, MemoryCursor, MemoryFilter,
-    MemoryPage, MemoryRepository, MemorySummary, MemoryView, MemoryWrite, ScopeFilter,
-    SourceFileState, Undescribed, UpkeepList, UsageRow, VersionDetail, VersionPage, WriteTotals,
-    missing,
+    AreaCount, CONTEXT_BUDGET_FEED_ID, CodeTarget, DuplicateCandidates, GapRow, GraphCodeRows,
+    GraphFilter, GraphLookup, GraphNode, GraphRows, MATCH_END, MATCH_START, MemoryCursor,
+    MemoryFilter, MemoryPage, MemoryRepository, MemorySummary, MemoryView, MemoryWrite,
+    ScopeFilter, SourceFileState, Undescribed, UpkeepList, UsageRow, VersionDetail, VersionPage,
+    WriteTotals, missing,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
@@ -1565,6 +1565,17 @@ impl MemoryRepository for Store {
         let links = memory_code_links::list(&mut read, id).await?;
         read.commit().await.map_err(database)?;
         Ok(links)
+    }
+
+    async fn graph_code_links(
+        &self,
+        ids: &[Id<MemoryEntry>],
+        limit: usize,
+    ) -> Result<GraphCodeRows, AppError> {
+        let mut read = self.reader.begin().await.map_err(database)?;
+        let rows = memory_code_links::of_entries(&mut read, ids, limit).await?;
+        read.commit().await.map_err(database)?;
+        Ok(rows)
     }
 
     async fn code_linked_entries(

@@ -98,6 +98,8 @@ function StaleRow({ entry }: { entry: UpkeepEntry }) {
         <span>
           due <time dateTime={new Date(entry.at).toISOString()}>{DAY.format(entry.at)}</time>
         </span>
+        {entry.codeChanged && <Badge tone="waiting">Code changed</Badge>}
+        {entry.codeGone && <Badge tone="danger">Code gone</Badge>}
       </span>
       <span className="mem-upkeep-actions">
         <Button

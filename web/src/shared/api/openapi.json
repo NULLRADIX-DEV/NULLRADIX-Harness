@@ -28269,6 +28269,54 @@
           }
         }
       },
+      "MemoryGraphCodeLink": {
+        "type": "object",
+        "description": "A code link of a node: the entry points at a file or symbol of a repository.",
+        "required": [
+          "entry",
+          "repository",
+          "kind",
+          "path",
+          "missing"
+        ],
+        "properties": {
+          "changedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When an index run last found the target changed."
+          },
+          "entry": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Id of the entry."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MemoryCodeLinkKindDto"
+          },
+          "missing": {
+            "type": "boolean",
+            "description": "The target is gone from the code map."
+          },
+          "path": {
+            "type": "string",
+            "description": "Path of the file in the repository."
+          },
+          "repository": {
+            "type": "string",
+            "description": "Name of the repository."
+          },
+          "symbol": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Qualified name of the symbol; none for a file."
+          }
+        }
+      },
       "MemoryGraphDto": {
         "type": "object",
         "description": "The entries and the references between them, derived from their text.",
@@ -28278,9 +28326,22 @@
           "unresolved",
           "truncated",
           "edgesTruncated",
-          "lookupTruncated"
+          "lookupTruncated",
+          "code",
+          "codeTruncated"
         ],
         "properties": {
+          "code": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemoryGraphCodeLink"
+            },
+            "description": "At most 1000 code links of the nodes, by entry."
+          },
+          "codeTruncated": {
+            "type": "boolean",
+            "description": "More code links exist than `code` holds."
+          },
           "edges": {
             "type": "array",
             "items": {

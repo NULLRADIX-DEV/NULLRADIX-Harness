@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   areaOf,
-  drawnReferences,
+  codeLabel,
+  drawnLines,
   entryLabel,
   findEntry,
   shortTitle,
@@ -23,7 +24,11 @@ function node(id: string, overrides: Partial<MemoryGraphNode> = {}): MemoryGraph
   };
 }
 
-function graph(nodes: MemoryGraphNode[], edges: MemoryGraph['edges'] = []): MemoryGraph {
+function graph(
+  nodes: MemoryGraphNode[],
+  edges: MemoryGraph['edges'] = [],
+  code: MemoryGraph['code'] = [],
+): MemoryGraph {
   return {
     nodes,
     edges,
@@ -31,6 +36,21 @@ function graph(nodes: MemoryGraphNode[], edges: MemoryGraph['edges'] = []): Memo
     truncated: false,
     edgesTruncated: false,
     lookupTruncated: false,
+    code,
+    codeTruncated: false,
+  };
+}
+
+function link(entry: string, overrides: Partial<MemoryGraph['code'][number]> = {}) {
+  return {
+    entry,
+    repository: 'arches',
+    kind: 'symbol' as const,
+    path: 'src/lib.rs',
+    symbol: 'arches::alpha',
+    missing: false,
+    changedAt: null,
+    ...overrides,
   };
 }
 
@@ -39,27 +59,64 @@ describe('shownGraph', () => {
   const edges: MemoryGraph['edges'] = [{ from: 'a', to: 'b', kind: 'link' }];
 
   it('shows every entry and counts those without a reference', () => {
-    const shown = shownGraph(graph(nodes, edges), false);
+    const shown = shownGraph(graph(nodes, edges), false, false);
     expect(shown.nodes.map((entry) => entry.key)).toEqual(['a', 'b', 'c', 'd']);
     expect(shown.loose).toBe(2);
   });
 
   it('hides the entries without a reference in either direction and still counts them', () => {
-    const shown = shownGraph(graph(nodes, edges), true);
+    const shown = shownGraph(graph(nodes, edges), true, false);
     expect(shown.nodes.map((entry) => entry.key)).toEqual(['a', 'b']);
     expect(shown.loose).toBe(2);
   });
 
   it('hides everything of a graph without a reference', () => {
-    const shown = shownGraph(graph(nodes), true);
+    const shown = shownGraph(graph(nodes), true, false);
     expect(shown.nodes).toEqual([]);
     expect(shown.loose).toBe(4);
   });
 });
 
-describe('drawnReferences', () => {
+describe('code in the graph', () => {
+  const code = [
+    link('a'),
+    // two entries on the same symbol meet at one node; a change of either marks it
+    link('b', { changedAt: 5 }),
+    link('b', { kind: 'file', symbol: null, path: 'src/main.rs', missing: true }),
+  ];
+
+  it('joins the entries that link the same code at one node', () => {
+    const shown = shownGraph(graph([node('a'), node('b'), node('c')], [], code), true, true);
+    const keys = shown.nodes.map((item) => item.key);
+    expect(keys.slice(0, 2)).toEqual(['a', 'b']);
+    expect(shown.code).toBe(2);
+    const symbol = shown.nodes.find((item) => item.node === 'code' && item.kind === 'symbol');
+    expect(symbol).toMatchObject({ changed: true, missing: false });
+    expect(shown.lines.filter((line) => line.look === 'is-code')).toHaveLength(3);
+    // an entry linked only to code is not loose while code is shown
+    expect(shown.loose).toBe(1);
+  });
+
+  it('leaves code out when it is not shown, and counts it still', () => {
+    const shown = shownGraph(graph([node('a'), node('b')], [], code), true, false);
+    expect(shown.nodes).toEqual([]);
+    expect(shown.code).toBe(2);
+    expect(shown.loose).toBe(2);
+  });
+
+  it('describes a code node for a screen reader', () => {
+    const shown = shownGraph(graph([node('b')], [], code.slice(1)), false, true);
+    const labels = shown.nodes.flatMap((item) => (item.node === 'code' ? [codeLabel(item)] : []));
+    expect(labels).toEqual([
+      'arches::alpha in src/lib.rs, Symbol, arches, changed',
+      'src/main.rs, File, arches, gone',
+    ]);
+  });
+});
+
+describe('drawnLines', () => {
   it('draws a link solid and a mention dotted, from the one that refers', () => {
-    const drawn = drawnReferences(
+    const shown = shownGraph(
       graph(
         [],
         [
@@ -67,8 +124,10 @@ describe('drawnReferences', () => {
           { from: 'b', to: 'c', kind: 'mention' },
         ],
       ),
+      false,
+      false,
     );
-    expect(drawn).toEqual([
+    expect(drawnLines(shown.lines)).toEqual([
       { from: 'a', to: 'b', kind: 'normal', look: 'is-link' },
       { from: 'b', to: 'c', kind: 'normal', look: 'is-mention' },
     ]);
@@ -106,9 +165,9 @@ describe('entry text', () => {
 
 describe('findEntry', () => {
   const entries: GraphEntryNode[] = [
-    { ...node('a', { title: 'Release notes' }), key: 'a' },
-    { ...node('b', { title: 'Notes' }), key: 'b' },
-    { ...node('c', { title: 'Plan the release' }), key: 'c' },
+    { ...node('a', { title: 'Release notes' }), key: 'a', node: 'entry' },
+    { ...node('b', { title: 'Notes' }), key: 'b', node: 'entry' },
+    { ...node('c', { title: 'Plan the release' }), key: 'c', node: 'entry' },
   ];
 
   it('prefers the whole title, then the end of one, then the start, then any part', () => {

@@ -6323,8 +6323,34 @@ export interface components {
             /** Format: int64 */
             cleared: number;
         };
+        /** @description A code link of a node: the entry points at a file or symbol of a repository. */
+        MemoryGraphCodeLink: {
+            /**
+             * Format: int64
+             * @description When an index run last found the target changed.
+             */
+            changedAt?: number | null;
+            /**
+             * Format: uuid
+             * @description Id of the entry.
+             */
+            entry: string;
+            kind: components["schemas"]["MemoryCodeLinkKindDto"];
+            /** @description The target is gone from the code map. */
+            missing: boolean;
+            /** @description Path of the file in the repository. */
+            path: string;
+            /** @description Name of the repository. */
+            repository: string;
+            /** @description Qualified name of the symbol; none for a file. */
+            symbol?: string | null;
+        };
         /** @description The entries and the references between them, derived from their text. */
         MemoryGraphDto: {
+            /** @description At most 1000 code links of the nodes, by entry. */
+            code: components["schemas"]["MemoryGraphCodeLink"][];
+            /** @description More code links exist than `code` holds. */
+            codeTruncated: boolean;
             /** @description At most one per pair of entries, between the nodes only. */
             edges: components["schemas"]["MemoryGraphEdge"][];
             /** @description References or edges were left out by a cap. */
