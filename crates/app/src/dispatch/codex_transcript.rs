@@ -13,9 +13,13 @@ const MAX_CHANGES: usize = 100;
 const COMMAND_MAX: usize = 120;
 const SEARCH_MAX: usize = 80;
 
-/// Shells that run the command given after their `-c` style flag.
-const SHELLS: [&str; 7] = ["powershell", "pwsh", "bash", "sh", "zsh", "cmd", "fish"];
-const SHELL_FLAGS: [&str; 3] = [" -command ", " -c ", " /c "];
+/// Shell families that run the script given after their own `-c` style option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shell {
+    Posix,
+    Pwsh,
+    Cmd,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -136,41 +140,62 @@ fn with_reference(mut line: TranscriptLine, item: &Value) -> TranscriptLine {
     line
 }
 
-/// The file name of the program a command starts, without folder and `.exe`.
-fn program(command: &str) -> String {
-    let command = command.trim_start();
-    let first = match command.strip_prefix('"') {
-        Some(rest) => rest.split('"').next().unwrap_or(""),
-        None => command.split_whitespace().next().unwrap_or(""),
+/// The shell a command starts and what follows its name.
+fn split_shell(command: &str) -> Option<(Shell, &str)> {
+    let (first, rest) = match command.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"').unwrap_or((quoted, "")),
+        None => command
+            .split_once(char::is_whitespace)
+            .unwrap_or((command, "")),
     };
     let name = first.rsplit(['/', '\\']).next().unwrap_or("");
     let name = name.to_ascii_lowercase();
-    name.strip_suffix(".exe")
-        .map_or(name.clone(), str::to_owned)
+    let shell = match name.strip_suffix(".exe").unwrap_or(&name) {
+        "powershell" | "pwsh" => Shell::Pwsh,
+        "cmd" => Shell::Cmd,
+        "bash" | "sh" | "zsh" | "fish" => Shell::Posix,
+        _ => return None,
+    };
+    Some((shell, rest))
+}
+
+/// Whether the option makes the shell run the next argument as its script.
+fn runs_script(shell: Shell, option: &str) -> bool {
+    match shell {
+        Shell::Posix => {
+            let flags = option.strip_prefix('-').unwrap_or("");
+            flags.ends_with('c') && flags.bytes().all(|byte| byte.is_ascii_alphabetic())
+        }
+        Shell::Pwsh => option.eq_ignore_ascii_case("-c") || option.eq_ignore_ascii_case("-command"),
+        Shell::Cmd => option.eq_ignore_ascii_case("/c"),
+    }
 }
 
 /// The script a shell runs for `shell -c script`; any other command stays as it is.
 fn inner_command(command: &str) -> &str {
     let command = command.trim();
-    if !SHELLS.contains(&program(command).as_str()) {
+    let Some((shell, mut rest)) = split_shell(command) else {
         return command;
-    }
-    let lower = command.to_ascii_lowercase();
-    for flag in SHELL_FLAGS {
-        if let Some(at) = lower.find(flag) {
-            let script = command[at + flag.len()..].trim();
-            for quote in ['\'', '"'] {
-                if let Some(inner) = script
-                    .strip_prefix(quote)
-                    .and_then(|rest| rest.strip_suffix(quote))
-                {
-                    return inner;
-                }
-            }
-            return script;
+    };
+    loop {
+        rest = rest.trim_start();
+        let (option, after) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        let is_option = option.starts_with('-') || (shell == Shell::Cmd && option.starts_with('/'));
+        if !is_option {
+            return command;
         }
+        if runs_script(shell, option) {
+            let script = after.trim();
+            let unquoted = ['\'', '"'].into_iter().find_map(|quote| {
+                script
+                    .strip_prefix(quote)
+                    .and_then(|inner| inner.strip_suffix(quote))
+            });
+            let script = unquoted.unwrap_or(script);
+            return if script.is_empty() { command } else { script };
+        }
+        rest = after;
     }
-    command
 }
 
 fn command_call(item: &Value) -> TranscriptLine {
@@ -196,7 +221,11 @@ fn command_result(item: &Value) -> TranscriptLine {
     let line = if failed {
         TranscriptLine {
             kind: LineKind::Fail,
-            text: one_line(&format!("{label}: {output}"), FAIL_MAX),
+            text: if output.is_empty() {
+                label
+            } else {
+                one_line(&format!("{label}: {output}"), FAIL_MAX)
+            },
             reference: None,
             detail,
         }
@@ -256,7 +285,7 @@ fn web_search(item: &Value) -> TranscriptLine {
     TranscriptLine::with_detail(
         LineKind::Search,
         format!("searches the web \"{}\"", one_line(query, SEARCH_MAX)),
-        format!("web_search {query}").trim_end().to_owned(),
+        format!("web_search {}", clip(query)).trim_end().to_owned(),
     )
 }
 
@@ -413,6 +442,63 @@ mod tests {
     }
 
     #[test]
+    fn posix_login_shell_wrappers_are_unpacked() {
+        let out = events(&command_events("bash -lc 'rg foo src'", "", 0));
+        assert_eq!(
+            (out[0].text.as_str(), out[0].kind),
+            ("rg foo src", LineKind::Search)
+        );
+        let out = events(&command_events("/bin/zsh -lc \"cat a.txt\"", "", 0));
+        assert_eq!(
+            (out[0].text.as_str(), out[0].kind),
+            ("cat a.txt", LineKind::Read)
+        );
+        let out = events(&command_events("bash -ilc 'cargo test'", "", 0));
+        assert_eq!(out[0].kind, LineKind::Test);
+    }
+
+    #[test]
+    fn a_flag_of_the_script_is_not_the_shells_flag() {
+        for command in ["bash build.sh -c release", "bash x.sh -c 'rm -rf out'"] {
+            let out = events(&command_events(command, "", 0));
+            assert_eq!(out[0].text, command);
+        }
+        assert_eq!(inner_command("bash -c"), "bash -c");
+        assert_eq!(inner_command("cmd /C dir"), "dir");
+        assert_eq!(inner_command("pwsh -NoProfile -command 'ls'"), "ls");
+    }
+
+    #[test]
+    fn a_declined_command_without_exit_code_is_a_fail_line() {
+        let item = |status| {
+            json!({ "type": "item.completed", "item": { "id": "c", "type": "command_execution",
+                "command": "rm x", "aggregated_output": "", "exit_code": null, "status": status } })
+        };
+        let out = events(&[item("declined")]);
+        assert_eq!(
+            (out[0].kind, out[0].text.as_str()),
+            (LineKind::Fail, "declined")
+        );
+        let out = events(&[item("completed")]);
+        assert_eq!(
+            (out[0].kind, out[0].text.as_str()),
+            (LineKind::Ok, "completed")
+        );
+        // no colon without output
+        let out = events(&command_events("false", "", 1));
+        assert_eq!(out[1].text, "exit 1");
+    }
+
+    #[test]
+    fn a_sibling_folder_of_the_root_stays_absolute() {
+        let mut formatter = CodexFormatter::new(Some("C:/work/repo"));
+        let line = json!({ "type": "item.completed", "item": { "id": "i", "type": "file_change",
+            "changes": [{ "path": "C:/work/repo2/x", "kind": "update" }], "status": "completed" } });
+        let out = formatter.format(Pipe::Stdout, &line.to_string());
+        assert_eq!(out[0].text, "edits C:/work/repo2/x");
+    }
+
+    #[test]
     fn the_real_command_fixture_reads_as_a_run_log() {
         let mut formatter = CodexFormatter::new(Some("C:\\work\\repo"));
         let out = run(&mut formatter, COMMAND);
@@ -535,7 +621,8 @@ mod tests {
             out[2].detail.as_deref(),
             Some("mcp:nullradix/memory_search {\"query\":\"x\"}")
         );
-        assert_eq!(out[2].reference, out[3].reference);
+        assert_eq!(out[2].reference.as_deref(), Some("item_2"));
+        assert_eq!(out[3].reference.as_deref(), Some("item_2"));
         assert_eq!(out[4].text, "searches the web \"codex exec\"");
         assert_eq!(out[5].text, "non fatal warning");
     }
