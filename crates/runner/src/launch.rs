@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use nullradix_domain::AgentKind;
+
 const EXTENSIONS: [&str; 3] = ["exe", "cmd", "bat"];
 
 /// How the supervisor starts a program.
@@ -15,15 +17,15 @@ pub(crate) enum Launch {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum LaunchError {
-    #[error("{}", not_found(.0))]
+    #[error("{}", not_found(AgentKind::Claude, .0))]
     NotFound(String),
     #[error("claude-arg-unsafe: an argument contains a character cmd would interpret")]
     UnsafeArgument,
 }
 
-/// The one message for a Claude program not found, the same on every system.
-pub(crate) fn not_found(program: &str) -> String {
-    format!("claude-not-found: {program} does not exist")
+/// The one message for an agent program not found, the same on every system.
+pub(crate) fn not_found(agent: AgentKind, program: &str) -> String {
+    format!("{agent}-not-found: {program} does not exist")
 }
 
 fn has_separator(program: &str) -> bool {
@@ -196,12 +198,16 @@ mod tests {
     #[test]
     fn the_missing_program_message_names_the_program() {
         assert_eq!(
-            not_found("claude"),
+            not_found(AgentKind::Claude, "claude"),
             "claude-not-found: claude does not exist"
         );
         assert_eq!(
+            not_found(AgentKind::Codex, "codex"),
+            "codex-not-found: codex does not exist"
+        );
+        assert_eq!(
             LaunchError::NotFound(String::from("claude")).to_string(),
-            not_found("claude")
+            not_found(AgentKind::Claude, "claude")
         );
     }
 

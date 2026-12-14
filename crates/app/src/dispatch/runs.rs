@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    CheckReport, DeniedTool, DispatchRun, Id, LabelOverrides, Profile, QuestionKey, Run, RunKind,
-    RunProfile, RunTrigger, TicketKey, codex_hold,
+    AgentKind, CheckReport, DeniedTool, DispatchRun, Id, LabelOverrides, Profile, QuestionKey, Run,
+    RunKind, RunProfile, RunTrigger, TicketKey, codex_hold,
 };
 use tokio::sync::Semaphore;
 use uuid::Uuid;
@@ -250,7 +250,7 @@ impl DispatchRuns {
             timeout: Some(invocation.timeout),
             env: invocation.env,
             stdin: Some(request.prompt.clone()),
-            claude: true,
+            agent: Some(AgentKind::Claude),
         };
         let dispatch = DispatchRun {
             kind: request.kind,
