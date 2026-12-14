@@ -17,7 +17,7 @@ use crate::{ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptInfoDto {
-    /// Whether the runner could read the transcript the hooks named.
+    /// Whether the runner could read the transcript or Codex rollout file of the session.
     pub available: bool,
     pub path: Option<String>,
     pub size_bytes: Option<u64>,
@@ -65,7 +65,7 @@ pub struct SessionDetailDto {
     pub transcript: TranscriptInfoDto,
     /// Last branch the transcript names.
     pub branch: Option<String>,
-    /// Claude Code version from the transcript.
+    /// Claude Code version from the transcript, or the Codex CLI version for a Codex session.
     pub claude_version: Option<String>,
     pub tokens: TokenTotalsDto,
     pub cost_usd: Option<f64>,

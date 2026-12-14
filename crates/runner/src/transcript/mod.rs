@@ -1,7 +1,8 @@
-//! Session detail on the runner: transcript pages, figures and changes, with path guards.
+//! Session detail on the runner: transcript pages, figures and changes of Claude and Codex files.
 
 mod changes;
 mod checkout;
+mod codex;
 mod facts;
 #[cfg(test)]
 mod fixtures;
@@ -29,9 +30,10 @@ use serde_json::Value;
 
 use self::changes::TranscriptChanges;
 use self::checkout::{Abort, CheckoutGate};
+use self::codex::CodexFacts;
 use self::facts::FactsCollector;
-use self::guard::TranscriptGuard;
 pub use self::guard::TranscriptRoots;
+use self::guard::{Kind, TranscriptGuard};
 
 /// Git gets this long before the transcript answers instead, as legacy.
 const GIT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -58,6 +60,8 @@ struct TranscriptScan {
     size: u64,
     facts: FactsCollector,
     changes: TranscriptChanges,
+    /// Figures of a Codex rollout.
+    codex: CodexFacts,
 }
 
 impl TranscriptScan {
@@ -68,6 +72,7 @@ impl TranscriptScan {
             size: 0,
             facts: FactsCollector::default(),
             changes: TranscriptChanges::new(cwd),
+            codex: CodexFacts::default(),
         }
     }
 
@@ -80,8 +85,10 @@ impl TranscriptScan {
         let mut lines = jsonl::open_lines(path, self.offset)?;
         while let Some(line) = lines.next_line()? {
             if let Ok(value) = serde_json::from_str::<Value>(line.text) {
+                // the line types differ, so each collector only takes what is its own
                 self.facts.feed(&value);
                 self.changes.feed(&value);
+                self.codex.feed(&value);
             }
         }
         self.offset = lines.complete();
@@ -175,10 +182,14 @@ impl Transcripts {
         let after = request.after;
         let limit = usize::try_from(request.limit).unwrap_or(usize::MAX);
         blocking(move || {
-            let Some(file) = this.guard.file(&path)? else {
+            let Some((file, kind)) = this.guard.file(&path)? else {
                 return Ok(None);
             };
-            match reader::parse_file(&file, after, limit) {
+            let parsed = match kind {
+                Kind::Codex => codex::parse_file(&file, after, limit),
+                Kind::Claude => reader::parse_file(&file, after, limit),
+            };
+            match parsed {
                 Ok(chunk) => Ok(Some(chunk)),
                 // gone between the check and the read
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -196,14 +207,17 @@ impl Transcripts {
         let this = Arc::clone(self);
         let source = source.clone();
         blocking(move || {
-            let Some(file) = this.guard.file(&source.path)? else {
+            let Some((file, kind)) = this.guard.file(&source.path)? else {
                 return Ok(None);
             };
             match this
                 .scans
                 .with_scan(&file, &source.cwd, |scan| TranscriptSummary {
                     size_bytes: scan.size,
-                    facts: scan.facts.facts(),
+                    facts: match kind {
+                        Kind::Codex => scan.codex.facts(),
+                        Kind::Claude => scan.facts.facts(),
+                    },
                 }) {
                 Ok(summary) => Ok(Some(summary)),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -245,9 +259,13 @@ impl Transcripts {
         let this = Arc::clone(self);
         let cwd = request.cwd.clone();
         blocking(move || {
-            let Some(file) = this.guard.file(&path)? else {
+            let Some((file, kind)) = this.guard.file(&path)? else {
                 return Ok(SessionChanges::none());
             };
+            // a rollout lists no changes; git is its only source
+            if kind == Kind::Codex {
+                return Ok(SessionChanges::none());
+            }
             this.scans
                 .with_scan(&file, &cwd, |scan| SessionChanges {
                     origin: ChangeOrigin::Transcript,
@@ -296,9 +314,12 @@ impl Transcripts {
         let this = Arc::clone(self);
         let cwd = request.changes.cwd.clone();
         blocking(move || {
-            let Some(file) = this.guard.file(&path)? else {
+            let Some((file, kind)) = this.guard.file(&path)? else {
                 return Err(change_not_found(&wanted));
             };
+            if kind == Kind::Codex {
+                return Err(change_not_found(&wanted));
+            }
             this.scans
                 .with_scan(&file, &cwd, |scan| scan.changes.diff(&wanted))
                 .map_err(|error| unavailable(&error))?
@@ -468,6 +489,59 @@ mod tests {
             transcripts.read(&page(text(&directory))).await.unwrap(),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn reads_a_codex_rollout_through_the_guard() {
+        let dir = nullradix_testkit::tempdir();
+        let home = dir.path().join("codex");
+        let folder = home.join("sessions").join("2026").join("12").join("14");
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("rollout-2026-12-14T09-00-00-abc.jsonl");
+        fs::write(&path, codex::rollout()).unwrap();
+        let cwd = text(dir.path());
+        let transcripts = Arc::new(Transcripts::new(vec![home.clone()]));
+        let chunk = transcripts.read(&page(text(&path))).await.unwrap().unwrap();
+        assert_eq!(chunk.entries.len(), 9);
+        assert_eq!(chunk.skipped, 1);
+        let source = TranscriptSource {
+            path: text(&path),
+            cwd: cwd.clone(),
+        };
+        let summary = transcripts.facts(&source).await.unwrap().unwrap();
+        assert_eq!(summary.size_bytes, fs::metadata(&path).unwrap().len());
+        assert_eq!(summary.facts.version.as_deref(), Some("0.162.1"));
+        assert_eq!(summary.facts.model.as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(summary.facts.tokens.output, 70);
+
+        let gone = text(&folder.join("rollout-gone.jsonl"));
+        assert_eq!(transcripts.read(&page(gone)).await.unwrap(), None);
+
+        let request = ChangeRequest {
+            cwd,
+            transcript: Some(text(&path)),
+        };
+        assert_eq!(
+            transcripts.changes(&request).await.unwrap(),
+            SessionChanges::none()
+        );
+        let error = transcripts
+            .diff(&DiffRequest {
+                changes: request,
+                path: String::from("src/main.rs"),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "change-not-found");
+
+        // a home that is not listed, and a file outside the rollout shape, are refused
+        let stray = home.join("sessions").join("rollout-x.jsonl");
+        fs::write(&stray, "{}\n").unwrap();
+        let unlisted = Arc::new(Transcripts::new(Vec::new()));
+        for (transcripts, path) in [(&unlisted, &path), (&transcripts, &stray)] {
+            let error = transcripts.read(&page(text(path))).await.unwrap_err();
+            assert_eq!(error.code(), "transcript-path-invalid");
+        }
     }
 
     #[tokio::test]

@@ -7,7 +7,7 @@ use super::line_diff;
 
 /// Longest command or description in a summary.
 const MAX_PART: usize = 120;
-const MINUS: char = '\u{2212}';
+pub(super) const MINUS: char = '\u{2212}';
 const ELLIPSIS: char = '\u{2026}';
 const ARROW: char = '\u{2192}';
 

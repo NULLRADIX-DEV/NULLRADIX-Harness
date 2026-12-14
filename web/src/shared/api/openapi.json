@@ -33360,7 +33360,7 @@
               "string",
               "null"
             ],
-            "description": "Claude Code version from the transcript."
+            "description": "Claude Code version from the transcript, or the Codex CLI version for a Codex session."
           },
           "client": {
             "$ref": "#/components/schemas/SessionClientDto",
@@ -36109,7 +36109,7 @@
         "properties": {
           "available": {
             "type": "boolean",
-            "description": "Whether the runner could read the transcript the hooks named."
+            "description": "Whether the runner could read the transcript or Codex rollout file of the session."
           },
           "path": {
             "type": [

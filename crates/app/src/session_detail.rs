@@ -96,7 +96,7 @@ pub struct TranscriptRead {
     pub limit: u32,
 }
 
-/// A transcript and the folder its session works in.
+/// A transcript and the folder its session works in; a Claude transcript or a Codex rollout file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TranscriptSource {
     pub path: String,
@@ -136,6 +136,7 @@ pub struct TodoItem {
 pub struct TranscriptFacts {
     pub client: Option<SessionClient>,
     pub branch: Option<String>,
+    /// Version of Claude Code, or of the Codex CLI for a rollout.
     pub version: Option<String>,
     pub title: Option<String>,
     pub model: Option<String>,

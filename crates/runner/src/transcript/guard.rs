@@ -1,4 +1,4 @@
-//! Which files may be read as transcripts: regular files below a Claude config folder's `projects`.
+//! Which files may be read: Claude transcripts in `projects`, Codex rollouts in `sessions`.
 
 use std::fs;
 use std::io;
@@ -9,8 +9,35 @@ use nullradix_app::AppError;
 use nullradix_app::session_detail::{check_transcript_path, transcript_path_invalid};
 use nullradix_domain::RunnerOs;
 
+use super::codex;
+
 /// Claude Code keeps the transcripts of a config folder in this subfolder.
 const PROJECTS: &str = "projects";
+
+/// The reader a transcript belongs to, decided once by the guard from the requested path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Claude,
+    Codex,
+}
+
+impl Kind {
+    fn of(file: &Path) -> Self {
+        if codex::is_rollout(file) {
+            Self::Codex
+        } else {
+            Self::Claude
+        }
+    }
+
+    /// The subfolder of a config folder that holds files of this kind.
+    fn folder(self) -> &'static str {
+        match self {
+            Self::Claude => PROJECTS,
+            Self::Codex => codex::SESSIONS,
+        }
+    }
+}
 
 /// Config folders allowed to be read, shared with whoever keeps them current.
 #[derive(Debug, Clone, Default)]
@@ -92,7 +119,7 @@ fn unavailable(error: &io::Error) -> AppError {
 }
 
 impl TranscriptGuard {
-    /// Allows the `projects` folder of each of the config folders `roots`, and any a path names.
+    /// Allows `projects` and `sessions` of the config folders `roots`, and any named `projects`.
     #[cfg(test)]
     pub(crate) fn new(roots: Vec<PathBuf>) -> Self {
         Self::shared(TranscriptRoots::new(roots))
@@ -106,14 +133,18 @@ impl TranscriptGuard {
         }
     }
 
-    /// The config folder whose `projects` folder holds `file`: a listed one, else the one it names.
-    fn root_of(&self, file: &Path) -> Option<PathBuf> {
+    /// The config folder holding `file`: a listed one; a Claude transcript may also name its own.
+    fn root_of(&self, file: &Path, kind: Kind) -> Option<PathBuf> {
         let wanted = parts(file, self.fold);
         let listed = self.roots.get().into_iter().find(|root| {
-            let allowed = parts(&root.join(PROJECTS), self.fold);
+            let allowed = parts(&root.join(kind.folder()), self.fold);
             wanted.len() > allowed.len() && wanted.starts_with(&allowed)
         });
-        listed.or_else(|| Self::named_root(file))
+        // Codex homes are account folders, always listed; the shape of a path proves nothing
+        match kind {
+            Kind::Codex => listed,
+            Kind::Claude => listed.or_else(|| Self::named_root(file)),
+        }
     }
 
     /// Hooks report transcripts of any config folder: `<root>/projects/<encoded cwd>/.../<file>`.
@@ -131,11 +162,12 @@ impl TranscriptGuard {
         Some(names[..at].iter().collect())
     }
 
-    /// The transcript to read; `None` when it is gone or no file; links and strangers fail.
-    pub(crate) fn file(&self, path: &str) -> Result<Option<PathBuf>, AppError> {
+    /// The transcript and its kind; `None` when gone or no file; links and strangers fail.
+    pub(crate) fn file(&self, path: &str) -> Result<Option<(PathBuf, Kind)>, AppError> {
         check_transcript_path(path)?;
         let file = PathBuf::from(path);
-        let Some(root) = self.root_of(&file) else {
+        let kind = Kind::of(&file);
+        let Some(root) = self.root_of(&file, kind) else {
             return Err(transcript_path_invalid(path));
         };
         let meta = match fs::symlink_metadata(&file) {
@@ -149,17 +181,17 @@ impl TranscriptGuard {
         if !meta.is_file() {
             return Ok(None);
         }
-        // a link in a folder above must not lead out of `projects` either
-        let (Ok(real), Ok(projects)) = (
+        // a link in a folder above must not lead out of `projects` (or `sessions`) either
+        let (Ok(real), Ok(folder)) = (
             fs::canonicalize(&file),
-            fs::canonicalize(root.join(PROJECTS)),
+            fs::canonicalize(root.join(kind.folder())),
         ) else {
             return Ok(None);
         };
-        if !real.starts_with(&projects) {
+        if !real.starts_with(&folder) {
             return Err(transcript_path_invalid(path));
         }
-        Ok(Some(real))
+        Ok(Some((real, kind)))
     }
 }
 
@@ -187,7 +219,7 @@ mod tests {
         let (_dir, root, file) = config();
         let guard = TranscriptGuard::new(vec![root.clone()]);
         let found = guard.file(&text(&file)).unwrap().unwrap();
-        assert_eq!(found, fs::canonicalize(&file).unwrap());
+        assert_eq!(found, (fs::canonicalize(&file).unwrap(), Kind::Claude));
         let gone = file.with_file_name("gone.jsonl");
         assert_eq!(guard.file(&text(&gone)).unwrap(), None);
         let folder = file.with_file_name("folder.jsonl");
@@ -238,12 +270,112 @@ mod tests {
         let (_dir, root, file) = config();
         let guard = TranscriptGuard::new(Vec::new());
         let found = guard.file(&text(&file)).unwrap().unwrap();
-        assert_eq!(found, fs::canonicalize(&file).unwrap());
+        assert_eq!(found, (fs::canonicalize(&file).unwrap(), Kind::Claude));
         let nested = root.join("projects").join("-work-demo").join("deep");
         fs::create_dir_all(&nested).unwrap();
         let sub = nested.join("agent.jsonl");
         fs::write(&sub, "{}\n").unwrap();
         assert!(guard.file(&text(&sub)).unwrap().is_some());
+    }
+
+    /// A Codex home with a rollout of its day folder `sessions/2026/12/14`.
+    fn codex_home() -> (nullradix_testkit::TestDir, PathBuf, PathBuf) {
+        let dir = nullradix_testkit::tempdir();
+        let home = dir.path().join("codex");
+        let folder = home.join("sessions").join("2026").join("12").join("14");
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("rollout-2026-12-14T09-00-00-abc.jsonl");
+        fs::write(&file, "{}\n").unwrap();
+        (dir, home, file)
+    }
+
+    #[test]
+    fn a_codex_rollout_below_sessions_of_a_listed_home_passes() {
+        let (_dir, home, file) = codex_home();
+        let found = TranscriptGuard::new(vec![home.clone()])
+            .file(&text(&file))
+            .unwrap();
+        assert_eq!(found, Some((fs::canonicalize(&file).unwrap(), Kind::Codex)));
+        // other files of the home and of `sessions` stay closed
+        let other = file.with_file_name("notes.jsonl");
+        let loose = home.join("sessions").join("rollout-x.jsonl");
+        let history = home.join("history.jsonl");
+        for path in [&other, &loose, &history] {
+            fs::write(path, "{}\n").unwrap();
+            let guard = TranscriptGuard::new(vec![home.clone()]);
+            let error = guard.file(&text(path)).unwrap_err();
+            assert_eq!(error.code(), "transcript-path-invalid", "{path:?}");
+        }
+    }
+
+    #[test]
+    fn a_rollout_of_a_home_that_is_not_listed_is_refused() {
+        let (_dir, _home, file) = codex_home();
+        let elsewhere = nullradix_testkit::tempdir();
+        for roots in [Vec::new(), vec![elsewhere.path().to_path_buf()]] {
+            let error = TranscriptGuard::new(roots).file(&text(&file)).unwrap_err();
+            assert_eq!(error.code(), "transcript-path-invalid");
+        }
+    }
+
+    #[test]
+    fn a_rollout_that_is_a_link_is_refused() {
+        let (_dir, home, file) = codex_home();
+        let secret = home.join("secret.jsonl");
+        fs::write(&secret, "{}\n").unwrap();
+        let link = file.with_file_name("rollout-2026-12-14T10-00-00-link.jsonl");
+        if !link_to(&secret, &link) {
+            return;
+        }
+        let error = TranscriptGuard::new(vec![home])
+            .file(&text(&link))
+            .unwrap_err();
+        assert_eq!(error.code(), "transcript-path-invalid");
+    }
+
+    #[test]
+    fn a_sessions_folder_linking_to_another_name_stays_a_rollout() {
+        let dir = nullradix_testkit::tempdir();
+        let home = dir.path().join("codex");
+        let store = dir.path().join("store").join("2026").join("12").join("14");
+        fs::create_dir_all(&store).unwrap();
+        fs::write(store.join("rollout-2026-12-14T09-00-00-abc.jsonl"), "{}\n").unwrap();
+        fs::create_dir_all(&home).unwrap();
+        if !link_to(&dir.path().join("store"), &home.join("sessions")) {
+            return;
+        }
+        let path = home
+            .join("sessions")
+            .join("2026")
+            .join("12")
+            .join("14")
+            .join("rollout-2026-12-14T09-00-00-abc.jsonl");
+        let (_, kind) = TranscriptGuard::new(vec![home])
+            .file(&text(&path))
+            .unwrap()
+            .unwrap();
+        assert_eq!(kind, Kind::Codex);
+    }
+
+    #[test]
+    fn a_sessions_folder_that_is_a_link_out_of_sessions_is_refused() {
+        let (_dir, home, _file) = codex_home();
+        let secret = home.join("secrets");
+        let day = secret.join("12").join("14");
+        fs::create_dir_all(&day).unwrap();
+        fs::write(day.join("rollout-2026-12-14T09-00-00-abc.jsonl"), "{}\n").unwrap();
+        let link = home.join("sessions").join("2025");
+        if !link_to(&secret, &link) {
+            return;
+        }
+        let path = link
+            .join("12")
+            .join("14")
+            .join("rollout-2026-12-14T09-00-00-abc.jsonl");
+        let error = TranscriptGuard::new(vec![home])
+            .file(&text(&path))
+            .unwrap_err();
+        assert_eq!(error.code(), "transcript-path-invalid");
     }
 
     #[test]
