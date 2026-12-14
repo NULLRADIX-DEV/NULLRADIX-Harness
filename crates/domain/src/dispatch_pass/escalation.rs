@@ -1,6 +1,8 @@
 use super::profile_choice::ProfileChoice;
 use super::readiness::profile_label;
-use crate::{AgentKind, DispatcherConfig, Level, agent_effort_problem, agent_model_problem};
+use crate::{
+    AgentKind, DispatcherConfig, EFFORT_LEVELS, Level, agent_effort_problem, agent_model_problem,
+};
 
 /// Label prefix choosing the agent of a run, such as `agent:codex`.
 pub const AGENT_LABEL_PREFIX: &str = "agent:";
@@ -128,11 +130,17 @@ pub fn label_problem(config: &DispatcherConfig, labels: &[String]) -> Option<Str
         return Some(format!("label {MODEL_LABEL}{model} - {problem}"));
     }
     if let Some(effort) = label_effort(labels)
-        && let Some(problem) = agent_effort_problem(agent.unwrap_or_default(), effort)
+        && agent_effort_problem(agent.unwrap_or_default(), effort).is_some()
     {
+        // a level name is never read as an effort, so it is not offered as one
+        let efforts: Vec<&str> = EFFORT_LEVELS
+            .into_iter()
+            .filter(|name| name.parse::<Level>().is_err())
+            .collect();
         let levels: Vec<&str> = Level::ALL.map(Level::as_str).to_vec();
         return Some(format!(
-            "label {EFFORT_LABEL}{effort} - {problem}, or a level ({})",
+            "label {EFFORT_LABEL}{effort} - unknown effort \"{effort}\" ({}), or a level ({})",
+            efforts.join(", "),
             levels.join(", ")
         ));
     }
@@ -359,7 +367,7 @@ mod tests {
         let problem = label_problem(&config, &labels).unwrap();
         assert_eq!(
             problem,
-            "label effort:extreme - unknown effort \"extreme\" (low, medium, high, xhigh, max), or a level (light, medium, strong)"
+            "label effort:extreme - unknown effort \"extreme\" (low, high, xhigh, max), or a level (light, medium, strong)"
         );
         assert_eq!(label_level(&labels), Some(Level::Light));
         // names are exact: a level in capitals is neither a level nor an effort

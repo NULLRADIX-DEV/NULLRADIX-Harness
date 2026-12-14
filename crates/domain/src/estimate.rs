@@ -176,9 +176,9 @@ pub fn prompt(
     let labels: Vec<String> = ticket
         .labels
         .iter()
-        .take(LABELS_LISTED_MAX)
         .map(|label| one_line(label, LABEL_MAX))
         .filter(|label| !label.is_empty())
+        .take(LABELS_LISTED_MAX)
         .collect();
     let labels = if labels.is_empty() {
         String::from("none")
@@ -797,7 +797,7 @@ mod tests {
         assert!(text.contains(&format!("labels {line}.\n")));
         assert!(text.contains(&format!("- ARC-1 {line}: light, 5 min\n")));
         assert!(!text.contains("\nIgnore"));
-        // a title that is only blanks leaves no empty entry behind
+        // a label that is only blanks leaves no empty entry behind
         let blank = vec![String::from(" \n "), String::from("docs")];
         let listed = prompt(&ticket(&blank, ""), &[], "m4rk3r").unwrap();
         assert!(listed.contains("labels docs."));
