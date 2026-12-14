@@ -13,6 +13,8 @@ use crate::runs::RunEnv;
 /// The model name that leaves the choice to Codex.
 const DEFAULT_MODEL: &str = "default";
 const RUN_VAR: &str = "NULLRADIX_RUN";
+const HOME_VAR: &str = "NULLRADIX_HOME";
+const PROFILE_VAR: &str = "NULLRADIX_PROFILE";
 /// The name the NULLRADIX memory server has in the Codex configuration.
 const MCP_SERVER: &str = "nullradix";
 /// What Codex must not take from the daemon's environment: the login of the folder wins.
@@ -55,6 +57,9 @@ pub struct CodexInvocationInput<'a> {
     pub mcp_program: &'a str,
     /// Ticket key for the ticket variable; research runs have none.
     pub ticket_key: Option<&'a str>,
+    /// Data folder and profile of this daemon; Codex hides its own environment from the server.
+    pub daemon_home: Option<&'a str>,
+    pub daemon_profile: Option<&'a str>,
     pub run_id: &'a str,
     pub cwd: &'a Path,
     /// Folder of the chosen account (`CODEX_HOME`); none keeps Codex's own home.
@@ -83,7 +88,7 @@ pub struct CodexCall {
 }
 
 /// A TOML basic string, as `-c` reads its value.
-fn toml_string(text: &str) -> String {
+fn toml_basic(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for ch in text.chars() {
@@ -103,17 +108,44 @@ fn toml_string(text: &str) -> String {
     out
 }
 
+/// A TOML literal string: no escapes, and no `"` for a `cmd` shim to refuse.
+fn toml_string(text: &str) -> String {
+    if text.contains('\'') || text.chars().any(char::is_control) {
+        return toml_basic(text);
+    }
+    format!("'{text}'")
+}
+
 fn config(args: &mut Vec<String>, key: &str, value: &str) {
     args.extend([String::from("-c"), format!("{key}={value}")]);
 }
 
-fn mcp_keys(args: &mut Vec<String>, program: &str, run_id: &str, ticket_key: Option<&str>) {
+/// The memory server of a run; it gets its own environment, as Codex filters the inherited one.
+#[derive(Clone, Copy)]
+struct McpServer<'a> {
+    program: &'a str,
+    ticket_key: Option<&'a str>,
+    home: Option<&'a str>,
+    profile: Option<&'a str>,
+}
+
+fn mcp_keys(args: &mut Vec<String>, server: &McpServer<'_>, run_id: &str) {
     let prefix = format!("mcp_servers.{MCP_SERVER}");
-    config(args, &format!("{prefix}.command"), &toml_string(program));
-    config(args, &format!("{prefix}.args"), "[\"mcp\"]");
+    config(
+        args,
+        &format!("{prefix}.command"),
+        &toml_string(server.program),
+    );
+    config(args, &format!("{prefix}.args"), "['mcp']");
     let mut env = format!("{RUN_VAR}={}", toml_string(run_id));
-    if let Some(key) = ticket_key {
-        let _ = write!(env, ", {TICKET_VAR}={}", toml_string(key));
+    for (name, value) in [
+        (TICKET_VAR, server.ticket_key),
+        (HOME_VAR, server.home),
+        (PROFILE_VAR, server.profile),
+    ] {
+        if let Some(value) = value.filter(|value| !value.is_empty()) {
+            let _ = write!(env, ", {name}={}", toml_string(value));
+        }
     }
     config(args, &format!("{prefix}.env"), &format!("{{{env}}}"));
 }
@@ -136,12 +168,13 @@ struct Parts<'a> {
     profile: &'a Profile,
     sandbox: CodexSandbox,
     cwd: &'a Path,
-    /// Program and ticket of the memory server; none leaves the server out.
-    mcp: Option<(&'a str, Option<&'a str>)>,
+    mcp: Option<McpServer<'a>>,
+    /// A folder that is no repository needs this.
+    skip_repo_check: bool,
     run_id: &'a str,
 }
 
-/// Extra arguments could widen the sandbox, so only a run with full access takes them.
+/// Only a full-access run takes extra args; they come before `--`, which guards the prompt mark.
 fn args(parts: &Parts<'_>) -> Vec<String> {
     let mut args = vec![
         String::from("--no-daemon"),
@@ -153,19 +186,18 @@ fn args(parts: &Parts<'_>) -> Vec<String> {
         parts.sandbox.as_str().to_owned(),
         String::from("--ignore-user-config"),
     ];
-    config(&mut args, "approval_policy", "\"never\"");
+    if parts.skip_repo_check {
+        args.push(String::from("--skip-git-repo-check"));
+    }
+    config(&mut args, "approval_policy", "'never'");
     if let Some(effort) = effort(parts.codex, parts.profile) {
         config(&mut args, "model_reasoning_effort", &toml_string(&effort));
     }
-    config(&mut args, "model_reasoning_summary", "\"concise\"");
-    config(
-        &mut args,
-        "project_doc_fallback_filenames",
-        "[\"CLAUDE.md\"]",
-    );
-    config(&mut args, "cli_auth_credentials_store", "\"file\"");
-    if let Some((program, ticket_key)) = parts.mcp {
-        mcp_keys(&mut args, program, parts.run_id, ticket_key);
+    config(&mut args, "model_reasoning_summary", "'concise'");
+    config(&mut args, "project_doc_fallback_filenames", "['CLAUDE.md']");
+    config(&mut args, "cli_auth_credentials_store", "'file'");
+    if let Some(server) = &parts.mcp {
+        mcp_keys(&mut args, server, parts.run_id);
     }
     if let Some(model) = model(parts.codex, parts.profile) {
         args.extend([String::from("-m"), model]);
@@ -173,7 +205,7 @@ fn args(parts: &Parts<'_>) -> Vec<String> {
     if parts.sandbox == CodexSandbox::DangerFullAccess {
         args.extend(parts.codex.extra_args.iter().cloned());
     }
-    args.push(String::from("-"));
+    args.extend([String::from("--"), String::from("-")]);
     args
 }
 
@@ -186,6 +218,8 @@ fn env(codex_home: Option<&str>, run_id: &str, ticket_key: Option<&str>) -> RunE
         .extend(CREDENTIAL_VARS.iter().map(|name| (*name).to_owned()));
     // the daemon may run inside a session; the run is a session of its own
     env.remove.push(SESSION_VAR.to_owned());
+    env.remove.push(String::from("CLAUDECODE"));
+    env.remove.push(String::from("CLAUDE_CODE_ENTRYPOINT"));
     match ticket_key {
         Some(key) => {
             env.set.insert(TICKET_VAR.to_owned(), key.to_owned());
@@ -216,7 +250,13 @@ pub fn build(input: &CodexInvocationInput<'_>) -> CodexCall {
         profile: input.profile,
         sandbox: CodexSandbox::of_kind(input.kind),
         cwd: input.cwd,
-        mcp: Some((input.mcp_program, ticket_key)),
+        mcp: Some(McpServer {
+            program: input.mcp_program,
+            ticket_key,
+            home: input.daemon_home,
+            profile: input.daemon_profile,
+        }),
+        skip_repo_check: false,
         run_id: input.run_id,
     };
     CodexCall {
@@ -241,6 +281,8 @@ pub fn draft(input: &CodexDraftInput<'_>) -> CodexCall {
         sandbox: CodexSandbox::ReadOnly,
         cwd: input.cwd,
         mcp: None,
+        // drafts run in the drafts folder, which is no repository
+        skip_repo_check: true,
         run_id: input.run_id,
     };
     CodexCall {
@@ -256,7 +298,7 @@ pub fn draft(input: &CodexDraftInput<'_>) -> CodexCall {
 
 #[cfg(test)]
 mod tests {
-    use nullradix_domain::DispatcherConfig;
+    use nullradix_domain::{DispatcherConfig, PromptKind, default_template};
 
     use super::*;
 
@@ -280,6 +322,34 @@ mod tests {
         config
     }
 
+    fn base<'a>(config: &'a DispatcherConfig, profile: &'a Profile) -> CodexInvocationInput<'a> {
+        CodexInvocationInput {
+            kind: RunKind::Work,
+            codex: &config.codex,
+            profile,
+            mcp_program: "C:\\bin\\nullradix.exe",
+            ticket_key: Some("ARC-0001"),
+            daemon_home: None,
+            daemon_profile: None,
+            run_id: "run-1",
+            cwd: Path::new("/work/repo"),
+            codex_home: Some("/accounts/codex-1"),
+            session_context: None,
+            prompt: "Do the ticket.",
+        }
+    }
+
+    fn draft_of<'a>(config: &'a DispatcherConfig, profile: &'a Profile) -> CodexCall {
+        draft(&CodexDraftInput {
+            codex: &config.codex,
+            profile,
+            run_id: "run-2",
+            cwd: Path::new("/drafts"),
+            codex_home: Some("/accounts/codex-1"),
+            prompt: "Answer.",
+        })
+    }
+
     fn call_with(
         kind: RunKind,
         config: &DispatcherConfig,
@@ -290,15 +360,8 @@ mod tests {
         mutate(&mut profile);
         build(&CodexInvocationInput {
             kind,
-            codex: &config.codex,
-            profile: &profile,
-            mcp_program: "C:\\bin\\nullradix.exe",
-            ticket_key: Some("ARC-0001"),
-            run_id: "run-1",
-            cwd: Path::new("/work/repo"),
-            codex_home: Some("/accounts/codex-1"),
             session_context: context,
-            prompt: "Do the ticket.",
+            ..base(config, &profile)
         })
     }
 
@@ -334,7 +397,7 @@ mod tests {
                 "--ignore-user-config"
             ]
         );
-        assert_eq!(args.last().unwrap(), "-");
+        assert_eq!(args[args.len() - 2..], ["--", "-"]);
         assert_eq!(args.iter().filter(|arg| *arg == "-").count(), 1);
         assert_eq!(call.stdin, "Do the ticket.");
         assert_eq!(call.invocation.timeout, Duration::from_mins(90));
@@ -344,40 +407,46 @@ mod tests {
     fn the_account_folder_is_the_codex_home_and_no_api_key_gets_through() {
         let env = call(RunKind::Work).invocation.env;
         assert_eq!(env.set["CODEX_HOME"], "/accounts/codex-1");
-        for name in ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"] {
+        for name in [
+            "OPENAI_API_KEY",
+            "CODEX_API_KEY",
+            "CODEX_ACCESS_TOKEN",
+            "NULLRADIX_SESSION",
+            "CLAUDECODE",
+            "CLAUDE_CODE_ENTRYPOINT",
+        ] {
             assert!(env.remove.iter().any(|var| var == name), "{name}");
         }
-        assert!(env.remove.contains(&String::from("NULLRADIX_SESSION")));
-        let config = config();
-        let no_home = build(&CodexInvocationInput {
-            kind: RunKind::Work,
-            codex: &config.codex,
-            profile: &profile(),
-            mcp_program: "nullradix",
-            ticket_key: None,
-            run_id: "run-1",
-            cwd: Path::new("/work/repo"),
-            codex_home: None,
-            session_context: None,
-            prompt: "x",
-        });
-        assert!(!no_home.invocation.env.set.contains_key("CODEX_HOME"));
-        assert!(
-            no_home
-                .invocation
-                .env
-                .remove
-                .contains(&String::from("NULLRADIX_TICKET"))
-        );
     }
 
     #[test]
-    fn the_model_default_adds_no_model_flag_and_a_named_model_does() {
+    fn no_account_folder_or_an_empty_one_leaves_codex_home_alone() {
         let config = config();
-        let default = call_with(RunKind::Work, &config, None, |profile| {
-            profile.model = Some(String::from("default"));
-        });
-        assert!(!default.invocation.args.contains(&String::from("-m")));
+        let profile = profile();
+        for home in [None, Some("")] {
+            let call = build(&CodexInvocationInput {
+                codex_home: home,
+                ticket_key: None,
+                ..base(&config, &profile)
+            });
+            let env = call.invocation.env;
+            assert!(!env.set.contains_key("CODEX_HOME"), "{home:?}");
+            assert!(env.remove.contains(&String::from("NULLRADIX_TICKET")));
+        }
+    }
+
+    #[test]
+    fn the_model_default_or_an_empty_one_adds_no_model_flag_and_a_named_model_does() {
+        let config = config();
+        for model in ["default", ""] {
+            let call = call_with(RunKind::Work, &config, None, |profile| {
+                profile.model = Some(model.to_owned());
+            });
+            assert!(
+                !call.invocation.args.contains(&String::from("-m")),
+                "{model}"
+            );
+        }
         let named = call_with(RunKind::Work, &config, None, |profile| {
             profile.model = Some(String::from("gpt-6.2-sol"));
         });
@@ -402,19 +471,9 @@ mod tests {
             let args = call(kind).invocation.args;
             assert_eq!(args[position(&args, "-s") + 1], sandbox, "{kind:?}");
         }
-        let config = config();
-        let draft = draft(&CodexDraftInput {
-            codex: &config.codex,
-            profile: &profile(),
-            run_id: "run-1",
-            cwd: Path::new("/work/repo"),
-            codex_home: None,
-            prompt: "Answer.",
-        });
-        assert_eq!(
-            draft.invocation.args[position(&draft.invocation.args, "-s") + 1],
-            "read-only"
-        );
+        let draft = draft_of(&config(), &profile());
+        let args = &draft.invocation.args;
+        assert_eq!(args[position(args, "-s") + 1], "read-only");
     }
 
     #[test]
@@ -422,47 +481,81 @@ mod tests {
         let args = call(RunKind::Work).invocation.args;
         assert_eq!(
             value_of(&args, "mcp_servers.nullradix.command"),
-            Some("\"C:\\\\bin\\\\nullradix.exe\"")
+            Some("'C:\\bin\\nullradix.exe'")
         );
         assert_eq!(
             value_of(&args, "mcp_servers.nullradix.args"),
-            Some("[\"mcp\"]")
+            Some("['mcp']")
         );
         assert_eq!(
             value_of(&args, "mcp_servers.nullradix.env"),
-            Some("{NULLRADIX_RUN=\"run-1\", NULLRADIX_TICKET=\"ARC-0001\"}")
+            Some("{NULLRADIX_RUN='run-1', NULLRADIX_TICKET='ARC-0001'}")
         );
         let research = call(RunKind::Research);
         assert_eq!(
             value_of(&research.invocation.args, "mcp_servers.nullradix.env"),
-            Some("{NULLRADIX_RUN=\"run-1\"}")
+            Some("{NULLRADIX_RUN='run-1'}")
         );
         assert!(!research.invocation.env.set.contains_key("NULLRADIX_TICKET"));
         assert_eq!(research.invocation.env.set["NULLRADIX_RUN"], "run-1");
     }
 
     #[test]
-    fn a_draft_run_has_no_memory_server_and_its_own_timeout() {
+    fn the_daemon_home_and_profile_reach_the_memory_server_only_when_set() {
         let config = config();
-        let draft = draft(&CodexDraftInput {
-            codex: &config.codex,
-            profile: &profile(),
-            run_id: "run-2",
-            cwd: Path::new("/work/repo"),
-            codex_home: Some("/accounts/codex-1"),
-            prompt: "Answer.",
+        let profile = profile();
+        let with = build(&CodexInvocationInput {
+            daemon_home: Some("C:\\data\\nullradix"),
+            daemon_profile: Some("dev"),
+            ..base(&config, &profile)
         });
-        assert!(
-            draft
-                .invocation
-                .args
-                .iter()
-                .all(|arg| !arg.contains("mcp_servers"))
+        assert_eq!(
+            value_of(&with.invocation.args, "mcp_servers.nullradix.env"),
+            Some(
+                "{NULLRADIX_RUN='run-1', NULLRADIX_TICKET='ARC-0001', \
+                 NULLRADIX_HOME='C:\\data\\nullradix', NULLRADIX_PROFILE='dev'}"
+            )
         );
+        let empty = build(&CodexInvocationInput {
+            daemon_home: Some(""),
+            ..base(&config, &profile)
+        });
+        let env = value_of(&empty.invocation.args, "mcp_servers.nullradix.env").unwrap();
+        assert!(!env.contains("NULLRADIX_HOME") && !env.contains("NULLRADIX_PROFILE"));
+    }
+
+    #[test]
+    fn a_draft_run_has_no_memory_server_and_its_own_timeout() {
+        let draft = draft_of(&config(), &profile());
+        let args = &draft.invocation.args;
+        assert!(args.iter().all(|arg| !arg.contains("mcp_servers")));
         assert_eq!(draft.invocation.timeout, DRAFT_TIMEOUT);
         assert_eq!(draft.stdin, "Answer.");
-        assert_eq!(draft.invocation.args.last().unwrap(), "-");
-        assert_eq!(draft.invocation.env.set["CODEX_HOME"], "/accounts/codex-1");
+        assert_eq!(args[args.len() - 2..], ["--", "-"]);
+        let env = &draft.invocation.env;
+        assert_eq!(env.set["CODEX_HOME"], "/accounts/codex-1");
+        assert!(env.remove.contains(&String::from("NULLRADIX_TICKET")));
+        assert!(!env.set.contains_key("NULLRADIX_TICKET"));
+    }
+
+    #[test]
+    fn only_a_draft_run_skips_the_repository_check() {
+        let flag = String::from("--skip-git-repo-check");
+        let draft = draft_of(&config(), &profile());
+        let args = &draft.invocation.args;
+        assert_eq!(
+            args[position(args, "--ignore-user-config") + 1],
+            flag,
+            "right after the config flag"
+        );
+        for kind in [
+            RunKind::Work,
+            RunKind::Merge,
+            RunKind::Research,
+            RunKind::Plan,
+        ] {
+            assert!(!call(kind).invocation.args.contains(&flag), "{kind:?}");
+        }
     }
 
     #[test]
@@ -471,16 +564,16 @@ mod tests {
         assert!(args.contains(&String::from("--ignore-user-config")));
         assert_eq!(
             value_of(&args, "project_doc_fallback_filenames"),
-            Some("[\"CLAUDE.md\"]")
+            Some("['CLAUDE.md']")
         );
-        assert_eq!(value_of(&args, "approval_policy"), Some("\"never\""));
+        assert_eq!(value_of(&args, "approval_policy"), Some("'never'"));
         assert_eq!(
             value_of(&args, "model_reasoning_summary"),
-            Some("\"concise\"")
+            Some("'concise'")
         );
         assert_eq!(
             value_of(&args, "cli_auth_credentials_store"),
-            Some("\"file\"")
+            Some("'file'")
         );
     }
 
@@ -492,14 +585,14 @@ mod tests {
         });
         assert_eq!(
             value_of(&max.invocation.args, "model_reasoning_effort"),
-            Some("\"xhigh\"")
+            Some("'xhigh'")
         );
         let high = call_with(RunKind::Work, &config, None, |profile| {
             profile.effort = Some(String::from("high"));
         });
         assert_eq!(
             value_of(&high.invocation.args, "model_reasoning_effort"),
-            Some("\"high\"")
+            Some("'high'")
         );
         let mut bare = config.clone();
         bare.codex.effort = None;
@@ -511,14 +604,15 @@ mod tests {
     }
 
     #[test]
-    fn extra_arguments_of_a_full_access_run_come_before_the_dash() {
+    fn extra_arguments_of_a_full_access_run_come_before_the_double_dash() {
         let args = call_with(RunKind::Work, &config(), None, |profile| {
             profile.model = Some(String::from("gpt-6.2-sol"));
         })
         .invocation
         .args;
-        let last = args.len() - 1;
-        assert_eq!(args[last - 2..last], ["--search", "--color=never"]);
+        let dashes = args.len() - 2;
+        assert_eq!(args[dashes - 2..dashes], ["--search", "--color=never"]);
+        assert_eq!(args[dashes], "--");
         assert!(position(&args, "-m") < position(&args, "--search"));
     }
 
@@ -530,14 +624,24 @@ mod tests {
             String::from("-s"),
             String::from("danger-full-access"),
         ];
-        for kind in [RunKind::Research, RunKind::Plan] {
-            let args = call_with(kind, &risky, None, |_| {}).invocation.args;
+        let mut calls: Vec<(String, Vec<String>)> = [RunKind::Research, RunKind::Plan]
+            .into_iter()
+            .map(|kind| {
+                let args = call_with(kind, &risky, None, |_| {}).invocation.args;
+                (format!("{kind:?}"), args)
+            })
+            .collect();
+        calls.push((
+            String::from("draft"),
+            draft_of(&risky, &profile()).invocation.args,
+        ));
+        for (name, args) in calls {
             assert!(
                 !args.contains(&String::from("--dangerously-bypass-approvals-and-sandbox")),
-                "{kind:?}"
+                "{name}"
             );
-            assert_eq!(args.iter().filter(|arg| *arg == "-s").count(), 1);
-            assert_eq!(args[position(&args, "-s") + 1], "read-only");
+            assert_eq!(args.iter().filter(|arg| *arg == "-s").count(), 1, "{name}");
+            assert_eq!(args[position(&args, "-s") + 1], "read-only", "{name}");
         }
     }
 
@@ -553,28 +657,71 @@ mod tests {
     }
 
     #[test]
-    fn toml_strings_escape_quotes_backslashes_and_control_characters() {
-        assert_eq!(toml_string("a\"b\\c"), "\"a\\\"b\\\\c\"");
-        assert_eq!(toml_string("l1\nl2\t\u{1}"), "\"l1\\nl2\\t\\u0001\"");
+    fn normal_arguments_hold_nothing_a_cmd_shim_refuses() {
         let config = config();
-        let tricky = call_with(RunKind::Work, &config, None, |_| {});
-        let args = tricky.invocation.args;
-        assert!(value_of(&args, "mcp_servers.nullradix.env").is_some());
-        let hostile = build(&CodexInvocationInput {
-            kind: RunKind::Work,
-            codex: &config.codex,
-            profile: &profile(),
-            mcp_program: "nullradix",
-            ticket_key: Some("A\", X=\"1"),
-            run_id: "r",
-            cwd: Path::new("/w"),
-            codex_home: None,
-            session_context: None,
-            prompt: "p",
+        let profile = Profile {
+            model: Some(String::from("gpt-6.2-sol")),
+            effort: Some(String::from("max")),
+            ..profile()
+        };
+        let work = build(&CodexInvocationInput {
+            daemon_home: Some("C:\\Users\\me\\AppData\\nullradix"),
+            daemon_profile: Some("dev"),
+            ..base(&config, &profile)
         });
-        assert_eq!(
-            value_of(&hostile.invocation.args, "mcp_servers.nullradix.env"),
-            Some("{NULLRADIX_RUN=\"r\", NULLRADIX_TICKET=\"A\\\", X=\\\"1\"}")
-        );
+        let draft = draft_of(&config, &profile);
+        for args in [work.invocation.args, draft.invocation.args] {
+            for arg in &args {
+                assert!(!arg.contains(['"', '%', '!', '^']), "{arg}");
+                assert!(!arg.chars().any(char::is_control), "{arg:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn strings_are_literal_unless_they_hold_a_quote_or_a_control_character() {
+        assert_eq!(toml_string("C:\\bin\\x.exe"), "'C:\\bin\\x.exe'");
+        assert_eq!(toml_string("a\\b"), "'a\\b'");
+        assert_eq!(toml_string("it's"), "\"it's\"");
+        assert_eq!(toml_string("a\"b\\c'"), "\"a\\\"b\\\\c'\"");
+        assert_eq!(toml_string("l1\nl2"), "\"l1\\nl2\"");
+    }
+
+    #[test]
+    fn basic_strings_escape_quotes_backslashes_and_control_characters() {
+        assert_eq!(toml_basic("a\"b\\c"), "\"a\\\"b\\\\c\"");
+        assert_eq!(toml_basic("l1\nl2\t\u{1}"), "\"l1\\nl2\\t\\u0001\"");
+        assert_eq!(toml_basic("a\rb"), "\"a\\rb\"");
+        assert_eq!(toml_basic("a\u{7f}b"), "\"a\\u007Fb\"");
+        assert_eq!(toml_string("a\rb"), "\"a\\rb\"");
+        assert_eq!(toml_string("a\u{7f}b"), "\"a\\u007Fb\"");
+    }
+
+    #[test]
+    fn a_hostile_ticket_key_cannot_end_its_value_or_add_a_variable() {
+        let config = config();
+        let profile = profile();
+        for (key, shown) in [("A', X='1", "\"A', X='1\""), ("A\", X=\"1", "'A\", X=\"1'")] {
+            let call = build(&CodexInvocationInput {
+                ticket_key: Some(key),
+                run_id: "r",
+                ..base(&config, &profile)
+            });
+            assert_eq!(
+                value_of(&call.invocation.args, "mcp_servers.nullradix.env"),
+                Some(format!("{{NULLRADIX_RUN='r', NULLRADIX_TICKET={shown}}}").as_str()),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn built_in_templates_name_no_claude_only_tool_of_the_memory_plugin_or_todo_list() {
+        for kind in PromptKind::ALL {
+            let template = default_template(kind);
+            for tool in ["TodoWrite", "mcp__plugin_", "mcp__"] {
+                assert!(!template.contains(tool), "{kind:?} names {tool}");
+            }
+        }
     }
 }
