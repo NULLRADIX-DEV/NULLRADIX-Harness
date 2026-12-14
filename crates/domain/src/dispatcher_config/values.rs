@@ -1,7 +1,7 @@
 use strum::{EnumIter, EnumString, IntoStaticStr};
 use uuid::Uuid;
 
-use crate::AgentKind;
+use crate::{AgentKind, Level};
 
 /// Tools a work run may use without asking; `nullradix` only with the commands a run needs.
 pub const DEFAULT_ALLOWED_TOOLS: [&str; 29] = [
@@ -239,6 +239,22 @@ pub struct CodexSettings {
     pub extra_args: Vec<String>,
 }
 
+/// Whether the model thinks before it answers; `off` is for Claude profiles only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, EnumIter, EnumString, IntoStaticStr)]
+#[strum(serialize_all = "kebab-case")]
+pub enum Thinking {
+    #[default]
+    Default,
+    Off,
+}
+
+impl Thinking {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+}
+
 /// Agent, model, effort and limits of a run; the order of profiles is the escalation order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
@@ -254,6 +270,7 @@ pub struct Profile {
     pub accounts: Vec<String>,
     /// Name of the profile a run starts with when every account of this one is out.
     pub fallback: Option<String>,
+    pub thinking: Thinking,
 }
 
 /// Conditions of a rule; all set ones must hold.
@@ -303,6 +320,66 @@ pub struct PlanningSettings {
     pub acceptance: bool,
     pub profile: Option<String>,
 }
+
+/// The cheap model run that estimates a planned ticket; it has its own agent, model and effort.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EstimatorSettings {
+    pub enabled: bool,
+    pub agent: AgentKind,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub timeout_minutes: i64,
+    pub wip: i64,
+    /// Share of the base minutes the budget allows, in percent.
+    pub buffer_percent: i64,
+    /// Similar finished tickets the blend with real minutes needs.
+    pub similar_min: i64,
+}
+
+/// The profile each level builds with; none falls through to the next rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LevelProfiles {
+    pub light: Option<String>,
+    pub medium: Option<String>,
+    pub strong: Option<String>,
+}
+
+impl LevelProfiles {
+    /// The default of each level where a profile of that name exists, else none.
+    #[must_use]
+    pub fn for_profiles<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
+        let names: Vec<&str> = names.into_iter().map(str::trim).collect();
+        let mut levels = Self::default();
+        for level in Level::ALL {
+            let kept = levels
+                .get(level)
+                .filter(|name| names.contains(name))
+                .map(str::to_owned);
+            levels.set(level, kept);
+        }
+        levels
+    }
+
+    #[must_use]
+    pub fn get(&self, level: Level) -> Option<&str> {
+        match level {
+            Level::Light => self.light.as_deref(),
+            Level::Medium => self.medium.as_deref(),
+            Level::Strong => self.strong.as_deref(),
+        }
+    }
+
+    pub fn set(&mut self, level: Level, profile: Option<String>) {
+        match level {
+            Level::Light => self.light = profile,
+            Level::Medium => self.medium = profile,
+            Level::Strong => self.strong = profile,
+        }
+    }
+}
+
+/// Longest time limit of an estimate run, in minutes.
+pub const ESTIMATOR_TIMEOUT_MAX_MINUTES: i64 = 30;
 
 /// Autopilot: no approvals, research answers questions, Claude resolves merge conflicts.
 #[derive(Debug, Clone, PartialEq, Eq)]

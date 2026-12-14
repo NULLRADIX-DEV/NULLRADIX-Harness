@@ -1,6 +1,8 @@
 use super::profile_choice::ProfileChoice;
 use super::readiness::profile_label;
-use crate::{AgentKind, DispatcherConfig, agent_effort_problem, agent_model_problem};
+use crate::{
+    AgentKind, DispatcherConfig, EFFORT_LEVELS, Level, agent_effort_problem, agent_model_problem,
+};
 
 /// Label prefix choosing the agent of a run, such as `agent:codex`.
 pub const AGENT_LABEL_PREFIX: &str = "agent:";
@@ -24,6 +26,25 @@ fn first_value<'a>(labels: &'a [String], prefix: &str) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
+fn effort_values(labels: &[String]) -> impl Iterator<Item = &str> {
+    labels
+        .iter()
+        .filter_map(|label| label.strip_prefix(EFFORT_LABEL))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+/// The level of the first `effort:` label that names one; `medium` is a level, no Claude effort.
+#[must_use]
+pub fn label_level(labels: &[String]) -> Option<Level> {
+    effort_values(labels).find_map(|value| value.parse().ok())
+}
+
+/// The first `effort:` label that names no level; those are Claude efforts.
+fn label_effort(labels: &[String]) -> Option<&str> {
+    effort_values(labels).find(|value| value.parse::<Level>().is_err())
+}
+
 /// The text of the first `agent:` label, valid or not.
 pub(super) fn label_agent_text(labels: &[String]) -> Option<&str> {
     first_value(labels, AGENT_LABEL_PREFIX)
@@ -43,7 +64,7 @@ pub fn label_overrides(
     agent: AgentKind,
 ) -> LabelOverrides {
     let model = first_value(labels, MODEL_LABEL);
-    let effort = first_value(labels, EFFORT_LABEL);
+    let effort = label_effort(labels);
     let fits_model = |value: &str| agent_model_problem(agent, value, config.allow_fable).is_none();
     let fits_other = |value: &str| {
         AgentKind::ALL
@@ -108,10 +129,20 @@ pub fn label_problem(config: &DispatcherConfig, labels: &[String]) -> Option<Str
     {
         return Some(format!("label {MODEL_LABEL}{model} - {problem}"));
     }
-    if let Some(effort) = first_value(labels, EFFORT_LABEL)
-        && let Some(problem) = agent_effort_problem(agent.unwrap_or_default(), effort)
+    if let Some(effort) = label_effort(labels)
+        && agent_effort_problem(agent.unwrap_or_default(), effort).is_some()
     {
-        return Some(format!("label {EFFORT_LABEL}{effort} - {problem}"));
+        // a level name is never read as an effort, so it is not offered as one
+        let efforts: Vec<&str> = EFFORT_LEVELS
+            .into_iter()
+            .filter(|name| name.parse::<Level>().is_err())
+            .collect();
+        let levels: Vec<&str> = Level::ALL.map(Level::as_str).to_vec();
+        return Some(format!(
+            "label {EFFORT_LABEL}{effort} - unknown effort \"{effort}\" ({}), or a level ({})",
+            efforts.join(", "),
+            levels.join(", ")
+        ));
     }
     None
 }
@@ -295,6 +326,55 @@ mod tests {
         let codex = label_overrides(&config, &labels, AgentKind::Codex);
         assert_eq!(codex.model.as_deref(), Some("gpt-6.2-sol"));
         assert_eq!(codex.note(), ", label model:gpt-6.2-sol, label effort:max");
+    }
+
+    #[test]
+    fn level_labels_are_no_label_problem_and_no_claude_effort() {
+        let config = DispatcherConfig::default();
+        for level in Level::ALL {
+            let labels = strings(&[&format!("effort:{level}")]);
+            assert_eq!(label_problem(&config, &labels), None, "{level}");
+            assert_eq!(label_level(&labels), Some(level));
+            let claude = label_overrides(&config, &labels, AgentKind::Claude);
+            assert_eq!(claude.effort, None, "{level}");
+            assert_eq!(claude.note(), "");
+            let with_codex = strings(&["agent:codex", &format!("effort: {level} ")]);
+            assert_eq!(label_problem(&config, &with_codex), None, "{level}");
+            assert_eq!(label_level(&with_codex), Some(level));
+        }
+    }
+
+    #[test]
+    fn the_claude_efforts_stay_and_live_next_to_a_level() {
+        let config = DispatcherConfig::default();
+        for effort in ["low", "high", "xhigh", "max"] {
+            let labels = strings(&[&format!("effort:{effort}")]);
+            assert_eq!(label_level(&labels), None, "{effort}");
+            let read = label_overrides(&config, &labels, AgentKind::Claude);
+            assert_eq!(read.effort.as_deref(), Some(effort));
+        }
+        let both = strings(&["effort:strong", "effort:max", "effort:light"]);
+        assert_eq!(label_level(&both), Some(Level::Strong));
+        let read = label_overrides(&config, &both, AgentKind::Claude);
+        assert_eq!(read.effort.as_deref(), Some("max"));
+        assert_eq!(label_problem(&config, &both), None);
+    }
+
+    #[test]
+    fn a_wrong_effort_still_stops_readiness_beside_a_level() {
+        let config = DispatcherConfig::default();
+        let labels = strings(&["effort:light", "effort:extreme"]);
+        let problem = label_problem(&config, &labels).unwrap();
+        assert_eq!(
+            problem,
+            "label effort:extreme - unknown effort \"extreme\" (low, high, xhigh, max), or a level (light, medium, strong)"
+        );
+        assert_eq!(label_level(&labels), Some(Level::Light));
+        // names are exact: a level in capitals is neither a level nor an effort
+        let capital = strings(&["effort:Light"]);
+        assert_eq!(label_level(&capital), None);
+        assert!(label_problem(&config, &capital).is_some());
+        assert_eq!(label_level(&strings(&["effort:", "effort:  "])), None);
     }
 
     #[test]

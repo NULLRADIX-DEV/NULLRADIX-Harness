@@ -5,8 +5,9 @@ use nullradix_app::auth::Principal;
 use nullradix_app::dispatcher_config::ConfigView;
 use nullradix_domain::{
     AccountStrategy, AgentKind, AutopilotSettings, CheckStep, ClaudeSettings, CodexSettings,
-    DispatcherConfig, JoinWorktrees, MergeStrategy, PlanningSettings, Profile, PromptTemplates,
-    ResearchSettings, Rule, RuleCondition, TimeWindow, WorktreeSetupStep,
+    DispatcherConfig, EstimatorSettings, JoinWorktrees, LevelProfiles, MergeStrategy,
+    PlanningSettings, Profile, PromptTemplates, ResearchSettings, Rule, RuleCondition, Thinking,
+    TimeWindow, WorktreeSetupStep,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -400,6 +401,7 @@ impl From<ProfileDto> for Profile {
             accounts: profile.accounts,
             agent: AgentKind::Claude,
             fallback: None,
+            thinking: Thinking::Default,
         }
     }
 }
@@ -503,6 +505,7 @@ impl From<DispatcherConfig> for DispatcherConfigDto {
 
 impl From<DispatcherConfigDto> for DispatcherConfig {
     fn from(config: DispatcherConfigDto) -> Self {
+        let levels = LevelProfiles::for_profiles(config.profiles.iter().map(|p| p.name.as_str()));
         Self {
             enabled: config.enabled,
             wip: config.wip,
@@ -553,6 +556,8 @@ impl From<DispatcherConfigDto> for DispatcherConfig {
                 acceptance: config.planning.acceptance,
                 profile: config.planning.profile,
             },
+            estimator: EstimatorSettings::default(),
+            levels,
             autopilot: AutopilotSettings {
                 enabled: config.autopilot.enabled,
                 except_label: config.autopilot.except_label,
@@ -707,6 +712,33 @@ mod tests {
         assert_eq!(get(&api).await["config"], config);
 
         let (status, same) = put(&api, 2, &config).await;
+        assert_eq!(status, 200);
+        assert_eq!(same["version"], 2);
+    }
+
+    #[tokio::test]
+    async fn saving_again_keeps_the_version_when_the_profiles_are_not_the_default_ones() {
+        let api = test_api().await;
+        let mut config = get(&api).await["config"].clone();
+        let renamed = [("small", "tiny"), ("medium", "normal"), ("large", "huge")];
+        for (at, (_, name)) in renamed.iter().enumerate() {
+            config["profiles"][at]["name"] = json!(name);
+        }
+        let swap = |name: &serde_json::Value| {
+            let found = renamed
+                .iter()
+                .find(|(old, _)| *old == name.as_str().unwrap());
+            json!(found.unwrap().1)
+        };
+        config["defaultProfile"] = swap(&config["defaultProfile"]);
+        config["ladder"] = json!(["tiny", "normal", "huge"]);
+        for at in 0..config["rules"].as_array().unwrap().len() {
+            config["rules"][at]["profile"] = swap(&config["rules"][at]["profile"]);
+        }
+        let (status, saved) = put(&api, 1, &config).await;
+        assert_eq!(status, 200);
+        assert_eq!(saved["version"], 2);
+        let (status, same) = put(&api, 2, &saved["config"]).await;
         assert_eq!(status, 200);
         assert_eq!(same["version"], 2);
     }

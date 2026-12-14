@@ -318,6 +318,42 @@ async fn accounts_must_exist_and_keep_their_order() {
 }
 
 #[tokio::test]
+async fn an_unchanged_save_of_renamed_profiles_writes_no_new_version() {
+    let f = fixture().await;
+    let mut draft = f.current().await;
+    let renamed = [("small", "tiny"), ("medium", "normal"), ("large", "huge")];
+    let new_name = |old: &str| {
+        renamed
+            .iter()
+            .find(|pair| pair.0 == old)
+            .unwrap()
+            .1
+            .to_owned()
+    };
+    for profile in &mut draft.profiles {
+        profile.name = new_name(&profile.name);
+    }
+    draft.default_profile = new_name(&draft.default_profile);
+    draft.ladder = draft.ladder.iter().map(|name| new_name(name)).collect();
+    for rule in &mut draft.rules {
+        rule.profile = new_name(&rule.profile);
+    }
+    let saved = f
+        .config
+        .update(draft, Version::INITIAL, None)
+        .await
+        .unwrap();
+    assert_eq!(saved.version, Version::from_stored(2));
+    assert_eq!(
+        saved.config.levels.get(nullradix_domain::Level::Light),
+        None
+    );
+    let again = f.current().await;
+    let same = f.config.update(again, saved.version, None).await.unwrap();
+    assert_eq!(same.version, saved.version);
+}
+
+#[tokio::test]
 async fn profiles_rules_and_the_ladder_are_replaced_as_a_whole() {
     let f = fixture().await;
     let mut draft = f.current().await;
@@ -333,6 +369,7 @@ async fn profiles_rules_and_the_ladder_are_replaced_as_a_whole() {
         accounts: Vec::new(),
         agent: nullradix_domain::AgentKind::Claude,
         fallback: None,
+        thinking: nullradix_domain::Thinking::Default,
     });
     draft.default_profile = String::from("regular");
     draft.ladder = vec![String::from("huge"), String::from("regular")];
@@ -358,6 +395,7 @@ async fn profiles_rules_and_the_ladder_are_replaced_as_a_whole() {
         },
     ];
     draft.research.profile = Some(String::from("huge"));
+    draft.levels = nullradix_domain::LevelProfiles::for_profiles(["regular", "large", "huge"]);
     draft.stale_minutes = 230;
     let saved = f
         .config

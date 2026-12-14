@@ -854,10 +854,12 @@
           "model:opus[1m]",
           "model:opusplan[1m]",
           "effort:low",
-          "effort:medium",
           "effort:high",
           "effort:xhigh",
           "effort:max",
+          "effort:light",
+          "effort:medium",
+          "effort:strong",
           "account:default",
           "account:max"
         ],

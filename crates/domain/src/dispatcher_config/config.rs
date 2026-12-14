@@ -3,8 +3,9 @@ use crate::{AccountKind, ActorKind, AgentKind};
 use super::normalize::ConfigFieldError;
 use super::values::{
     AccountStrategy, AutopilotSettings, CheckStep, ClaudeSettings, CodexSettings,
-    DEFAULT_ALLOWED_TOOLS, JoinWorktrees, MergeStrategy, PlanningSettings, Profile,
-    PromptTemplates, ResearchSettings, Rule, RuleCondition, TimeWindow, WorktreeSetupStep,
+    DEFAULT_ALLOWED_TOOLS, EstimatorSettings, JoinWorktrees, LevelProfiles, MergeStrategy,
+    PlanningSettings, Profile, PromptTemplates, ResearchSettings, Rule, RuleCondition, Thinking,
+    TimeWindow, WorktreeSetupStep,
 };
 
 /// What a check runs and whether it gates the ticket; an agent must not relax its own gate.
@@ -56,6 +57,8 @@ pub struct DispatcherConfig {
     pub allow_fable: bool,
     pub research: ResearchSettings,
     pub planning: PlanningSettings,
+    pub estimator: EstimatorSettings,
+    pub levels: LevelProfiles,
     pub autopilot: AutopilotSettings,
     pub account_strategy: AccountStrategy,
     pub account_limit_percent: i64,
@@ -75,6 +78,7 @@ fn profile(name: &str, model: &str, effort: &str, turns: i64, minutes: i64) -> P
         timeout_minutes: minutes,
         accounts: Vec::new(),
         fallback: None,
+        thinking: Thinking::Default,
     }
 }
 
@@ -107,6 +111,32 @@ impl Default for ClaudeSettings {
             use_subscription: true,
             extra_args: Vec::new(),
             git_bash_path: None,
+        }
+    }
+}
+
+impl Default for EstimatorSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            agent: AgentKind::Claude,
+            model: Some(String::from("haiku")),
+            effort: None,
+            timeout_minutes: 3,
+            wip: 2,
+            buffer_percent: 150,
+            similar_min: 5,
+        }
+    }
+}
+
+impl Default for LevelProfiles {
+    fn default() -> Self {
+        let name = |name: &str| Some(name.to_owned());
+        Self {
+            light: name("small"),
+            medium: name("medium"),
+            strong: name("large"),
         }
     }
 }
@@ -182,6 +212,8 @@ impl Default for DispatcherConfig {
                 acceptance: true,
                 profile: None,
             },
+            estimator: EstimatorSettings::default(),
+            levels: LevelProfiles::default(),
             autopilot: AutopilotSettings {
                 enabled: false,
                 except_label: Some(String::from("interactive")),

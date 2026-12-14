@@ -27,7 +27,8 @@ pub use prompt_template::{PromptValues, UnknownPlaceholders, placeholder_names, 
 pub use values::{
     AccountStrategy, AutopilotSettings, CHECK_COMMAND_MAX, CHECK_FOLDER_MAX, CHECK_STEPS_MAX,
     CHECK_TIMEOUT_MAX_MINUTES, CLAUDE_TOOLS, CheckStep, ClaudeSettings, CodexSettings,
-    DEFAULT_ALLOWED_TOOLS, EFFORT_LEVELS, JoinWorktrees, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES,
-    MergeStrategy, PERMISSION_MODES, PROFILE_NAME_MAX, PlanningSettings, Profile, PromptKind,
-    PromptTemplates, ResearchSettings, Rule, RuleCondition, TimeWindow, WorktreeSetupStep,
+    DEFAULT_ALLOWED_TOOLS, EFFORT_LEVELS, ESTIMATOR_TIMEOUT_MAX_MINUTES, EstimatorSettings,
+    JoinWorktrees, LevelProfiles, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES, MergeStrategy,
+    PERMISSION_MODES, PROFILE_NAME_MAX, PlanningSettings, Profile, PromptKind, PromptTemplates,
+    ResearchSettings, Rule, RuleCondition, Thinking, TimeWindow, WorktreeSetupStep,
 };
