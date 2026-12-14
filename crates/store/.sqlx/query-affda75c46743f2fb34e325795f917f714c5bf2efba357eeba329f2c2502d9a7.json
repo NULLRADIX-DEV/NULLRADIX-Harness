@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE ticket_estimates\n             SET over_budget_at = ?, updated_at = ?, version = version + 1\n             WHERE ticket_id = ? AND state = 'confirmed' AND over_budget_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "affda75c46743f2fb34e325795f917f714c5bf2efba357eeba329f2c2502d9a7"
+}

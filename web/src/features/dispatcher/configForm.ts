@@ -11,6 +11,7 @@ export interface ProfileRow {
   // The name references to this profile currently use; a rename carries them along.
   ref: string;
   agent: NonNullable<ProfileDto['agent']>;
+  thinking: NonNullable<ProfileDto['thinking']>;
   // Name of the fallback profile; empty means none.
   fallback: string;
   model: string;
@@ -68,6 +69,8 @@ export interface DispatcherForm {
   worktreeSetupTimeoutMinutes: string;
   checks: CheckRow[];
   profiles: ProfileRow[];
+  // Profile name of each level; empty means none.
+  levels: { light: string; medium: string; strong: string };
   defaultProfile: string;
   escalate: boolean;
   allowFable: boolean;
@@ -139,6 +142,7 @@ export function toForm(config: DispatcherConfig): DispatcherForm {
       name: profile.name,
       ref: profile.name,
       agent: profile.agent ?? 'claude',
+      thinking: profile.thinking ?? 'default',
       fallback: text(profile.fallback),
       model: text(profile.model),
       effort: text(profile.effort),
@@ -146,6 +150,11 @@ export function toForm(config: DispatcherConfig): DispatcherForm {
       timeoutMinutes: text(profile.timeoutMinutes),
       accounts: profile.accounts,
     })),
+    levels: {
+      light: text(config.levels?.light),
+      medium: text(config.levels?.medium),
+      strong: text(config.levels?.strong),
+    },
     defaultProfile: config.defaultProfile,
     escalate: config.escalate,
     allowFable: config.allowFable,
@@ -189,6 +198,7 @@ function profileOf(row: ProfileRow): ProfileDto {
     ...(row.id === null ? {} : { id: row.id }),
     name: row.name.trim(),
     agent: row.agent,
+    thinking: row.thinking,
     fallback: optional(row.fallback),
     model: optional(row.model),
     effort: optional(row.effort),
@@ -250,6 +260,11 @@ export function toConfig(form: DispatcherForm, base: DispatcherConfig): Dispatch
       allowedTools: list(form.allowedTools, /\n/),
     },
     profiles: form.profiles.map(profileOf),
+    levels: {
+      light: optional(form.levels.light),
+      medium: optional(form.levels.medium),
+      strong: optional(form.levels.strong),
+    },
     defaultProfile: form.defaultProfile.trim(),
     rules: form.rules.map(ruleOf),
     escalate: form.escalate,
@@ -370,6 +385,11 @@ function retarget(form: DispatcherForm, from: string, to: string): DispatcherFor
     defaultProfile: follow(form.defaultProfile),
     researchProfile: follow(form.researchProfile),
     planningProfile: follow(form.planningProfile),
+    levels: {
+      light: follow(form.levels.light),
+      medium: follow(form.levels.medium),
+      strong: follow(form.levels.strong),
+    },
     profiles: form.profiles.map((profile) => ({ ...profile, fallback: follow(profile.fallback) })),
     rules: form.rules.map((rule) => ({ ...rule, profile: follow(rule.profile) })),
     ladder: form.ladder.map((step) => ({ ...step, profile: follow(step.profile) })),
@@ -406,6 +426,7 @@ export function addProfile(form: DispatcherForm, defaults: DispatcherConfig): Di
     name: '',
     ref: '',
     agent: 'claude',
+    thinking: 'default',
     fallback: '',
     model: text(defaults.claude.model),
     effort: text(defaults.claude.effort),

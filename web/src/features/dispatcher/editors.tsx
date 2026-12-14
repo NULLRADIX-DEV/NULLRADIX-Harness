@@ -133,8 +133,8 @@ function Move({
   );
 }
 
-// The dialog edits no agent or fallback yet, so an apply leaves them alone.
-type ProfileFields = Omit<ProfileRow, 'key' | 'id' | 'ref' | 'agent' | 'fallback'>;
+// The dialog edits no agent, thinking or fallback yet, so an apply leaves them alone.
+type ProfileFields = Omit<ProfileRow, 'key' | 'id' | 'ref' | 'agent' | 'thinking' | 'fallback'>;
 
 function profileFields({ name, model, effort, maxTurns, timeoutMinutes, accounts }: ProfileRow) {
   return { name, model, effort, maxTurns, timeoutMinutes, accounts };

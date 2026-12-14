@@ -11,7 +11,7 @@ use nullradix_app::{
 };
 use nullradix_domain::{
     Account, AccountName, AccountSlug, AgentKind, CodexSettings, ConfigDir, DispatcherConfig, Id,
-    JoinWorktrees, MergeStrategy, PromptKind, RuleCondition, TimeWindow, Version,
+    JoinWorktrees, Level, MergeStrategy, PromptKind, RuleCondition, Thinking, TimeWindow, Version,
     WorktreeSetupStep, default_template,
 };
 use nullradix_store::Store;
@@ -878,4 +878,108 @@ async fn renaming_a_fallback_target_in_the_same_save_keeps_the_link_to_its_row()
     assert_eq!(after.profiles[0].id, small);
     assert_eq!(after.profiles[0].name, "tiny");
     assert_eq!(after.profiles[1].fallback.as_deref(), Some("tiny"));
+}
+
+#[tokio::test]
+async fn the_estimator_levels_and_thinking_round_trip_and_move_the_version() {
+    let f = fixture().await;
+    let seeded = f.current().await;
+    assert_eq!(
+        seeded.estimator,
+        nullradix_domain::EstimatorSettings::default()
+    );
+    assert_eq!(seeded.levels.get(Level::Light), Some("small"));
+    assert_eq!(seeded.levels.get(Level::Medium), Some("medium"));
+    assert_eq!(seeded.levels.get(Level::Strong), Some("large"));
+    assert!(
+        seeded
+            .profiles
+            .iter()
+            .all(|p| p.thinking == Thinking::Default)
+    );
+
+    let mut draft = seeded.clone();
+    draft.estimator = nullradix_domain::EstimatorSettings {
+        enabled: false,
+        agent: AgentKind::Codex,
+        model: Some(String::from("default")),
+        effort: Some(String::from("low")),
+        timeout_minutes: 7,
+        wip: 4,
+        buffer_percent: 250,
+        similar_min: 12,
+    };
+    draft.levels.light = Some(String::from("medium"));
+    draft.levels.medium = None;
+    draft.levels.strong = Some(String::from("small"));
+    draft.profiles[0].thinking = Thinking::Off;
+    let view = f
+        .config
+        .update(draft.clone(), Version::INITIAL, None)
+        .await
+        .unwrap();
+    assert_eq!(view.version, Version::from_stored(2));
+    let read = f.current().await;
+    assert_eq!(read.estimator, draft.estimator);
+    assert_eq!(read.levels, draft.levels);
+    assert_eq!(read.profiles[0].thinking, Thinking::Off);
+    assert!(
+        read.profiles[1..]
+            .iter()
+            .all(|p| p.thinking == Thinking::Default)
+    );
+    assert_ne!(view.hash, seeded.fingerprint().hash);
+    assert_eq!(read.fingerprint().hash, view.hash);
+}
+
+#[tokio::test]
+async fn a_level_loses_its_profile_when_the_profile_leaves_the_configuration() {
+    let f = fixture().await;
+    let mut draft = f.current().await;
+    draft.profiles.remove(0);
+    draft.ladder.remove(0);
+    draft.rules.remove(0);
+    draft.levels.light = Some(String::from("small"));
+    f.config
+        .update(draft, Version::INITIAL, None)
+        .await
+        .unwrap();
+    let read = f.current().await;
+    assert_eq!(read.levels.get(Level::Light), None);
+    assert_eq!(read.levels.get(Level::Medium), Some("medium"));
+}
+
+#[tokio::test]
+async fn thinking_off_on_a_codex_profile_is_refused() {
+    let f = fixture().await;
+    let mut draft = f.current().await;
+    draft.profiles[0].agent = AgentKind::Codex;
+    draft.profiles[0].model = Some(String::from("default"));
+    draft.profiles[0].thinking = Thinking::Off;
+    let error = f
+        .config
+        .update(draft, Version::INITIAL, None)
+        .await
+        .unwrap_err();
+    assert_eq!(fields(&error), ["profiles[0].thinking"]);
+    assert_eq!(f.current().await.profiles[0].thinking, Thinking::Default);
+}
+
+#[tokio::test]
+async fn a_stale_save_of_the_estimator_changes_nothing() {
+    let f = fixture().await;
+    let mut draft = f.current().await;
+    draft.estimator.wip = 5;
+    f.config
+        .update(draft.clone(), Version::INITIAL, None)
+        .await
+        .unwrap();
+    draft.estimator.wip = 3;
+    let error = f
+        .config
+        .update(draft, Version::INITIAL, None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "version-conflict");
+    assert_eq!(f.current().await.estimator.wip, 5);
 }

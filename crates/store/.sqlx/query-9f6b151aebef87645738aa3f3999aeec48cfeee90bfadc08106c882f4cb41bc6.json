@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE ticket_estimates SET state = 'stale', updated_at = ?, version = version + 1\n             WHERE ticket_id = ? AND plan_hash <> ?\n               AND state IN ('proposed', 'confirmed', 'failed')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "9f6b151aebef87645738aa3f3999aeec48cfeee90bfadc08106c882f4cb41bc6"
+}

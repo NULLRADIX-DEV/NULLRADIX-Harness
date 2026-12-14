@@ -38,6 +38,7 @@ export function defaultConfig(): DispatcherConfig {
       {
         name: 'small',
         agent: 'claude',
+        thinking: 'default',
         fallback: null,
         model: 'sonnet',
         effort: 'high',
@@ -48,6 +49,7 @@ export function defaultConfig(): DispatcherConfig {
       {
         name: 'medium',
         agent: 'claude',
+        thinking: 'default',
         fallback: null,
         model: 'opus',
         effort: 'high',
@@ -58,6 +60,7 @@ export function defaultConfig(): DispatcherConfig {
       {
         name: 'large',
         agent: 'claude',
+        thinking: 'default',
         fallback: null,
         model: 'opus',
         effort: 'max',
@@ -78,6 +81,7 @@ export function defaultConfig(): DispatcherConfig {
     allowFable: false,
     research: { auto: false, wip: 1, maxPerDay: 10, profile: null },
     planning: { auto: false, wip: 1, acceptance: true, profile: null },
+    levels: { light: 'small', medium: 'medium', strong: 'large' },
     autopilot: { enabled: false, exceptLabel: 'interactive', maxMergeSessions: 3 },
     accountStrategy: 'most-free',
     accountLimitPercent: 90,

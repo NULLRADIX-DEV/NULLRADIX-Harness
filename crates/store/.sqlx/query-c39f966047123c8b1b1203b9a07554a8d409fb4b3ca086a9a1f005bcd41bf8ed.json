@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE ticket_estimates SET\n               state = ?, minutes = ?, proposed_level = ?, level = ?, proposed_mode = ?,\n               mode = ?, reason = ?, split = ?, similar_count = ?, similar_minutes = ?,\n               budget_minutes = ?, source = ?, failure = ?, confirmed_by = ?, confirmed_at = ?,\n               updated_at = ?, version = version + 1\n             WHERE ticket_id = ? AND state = 'running' AND run_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 18
+    },
+    "nullable": []
+  },
+  "hash": "c39f966047123c8b1b1203b9a07554a8d409fb4b3ca086a9a1f005bcd41bf8ed"
+}

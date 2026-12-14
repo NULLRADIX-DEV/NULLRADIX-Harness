@@ -8,9 +8,9 @@ use nullradix_app::dispatcher_config::{
 use nullradix_app::{AppError, Change, ChangeOp, Entity, FieldProblem, IdGenerator};
 use nullradix_domain::{
     AccountStrategy, AgentKind, AutopilotSettings, CheckStep, ClaudeSettings, CodexSettings,
-    DispatcherConfig, EstimatorSettings, Fingerprint, JoinWorktrees, LevelProfiles, MergeStrategy,
-    PlanningSettings, Profile, PromptKind, PromptTemplates, ResearchSettings, Rule, RuleCondition,
-    Thinking, TimeWindow, Timestamp, Version, WorktreeSetupStep,
+    DispatcherConfig, EstimatorSettings, Fingerprint, JoinWorktrees, Level, LevelProfiles,
+    MergeStrategy, PlanningSettings, Profile, PromptKind, PromptTemplates, ResearchSettings, Rule,
+    RuleCondition, Thinking, TimeWindow, Timestamp, Version, WorktreeSetupStep,
 };
 use sqlx::SqliteConnection;
 use uuid::Uuid;
@@ -78,13 +78,14 @@ struct ProfileRow {
     max_turns: i64,
     timeout_minutes: i64,
     agent: String,
+    thinking: String,
     fallback_profile_id: Option<Uuid>,
 }
 
 async fn profile_rows(connection: &mut SqliteConnection) -> Result<Vec<ProfileRow>, AppError> {
     sqlx::query_as!(
         ProfileRow,
-        r#"SELECT id AS "id: Uuid", name, model, effort, max_turns, timeout_minutes, agent,
+        r#"SELECT id AS "id: Uuid", name, model, effort, max_turns, timeout_minutes, agent, thinking,
                   fallback_profile_id AS "fallback_profile_id: Uuid"
            FROM dispatch_profiles ORDER BY position, name"#
     )
@@ -122,7 +123,7 @@ async fn profiles(connection: &mut SqliteConnection) -> Result<(Vec<Profile>, Na
             max_turns: row.max_turns,
             timeout_minutes: row.timeout_minutes,
             agent: parsed::<AgentKind>(&row.agent, "profile agent")?,
-            thinking: Thinking::Default,
+            thinking: parsed::<Thinking>(&row.thinking, "profile thinking")?,
         });
     }
     Ok((profiles, names))
@@ -240,6 +241,17 @@ struct SettingsRow {
     codex_model: Option<String>,
     codex_effort: Option<String>,
     codex_extra_args: String,
+    estimator_enabled: i64,
+    estimator_agent: String,
+    estimator_model: Option<String>,
+    estimator_effort: Option<String>,
+    estimator_timeout_min: i64,
+    estimator_wip: i64,
+    estimator_buffer_pct: i64,
+    estimator_similar_min: i64,
+    light_profile_id: Option<Uuid>,
+    medium_profile_id: Option<Uuid>,
+    strong_profile_id: Option<Uuid>,
     default_profile_id: Uuid,
     escalate: i64,
     allow_fable: i64,
@@ -274,6 +286,12 @@ async fn settings_row(connection: &mut SqliteConnection) -> Result<SettingsRow, 
                   claude_timeout_minutes, claude_permission_mode, claude_allowed_tools,
                   claude_extra_args, claude_use_subscription, git_bash_path,
                   codex_command, codex_model, codex_effort, codex_extra_args,
+                  estimator_enabled, estimator_agent, estimator_model, estimator_effort,
+                  estimator_timeout_min, estimator_wip, estimator_buffer_pct,
+                  estimator_similar_min,
+                  light_profile_id AS "light_profile_id: Uuid",
+                  medium_profile_id AS "medium_profile_id: Uuid",
+                  strong_profile_id AS "strong_profile_id: Uuid",
                   default_profile_id AS "default_profile_id: Uuid", escalate, allow_fable,
                   research_auto, research_wip, research_max_per_day,
                   research_profile_id AS "research_profile_id: Uuid",
@@ -314,6 +332,19 @@ impl SettingsRow {
         })
     }
 
+    fn estimator(&self) -> Result<EstimatorSettings, StoreError> {
+        Ok(EstimatorSettings {
+            enabled: self.estimator_enabled != 0,
+            agent: parsed::<AgentKind>(&self.estimator_agent, "estimator agent")?,
+            model: self.estimator_model.clone(),
+            effort: self.estimator_effort.clone(),
+            timeout_minutes: self.estimator_timeout_min,
+            wip: self.estimator_wip,
+            buffer_percent: self.estimator_buffer_pct,
+            similar_min: self.estimator_similar_min,
+        })
+    }
+
     fn window(&self) -> Option<TimeWindow> {
         match (&self.window_from, &self.window_to) {
             (Some(from), Some(to)) => Some(TimeWindow {
@@ -335,7 +366,11 @@ struct Lists {
 }
 
 fn assemble(row: SettingsRow, lists: Lists, names: &Names) -> Result<StoredConfig, StoreError> {
-    let levels = LevelProfiles::for_profiles(lists.profiles.iter().map(|p| p.name.as_str()));
+    let levels = LevelProfiles {
+        light: names.optional(row.light_profile_id)?,
+        medium: names.optional(row.medium_profile_id)?,
+        strong: names.optional(row.strong_profile_id)?,
+    };
     let config = DispatcherConfig {
         enabled: row.enabled != 0,
         wip: row.wip,
@@ -374,7 +409,7 @@ fn assemble(row: SettingsRow, lists: Lists, names: &Names) -> Result<StoredConfi
             acceptance: row.planning_acceptance != 0,
             profile: names.optional(row.planning_profile_id)?,
         },
-        estimator: EstimatorSettings::default(),
+        estimator: row.estimator()?,
         levels,
         autopilot: AutopilotSettings {
             enabled: row.autopilot_enabled != 0,
@@ -444,6 +479,7 @@ fn profile_changed(old: &Profile, new: &Profile) -> bool {
         || old.timeout_minutes != new.timeout_minutes
         || old.accounts != new.accounts
         || old.agent != new.agent
+        || old.thinking != new.thinking
         || old.fallback != new.fallback
 }
 
@@ -506,12 +542,13 @@ async fn write_profiles(
             None => ids.next_uuid(),
         };
         let agent = profile.agent.as_str();
+        let thinking = profile.thinking.as_str();
         if let Some(row) = found {
             let bump = i64::from(profile_changed(row, profile));
             sqlx::query!(
                 "UPDATE dispatch_profiles
                  SET name = ?, model = ?, effort = ?, max_turns = ?, timeout_minutes = ?,
-                     agent = ?, position = ?, version = version + ?
+                     agent = ?, thinking = ?, position = ?, version = version + ?
                  WHERE id = ?",
                 profile.name,
                 profile.model,
@@ -519,6 +556,7 @@ async fn write_profiles(
                 profile.max_turns,
                 profile.timeout_minutes,
                 agent,
+                thinking,
                 position,
                 bump,
                 id,
@@ -529,8 +567,8 @@ async fn write_profiles(
         } else {
             sqlx::query!(
                 "INSERT INTO dispatch_profiles
-                   (id, name, model, effort, max_turns, timeout_minutes, agent, position)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                   (id, name, model, effort, max_turns, timeout_minutes, agent, thinking, position)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 id,
                 profile.name,
                 profile.model,
@@ -538,6 +576,7 @@ async fn write_profiles(
                 profile.max_turns,
                 profile.timeout_minutes,
                 agent,
+                thinking,
                 position,
             )
             .execute(&mut *connection)
@@ -836,6 +875,7 @@ async fn write_templates(
     Ok(())
 }
 
+#[allow(clippy::too_many_lines, reason = "one column per stored setting")]
 async fn write_settings(
     connection: &mut SqliteConnection,
     save: &ConfigSave<'_>,
@@ -850,7 +890,12 @@ async fn write_settings(
     let extra_args = json(&claude.extra_args)?;
     let codex = &config.codex;
     let codex_extra_args = json(&codex.extra_args)?;
+    let estimator = &config.estimator;
+    let estimator_agent = estimator.agent.as_str();
     let profile_id = |name: &str| profiles.get(name).copied();
+    let light_profile = config.levels.get(Level::Light).and_then(profile_id);
+    let medium_profile = config.levels.get(Level::Medium).and_then(profile_id);
+    let strong_profile = config.levels.get(Level::Strong).and_then(profile_id);
     let default_profile = profile_id(&config.default_profile);
     let research_profile = config.research.profile.as_deref().and_then(profile_id);
     let planning_profile = config.planning.profile.as_deref().and_then(profile_id);
@@ -864,6 +909,10 @@ async fn write_settings(
            claude_timeout_minutes = ?, claude_permission_mode = ?, claude_allowed_tools = ?,
            claude_extra_args = ?, claude_use_subscription = ?, git_bash_path = ?,
            codex_command = ?, codex_model = ?, codex_effort = ?, codex_extra_args = ?,
+           estimator_enabled = ?, estimator_agent = ?, estimator_model = ?, estimator_effort = ?,
+           estimator_timeout_min = ?, estimator_wip = ?, estimator_buffer_pct = ?,
+           estimator_similar_min = ?, light_profile_id = ?, medium_profile_id = ?,
+           strong_profile_id = ?,
            default_profile_id = ?, escalate = ?, allow_fable = ?, research_auto = ?,
            research_wip = ?, research_max_per_day = ?, research_profile_id = ?,
            planning_auto = ?, planning_wip = ?, planning_acceptance = ?, planning_profile_id = ?,
@@ -901,6 +950,17 @@ async fn write_settings(
         codex.model,
         codex.effort,
         codex_extra_args,
+        flag(estimator.enabled),
+        estimator_agent,
+        estimator.model,
+        estimator.effort,
+        estimator.timeout_minutes,
+        estimator.wip,
+        estimator.buffer_percent,
+        estimator.similar_min,
+        light_profile,
+        medium_profile,
+        strong_profile,
         default_profile,
         flag(config.escalate),
         flag(config.allow_fable),

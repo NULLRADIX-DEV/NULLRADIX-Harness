@@ -16,6 +16,7 @@ struct Row {
     updated_at: i64,
     version: i64,
     remote_url: Option<String>,
+    estimate_confirm: i64,
 }
 
 impl Row {
@@ -32,7 +33,8 @@ impl Row {
             Timestamp::from_millis(self.updated_at),
             Version::from_stored(self.version),
         )
-        .with_remote_url(self.remote_url))
+        .with_remote_url(self.remote_url)
+        .with_estimate_confirm(self.estimate_confirm != 0))
     }
 }
 
@@ -57,16 +59,18 @@ impl ProjectRepository for Store {
         let created_at = project.created_at().as_millis();
         let updated_at = project.updated_at().as_millis();
         let version = project.version().value();
+        let estimate_confirm = i64::from(project.estimate_confirm());
         let mut tx = self.begin().await?;
         let inserted = sqlx::query!(
-            "INSERT INTO projects (id, key, name, created_at, updated_at, version)
-             VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO projects (id, key, name, created_at, updated_at, version, estimate_confirm)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
             id,
             key,
             name,
             created_at,
             updated_at,
             version,
+            estimate_confirm,
         )
         .execute(&mut *tx)
         .await;
@@ -91,7 +95,8 @@ impl ProjectRepository for Store {
     async fn list(&self) -> Result<Vec<Project>, AppError> {
         let rows = sqlx::query_as!(
             Row,
-            r#"SELECT id AS "id: Uuid", key, name, created_at, updated_at, version, remote_url
+            r#"SELECT id AS "id: Uuid", key, name, created_at, updated_at, version, remote_url,
+                      estimate_confirm
                FROM projects ORDER BY key"#
         )
         .fetch_all(&self.reader)
@@ -107,7 +112,8 @@ impl ProjectRepository for Store {
         let uuid = id.as_uuid();
         let row = sqlx::query_as!(
             Row,
-            r#"SELECT id AS "id: Uuid", key, name, created_at, updated_at, version, remote_url
+            r#"SELECT id AS "id: Uuid", key, name, created_at, updated_at, version, remote_url,
+                      estimate_confirm
                FROM projects WHERE id = ?"#,
             uuid,
         )
@@ -122,12 +128,14 @@ impl ProjectRepository for Store {
         let name = project.name().as_str();
         let updated_at = project.updated_at().as_millis();
         let version = project.version().value();
+        let estimate_confirm = i64::from(project.estimate_confirm());
         let expected = expected.value();
         let mut tx = self.begin().await?;
         let updated = sqlx::query!(
-            "UPDATE projects SET name = ?, updated_at = ?, version = ?
+            "UPDATE projects SET name = ?, estimate_confirm = ?, updated_at = ?, version = ?
              WHERE id = ? AND version = ?",
             name,
+            estimate_confirm,
             updated_at,
             version,
             uuid,

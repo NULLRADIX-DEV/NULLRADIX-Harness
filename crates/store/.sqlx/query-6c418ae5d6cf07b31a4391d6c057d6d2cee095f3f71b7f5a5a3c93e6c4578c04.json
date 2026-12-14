@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO ticket_estimates\n               (ticket_id, run_id, plan_hash, state, created_at, updated_at)\n             VALUES (?, ?, ?, 'running', ?, ?)\n             ON CONFLICT (ticket_id) DO UPDATE SET\n               run_id = excluded.run_id, plan_hash = excluded.plan_hash, state = 'running',\n               minutes = NULL, proposed_level = NULL, level = NULL, proposed_mode = NULL,\n               mode = NULL, reason = NULL, split = NULL, similar_count = NULL,\n               similar_minutes = NULL, budget_minutes = NULL, source = NULL, failure = NULL,\n               confirmed_by = NULL, confirmed_at = NULL, over_budget_at = NULL,\n               actual_minutes = NULL, updated_at = excluded.updated_at, version = version + 1\n             WHERE state <> 'running' OR run_id IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "6c418ae5d6cf07b31a4391d6c057d6d2cee095f3f71b7f5a5a3c93e6c4578c04"
+}

@@ -73,6 +73,7 @@ pub struct Project {
     updated_at: Timestamp,
     version: Version,
     remote_url: Option<String>,
+    estimate_confirm: bool,
 }
 
 impl Project {
@@ -86,6 +87,7 @@ impl Project {
             updated_at: now,
             version: Version::INITIAL,
             remote_url: None,
+            estimate_confirm: true,
         }
     }
 
@@ -107,6 +109,7 @@ impl Project {
             updated_at,
             version,
             remote_url: None,
+            estimate_confirm: true,
         }
     }
 
@@ -115,6 +118,24 @@ impl Project {
     pub fn with_remote_url(mut self, remote_url: Option<String>) -> Self {
         self.remote_url = remote_url;
         self
+    }
+
+    /// The project with the stored switch for confirming estimates; persistence adapters call this.
+    #[must_use]
+    pub fn with_estimate_confirm(mut self, estimate_confirm: bool) -> Self {
+        self.estimate_confirm = estimate_confirm;
+        self
+    }
+
+    /// The project with the switch changed, or `None` when it stays.
+    #[must_use]
+    pub fn estimate_confirm_set(&self, estimate_confirm: bool, now: Timestamp) -> Option<Self> {
+        (estimate_confirm != self.estimate_confirm).then(|| Self {
+            estimate_confirm,
+            updated_at: now.max(self.updated_at),
+            version: self.version.next(),
+            ..self.clone()
+        })
     }
 
     /// The renamed project, or `None` when the name does not change.
@@ -156,6 +177,12 @@ impl Project {
     #[must_use]
     pub const fn version(&self) -> Version {
         self.version
+    }
+
+    /// Whether a person confirms the estimate of a ticket before its build starts.
+    #[must_use]
+    pub const fn estimate_confirm(&self) -> bool {
+        self.estimate_confirm
     }
 
     /// `host/owner/repo` of the project's git remote, when a checkout of it was seen.
@@ -217,6 +244,22 @@ mod tests {
         assert_eq!(project.version(), Version::INITIAL);
         assert_eq!(project.created_at(), now);
         assert_eq!(project.updated_at(), now);
+    }
+
+    #[test]
+    fn estimates_are_confirmed_until_the_switch_is_turned_off() {
+        let original = project(Timestamp::from_millis(5));
+        assert!(original.estimate_confirm());
+        assert_eq!(
+            original.estimate_confirm_set(true, Timestamp::from_millis(9)),
+            None
+        );
+        let off = original
+            .estimate_confirm_set(false, Timestamp::from_millis(9))
+            .unwrap();
+        assert!(!off.estimate_confirm());
+        assert_eq!(off.version(), original.version().next());
+        assert_eq!(off.updated_at(), Timestamp::from_millis(9));
     }
 
     #[test]

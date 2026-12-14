@@ -1,0 +1,659 @@
+#![allow(clippy::unwrap_used, reason = "integration tests fail loudly")]
+
+mod common;
+
+use std::sync::Arc;
+
+use nullradix_app::boards::{BoardService, local_person};
+use nullradix_app::dispatch::estimate_store::{EstimateRepository, EstimateStart};
+use nullradix_app::projects::{ProjectRepository, ProjectService};
+use nullradix_app::runs::RunRepository;
+use nullradix_app::tickets::{NewTicket, TicketService, WriteOptions};
+use nullradix_app::{
+    ChangeFeed, ChangeOp, ChangeSignal, Entity, ErrorKind, SystemClock, UuidV7Generator,
+};
+use nullradix_domain::{
+    EstimateMode, EstimateSource, EstimateState, EstimateValues, Id, Level, Project, Run, RunLabel,
+    Ticket, Timestamp, Version,
+};
+use nullradix_store::Store;
+use uuid::Uuid;
+
+const PLAN: &str = "0123456789abcdef";
+const OTHER_PLAN: &str = "fedcba9876543210";
+
+struct Fixture {
+    dir: nullradix_testkit::TestDir,
+    store: Arc<Store>,
+    project: Project,
+    ticket: Id<Ticket>,
+}
+
+async fn fixture() -> Fixture {
+    let dir = nullradix_testkit::tempdir();
+    let store = Arc::new(Store::open(&dir.path().join("nullradix.db")).await.unwrap());
+    let signal = ChangeSignal::new();
+    let clock = Arc::new(SystemClock);
+    let ids = Arc::new(UuidV7Generator);
+    let person = local_person(store.as_ref(), "anna", &UuidV7Generator, &SystemClock)
+        .await
+        .unwrap();
+    let runners = common::runners(&store, &signal).await;
+    let projects = ProjectService::new(store.clone(), clock.clone(), ids.clone(), signal.clone());
+    let boards = BoardService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        runners,
+        clock.clone(),
+        ids.clone(),
+        signal.clone(),
+    );
+    let tickets = TicketService::new(store.clone(), store.clone(), clock, ids, signal);
+    let project = projects.create("ARC", "Arches").await.unwrap();
+    let board = boards
+        .create(project.id(), "Main", &person)
+        .await
+        .unwrap()
+        .board;
+    let view = tickets
+        .create(
+            project.id(),
+            board.id(),
+            &NewTicket {
+                title: String::from("Estimate me"),
+                ..NewTicket::default()
+            },
+            &person,
+            WriteOptions {
+                by_person: true,
+                force: false,
+                allow_duplicate: false,
+                from_agent: false,
+            },
+        )
+        .await
+        .unwrap();
+    Fixture {
+        dir,
+        store,
+        project,
+        ticket: view.ticket.id(),
+    }
+}
+
+impl Fixture {
+    async fn run(&self, n: u128) -> Id<Run> {
+        let run = Run::new(
+            Id::from_uuid(Uuid::from_u128(n)),
+            RunLabel::parse("estimate ARC-1").unwrap(),
+            Timestamp::from_millis(10),
+        );
+        RunRepository::insert(self.store.as_ref(), &run)
+            .await
+            .unwrap();
+        run.id()
+    }
+
+    async fn start(&self, run: Id<Run>, plan_hash: &str, at: i64) -> bool {
+        self.store
+            .start(&EstimateStart {
+                ticket: self.ticket,
+                run,
+                plan_hash: plan_hash.to_owned(),
+                at: Timestamp::from_millis(at),
+            })
+            .await
+            .unwrap()
+            .is_some()
+    }
+
+    async fn read(&self) -> nullradix_domain::TicketEstimate {
+        EstimateRepository::get(self.store.as_ref(), self.ticket)
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn ticket_changes(&self) -> usize {
+        self.store
+            .changes_since(0, 1000)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|change| {
+                change.entity == Entity::Ticket
+                    && change.entity_id == self.ticket.as_uuid()
+                    && change.op == ChangeOp::Update
+            })
+            .count()
+    }
+}
+
+fn proposal() -> EstimateValues {
+    EstimateValues {
+        minutes: Some(25),
+        proposed_level: Some(Level::Medium),
+        level: None,
+        proposed_mode: Some(EstimateMode::Team),
+        mode: None,
+        reason: Some(String::from("Touches the store and the api.")),
+        split: Some(String::from(r#"[{"title":"Part one"}]"#)),
+        similar_count: Some(7),
+        similar_minutes: Some(40),
+        budget_minutes: Some(50),
+        source: Some(EstimateSource::Model),
+        failure: None,
+        confirmed_by: None,
+    }
+}
+
+#[tokio::test]
+async fn a_new_ticket_has_no_estimate() {
+    let fx = fixture().await;
+    assert_eq!(
+        EstimateRepository::get(fx.store.as_ref(), fx.ticket)
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn every_column_survives_start_settle_confirm_and_the_later_writes() {
+    let fx = fixture().await;
+    let run = fx.run(1).await;
+    assert!(fx.start(run, PLAN, 100).await);
+    let running = fx.read().await;
+    assert_eq!(running.state, EstimateState::Running);
+    assert_eq!(running.run, Some(run));
+    assert_eq!(running.plan_hash, PLAN);
+    assert_eq!(running.values, EstimateValues::default());
+    assert_eq!(running.version, Version::INITIAL);
+    assert_eq!(running.created_at, Timestamp::from_millis(100));
+
+    let settled = fx
+        .store
+        .settle(
+            fx.ticket,
+            run,
+            EstimateState::Proposed,
+            &proposal(),
+            Timestamp::from_millis(200),
+        )
+        .await
+        .unwrap();
+    assert!(settled.is_some());
+    let proposed = fx.read().await;
+    assert_eq!(proposed.state, EstimateState::Proposed);
+    assert_eq!(proposed.values, proposal());
+    assert_eq!(proposed.confirmed_at, None);
+    assert_eq!(proposed.version, Version::from_stored(2));
+    assert_eq!(proposed.updated_at, Timestamp::from_millis(200));
+    assert_eq!(proposed.created_at, Timestamp::from_millis(100));
+
+    let confirmed = EstimateValues {
+        minutes: Some(30),
+        level: Some(Level::Strong),
+        mode: Some(EstimateMode::Single),
+        similar_count: Some(8),
+        similar_minutes: Some(45),
+        budget_minutes: Some(60),
+        source: Some(EstimateSource::Person),
+        confirmed_by: Some(String::from("anna")),
+        ..EstimateValues::default()
+    };
+    fx.store
+        .confirm(
+            fx.ticket,
+            proposed.version,
+            &confirmed,
+            Timestamp::from_millis(300),
+        )
+        .await
+        .unwrap();
+    let read = fx.read().await;
+    assert_eq!(read.state, EstimateState::Confirmed);
+    assert_eq!(read.confirmed_at, Some(Timestamp::from_millis(300)));
+    assert_eq!(read.version, Version::from_stored(3));
+    // the confirmation keeps what the model proposed
+    let expected = EstimateValues {
+        proposed_level: proposal().proposed_level,
+        proposed_mode: proposal().proposed_mode,
+        reason: proposal().reason,
+        split: proposal().split,
+        ..confirmed
+    };
+    assert_eq!(read.values, expected);
+
+    let over = fx
+        .store
+        .mark_over_budget(fx.ticket, Timestamp::from_millis(400))
+        .await
+        .unwrap();
+    assert!(over.is_some());
+    let again = fx
+        .store
+        .mark_over_budget(fx.ticket, Timestamp::from_millis(500))
+        .await
+        .unwrap();
+    assert!(again.is_none());
+    fx.store
+        .set_actual_minutes(fx.ticket, 31, Timestamp::from_millis(600))
+        .await
+        .unwrap()
+        .unwrap();
+    let read = fx.read().await;
+    assert_eq!(read.over_budget_at, Some(Timestamp::from_millis(400)));
+    assert_eq!(read.actual_minutes, Some(31));
+    assert_eq!(read.version, Version::from_stored(5));
+    assert_eq!(read.updated_at, Timestamp::from_millis(600));
+}
+
+#[tokio::test]
+async fn a_failed_or_labelled_settle_keeps_its_own_columns() {
+    let fx = fixture().await;
+    let run = fx.run(1).await;
+    assert!(fx.start(run, PLAN, 100).await);
+    let failed = EstimateValues {
+        failure: Some(String::from("estimate-answer-invalid")),
+        source: Some(EstimateSource::Fallback),
+        ..EstimateValues::default()
+    };
+    fx.store
+        .settle(
+            fx.ticket,
+            run,
+            EstimateState::Failed,
+            &failed,
+            Timestamp::from_millis(200),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let read = fx.read().await;
+    assert_eq!((read.state, read.values), (EstimateState::Failed, failed));
+
+    let second = fx.run(2).await;
+    assert!(fx.start(second, PLAN, 300).await);
+    let labelled = EstimateValues {
+        level: Some(Level::Light),
+        source: Some(EstimateSource::Label),
+        confirmed_by: Some(String::from("dispatcher")),
+        ..proposal()
+    };
+    fx.store
+        .settle(
+            fx.ticket,
+            second,
+            EstimateState::Confirmed,
+            &labelled,
+            Timestamp::from_millis(400),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let read = fx.read().await;
+    assert_eq!(read.state, EstimateState::Confirmed);
+    assert_eq!(read.confirmed_at, Some(Timestamp::from_millis(400)));
+    assert_eq!(read.values, labelled);
+}
+
+#[tokio::test]
+async fn a_run_settles_its_estimate_once_and_a_second_start_waits() {
+    let fx = fixture().await;
+    let first = fx.run(1).await;
+    let other = fx.run(2).await;
+    assert!(fx.start(first, PLAN, 100).await);
+    assert!(!fx.start(other, PLAN, 110).await);
+    assert_eq!(fx.read().await.run, Some(first));
+
+    let settle = |run, at| {
+        let fx = &fx;
+        async move {
+            fx.store
+                .settle(
+                    fx.ticket,
+                    run,
+                    EstimateState::Proposed,
+                    &proposal(),
+                    Timestamp::from_millis(at),
+                )
+                .await
+                .unwrap()
+        }
+    };
+    assert!(settle(other, 200).await.is_none());
+    assert!(settle(first, 210).await.is_some());
+    assert!(settle(first, 220).await.is_none());
+    let read = fx.read().await;
+    assert_eq!(read.version, Version::from_stored(2));
+    assert_eq!(read.updated_at, Timestamp::from_millis(210));
+
+    let error = fx
+        .store
+        .settle(
+            fx.ticket,
+            first,
+            EstimateState::Stale,
+            &proposal(),
+            Timestamp::from_millis(230),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "estimate-state-invalid");
+}
+
+#[tokio::test]
+async fn a_new_start_after_a_result_clears_the_old_one() {
+    let fx = fixture().await;
+    let first = fx.run(1).await;
+    assert!(fx.start(first, PLAN, 100).await);
+    fx.store
+        .settle(
+            fx.ticket,
+            first,
+            EstimateState::Confirmed,
+            &EstimateValues {
+                level: Some(Level::Light),
+                confirmed_by: Some(String::from("anna")),
+                ..proposal()
+            },
+            Timestamp::from_millis(200),
+        )
+        .await
+        .unwrap();
+    fx.store
+        .set_actual_minutes(fx.ticket, 12, Timestamp::from_millis(250))
+        .await
+        .unwrap();
+    let second = fx.run(2).await;
+    assert!(fx.start(second, OTHER_PLAN, 300).await);
+    let read = fx.read().await;
+    assert_eq!(read.state, EstimateState::Running);
+    assert_eq!(read.run, Some(second));
+    assert_eq!(read.plan_hash, OTHER_PLAN);
+    assert_eq!(read.values, EstimateValues::default());
+    assert_eq!(
+        (read.confirmed_at, read.over_budget_at, read.actual_minutes),
+        (None, None, None)
+    );
+    assert_eq!(read.created_at, Timestamp::from_millis(100));
+    assert_eq!(read.version, Version::from_stored(4));
+}
+
+#[tokio::test]
+async fn a_confirmation_with_a_stale_version_fails_and_changes_nothing() {
+    let fx = fixture().await;
+    let run = fx.run(1).await;
+    assert!(fx.start(run, PLAN, 100).await);
+    fx.store
+        .settle(
+            fx.ticket,
+            run,
+            EstimateState::Proposed,
+            &proposal(),
+            Timestamp::from_millis(200),
+        )
+        .await
+        .unwrap();
+    let values = EstimateValues {
+        level: Some(Level::Light),
+        confirmed_by: Some(String::from("anna")),
+        ..EstimateValues::default()
+    };
+    let before = fx.read().await;
+    let error = fx
+        .store
+        .confirm(
+            fx.ticket,
+            Version::INITIAL,
+            &values,
+            Timestamp::from_millis(300),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.kind(), error.code()),
+        (ErrorKind::Conflict, "version-conflict")
+    );
+    assert_eq!(fx.read().await, before);
+
+    fx.store
+        .confirm(
+            fx.ticket,
+            before.version,
+            &values,
+            Timestamp::from_millis(310),
+        )
+        .await
+        .unwrap();
+    // the same version cannot confirm twice
+    let error = fx
+        .store
+        .confirm(
+            fx.ticket,
+            before.version,
+            &values,
+            Timestamp::from_millis(320),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "version-conflict");
+}
+
+#[tokio::test]
+async fn a_confirmation_needs_a_finished_estimate() {
+    let fx = fixture().await;
+    let values = EstimateValues::default();
+    let error = fx
+        .store
+        .confirm(
+            fx.ticket,
+            Version::INITIAL,
+            &values,
+            Timestamp::from_millis(1),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.kind(), error.code()),
+        (ErrorKind::NotFound, "estimate-not-found")
+    );
+
+    let run = fx.run(1).await;
+    assert!(fx.start(run, PLAN, 100).await);
+    let error = fx
+        .store
+        .confirm(
+            fx.ticket,
+            Version::INITIAL,
+            &values,
+            Timestamp::from_millis(2),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.kind(), error.code()),
+        (ErrorKind::Conflict, "estimate-not-ready")
+    );
+    assert_eq!(fx.read().await.state, EstimateState::Running);
+}
+
+#[tokio::test]
+async fn a_new_plan_marks_a_finished_estimate_stale_once() {
+    let fx = fixture().await;
+    let run = fx.run(1).await;
+    assert!(fx.start(run, PLAN, 100).await);
+    let at = Timestamp::from_millis(150);
+    // a running estimate is left to its run
+    assert!(
+        fx.store
+            .mark_stale(fx.ticket, OTHER_PLAN, at)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    fx.store
+        .settle(fx.ticket, run, EstimateState::Proposed, &proposal(), at)
+        .await
+        .unwrap();
+    assert!(
+        fx.store
+            .mark_stale(fx.ticket, PLAN, at)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        fx.store
+            .mark_stale(fx.ticket, OTHER_PLAN, Timestamp::from_millis(300))
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        fx.store
+            .mark_stale(fx.ticket, OTHER_PLAN, Timestamp::from_millis(310))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let read = fx.read().await;
+    assert_eq!(read.state, EstimateState::Stale);
+    assert_eq!(read.updated_at, Timestamp::from_millis(300));
+    // a stale estimate takes no confirmation, no notice and no real minutes
+    let error = fx
+        .store
+        .confirm(
+            fx.ticket,
+            fx.read().await.version,
+            &EstimateValues::default(),
+            at,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.kind(), error.code()),
+        (ErrorKind::Conflict, "estimate-not-ready")
+    );
+    assert!(
+        fx.store
+            .mark_over_budget(fx.ticket, at)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        fx.store
+            .set_actual_minutes(fx.ticket, 5, at)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn a_running_row_whose_run_is_gone_can_start_again() {
+    let fx = fixture().await;
+    let first = fx.run(1).await;
+    assert!(fx.start(first, PLAN, 100).await);
+    let second = fx.run(2).await;
+    assert!(!fx.start(second, PLAN, 110).await);
+
+    // the run row is deleted behind the store's back, which leaves the estimate without a run
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(fx.dir.path().join("nullradix.db"))
+        .foreign_keys(true);
+    let pool = sqlx::SqlitePool::connect_with(options).await.unwrap();
+    sqlx::query("DELETE FROM runs WHERE id = ?")
+        .bind(first.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    assert_eq!(fx.read().await.run, None);
+
+    assert!(fx.start(second, OTHER_PLAN, 120).await);
+    let read = fx.read().await;
+    assert_eq!(read.run, Some(second));
+    assert_eq!(read.plan_hash, OTHER_PLAN);
+    assert_eq!(read.state, EstimateState::Running);
+}
+
+#[tokio::test]
+async fn every_write_announces_the_ticket() {
+    let fx = fixture().await;
+    let before = fx.ticket_changes().await;
+    let run = fx.run(1).await;
+    assert!(fx.start(run, PLAN, 100).await);
+    let at = Timestamp::from_millis(200);
+    fx.store
+        .settle(fx.ticket, run, EstimateState::Proposed, &proposal(), at)
+        .await
+        .unwrap();
+    let values = EstimateValues {
+        level: Some(Level::Medium),
+        ..EstimateValues::default()
+    };
+    fx.store
+        .confirm(fx.ticket, Version::from_stored(2), &values, at)
+        .await
+        .unwrap();
+    fx.store.mark_over_budget(fx.ticket, at).await.unwrap();
+    fx.store.set_actual_minutes(fx.ticket, 9, at).await.unwrap();
+    fx.store.mark_over_budget(fx.ticket, at).await.unwrap();
+    assert_eq!(fx.ticket_changes().await - before, 5);
+}
+
+#[tokio::test]
+async fn the_project_switch_round_trips_with_its_version_guard() {
+    let fx = fixture().await;
+    assert!(fx.project.estimate_confirm());
+    let read = ProjectRepository::get(fx.store.as_ref(), fx.project.id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(read.estimate_confirm());
+
+    let off = read
+        .estimate_confirm_set(false, Timestamp::from_millis(5_000_000_000_000))
+        .unwrap();
+    ProjectRepository::update(fx.store.as_ref(), &off, read.version())
+        .await
+        .unwrap();
+    let stored = ProjectRepository::get(fx.store.as_ref(), fx.project.id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!stored.estimate_confirm());
+    assert_eq!(stored.version(), read.version().next());
+    let listed = ProjectRepository::list(fx.store.as_ref()).await.unwrap();
+    assert!(!listed[0].estimate_confirm());
+
+    // a write based on the old version fails
+    let on = off
+        .estimate_confirm_set(true, Timestamp::from_millis(5_000_000_000_001))
+        .unwrap();
+    let error = ProjectRepository::update(fx.store.as_ref(), &on, read.version())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "version-conflict");
+    assert!(
+        !ProjectRepository::get(fx.store.as_ref(), fx.project.id())
+            .await
+            .unwrap()
+            .unwrap()
+            .estimate_confirm()
+    );
+    ProjectRepository::update(fx.store.as_ref(), &on, off.version())
+        .await
+        .unwrap();
+    assert!(
+        ProjectRepository::get(fx.store.as_ref(), fx.project.id())
+            .await
+            .unwrap()
+            .unwrap()
+            .estimate_confirm()
+    );
+}

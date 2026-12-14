@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT enabled, wip, window_from, window_to, opt_in_label, opt_out_label, agent_prefix,\n                  stale_minutes, max_attempts, pause_minutes_on_limit, prompt_extra, merge_strategy,\n                  review_before_merge, join_worktrees, worktree_setup_timeout_min,\n                  claude_command, claude_model, claude_effort, claude_max_turns,\n                  claude_timeout_minutes, claude_permission_mode, claude_allowed_tools,\n                  claude_extra_args, claude_use_subscription, git_bash_path,\n                  codex_command, codex_model, codex_effort, codex_extra_args,\n                  default_profile_id AS \"default_profile_id: Uuid\", escalate, allow_fable,\n                  research_auto, research_wip, research_max_per_day,\n                  research_profile_id AS \"research_profile_id: Uuid\",\n                  planning_auto, planning_wip, planning_acceptance,\n                  planning_profile_id AS \"planning_profile_id: Uuid\",\n                  autopilot_enabled, autopilot_except_label, autopilot_max_merge_sessions,\n                  account_strategy, account_limit_pct, account_reserve_five_hour,\n                  account_reserve_week, account_reset_grace_min, config_hash, updated_at, version\n           FROM dispatcher_settings WHERE id = 1",
+  "query": "SELECT enabled, wip, window_from, window_to, opt_in_label, opt_out_label, agent_prefix,\n                  stale_minutes, max_attempts, pause_minutes_on_limit, prompt_extra, merge_strategy,\n                  review_before_merge, join_worktrees, worktree_setup_timeout_min,\n                  claude_command, claude_model, claude_effort, claude_max_turns,\n                  claude_timeout_minutes, claude_permission_mode, claude_allowed_tools,\n                  claude_extra_args, claude_use_subscription, git_bash_path,\n                  codex_command, codex_model, codex_effort, codex_extra_args,\n                  estimator_enabled, estimator_agent, estimator_model, estimator_effort,\n                  estimator_timeout_min, estimator_wip, estimator_buffer_pct,\n                  estimator_similar_min,\n                  light_profile_id AS \"light_profile_id: Uuid\",\n                  medium_profile_id AS \"medium_profile_id: Uuid\",\n                  strong_profile_id AS \"strong_profile_id: Uuid\",\n                  default_profile_id AS \"default_profile_id: Uuid\", escalate, allow_fable,\n                  research_auto, research_wip, research_max_per_day,\n                  research_profile_id AS \"research_profile_id: Uuid\",\n                  planning_auto, planning_wip, planning_acceptance,\n                  planning_profile_id AS \"planning_profile_id: Uuid\",\n                  autopilot_enabled, autopilot_except_label, autopilot_max_merge_sessions,\n                  account_strategy, account_limit_pct, account_reserve_five_hour,\n                  account_reserve_week, account_reset_grace_min, config_hash, updated_at, version\n           FROM dispatcher_settings WHERE id = 1",
   "describe": {
     "columns": [
       {
@@ -323,8 +323,129 @@
         }
       },
       {
-        "name": "default_profile_id: Uuid",
+        "name": "estimator_enabled",
         "ordinal": 29,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_settings",
+            "name": "estimator_enabled"
+          }
+        }
+      },
+      {
+        "name": "estimator_agent",
+        "ordinal": 30,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_settings",
+            "name": "estimator_agent"
+          }
+        }
+      },
+      {
+        "name": "estimator_model",
+        "ordinal": 31,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_settings",
+            "name": "estimator_model"
+          }
+        }
+      },
+      {
+        "name": "estimator_effort",
+        "ordinal": 32,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_settings",
+            "name": "estimator_effort"
+          }
+        }
+      },
+      {
+        "name": "estimator_timeout_min",
+        "ordinal": 33,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_settings",
+            "name": "estimator_timeout_min"
+          }
+        }
+      },
+      {
+        "name": "estimator_wip",
+        "ordinal": 34,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_settings",
+            "name": "estimator_wip"
+          }
+        }
+      },
+      {
+        "name": "estimator_buffer_pct",
+        "ordinal": 35,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_settings",
+            "name": "estimator_buffer_pct"
+          }
+        }
+      },
+      {
+        "name": "estimator_similar_min",
+        "ordinal": 36,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_settings",
+            "name": "estimator_similar_min"
+          }
+        }
+      },
+      {
+        "name": "light_profile_id: Uuid",
+        "ordinal": 37,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_settings",
+            "name": "light_profile_id"
+          }
+        }
+      },
+      {
+        "name": "medium_profile_id: Uuid",
+        "ordinal": 38,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_settings",
+            "name": "medium_profile_id"
+          }
+        }
+      },
+      {
+        "name": "strong_profile_id: Uuid",
+        "ordinal": 39,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "dispatcher_settings",
+            "name": "strong_profile_id"
+          }
+        }
+      },
+      {
+        "name": "default_profile_id: Uuid",
+        "ordinal": 40,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -335,7 +456,7 @@
       },
       {
         "name": "escalate",
-        "ordinal": 30,
+        "ordinal": 41,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -346,7 +467,7 @@
       },
       {
         "name": "allow_fable",
-        "ordinal": 31,
+        "ordinal": 42,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -357,7 +478,7 @@
       },
       {
         "name": "research_auto",
-        "ordinal": 32,
+        "ordinal": 43,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -368,7 +489,7 @@
       },
       {
         "name": "research_wip",
-        "ordinal": 33,
+        "ordinal": 44,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -379,7 +500,7 @@
       },
       {
         "name": "research_max_per_day",
-        "ordinal": 34,
+        "ordinal": 45,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -390,7 +511,7 @@
       },
       {
         "name": "research_profile_id: Uuid",
-        "ordinal": 35,
+        "ordinal": 46,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -401,7 +522,7 @@
       },
       {
         "name": "planning_auto",
-        "ordinal": 36,
+        "ordinal": 47,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -412,7 +533,7 @@
       },
       {
         "name": "planning_wip",
-        "ordinal": 37,
+        "ordinal": 48,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -423,7 +544,7 @@
       },
       {
         "name": "planning_acceptance",
-        "ordinal": 38,
+        "ordinal": 49,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -434,7 +555,7 @@
       },
       {
         "name": "planning_profile_id: Uuid",
-        "ordinal": 39,
+        "ordinal": 50,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -445,7 +566,7 @@
       },
       {
         "name": "autopilot_enabled",
-        "ordinal": 40,
+        "ordinal": 51,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -456,7 +577,7 @@
       },
       {
         "name": "autopilot_except_label",
-        "ordinal": 41,
+        "ordinal": 52,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -467,7 +588,7 @@
       },
       {
         "name": "autopilot_max_merge_sessions",
-        "ordinal": 42,
+        "ordinal": 53,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -478,7 +599,7 @@
       },
       {
         "name": "account_strategy",
-        "ordinal": 43,
+        "ordinal": 54,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -489,7 +610,7 @@
       },
       {
         "name": "account_limit_pct",
-        "ordinal": 44,
+        "ordinal": 55,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -500,7 +621,7 @@
       },
       {
         "name": "account_reserve_five_hour",
-        "ordinal": 45,
+        "ordinal": 56,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -511,7 +632,7 @@
       },
       {
         "name": "account_reserve_week",
-        "ordinal": 46,
+        "ordinal": 57,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -522,7 +643,7 @@
       },
       {
         "name": "account_reset_grace_min",
-        "ordinal": 47,
+        "ordinal": 58,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -533,7 +654,7 @@
       },
       {
         "name": "config_hash",
-        "ordinal": 48,
+        "ordinal": 59,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -544,7 +665,7 @@
       },
       {
         "name": "updated_at",
-        "ordinal": 49,
+        "ordinal": 60,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -555,7 +676,7 @@
       },
       {
         "name": "version",
-        "ordinal": 50,
+        "ordinal": 61,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -600,6 +721,17 @@
       false,
       false,
       false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
       false,
       false,
       false,
@@ -622,5 +754,5 @@
       false
     ]
   },
-  "hash": "d49a8465af1aa9b3b30dce0ea22f5fa7a664af9ac88fa50158d398a9554d2096"
+  "hash": "64c0d3d335c44693ec7f633699258be8078ccebf882c6c880d5fe5d832f93f35"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id: Uuid\", name, model, effort, max_turns, timeout_minutes, agent,\n                  fallback_profile_id AS \"fallback_profile_id: Uuid\"\n           FROM dispatch_profiles ORDER BY position, name",
+  "query": "SELECT id AS \"id: Uuid\", key, name, created_at, updated_at, version, remote_url,\n                      estimate_confirm\n               FROM projects WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -9,102 +9,102 @@
         "type_info": "Blob",
         "origin": {
           "Table": {
-            "table": "dispatch_profiles",
+            "table": "projects",
             "name": "id"
           }
         }
       },
       {
-        "name": "name",
+        "name": "key",
         "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "dispatch_profiles",
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
             "name": "name"
           }
         }
       },
       {
-        "name": "model",
-        "ordinal": 2,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "dispatch_profiles",
-            "name": "model"
-          }
-        }
-      },
-      {
-        "name": "effort",
+        "name": "created_at",
         "ordinal": 3,
-        "type_info": "Text",
+        "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "dispatch_profiles",
-            "name": "effort"
+            "table": "projects",
+            "name": "created_at"
           }
         }
       },
       {
-        "name": "max_turns",
+        "name": "updated_at",
         "ordinal": 4,
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "dispatch_profiles",
-            "name": "max_turns"
+            "table": "projects",
+            "name": "updated_at"
           }
         }
       },
       {
-        "name": "timeout_minutes",
+        "name": "version",
         "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "dispatch_profiles",
-            "name": "timeout_minutes"
+            "table": "projects",
+            "name": "version"
           }
         }
       },
       {
-        "name": "agent",
+        "name": "remote_url",
         "ordinal": 6,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "dispatch_profiles",
-            "name": "agent"
+            "table": "projects",
+            "name": "remote_url"
           }
         }
       },
       {
-        "name": "fallback_profile_id: Uuid",
+        "name": "estimate_confirm",
         "ordinal": 7,
-        "type_info": "Blob",
+        "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "dispatch_profiles",
-            "name": "fallback_profile_id"
+            "table": "projects",
+            "name": "estimate_confirm"
           }
         }
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
       false,
       false,
+      false,
+      false,
+      false,
+      false,
       true,
-      true,
-      false,
-      false,
-      false,
-      true
+      false
     ]
   },
-  "hash": "1a1e99f7fdafbb28d4e7f860822cbe1cc9175a5c27c34e69d2698bd593f946ef"
+  "hash": "ea855a6b0a87c1ea0a7e153f7d2d8afa9ace17c6afd8f113d30418a5fbe34ed7"
 }
