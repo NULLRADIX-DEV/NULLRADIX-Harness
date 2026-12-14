@@ -14,7 +14,7 @@ use strum::{EnumString, IntoStaticStr};
 use uuid::Uuid;
 
 use crate::commits::{CommitRequest, CommitsRead};
-use crate::dispatch::stream::{ClaudeOutput, Ending, classify_agent};
+use crate::dispatch::stream::{ClaudeOutput, Ending, classify};
 
 use crate::repositories::{BranchCreation, Located};
 use crate::review::{BranchChanges, BranchFile, FilePatch, ReviewRequest};
@@ -534,7 +534,7 @@ impl RunService {
         }
         let abort = (report.outcome != RunOutcome::Cancelled)
             .then(|| {
-                classify_agent(
+                classify(
                     claude.agent.as_str(),
                     &Ending {
                         timed_out: report.outcome == RunOutcome::TimedOut,

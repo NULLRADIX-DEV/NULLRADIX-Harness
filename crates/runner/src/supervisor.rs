@@ -20,7 +20,7 @@ use nullradix_app::{Clock, SystemClock};
 use nullradix_domain::{AgentKind, RunOutcome, Screenshot, Timestamp};
 use nullradix_os::{ProcessTree, write_atomic};
 
-use crate::launch::{self, Launch, LaunchError};
+use crate::launch::{self, Launch};
 use crate::protocol::{
     ClaudeFile, EnvFile, OutputRecord, ResultFile, RunFiles, SpecFile, hold_lock, read_json,
 };
@@ -90,15 +90,16 @@ fn agent_launch(
     spec: &SpecFile,
     path: &str,
     exists: &dyn Fn(&str) -> bool,
-) -> Option<Result<(String, Launch), LaunchError>> {
-    spec.agent()?;
+) -> Option<Result<(String, Launch), String>> {
+    let agent = spec.agent()?;
     let program = program(spec).to_string_lossy().into_owned();
-    Some(launch::plan(&program, &spec.args, path, exists))
+    Some(launch::plan(&program, &spec.args, path, exists).map_err(|error| error.message(agent)))
 }
 
 /// The command to start; on Windows an agent run finds its program like the shell does.
 #[cfg_attr(not(windows), allow(clippy::unnecessary_wraps))]
-fn command(spec: &SpecFile) -> Result<Command, LaunchError> {
+/// An error is the message of why the agent program cannot start.
+fn command(spec: &SpecFile) -> Result<Command, String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -180,14 +181,6 @@ fn claude_override(spec: &SpecFile, replacement: Option<String>) -> SpecFile {
     }
 }
 
-/// Why the program of an agent run cannot start.
-fn launch_message(agent: Option<AgentKind>, error: &LaunchError) -> String {
-    match (agent, error) {
-        (Some(agent), LaunchError::NotFound(program)) => launch::not_found(agent, program),
-        _ => error.to_string(),
-    }
-}
-
 fn execute(files: &RunFiles, spec: &SpecFile) -> io::Result<ResultFile> {
     let spec = &claude_override(spec, std::env::var("NULLRADIX_CLAUDE").ok());
     let agent = spec.agent();
@@ -204,12 +197,7 @@ fn execute(files: &RunFiles, spec: &SpecFile) -> io::Result<ResultFile> {
     }
     let mut command = match command(spec) {
         Ok(command) => command,
-        Err(error) => {
-            return Ok(with_claude(failure(
-                Some(127),
-                &launch_message(agent, &error),
-            )));
-        }
+        Err(reason) => return Ok(with_claude(failure(Some(127), &reason))),
     };
     command
         .current_dir(&spec.cwd)
@@ -225,13 +213,13 @@ fn execute(files: &RunFiles, spec: &SpecFile) -> io::Result<ResultFile> {
     });
     let mut tree = match ProcessTree::spawn(&mut command) {
         Ok(tree) => tree,
-        Err(error) if error.kind() == io::ErrorKind::NotFound && agent.is_some() => {
-            return Ok(with_claude(failure(
-                Some(127),
-                &launch_message(agent, &LaunchError::NotFound(spec.program.clone())),
-            )));
-        }
         Err(error) => {
+            if let (io::ErrorKind::NotFound, Some(agent)) = (error.kind(), agent) {
+                return Ok(with_claude(failure(
+                    Some(127),
+                    &launch::not_found(agent, &spec.program),
+                )));
+            }
             // the same words on every platform, where the system message differs
             let reason = match error.kind() {
                 io::ErrorKind::NotFound => String::from("program not found"),
@@ -670,19 +658,25 @@ mod tests {
             Launch::Batch(String::from("C:\\npm\\codex.cmd exec --json"))
         );
         let missing = agent_launch(&codex, "C:\\other", &exists).unwrap();
-        assert_eq!(missing, Err(LaunchError::NotFound(String::from("codex"))));
         assert_eq!(
-            launch_message(
-                Some(AgentKind::Codex),
-                &LaunchError::NotFound(String::from("codex"))
-            ),
-            "codex-not-found: codex does not exist"
+            missing,
+            Err(String::from("codex-not-found: codex does not exist"))
         );
         let plain = SpecFile {
             agent: None,
             ..codex
         };
         assert!(agent_launch(&plain, "C:\\npm", &exists).is_none());
+    }
+
+    #[test]
+    fn a_codex_run_gets_no_git_bash_settings() {
+        let codex = SpecFile {
+            program: String::from("codex"),
+            agent: Some(AgentFile::Codex),
+            ..SpecFile::default()
+        };
+        assert_eq!(git_bash_env(&codex).set.len(), 0);
     }
 
     #[test]

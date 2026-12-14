@@ -209,7 +209,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::dispatch::stream::{ClaudeStream, Ending, classify, classify_agent};
+    use crate::dispatch::stream::{ClaudeStream, Ending, classify};
 
     const MESSAGE: &str = include_str!("fixtures/codex/exec-message.jsonl");
     const COMMAND: &str = include_str!("fixtures/codex/exec-command.jsonl");
@@ -332,12 +332,7 @@ mod tests {
         assert_eq!(output.usage, None);
         assert!(output.error_text.contains("hit your usage limit"));
         assert_eq!(
-            classify_agent("codex", &ending(Some(1)), &output).map(|abort| abort.category),
-            Some(AbortCategory::UsageLimit)
-        );
-        // the classifier reads Codex output as it reads Claude output
-        assert_eq!(
-            classify(&ending(Some(1)), &output).map(|abort| abort.category),
+            classify("codex", &ending(Some(1)), &output).map(|abort| abort.category),
             Some(AbortCategory::UsageLimit)
         );
     }
@@ -345,7 +340,7 @@ mod tests {
     #[test]
     fn abort_texts_name_the_agent_they_were_asked_for() {
         let failed = run(ERROR).finish();
-        let reason = |agent, exit_code| classify_agent(agent, &ending(exit_code), &failed);
+        let reason = |agent, exit_code| classify(agent, &ending(exit_code), &failed);
         assert_eq!(
             reason("codex", Some(0)).unwrap().reason,
             "codex reported an error (error)"
@@ -363,10 +358,6 @@ mod tests {
         );
         assert_eq!(
             reason("claude", Some(3)).unwrap().reason,
-            "claude exited with code 3"
-        );
-        assert_eq!(
-            classify(&ending(Some(3)), &failed).unwrap().reason,
             "claude exited with code 3"
         );
     }

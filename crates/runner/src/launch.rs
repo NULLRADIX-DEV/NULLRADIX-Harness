@@ -15,12 +15,23 @@ pub(crate) enum Launch {
     Batch(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+/// Why a program cannot start; [`LaunchError::message`] names the agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LaunchError {
-    #[error("{}", not_found(AgentKind::Claude, .0))]
     NotFound(String),
-    #[error("claude-arg-unsafe: an argument contains a character cmd would interpret")]
     UnsafeArgument,
+}
+
+impl LaunchError {
+    /// The message for a run of `agent`.
+    pub(crate) fn message(&self, agent: AgentKind) -> String {
+        match self {
+            Self::NotFound(program) => not_found(agent, program),
+            Self::UnsafeArgument => {
+                format!("{agent}-arg-unsafe: an argument contains a character cmd would interpret")
+            }
+        }
+    }
 }
 
 /// The one message for an agent program not found, the same on every system.
@@ -206,8 +217,12 @@ mod tests {
             "codex-not-found: codex does not exist"
         );
         assert_eq!(
-            LaunchError::NotFound(String::from("claude")).to_string(),
-            not_found(AgentKind::Claude, "claude")
+            LaunchError::NotFound(String::from("codex")).message(AgentKind::Codex),
+            not_found(AgentKind::Codex, "codex")
+        );
+        assert_eq!(
+            LaunchError::UnsafeArgument.message(AgentKind::Codex),
+            "codex-arg-unsafe: an argument contains a character cmd would interpret"
         );
     }
 
