@@ -1,14 +1,14 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use crate::{AccountSlug, TextError, required_text};
+use crate::{AccountSlug, AgentKind, TextError, required_text};
 
 use super::config::{DispatcherConfig, FALLBACK_PROFILE};
 use super::prompt_check::{missing_parts, size_problem, unknown_placeholders};
 use super::values::{
     CHECK_COMMAND_MAX, CHECK_FOLDER_MAX, CHECK_STEPS_MAX, CHECK_TIMEOUT_MAX_MINUTES, CheckStep,
-    ClaudeSettings, EFFORT_LEVELS, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES, PROFILE_NAME_MAX,
-    Profile, PromptKind, Rule, TimeWindow, WorktreeSetupStep,
+    ClaudeSettings, CodexSettings, EFFORT_LEVELS, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES,
+    PROFILE_NAME_MAX, Profile, PromptKind, Rule, TimeWindow, WorktreeSetupStep,
 };
 
 /// A refused value and the field it was sent in, such as `profiles[1].maxTurns`.
@@ -92,9 +92,39 @@ fn is_clock(text: &str) -> bool {
         && number(3) <= 59
 }
 
-/// Why a model name is refused, or none.
+/// Why a Claude model name is refused, or none.
 #[must_use]
 pub fn model_problem(model: &str, allow_fable: bool) -> Option<String> {
+    agent_model_problem(AgentKind::Claude, model, allow_fable)
+}
+
+/// Codex has no fixed list: `default`, or a name of the gpt, o or codex families.
+fn codex_model_problem(model: &str) -> Option<String> {
+    let named = model
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-');
+    let family = ["gpt-", "codex-"].iter().any(|prefix| {
+        model
+            .strip_prefix(prefix)
+            .is_some_and(|rest| !rest.is_empty())
+    }) || matches!(model.as_bytes(), [b'o', digit, ..] if digit.is_ascii_digit());
+    (model != "default" && !(named && family)).then(|| {
+        format!(
+            "unknown Codex model \"{model}\" (default, or a name such as gpt-..., o3 or codex-...)"
+        )
+    })
+}
+
+/// Why a model name is refused for an agent, or none; `allow_fable` is a Claude setting.
+#[must_use]
+pub fn agent_model_problem(agent: AgentKind, model: &str, allow_fable: bool) -> Option<String> {
+    match agent {
+        AgentKind::Claude => claude_model_problem(model, allow_fable),
+        AgentKind::Codex => codex_model_problem(model),
+    }
+}
+
+fn claude_model_problem(model: &str, allow_fable: bool) -> Option<String> {
     let full = model.strip_suffix("[1m]").unwrap_or(model);
     let full_name = full.strip_prefix("claude-").is_some_and(|rest| {
         !rest.is_empty()
@@ -131,19 +161,38 @@ pub fn effort_problem(effort: &str) -> Option<String> {
         .then(|| format!("unknown effort \"{effort}\" ({})", EFFORT_LEVELS.join(", ")))
 }
 
+/// Why an effort level is refused for an agent; Codex runs `max` as `xhigh`.
+#[must_use]
+pub fn agent_effort_problem(_agent: AgentKind, effort: &str) -> Option<String> {
+    effort_problem(effort)
+}
+
 fn model_and_effort(
     field: &str,
-    model: Option<&str>,
-    effort: Option<&str>,
+    agent: AgentKind,
+    (model, effort): (Option<&str>, Option<&str>),
     allow_fable: bool,
     check: &mut Checker,
 ) {
-    if let Some(problem) = model.and_then(|model| model_problem(model, allow_fable)) {
+    if let Some(problem) = model.and_then(|model| agent_model_problem(agent, model, allow_fable)) {
         check.add(&format!("{field}.model"), problem);
     }
-    if let Some(problem) = effort.and_then(effort_problem) {
+    if let Some(problem) = effort.and_then(|effort| agent_effort_problem(agent, effort)) {
         check.add(&format!("{field}.effort"), problem);
     }
+}
+
+fn codex(settings: &mut CodexSettings, check: &mut Checker) {
+    settings.command = trimmed(&settings.command).unwrap_or_else(|| String::from("codex"));
+    settings.model = trimmed_option(settings.model.as_deref());
+    settings.effort = trimmed_option(settings.effort.as_deref());
+    model_and_effort(
+        "codex",
+        AgentKind::Codex,
+        (settings.model.as_deref(), settings.effort.as_deref()),
+        false,
+        check,
+    );
 }
 
 fn claude(settings: &mut ClaudeSettings, allow_fable: bool, check: &mut Checker) {
@@ -154,8 +203,8 @@ fn claude(settings: &mut ClaudeSettings, allow_fable: bool, check: &mut Checker)
     settings.git_bash_path = trimmed_option(settings.git_bash_path.as_deref());
     model_and_effort(
         "claude",
-        settings.model.as_deref(),
-        settings.effort.as_deref(),
+        AgentKind::Claude,
+        (settings.model.as_deref(), settings.effort.as_deref()),
         allow_fable,
         check,
     );
@@ -190,11 +239,13 @@ fn profiles(config: &mut DispatcherConfig, check: &mut Checker) {
         config.profiles.push(Profile {
             id: None,
             name: String::from(FALLBACK_PROFILE),
+            agent: AgentKind::Claude,
             model: config.claude.model.clone(),
             effort: config.claude.effort.clone(),
             max_turns: config.claude.max_turns,
             timeout_minutes: config.claude.timeout_minutes,
             accounts: Vec::new(),
+            fallback: None,
         });
     }
     let allow_fable = config.allow_fable;
@@ -222,8 +273,8 @@ fn profiles(config: &mut DispatcherConfig, check: &mut Checker) {
         profile.effort = trimmed_option(profile.effort.as_deref());
         model_and_effort(
             &field,
-            profile.model.as_deref(),
-            profile.effort.as_deref(),
+            profile.agent,
+            (profile.model.as_deref(), profile.effort.as_deref()),
             allow_fable,
             check,
         );
@@ -235,6 +286,41 @@ fn profiles(config: &mut DispatcherConfig, check: &mut Checker) {
             None,
         );
         profile.accounts = accounts(&profile.accounts, &format!("{field}.accounts"), check);
+        profile.fallback = trimmed_option(profile.fallback.as_deref());
+    }
+    fallbacks(&config.profiles, check);
+}
+
+/// A fallback names another profile that has no fallback of its own: one hop, no loop.
+fn fallbacks(profiles: &[Profile], check: &mut Checker) {
+    for (at, profile) in profiles.iter().enumerate() {
+        let Some(target) = profile.fallback.as_deref() else {
+            continue;
+        };
+        let field = format!("profiles[{at}].fallback");
+        if target == profile.name {
+            check.add(&field, "cannot be the profile itself");
+            continue;
+        }
+        let Some(next) = profiles.iter().find(|found| found.name == target) else {
+            let names: Vec<&str> = profiles.iter().map(|found| found.name.as_str()).collect();
+            let known = names.join(", ");
+            check.add(
+                &field,
+                format!("profile \"{target}\" does not exist ({known})"),
+            );
+            continue;
+        };
+        match next.fallback.as_deref() {
+            Some(back) if back == profile.name => {
+                check.add(&field, format!("\"{target}\" falls back to it again"));
+            }
+            Some(_) => check.add(
+                &field,
+                format!("\"{target}\" has a fallback of its own, only one hop is allowed"),
+            ),
+            None => {}
+        }
     }
 }
 
@@ -453,6 +539,7 @@ impl DispatcherConfig {
         self.opt_out_label = trimmed_option(self.opt_out_label.as_deref());
         self.agent_prefix = trimmed(&self.agent_prefix).unwrap_or_else(|| String::from("worker-"));
         claude(&mut self.claude, self.allow_fable, &mut check);
+        codex(&mut self.codex, &mut check);
         profiles(&mut self, &mut check);
         let names: Vec<String> = self
             .profiles
@@ -527,6 +614,7 @@ impl DispatcherConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AccountKind;
     use crate::dispatcher_config::{
         AccountStrategy, JoinWorktrees, MergeStrategy, RuleCondition, default_template,
     };
@@ -1089,6 +1177,193 @@ mod tests {
             }
         });
         assert!(config.normalized().is_ok());
+    }
+
+    fn codex_profile(name: &str, model: &str) -> Profile {
+        let mut profile = DispatcherConfig::default().profiles[0].clone();
+        name.clone_into(&mut profile.name);
+        profile.agent = AgentKind::Codex;
+        profile.model = Some(model.to_owned());
+        profile
+    }
+
+    #[test]
+    fn a_codex_profile_takes_codex_models_and_refuses_claude_aliases() {
+        for model in [
+            "default",
+            "gpt-6.2-sol",
+            "gpt-5.1-codex",
+            "o3",
+            "o4-mini",
+            "codex-mini",
+        ] {
+            let config = changed(|config| config.profiles.push(codex_profile("cx", model)));
+            assert!(config.normalized().is_ok(), "{model}");
+        }
+        for model in [
+            "sonnet",
+            "opus[1m]",
+            "claude-opus-4",
+            "GPT-5",
+            "gpt-",
+            "gpt",
+            "o",
+            "ox",
+            "my model",
+        ] {
+            let config = changed(|config| config.profiles.push(codex_profile("cx", model)));
+            assert_eq!(fields(config), ["profiles[3].model"], "{model}");
+        }
+    }
+
+    #[test]
+    fn a_claude_profile_refuses_codex_model_names() {
+        for model in ["gpt-6.2-sol", "o3", "codex-mini"] {
+            let config = changed(|config| config.profiles[0].model = Some(model.to_owned()));
+            assert_eq!(fields(config), ["profiles[0].model"], "{model}");
+        }
+        assert_eq!(
+            model_problem("o3", false),
+            agent_model_problem(AgentKind::Claude, "o3", false)
+        );
+        assert_eq!(
+            agent_model_problem(AgentKind::Codex, "gpt-6.2-sol", false),
+            None
+        );
+        assert!(agent_model_problem(AgentKind::Codex, "fable", true).is_some());
+    }
+
+    #[test]
+    fn the_agent_of_a_profile_decides_which_model_check_applies() {
+        let config = changed(|config| config.profiles[0].agent = AgentKind::Codex);
+        assert_eq!(fields(config), ["profiles[0].model"]);
+        let config = changed(|config| {
+            config.profiles[0].agent = AgentKind::Codex;
+            config.profiles[0].model = Some(String::from("gpt-6.2-sol"));
+        });
+        assert!(config.normalized().is_ok());
+    }
+
+    #[test]
+    fn every_effort_level_is_good_for_codex_and_max_runs_as_xhigh() {
+        for level in EFFORT_LEVELS {
+            let config = changed(|config| {
+                let mut profile = codex_profile("cx", "default");
+                profile.effort = Some(level.to_owned());
+                config.profiles.push(profile);
+            });
+            assert!(config.normalized().is_ok(), "{level}");
+        }
+        assert_eq!(agent_effort_problem(AgentKind::Codex, "max"), None);
+        assert!(agent_effort_problem(AgentKind::Codex, "extreme").is_some());
+        assert_eq!(AgentKind::Codex.effort("max"), "xhigh");
+    }
+
+    #[test]
+    fn codex_settings_are_checked_and_tidied() {
+        let config = DispatcherConfig::default();
+        assert_eq!(config.codex.command, "codex");
+        let mut config = changed(|config| {
+            config.codex.command = String::from("  ");
+            config.codex.model = Some(String::from(" gpt-6.2-sol "));
+            config.codex.effort = Some(String::from(" "));
+        })
+        .normalized()
+        .unwrap();
+        assert_eq!(config.codex.command, "codex");
+        assert_eq!(config.codex.model.as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(config.codex.effort, None);
+        config.codex.model = Some(String::from("sonnet"));
+        config.codex.effort = Some(String::from("extreme"));
+        assert_eq!(fields(config), ["codex.model", "codex.effort"]);
+    }
+
+    fn with_fallbacks(links: &[(&str, &str)]) -> DispatcherConfig {
+        changed(|config| {
+            for (name, target) in links {
+                let at = config.profiles.iter().position(|found| found.name == *name);
+                config.profiles[at.unwrap()].fallback = Some((*target).to_owned());
+            }
+        })
+    }
+
+    #[test]
+    fn a_fallback_names_one_other_profile() {
+        let config = with_fallbacks(&[("small", " large ")])
+            .normalized()
+            .unwrap();
+        assert_eq!(config.profiles[0].fallback.as_deref(), Some("large"));
+        assert_eq!(config.fallback_profile("small").unwrap().name, "large");
+        assert!(config.fallback_profile("large").is_none());
+        assert!(config.fallback_profile("zed").is_none());
+        let mut blank = with_fallbacks(&[("small", " ")]);
+        blank = blank.normalized().unwrap();
+        assert_eq!(blank.profiles[0].fallback, None);
+    }
+
+    #[test]
+    fn a_fallback_to_itself_is_refused() {
+        let config = with_fallbacks(&[("medium", "medium")]);
+        assert_eq!(fields(config), ["profiles[1].fallback"]);
+    }
+
+    #[test]
+    fn a_fallback_loop_is_refused_on_both_profiles() {
+        let config = with_fallbacks(&[("small", "large"), ("large", "small")]);
+        assert_eq!(
+            fields(config),
+            ["profiles[0].fallback", "profiles[2].fallback"]
+        );
+    }
+
+    #[test]
+    fn a_chain_of_more_than_one_hop_is_refused() {
+        let config = with_fallbacks(&[("small", "medium"), ("medium", "large")]);
+        let error = config.normalized().unwrap_err();
+        assert_eq!(error.0.len(), 1);
+        assert_eq!(error.0[0].field, "profiles[0].fallback");
+        assert!(error.0[0].message.contains("only one hop"));
+    }
+
+    #[test]
+    fn a_fallback_must_name_a_profile_that_exists() {
+        let config = with_fallbacks(&[("small", "giant")]);
+        assert_eq!(fields(config), ["profiles[0].fallback"]);
+    }
+
+    #[test]
+    fn a_profile_listing_an_account_of_the_wrong_kind_is_a_config_problem() {
+        let config = changed(|config| {
+            config.profiles[0].accounts = vec![String::from("max"), String::from("cx")];
+            config.profiles.push(codex_profile("cx-run", "default"));
+            config.profiles[3].accounts = vec![String::from("cx"), String::from("max")];
+            config.rules[0].profile = String::from("cx-run");
+            config.rules[0].accounts =
+                vec![String::from("max"), String::from("cx"), String::from("zed")];
+        })
+        .normalized()
+        .unwrap();
+        let kinds = |slug: &str| match slug {
+            "max" => Some(AccountKind::Claude),
+            "cx" => Some(AccountKind::Codex),
+            _ => None,
+        };
+        let problems = config.account_kind_problems(kinds);
+        let found: Vec<&str> = problems.iter().map(|p| p.field.as_str()).collect();
+        assert_eq!(
+            found,
+            [
+                "profiles[0].accounts[1]",
+                "profiles[3].accounts[1]",
+                "rules[0].accounts[0]"
+            ]
+        );
+        assert_eq!(
+            problems[1].message,
+            "\"max\" is a claude account, codex runs need a codex account"
+        );
+        let plain = DispatcherConfig::default();
+        assert_eq!(plain.account_kind_problems(kinds), Vec::new());
     }
 
     #[test]

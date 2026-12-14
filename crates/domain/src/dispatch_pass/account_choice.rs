@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use crate::{Account, AccountSlug, AccountStrategy, DispatcherConfig, Id, Timestamp};
+use crate::{Account, AccountSlug, AccountStrategy, AgentKind, DispatcherConfig, Id, Timestamp};
 
+use super::escalation::label_agent_text;
 use super::profile_choice::{ProfileChoice, ProfileReason};
 
 /// Label pinning a ticket to one account, such as `account:max`.
@@ -108,6 +109,8 @@ pub fn allowed_accounts(
 #[derive(Debug, Clone, Copy)]
 pub struct AccountChoiceInput<'a> {
     pub allowed: &'a AllowedAccounts,
+    /// Only accounts of the kind this agent logs in with are ever picked.
+    pub agent: AgentKind,
     /// All accounts in their order.
     pub accounts: &'a [Account],
     pub states: &'a HashMap<Id<Account>, AccountState>,
@@ -160,13 +163,21 @@ pub fn clock_text(at: Timestamp) -> String {
 /// Picks the account of a run, or says why none is free.
 #[must_use]
 pub fn choose_account(input: &AccountChoiceInput<'_>) -> AccountChoice {
+    let kind = input.agent.account_kind();
     let slugs: Vec<&str> = if input.allowed.slugs.is_empty() {
-        input.accounts.iter().map(|a| a.slug().as_str()).collect()
+        input
+            .accounts
+            .iter()
+            .filter(|a| a.kind() == kind)
+            .map(|a| a.slug().as_str())
+            .collect()
     } else {
         input.allowed.slugs.iter().map(String::as_str).collect()
     };
-    let from = if input.allowed.slugs.is_empty() {
+    let from = if input.allowed.slugs.is_empty() && input.agent == AgentKind::Claude {
         String::from("all accounts")
+    } else if input.allowed.slugs.is_empty() {
+        format!("all {} accounts", kind.as_str())
     } else {
         input
             .allowed
@@ -185,6 +196,16 @@ pub fn choose_account(input: &AccountChoiceInput<'_>) -> AccountChoice {
             all_timed = false;
             continue;
         };
+        if account.kind() != kind {
+            excluded.push(format!(
+                "{slug}: is a {} account, {} needs a {} account",
+                account.kind().as_str(),
+                input.agent,
+                kind.as_str()
+            ));
+            all_timed = false;
+            continue;
+        }
         let state = input.states.get(&account.id()).unwrap_or(&unknown);
         match excluded_reason(account, state, input) {
             Some(out) => {
@@ -209,8 +230,10 @@ pub fn choose_account(input: &AccountChoiceInput<'_>) -> AccountChoice {
         let resume = resume_at.map_or_else(String::new, |at| {
             format!(" - free again from {}", clock_text(at))
         });
-        let why = if excluded.is_empty() {
+        let why = if excluded.is_empty() && input.agent == AgentKind::Claude {
             String::from("none allowed")
+        } else if excluded.is_empty() {
+            format!("no {} account", kind.as_str())
         } else {
             excluded.join("; ")
         };
@@ -240,6 +263,104 @@ pub fn choose_account(input: &AccountChoiceInput<'_>) -> AccountChoice {
         why,
         slug,
         snapshot,
+    }
+}
+
+/// The profile a run goes with when every account of its own profile is out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FallbackProfile<'a> {
+    pub name: &'a str,
+    pub agent: AgentKind,
+    pub allowed: AllowedAccounts,
+    /// Expected use of a run with this profile.
+    pub reserve: AccountReserve,
+}
+
+/// The fallback of a profile, unless an `account:` or `agent:` label pins the run.
+#[must_use]
+pub fn fallback_for<'a>(
+    config: &'a DispatcherConfig,
+    profile: &str,
+    labels: &[String],
+    reserve: AccountReserve,
+) -> Option<FallbackProfile<'a>> {
+    if account_label(labels).is_some() || label_agent_text(labels).is_some() {
+        return None;
+    }
+    let found = config.fallback_profile(profile)?;
+    Some(FallbackProfile {
+        name: &found.name,
+        agent: found.agent,
+        allowed: AllowedAccounts {
+            slugs: found.accounts.clone(),
+            from: (!found.accounts.is_empty()).then(|| format!("profile {}", found.name)),
+        },
+        reserve,
+    })
+}
+
+/// The fallback profile a run went to, and the agent it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FallbackUsed {
+    pub profile: String,
+    pub agent: AgentKind,
+}
+
+/// Where a run goes: an account of its own profile, or one of the fallback profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placement {
+    pub choice: AccountChoice,
+    /// Set when the choice is an account of the fallback profile.
+    pub fallback: Option<FallbackUsed>,
+}
+
+/// Picks an account; with none free for the agent, one hop to the fallback profile.
+#[must_use]
+pub fn choose_with_fallback(
+    input: &AccountChoiceInput<'_>,
+    fallback: Option<&FallbackProfile<'_>>,
+) -> Placement {
+    let first = choose_account(input);
+    let (Some(next), AccountChoice::Waiting { reason, resume_at }) = (fallback, &first) else {
+        return Placement {
+            choice: first,
+            fallback: None,
+        };
+    };
+    let second = choose_account(&AccountChoiceInput {
+        allowed: &next.allowed,
+        agent: next.agent,
+        reserve: next.reserve,
+        ..*input
+    });
+    match second {
+        AccountChoice::Picked {
+            account,
+            slug,
+            why,
+            snapshot,
+        } => Placement {
+            choice: AccountChoice::Picked {
+                account,
+                slug,
+                why: format!("{reason}; fallback profile {}: {why}", next.name),
+                snapshot,
+            },
+            fallback: Some(FallbackUsed {
+                profile: next.name.to_owned(),
+                agent: next.agent,
+            }),
+        },
+        AccountChoice::Waiting {
+            reason: other,
+            resume_at: other_at,
+        } => Placement {
+            choice: AccountChoice::Waiting {
+                reason: format!("{reason}; fallback profile {}: {other}", next.name),
+                resume_at: resume_at.zip(other_at).map(|(a, b)| a.min(b)),
+            },
+            fallback: None,
+        },
     }
 }
 
@@ -483,6 +604,7 @@ mod tests {
 
     struct Case {
         allowed: AllowedAccounts,
+        agent: AgentKind,
         accounts: Vec<Account>,
         states: HashMap<Id<Account>, AccountState>,
         pending: HashMap<Id<Account>, AccountReserve>,
@@ -494,6 +616,7 @@ mod tests {
         fn new(accounts: Vec<Account>) -> Self {
             Self {
                 allowed: AllowedAccounts::default(),
+                agent: AgentKind::Claude,
                 accounts,
                 states: HashMap::new(),
                 pending: HashMap::new(),
@@ -510,6 +633,7 @@ mod tests {
         fn choose(&self) -> AccountChoice {
             choose_account(&AccountChoiceInput {
                 allowed: &self.allowed,
+                agent: self.agent,
                 accounts: &self.accounts,
                 states: &self.states,
                 strategy: self.strategy,
@@ -1013,6 +1137,232 @@ mod tests {
         assert_eq!(allowed_accounts(&config, &plain, &bad).slugs, vec!["p1"]);
         assert_eq!(account_label(&bad), Some("Max Private"));
         assert_eq!(account_label(&[String::from("account: ")]), None);
+    }
+
+    fn codex_account(n: u128, slug: &str) -> Account {
+        Account::restore(
+            Id::from_uuid(uuid::Uuid::from_u128(n)),
+            (AccountSlug::parse(slug).unwrap(), AccountKind::Codex),
+            AccountName::parse(slug).unwrap(),
+            Some(ConfigDir::parse("/c").unwrap()),
+            true,
+            false,
+            0,
+            (None, None),
+            (at(0), at(0)),
+            Version::INITIAL,
+        )
+    }
+
+    #[test]
+    fn an_agent_only_ever_gets_accounts_of_its_own_kind() {
+        let mut case = Case::new(vec![plain(1, "a"), codex_account(2, "cx"), plain(3, "b")]);
+        assert_eq!(picked(&case.choose()), "a");
+        case.agent = AgentKind::Codex;
+        let AccountChoice::Picked { why, .. } = case.choose() else {
+            panic!("no pick");
+        };
+        assert_eq!(why, "all codex accounts -> cx");
+        // a busy Codex account does not hand the run to a free Claude one
+        case.state(2, used(Some(95), None));
+        let choice = case.choose();
+        assert!(
+            waiting(&choice)
+                .0
+                .starts_with("no account free (cx: full (5 h 95 %)")
+        );
+    }
+
+    #[test]
+    fn a_listed_account_of_the_wrong_kind_is_skipped_with_its_reason() {
+        let mut case = Case::new(vec![
+            plain(1, "a"),
+            codex_account(2, "cx"),
+            codex_account(3, "cy"),
+        ]);
+        case.agent = AgentKind::Codex;
+        case.allowed = AllowedAccounts {
+            slugs: vec![String::from("a"), String::from("cy")],
+            from: Some(String::from("profile big")),
+        };
+        let AccountChoice::Picked { why, .. } = case.choose() else {
+            panic!("no pick");
+        };
+        assert_eq!(
+            why,
+            "profile big -> cy; skipped a: is a claude account, codex needs a codex account"
+        );
+        case.allowed.slugs = vec![String::from("a")];
+        assert_eq!(
+            waiting(&case.choose()),
+            (
+                "no account free (a: is a claude account, codex needs a codex account)",
+                None
+            )
+        );
+        case.agent = AgentKind::Claude;
+        case.allowed.slugs = vec![String::from("cx")];
+        assert!(waiting(&case.choose()).0.contains("cx: is a codex account"));
+    }
+
+    #[test]
+    fn a_codex_run_without_a_codex_account_says_so() {
+        let mut case = Case::new(vec![plain(1, "a")]);
+        case.agent = AgentKind::Codex;
+        assert_eq!(
+            waiting(&case.choose()),
+            ("no account free (no codex account)", None)
+        );
+    }
+
+    fn two_agents() -> DispatcherConfig {
+        let mut config = DispatcherConfig::default();
+        config.profiles[0].agent = AgentKind::Codex;
+        config.profiles[0].model = Some(String::from("default"));
+        config.profiles[0].accounts = vec![String::from("cx")];
+        config.profiles[0].fallback = Some(String::from("medium"));
+        config.profiles[1].accounts = vec![String::from("a")];
+        config
+    }
+
+    fn place(case: &Case, config: &DispatcherConfig, labels: &[&str]) -> Placement {
+        let labels: Vec<String> = labels.iter().map(|label| (*label).to_owned()).collect();
+        let first = AllowedAccounts {
+            slugs: config.profiles[0].accounts.clone(),
+            from: Some(String::from("profile small")),
+        };
+        let fallback = fallback_for(config, "small", &labels, AccountReserve::default());
+        choose_with_fallback(
+            &AccountChoiceInput {
+                allowed: &first,
+                agent: AgentKind::Codex,
+                accounts: &case.accounts,
+                states: &case.states,
+                strategy: case.strategy,
+                limit_percent: 90,
+                now: at(NOW),
+                reserve: case.reserve,
+                pending: &case.pending,
+                reset_grace_minutes: 30,
+            },
+            fallback.as_ref(),
+        )
+    }
+
+    #[test]
+    fn a_free_account_of_the_agent_needs_no_fallback() {
+        let case = Case::new(vec![plain(1, "a"), codex_account(2, "cx")]);
+        let placed = place(&case, &two_agents(), &[]);
+        assert_eq!(placed.fallback, None);
+        assert_eq!(picked(&placed.choice), "cx");
+    }
+
+    #[test]
+    fn with_every_account_of_the_agent_out_the_fallback_profile_takes_over() {
+        let mut case = Case::new(vec![
+            plain(1, "a"),
+            codex_account(2, "cx"),
+            codex_account(3, "cy"),
+        ]);
+        let mut config = two_agents();
+        config.profiles[0].accounts.push(String::from("cy"));
+        case.state(2, used(Some(95), None));
+        case.state(
+            3,
+            AccountState {
+                paused_until: Some(at(NOW + HOUR)),
+                ..AccountState::default()
+            },
+        );
+        let placed = place(&case, &config, &[]);
+        assert_eq!(
+            placed.fallback,
+            Some(FallbackUsed {
+                profile: String::from("medium"),
+                agent: AgentKind::Claude
+            })
+        );
+        let AccountChoice::Picked { slug, why, .. } = placed.choice else {
+            panic!("no pick");
+        };
+        assert_eq!(slug, "a");
+        assert!(
+            why.starts_with("no account free (cx: full (5 h 95 %)"),
+            "{why}"
+        );
+        assert!(
+            why.ends_with("; fallback profile medium: profile medium -> a"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn a_reserve_that_does_not_fit_sends_the_run_to_the_fallback() {
+        let mut case = Case::new(vec![plain(1, "a"), codex_account(2, "cx")]);
+        case.reserve = AccountReserve {
+            five_hour: 20,
+            week: 0,
+        };
+        case.state(2, used(Some(80), None));
+        let placed = place(&case, &two_agents(), &[]);
+        assert_eq!(picked(&placed.choice), "a");
+        assert!(placed.fallback.is_some());
+    }
+
+    #[test]
+    fn the_fallback_waits_too_when_its_accounts_are_out_as_well() {
+        let mut case = Case::new(vec![plain(1, "a"), codex_account(2, "cx")]);
+        case.state(
+            2,
+            AccountState {
+                paused_until: Some(at(NOW + 2 * HOUR)),
+                ..AccountState::default()
+            },
+        );
+        case.state(
+            1,
+            AccountState {
+                paused_until: Some(at(NOW + HOUR)),
+                ..AccountState::default()
+            },
+        );
+        let placed = place(&case, &two_agents(), &[]);
+        assert_eq!(placed.fallback, None);
+        let (reason, resume) = waiting(&placed.choice);
+        assert!(reason.contains("cx: paused until "), "{reason}");
+        assert!(reason.contains("; fallback profile medium: no account free (a: paused until "));
+        assert_eq!(resume, Some(at(NOW + HOUR)));
+    }
+
+    #[test]
+    fn a_fallback_goes_one_hop_and_never_where_a_label_pinned_the_run() {
+        let config = two_agents();
+        assert!(fallback_for(&config, "small", &[], AccountReserve::default()).is_some());
+        assert!(fallback_for(&config, "medium", &[], AccountReserve::default()).is_none());
+        for label in ["agent:codex", "account:cx"] {
+            let labels = vec![label.to_owned()];
+            assert!(fallback_for(&config, "small", &labels, AccountReserve::default()).is_none());
+        }
+        // the hop stops at "medium" even when "medium" names a fallback of its own
+        let mut looped = config.clone();
+        looped.profiles[1].fallback = Some(String::from("small"));
+        let hop = fallback_for(&looped, "small", &[], AccountReserve::default()).unwrap();
+        assert_eq!(hop.name, "medium");
+    }
+
+    #[test]
+    fn without_a_fallback_the_choice_is_the_plain_one() {
+        let mut case = Case::new(vec![plain(1, "a"), codex_account(2, "cx")]);
+        case.state(2, used(Some(95), None));
+        let mut config = two_agents();
+        config.profiles[0].fallback = None;
+        let placed = place(&case, &config, &[]);
+        assert_eq!(placed.fallback, None);
+        assert!(
+            waiting(&placed.choice)
+                .0
+                .starts_with("no account free (cx: full")
+        );
     }
 
     #[test]

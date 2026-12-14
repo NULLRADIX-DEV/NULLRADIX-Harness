@@ -1,7 +1,7 @@
-use crate::{AccountSlug, DispatcherConfig, EFFORT_LEVELS, allowed_models};
+use crate::{AccountSlug, AgentKind, DispatcherConfig, EFFORT_LEVELS, allowed_models};
 
 use super::account_choice::ACCOUNT_LABEL_PREFIX;
-use super::escalation::{EFFORT_LABEL, MODEL_LABEL};
+use super::escalation::{AGENT_LABEL_PREFIX, EFFORT_LABEL, MODEL_LABEL};
 use super::profile_choice::PROFILE_LABEL_PREFIX;
 
 /// Labels the dispatcher reads under `config`, each once; refused models are left out.
@@ -19,6 +19,9 @@ pub fn label_keywords(config: &DispatcherConfig, accounts: &[AccountSlug]) -> Ve
         .profiles
         .iter()
         .map(|profile| format!("{PROFILE_LABEL_PREFIX}{}", profile.name));
+    let agents = AgentKind::ALL
+        .iter()
+        .map(|agent| format!("{AGENT_LABEL_PREFIX}{agent}"));
     let models = allowed_models(config.allow_fable)
         .into_iter()
         .map(|model| format!("{MODEL_LABEL}{model}"));
@@ -31,6 +34,7 @@ pub fn label_keywords(config: &DispatcherConfig, accounts: &[AccountSlug]) -> Ve
     let mut keywords: Vec<String> = Vec::new();
     for keyword in plain
         .chain(profiles)
+        .chain(agents)
         .chain(models)
         .chain(efforts)
         .chain(accounts)
@@ -45,7 +49,7 @@ pub fn label_keywords(config: &DispatcherConfig, accounts: &[AccountSlug]) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dispatch_pass::{account_label, label_overrides};
+    use crate::dispatch_pass::{account_label, label_agent, label_overrides};
 
     fn slugs(names: &[&str]) -> Vec<AccountSlug> {
         names
@@ -73,6 +77,16 @@ mod tests {
             keywords[keywords.len() - 2..],
             ["account:max", "account:work"]
         );
+    }
+
+    #[test]
+    fn the_agent_labels_are_listed_for_the_dropdown() {
+        let keywords = label_keywords(&DispatcherConfig::default(), &[]);
+        let at = |keyword: &str| keywords.iter().position(|found| found == keyword);
+        assert!(at("agent:claude").is_some());
+        assert!(at("agent:codex").is_some());
+        assert!(at("agent:codex") > at("profile:large"));
+        assert!(at("agent:codex") < at("model:opus"));
     }
 
     #[test]
@@ -110,13 +124,16 @@ mod tests {
         let config = DispatcherConfig::default();
         for keyword in label_keywords(&config, &slugs(&["max"])) {
             let labels = vec![keyword.clone()];
-            let read = label_overrides(&config, &labels);
+            let read = label_overrides(&config, &labels, AgentKind::Claude);
             let named = keyword
                 .strip_prefix(MODEL_LABEL)
                 .is_none_or(|model| read.model.as_deref() == Some(model))
                 && keyword
                     .strip_prefix(EFFORT_LABEL)
                     .is_none_or(|effort| read.effort.as_deref() == Some(effort))
+                && keyword
+                    .strip_prefix(AGENT_LABEL_PREFIX)
+                    .is_none_or(|name| label_agent(&labels).is_some_and(|a| a.as_str() == name))
                 && keyword
                     .strip_prefix(PROFILE_LABEL_PREFIX)
                     .is_none_or(|name| config.profile(name).is_some())

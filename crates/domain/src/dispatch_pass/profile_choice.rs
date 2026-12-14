@@ -1,7 +1,10 @@
 use strum::{EnumString, IntoStaticStr};
 
-use crate::{DispatcherConfig, Priority, Rule};
+use crate::{
+    AgentKind, DispatcherConfig, Priority, Rule, agent_effort_problem, agent_model_problem,
+};
 
+use super::escalation::{AGENT_LABEL_PREFIX, label_agent};
 use super::readiness::profile_label;
 
 /// Label prefix forcing a profile, such as `profile:large`.
@@ -34,6 +37,58 @@ pub struct ProfileChoice {
     pub why: String,
     /// The profile before the ladder lifted it after aborts.
     pub escalated_from: Option<String>,
+}
+
+/// The agent of a run with the model and effort it starts from, before the labels of those.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunAgent {
+    pub agent: AgentKind,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// What the `agent:` label and a dropped model or effort add to the reason of the choice.
+    pub note: String,
+}
+
+/// The agent of a run: the `agent:` label, else the profile's; unfit model and effort drop.
+#[must_use]
+pub fn run_agent(config: &DispatcherConfig, profile: &str, labels: &[String]) -> RunAgent {
+    let own = config.profile(profile);
+    let label = label_agent(labels);
+    let agent = label
+        .or_else(|| own.map(|found| found.agent))
+        .unwrap_or_default();
+    let (default_model, default_effort) = match agent {
+        AgentKind::Claude => (&config.claude.model, &config.claude.effort),
+        AgentKind::Codex => (&config.codex.model, &config.codex.effort),
+    };
+    let own_model = own.and_then(|found| found.model.as_deref());
+    let own_effort = own.and_then(|found| found.effort.as_deref());
+    let dropped_model =
+        own_model.filter(|model| agent_model_problem(agent, model, config.allow_fable).is_some());
+    let dropped_effort = own_effort.filter(|effort| agent_effort_problem(agent, effort).is_some());
+    let kept = |own: Option<&str>, dropped: Option<&str>, default: &Option<String>| {
+        let own = own.filter(|_| dropped.is_none());
+        own.map(str::to_owned).or_else(|| default.clone())
+    };
+    let notes = [
+        ("model", dropped_model, default_model),
+        ("effort", dropped_effort, default_effort),
+    ]
+    .into_iter()
+    .filter_map(|(what, value, default)| {
+        let using = default.as_deref().unwrap_or("none");
+        Some(format!(
+            ", {what} {} does not fit {agent}, using {using}",
+            value?
+        ))
+    });
+    let label_note = label.map(|label| format!(", label {AGENT_LABEL_PREFIX}{label}"));
+    RunAgent {
+        agent,
+        model: kept(own_model, dropped_model, default_model),
+        effort: kept(own_effort, dropped_effort, default_effort),
+        note: label_note.into_iter().chain(notes).collect(),
+    }
 }
 
 fn word(text: &str) -> &str {
@@ -256,6 +311,79 @@ mod tests {
             plain.why,
             "default profile medium (effort \"huge\" in the plan is no profile)"
         );
+    }
+
+    fn codex_config() -> DispatcherConfig {
+        let mut config = DispatcherConfig::default();
+        config.profiles[2].agent = AgentKind::Codex;
+        config.profiles[2].model = Some(String::from("gpt-6.2-sol"));
+        config.profiles[2].effort = Some(String::from("max"));
+        config
+    }
+
+    #[test]
+    fn the_agent_is_the_profiles_and_claude_without_one() {
+        let config = codex_config();
+        let large = run_agent(&config, "large", &labels(&["auto"]));
+        assert_eq!(large.agent, AgentKind::Codex);
+        assert_eq!(large.model.as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(large.effort.as_deref(), Some("max"));
+        assert_eq!(large.note, "");
+        let small = run_agent(&config, "small", &[]);
+        assert_eq!(small.agent, AgentKind::Claude);
+        assert_eq!(small.model.as_deref(), Some("sonnet"));
+        assert_eq!(run_agent(&config, "gone", &[]).agent, AgentKind::Claude);
+    }
+
+    #[test]
+    fn the_agent_label_beats_the_profile() {
+        let config = codex_config();
+        let claude = run_agent(&config, "large", &labels(&["agent:claude"]));
+        assert_eq!(claude.agent, AgentKind::Claude);
+        assert_eq!(
+            claude.note,
+            ", label agent:claude, model gpt-6.2-sol does not fit claude, using sonnet"
+        );
+        assert_eq!(claude.model.as_deref(), Some("sonnet"));
+        assert_eq!(claude.effort.as_deref(), Some("max"));
+        let codex = run_agent(&config, "small", &labels(&["agent:codex"]));
+        assert_eq!(codex.agent, AgentKind::Codex);
+        assert_eq!(
+            codex.note,
+            ", label agent:codex, model sonnet does not fit codex, using default"
+        );
+        assert_eq!(codex.model.as_deref(), Some("default"));
+        assert_eq!(codex.effort.as_deref(), Some("high"));
+        let same = run_agent(&config, "large", &labels(&["agent:codex"]));
+        assert_eq!(same.note, ", label agent:codex");
+        assert_eq!(same.model.as_deref(), Some("gpt-6.2-sol"));
+    }
+
+    #[test]
+    fn a_profile_without_model_or_effort_takes_the_defaults_of_its_agent() {
+        let mut config = codex_config();
+        config.profiles[2].model = None;
+        config.profiles[2].effort = None;
+        config.codex.model = Some(String::from("gpt-5"));
+        config.codex.effort = Some(String::from("medium"));
+        let run = run_agent(&config, "large", &[]);
+        assert_eq!(run.model.as_deref(), Some("gpt-5"));
+        assert_eq!(run.effort.as_deref(), Some("medium"));
+    }
+
+    #[test]
+    fn a_ladder_may_mix_agents_and_the_label_keeps_one() {
+        let config = codex_config();
+        let base = choose_profile(&config, &labels(&["docs"]), Priority::Normal, "");
+        assert_eq!(base.profile, "small");
+        let lifted = super::super::escalation::escalate(&config, base.clone(), 3);
+        assert_eq!(lifted.profile, "large");
+        let own = |choice: &ProfileChoice, names: &[&str]| {
+            run_agent(&config, &choice.profile, &labels(names)).agent
+        };
+        assert_eq!(own(&base, &["docs"]), AgentKind::Claude);
+        assert_eq!(own(&lifted, &["docs"]), AgentKind::Codex);
+        assert_eq!(own(&lifted, &["docs", "agent:claude"]), AgentKind::Claude);
     }
 
     #[test]

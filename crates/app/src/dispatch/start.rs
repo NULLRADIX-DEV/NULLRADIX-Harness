@@ -9,7 +9,7 @@ use nullradix_domain::{
     Actor, ActorKind, ActorName, DispatcherConfig, Id, LabelOverrides, NotReady, ProfileChoice,
     ReadinessMode, Run, RunKind, RunTrigger, SETUP_REASON, SetupState, StartText, SystemMarker,
     TicketKey, TicketStatus, Timestamp, Version, choose_profile, escalate, failed_attempts,
-    label_overrides, start_comment,
+    label_overrides, run_agent, start_comment,
 };
 use parking_lot::Mutex;
 use tokio::sync::OnceCell;
@@ -400,7 +400,8 @@ impl TicketStarter {
             choose_profile(config, &record.labels, record.priority, &record.plan),
             earlier + 1,
         );
-        let overrides = label_overrides(config, &record.labels);
+        let agent = run_agent(config, &choice.profile, &record.labels).agent;
+        let overrides = label_overrides(config, &record.labels, agent);
         choice.why.push_str(&overrides.note());
         // the account is chosen before the claim: with none free the ticket waits unclaimed
         let mut request = AccountRequest::for_ticket(config, &choice, &record.labels);

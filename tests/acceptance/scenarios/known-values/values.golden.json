@@ -843,6 +843,8 @@
           "profile:small",
           "profile:medium",
           "profile:large",
+          "agent:claude",
+          "agent:codex",
           "model:default",
           "model:sonnet",
           "model:opus",

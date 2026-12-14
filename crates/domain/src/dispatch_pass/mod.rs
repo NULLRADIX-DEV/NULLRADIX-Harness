@@ -13,15 +13,18 @@ mod window;
 
 pub use account_choice::{
     ACCOUNT_LABEL_PREFIX, AccountChoice, AccountChoiceInput, AccountReserve, AccountState,
-    AllowedAccounts, UsageSnapshot, account_label, allowed_accounts, choose_account, clock_text,
+    AllowedAccounts, FallbackProfile, FallbackUsed, Placement, UsageSnapshot, account_label,
+    allowed_accounts, choose_account, choose_with_fallback, clock_text, fallback_for,
 };
 pub use attempts::{ABORT_PREFIX, failed_attempts, is_abort, is_abort_of};
-pub use escalation::{LabelOverrides, escalate, label_overrides, label_problem};
+pub use escalation::{
+    AGENT_LABEL_PREFIX, LabelOverrides, escalate, label_agent, label_overrides, label_problem,
+};
 pub use known_tools::known_tools;
 pub use label_keywords::label_keywords;
 pub use profile_choice::{
-    PROFILE_LABEL_PREFIX, ProfileChoice, ProfileReason, choose_profile, plan_estimate,
-    plan_file_count,
+    PROFILE_LABEL_PREFIX, ProfileChoice, ProfileReason, RunAgent, choose_profile, plan_estimate,
+    plan_file_count, run_agent,
 };
 pub use readiness::{NotReady, ReadinessFacts, ReadinessMode, RepositoryFact, not_ready};
 pub use state::{

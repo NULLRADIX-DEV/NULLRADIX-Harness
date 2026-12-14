@@ -4,9 +4,9 @@ use nullradix_app::AppError;
 use nullradix_app::auth::Principal;
 use nullradix_app::dispatcher_config::ConfigView;
 use nullradix_domain::{
-    AccountStrategy, AutopilotSettings, CheckStep, ClaudeSettings, DispatcherConfig, JoinWorktrees,
-    MergeStrategy, PlanningSettings, Profile, PromptTemplates, ResearchSettings, Rule,
-    RuleCondition, TimeWindow, WorktreeSetupStep,
+    AccountStrategy, AgentKind, AutopilotSettings, CheckStep, ClaudeSettings, CodexSettings,
+    DispatcherConfig, JoinWorktrees, MergeStrategy, PlanningSettings, Profile, PromptTemplates,
+    ResearchSettings, Rule, RuleCondition, TimeWindow, WorktreeSetupStep,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -398,6 +398,8 @@ impl From<ProfileDto> for Profile {
             max_turns: profile.max_turns,
             timeout_minutes: profile.timeout_minutes,
             accounts: profile.accounts,
+            agent: AgentKind::Claude,
+            fallback: None,
         }
     }
 }
@@ -532,6 +534,7 @@ impl From<DispatcherConfigDto> for DispatcherConfig {
             worktree_setup_timeout_minutes: config.worktree_setup_timeout_minutes,
             checks: config.checks.into_iter().map(Into::into).collect(),
             claude: config.claude.into(),
+            codex: CodexSettings::default(),
             profiles: config.profiles.into_iter().map(Into::into).collect(),
             default_profile: config.default_profile,
             rules: config.rules.into_iter().map(Into::into).collect(),
@@ -744,6 +747,25 @@ mod tests {
         let (status, problem) = put(&api, 1, &config).await;
         assert_eq!(status, 422);
         assert_eq!(problem["errors"][0]["field"], "profiles[0].accounts[0]");
+        assert_eq!(get(&api).await["version"], 1);
+    }
+
+    #[tokio::test]
+    async fn refuses_an_account_of_the_wrong_kind_for_the_profile() {
+        let api = test_api().await;
+        let kind = nullradix_domain::AccountKind::Codex;
+        let codex = api
+            .accounts
+            .create_of_kind("cx", None, kind, None)
+            .await
+            .unwrap();
+        let mut config = get(&api).await["config"].clone();
+        config["profiles"][0]["accounts"] = json!([codex.slug().as_str()]);
+        let (status, problem) = put(&api, 1, &config).await;
+        assert_eq!(status, 422);
+        assert_eq!(problem["errors"][0]["field"], "profiles[0].accounts[0]");
+        let message = problem["errors"][0]["message"].as_str().unwrap();
+        assert!(message.contains("is a codex account"), "{message}");
         assert_eq!(get(&api).await["version"], 1);
     }
 

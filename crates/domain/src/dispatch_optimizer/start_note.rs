@@ -121,7 +121,7 @@ pub fn parse_start_note(body: &str, profile: &str) -> Option<StartNote> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DispatcherConfig, Priority, choose_profile, escalate, label_overrides};
+    use crate::{AgentKind, DispatcherConfig, Priority, choose_profile, escalate, label_overrides};
 
     fn note(why: &str) -> String {
         start_comment(&StartText {
@@ -150,7 +150,7 @@ mod tests {
         );
         choice
             .why
-            .push_str(&label_overrides(&config, &labels).note());
+            .push_str(&label_overrides(&config, &labels, AgentKind::Claude).note());
         (note(&choice.why), choice.profile)
     }
 

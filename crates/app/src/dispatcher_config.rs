@@ -220,14 +220,25 @@ impl DispatcherConfigService {
             return Ok(());
         }
         let known = self.accounts.list().await?;
-        let fields: Vec<FieldProblem> = references
+        let kind_of = |slug: &str| {
+            let found = known.iter().find(|account| account.slug().as_str() == slug);
+            found.map(nullradix_domain::Account::kind)
+        };
+        let missing = references
             .into_iter()
-            .filter(|(_, slug)| !known.iter().any(|account| account.slug().as_str() == *slug))
+            .filter(|(_, slug)| kind_of(slug).is_none())
             .map(|(field, slug)| FieldProblem {
                 field,
                 message: format!("there is no account with the id \"{slug}\""),
-            })
-            .collect();
+            });
+        let wrong_kind = config
+            .account_kind_problems(kind_of)
+            .into_iter()
+            .map(|problem| FieldProblem {
+                field: problem.field,
+                message: problem.message,
+            });
+        let fields: Vec<FieldProblem> = missing.chain(wrong_kind).collect();
         if fields.is_empty() {
             return Ok(());
         }

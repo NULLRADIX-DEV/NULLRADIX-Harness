@@ -176,6 +176,11 @@ pub fn not_ready(
     if let Some(problem) = super::escalation::label_problem(config, facts.labels) {
         return Some(NotReady::BadLabel(problem));
     }
+    // the dispatcher starts no Codex run until A1 S6 lands
+    if super::escalation::label_agent(facts.labels) == Some(crate::AgentKind::Codex) {
+        let reason = "label agent:codex - Codex runs are not available yet";
+        return Some(NotReady::BadLabel(String::from(reason)));
+    }
     if let Some(slug) = account_label(facts.labels)
         && AccountSlug::parse(slug).is_err()
     {
@@ -374,6 +379,22 @@ mod tests {
             "label account:Max Private - not a valid account id"
         );
         parts.labels = vec![String::from("auto"), String::from("account:max")];
+        assert_eq!(
+            not_ready(&config(), &facts(&parts), ReadinessMode::Dispatcher),
+            None
+        );
+    }
+
+    #[test]
+    fn an_agent_codex_label_waits_until_codex_runs_start() {
+        let mut parts = parts();
+        parts.labels = vec![String::from("auto"), String::from("agent:codex")];
+        let reason = not_ready(&config(), &facts(&parts), ReadinessMode::Dispatcher).unwrap();
+        assert_eq!(
+            reason.to_string(),
+            "label agent:codex - Codex runs are not available yet"
+        );
+        parts.labels = vec![String::from("auto"), String::from("agent:claude")];
         assert_eq!(
             not_ready(&config(), &facts(&parts), ReadinessMode::Dispatcher),
             None
