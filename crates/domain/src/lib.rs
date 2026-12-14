@@ -1,6 +1,7 @@
 //! Entities and rules of NULLRADIX, free of IO.
 
 mod account;
+mod agent;
 pub mod backup;
 mod board;
 mod board_rules;
@@ -82,6 +83,7 @@ pub use account::{
     AccountName, AccountSlug, CONFIG_DIR_MAX, ConfigDir, DEFAULT_SLUG, Limit, RunToken,
     TOKEN_PREFIX,
 };
+pub use agent::AgentKind;
 pub use board::{Actor, ActorKind, ActorName, Board, BoardError, BoardName, BoardRecord};
 pub use board_rules::{
     AREA_ENTRIES_MAX, AREA_MAX, DependencyIndex, LABEL_MAX, RuleError, areas_overlap,
@@ -144,15 +146,16 @@ pub use dispatch_optimizer::{
 };
 pub use dispatch_overview::{PlanStep, PlannedTicket, plan_steps, unlocks};
 pub use dispatch_pass::{
-    ABORT_PREFIX, ACCOUNT_LABEL_PREFIX, AccountChoice, AccountChoiceInput, AccountReserve,
-    AccountState, AllowedAccounts, DispatcherPhase, DispatcherState, DispatcherStateRecord,
-    EstimatedReserve, IdleReason, LabelOverrides, MAX_SAMPLES, MIN_SAMPLES, NotReady,
-    PROFILE_LABEL_PREFIX, ProfileChoice, ProfileReason, ReadinessFacts, ReadinessMode,
-    RepositoryFact, ReserveFor, RunningWork, UsageSample, UsageSnapshot, account_label,
-    allowed_accounts, choose_account, choose_profile, clock_text, escalate, estimate_reserve,
-    failed_attempts, idle_reason, is_abort, is_abort_of, known_tools, label_keywords,
-    label_overrides, label_problem, minutes_of_day, not_ready, pending_reserve, phase,
-    plan_estimate, plan_file_count,
+    ABORT_PREFIX, ACCOUNT_LABEL_PREFIX, AGENT_LABEL_PREFIX, AccountChoice, AccountChoiceInput,
+    AccountReserve, AccountState, AllowedAccounts, DispatcherPhase, DispatcherState,
+    DispatcherStateRecord, EstimatedReserve, FallbackProfile, FallbackUsed, IdleReason,
+    LabelOverrides, MAX_SAMPLES, MIN_SAMPLES, NotReady, PROFILE_LABEL_PREFIX, Placement,
+    ProfileChoice, ProfileReason, ReadinessFacts, ReadinessMode, RepositoryFact, ReserveFor,
+    RunAgent, RunningWork, UsageSample, UsageSnapshot, account_label, allowed_accounts,
+    choose_account, choose_profile, choose_with_fallback, clock_text, escalate, estimate_reserve,
+    failed_attempts, fallback_for, idle_reason, is_abort, is_abort_of, known_tools, label_agent,
+    label_keywords, label_overrides, label_problem, minutes_of_day, not_ready, pending_reserve,
+    phase, plan_estimate, plan_file_count, run_agent,
 };
 pub use dispatch_run::{
     Abort, AbortCategory, DeniedTool, DispatchOutcome, DispatchRun, ModelUsage, RunKind,
@@ -167,15 +170,15 @@ pub use dispatch_stats::{
 pub use dispatcher_config::{
     AccountStrategy, AnsweredQuestion, AutopilotSettings, CHECK_COMMAND_MAX, CHECK_FOLDER_MAX,
     CHECK_STEPS_MAX, CHECK_TIMEOUT_MAX_MINUTES, CLAUDE_TOOLS, CheckStep, ClaudeSettings,
-    ConfigError, ConfigFieldError, DEFAULT_ALLOWED_TOOLS, DispatcherConfig, EFFORT_LEVELS,
-    FALLBACK_PROFILE, FINGERPRINT_HASH_LEN, Fingerprint, JoinWorktrees, MAX_PARALLEL_AUTO_RUNS,
-    MODEL_ALIASES, MergeRun, MergeStrategy, PERMISSION_MODES, PLAN_AGENT_PREFIX, PROFILE_NAME_MAX,
-    PlaceholderInfo, PlanRun, PlanningSettings, Profile, PromptKind, PromptRun, PromptTemplates,
-    PromptValues, RESEARCH_AGENT_PREFIX, RequiredPart, ResearchRun, ResearchSettings, Rule,
-    RuleCondition, TimeWindow, UnknownPlaceholders, WorkRun, WorktreeSetupStep, allowed_models,
-    default_template, effort_problem, is_auto, missing_parts, model_problem, placeholder_names,
-    placeholders, render_prompt, render_template, required_parts, size_problem,
-    unknown_placeholders,
+    CodexSettings, ConfigError, ConfigFieldError, DEFAULT_ALLOWED_TOOLS, DispatcherConfig,
+    EFFORT_LEVELS, FALLBACK_PROFILE, FINGERPRINT_HASH_LEN, Fingerprint, JoinWorktrees,
+    MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES, MergeRun, MergeStrategy, PERMISSION_MODES,
+    PLAN_AGENT_PREFIX, PROFILE_NAME_MAX, PlaceholderInfo, PlanRun, PlanningSettings, Profile,
+    PromptKind, PromptRun, PromptTemplates, PromptValues, RESEARCH_AGENT_PREFIX, RequiredPart,
+    ResearchRun, ResearchSettings, Rule, RuleCondition, TimeWindow, UnknownPlaceholders, WorkRun,
+    WorktreeSetupStep, agent_effort_problem, agent_model_problem, allowed_models, default_template,
+    effort_problem, is_auto, missing_parts, model_problem, placeholder_names, placeholders,
+    render_prompt, render_template, required_parts, size_problem, unknown_placeholders,
 };
 pub use doc::{
     DOC_BYTES_MAX, DOC_PATH_MAX, DOC_TITLE_BYTES, DOCS_MAX, DocGroup, DocPath, DocPathError,

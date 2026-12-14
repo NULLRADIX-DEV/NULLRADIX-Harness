@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    Account, AccountChoice, AccountChoiceInput, AccountReserve, AccountState, AllowedAccounts,
-    DispatchRun, DispatcherConfig, EstimatedReserve, Id, ProfileChoice, ReserveFor, Run, RunKind,
-    RunningWork, Timestamp, UsageSample, UsageSnapshot, allowed_accounts, choose_account,
-    estimate_reserve, pending_reserve,
+    Account, AccountChoice, AccountChoiceInput, AccountReserve, AccountState, AgentKind,
+    AllowedAccounts, DispatchRun, DispatcherConfig, EstimatedReserve, Id, ProfileChoice,
+    ReserveFor, Run, RunKind, RunningWork, Timestamp, UsageSample, UsageSnapshot, allowed_accounts,
+    choose_account, estimate_reserve, pending_reserve, run_agent,
 };
 use parking_lot::Mutex;
 use strum::{EnumString, IntoStaticStr};
@@ -230,6 +230,8 @@ impl AccountPauses {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccountRequest {
     pub allowed: AllowedAccounts,
+    /// Only accounts of the kind this agent logs in with come into question.
+    pub agent: AgentKind,
     /// The profile the run starts with; side runs have none and reserve nothing.
     pub profile: Option<String>,
     pub model: Option<String>,
@@ -247,6 +249,7 @@ impl AccountRequest {
         let profile = config.profile(&choice.profile);
         Self {
             allowed: allowed_accounts(config, choice, labels),
+            agent: run_agent(config, &choice.profile, labels).agent,
             profile: Some(choice.profile.clone()),
             model: profile
                 .and_then(|profile| super::invocation::effective_model(&config.claude, profile)),
@@ -445,6 +448,7 @@ impl AccountPicker {
             }
             let choice = choose_account(&AccountChoiceInput {
                 allowed: &request.allowed,
+                agent: request.agent,
                 accounts,
                 states: &states,
                 strategy: config.account_strategy,

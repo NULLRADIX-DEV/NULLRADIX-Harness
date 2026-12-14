@@ -1,6 +1,8 @@
 use strum::{EnumIter, EnumString, IntoStaticStr};
 use uuid::Uuid;
 
+use crate::AgentKind;
+
 /// Tools a work run may use without asking; `nullradix` only with the commands a run needs.
 pub const DEFAULT_ALLOWED_TOOLS: [&str; 29] = [
     "Read",
@@ -228,18 +230,30 @@ pub struct ClaudeSettings {
     pub git_bash_path: Option<String>,
 }
 
-/// Model, effort and limits of a run; the order of profiles is the escalation order.
+/// How the dispatcher calls Codex and the model and effort it uses without a profile's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodexSettings {
+    pub command: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub extra_args: Vec<String>,
+}
+
+/// Agent, model, effort and limits of a run; the order of profiles is the escalation order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
     /// Set once stored; a draft without one is matched by name.
     pub id: Option<Uuid>,
     pub name: String,
+    pub agent: AgentKind,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub max_turns: i64,
     pub timeout_minutes: i64,
     /// Account slugs the profile may use in this order; none means any enabled account.
     pub accounts: Vec<String>,
+    /// Name of the profile a run starts with when every account of this one is out.
+    pub fallback: Option<String>,
 }
 
 /// Conditions of a rule; all set ones must hold.

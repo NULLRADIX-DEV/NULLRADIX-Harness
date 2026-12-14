@@ -12,7 +12,10 @@ pub use config::{
 };
 pub(crate) use config::{opt_in_missing, opted_out};
 pub use fingerprint::{FINGERPRINT_HASH_LEN, Fingerprint};
-pub use normalize::{ConfigError, ConfigFieldError, allowed_models, effort_problem, model_problem};
+pub use normalize::{
+    ConfigError, ConfigFieldError, agent_effort_problem, agent_model_problem, allowed_models,
+    effort_problem, model_problem,
+};
 pub use prompt_check::{
     RequiredPart, missing_parts, required_parts, size_problem, unknown_placeholders,
 };
@@ -23,8 +26,8 @@ pub use prompt_run::{
 pub use prompt_template::{PromptValues, UnknownPlaceholders, placeholder_names, render_template};
 pub use values::{
     AccountStrategy, AutopilotSettings, CHECK_COMMAND_MAX, CHECK_FOLDER_MAX, CHECK_STEPS_MAX,
-    CHECK_TIMEOUT_MAX_MINUTES, CLAUDE_TOOLS, CheckStep, ClaudeSettings, DEFAULT_ALLOWED_TOOLS,
-    EFFORT_LEVELS, JoinWorktrees, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES, MergeStrategy,
-    PERMISSION_MODES, PROFILE_NAME_MAX, PlanningSettings, Profile, PromptKind, PromptTemplates,
-    ResearchSettings, Rule, RuleCondition, TimeWindow, WorktreeSetupStep,
+    CHECK_TIMEOUT_MAX_MINUTES, CLAUDE_TOOLS, CheckStep, ClaudeSettings, CodexSettings,
+    DEFAULT_ALLOWED_TOOLS, EFFORT_LEVELS, JoinWorktrees, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES,
+    MergeStrategy, PERMISSION_MODES, PROFILE_NAME_MAX, PlanningSettings, Profile, PromptKind,
+    PromptTemplates, ResearchSettings, Rule, RuleCondition, TimeWindow, WorktreeSetupStep,
 };

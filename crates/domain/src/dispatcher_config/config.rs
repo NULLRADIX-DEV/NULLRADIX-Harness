@@ -1,9 +1,10 @@
-use crate::ActorKind;
+use crate::{AccountKind, ActorKind, AgentKind};
 
+use super::normalize::ConfigFieldError;
 use super::values::{
-    AccountStrategy, AutopilotSettings, CheckStep, ClaudeSettings, DEFAULT_ALLOWED_TOOLS,
-    JoinWorktrees, MergeStrategy, PlanningSettings, Profile, PromptTemplates, ResearchSettings,
-    Rule, RuleCondition, TimeWindow, WorktreeSetupStep,
+    AccountStrategy, AutopilotSettings, CheckStep, ClaudeSettings, CodexSettings,
+    DEFAULT_ALLOWED_TOOLS, JoinWorktrees, MergeStrategy, PlanningSettings, Profile,
+    PromptTemplates, ResearchSettings, Rule, RuleCondition, TimeWindow, WorktreeSetupStep,
 };
 
 /// What a check runs and whether it gates the ticket; an agent must not relax its own gate.
@@ -44,6 +45,7 @@ pub struct DispatcherConfig {
     /// Run in order after a work run finished its ticket, before the review or the merge.
     pub checks: Vec<CheckStep>,
     pub claude: ClaudeSettings,
+    pub codex: CodexSettings,
     /// In escalation order, cheapest first.
     pub profiles: Vec<Profile>,
     pub default_profile: String,
@@ -66,11 +68,13 @@ fn profile(name: &str, model: &str, effort: &str, turns: i64, minutes: i64) -> P
     Profile {
         id: None,
         name: name.to_owned(),
+        agent: AgentKind::Claude,
         model: Some(model.to_owned()),
         effort: Some(effort.to_owned()),
         max_turns: turns,
         timeout_minutes: minutes,
         accounts: Vec::new(),
+        fallback: None,
     }
 }
 
@@ -103,6 +107,17 @@ impl Default for ClaudeSettings {
             use_subscription: true,
             extra_args: Vec::new(),
             git_bash_path: None,
+        }
+    }
+}
+
+impl Default for CodexSettings {
+    fn default() -> Self {
+        Self {
+            command: String::from("codex"),
+            model: Some(String::from("default")),
+            effort: None,
+            extra_args: Vec::new(),
         }
     }
 }
@@ -143,6 +158,7 @@ impl Default for DispatcherConfig {
             worktree_setup_timeout_minutes: 15,
             checks: Vec::new(),
             claude: ClaudeSettings::default(),
+            codex: CodexSettings::default(),
             profiles,
             default_profile: String::from(FALLBACK_PROFILE),
             rules: vec![
@@ -198,6 +214,49 @@ impl DispatcherConfig {
         profiles.chain(rules).collect()
     }
 
+    /// Accounts of a kind their profile cannot run with; unknown accounts are not judged here.
+    #[must_use]
+    pub fn account_kind_problems(
+        &self,
+        kind_of: impl Fn(&str) -> Option<AccountKind>,
+    ) -> Vec<ConfigFieldError> {
+        let kind_of = &kind_of;
+        let profiles = self.profiles.iter().enumerate().map(|(at, found)| {
+            (
+                found.agent,
+                format!("profiles[{at}].accounts"),
+                &found.accounts,
+            )
+        });
+        let rules = self.rules.iter().enumerate().filter_map(|(at, found)| {
+            let agent = self.profile(&found.profile)?.agent;
+            Some((agent, format!("rules[{at}].accounts"), &found.accounts))
+        });
+        profiles
+            .chain(rules)
+            .flat_map(|(agent, field, slugs)| {
+                slugs.iter().enumerate().filter_map(move |(index, slug)| {
+                    let kind = kind_of(slug).filter(|kind| *kind != agent.account_kind())?;
+                    Some(ConfigFieldError {
+                        field: format!("{field}[{index}]"),
+                        message: format!(
+                            "\"{slug}\" is a {} account, {agent} runs need a {} account",
+                            kind.as_str(),
+                            agent.account_kind().as_str()
+                        ),
+                    })
+                })
+            })
+            .collect()
+    }
+
+    /// The profile a run of `name` falls back to when all its accounts are out; one hop only.
+    #[must_use]
+    pub fn fallback_profile(&self, name: &str) -> Option<&Profile> {
+        let target = self.profile(name)?.fallback.as_deref()?;
+        self.profile(target).filter(|found| found.name != name)
+    }
+
     /// Command fields with a different value, named as the API names them.
     #[must_use]
     pub fn command_fields_changed(&self, other: &Self) -> Vec<&'static str> {
@@ -216,6 +275,11 @@ impl DispatcherConfig {
             (
                 "claude.gitBashPath",
                 own.git_bash_path != theirs.git_bash_path,
+            ),
+            ("codex.command", self.codex.command != other.codex.command),
+            (
+                "codex.extraArgs",
+                self.codex.extra_args != other.codex.extra_args,
             ),
             ("worktreeSetup", self.worktree_setup != other.worktree_setup),
             ("checks", commands(&self.checks) != commands(&other.checks)),
@@ -396,6 +460,21 @@ mod tests {
             other.checks = changed;
             assert_eq!(base.command_fields_changed(&other), ["checks"]);
         }
+    }
+
+    #[test]
+    fn the_codex_command_and_its_arguments_need_the_step_up_but_its_model_does_not() {
+        let base = DispatcherConfig::default();
+        let mut other = base.clone();
+        other.codex.model = Some(String::from("gpt-6.2-sol"));
+        other.codex.effort = Some(String::from("high"));
+        assert_eq!(base.command_fields_changed(&other), Vec::<&str>::new());
+        other.codex.command = String::from("codex-nightly");
+        other.codex.extra_args = vec![String::from("--search")];
+        assert_eq!(
+            base.command_fields_changed(&other),
+            ["codex.command", "codex.extraArgs"]
+        );
     }
 
     #[test]

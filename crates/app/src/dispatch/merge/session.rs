@@ -6,7 +6,7 @@ use nullradix_domain::{
     ActorKind, DispatchOutcome, IdleReason, LabelOverrides, MergePhase, ProfileChoice,
     ReportComment, Run, RunKind, RunStatus, RunTrigger, SystemMarker, TicketStatus, choose_profile,
     escalate, failed_attempts, hold_files, label_overrides, merge_session_choice,
-    merge_session_limit, previous_attempts, session_failed_note, session_started_note,
+    merge_session_limit, previous_attempts, run_agent, session_failed_note, session_started_note,
 };
 
 use super::{Branch, MergeAll};
@@ -219,7 +219,11 @@ impl MergeAll {
         let choice = merge_session_choice(config, base.clone(), session, autopilot);
         // a profile the session replaced takes no label override with it
         let overrides = if choice.profile == base.profile {
-            label_overrides(config, &record.labels)
+            label_overrides(
+                config,
+                &record.labels,
+                run_agent(config, &choice.profile, &record.labels).agent,
+            )
         } else {
             LabelOverrides::default()
         };
