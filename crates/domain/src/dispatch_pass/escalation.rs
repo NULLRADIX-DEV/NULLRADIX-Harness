@@ -62,12 +62,15 @@ pub fn label_overrides(
     }
 }
 
-/// The agent a readiness check can name for the labels: the label's, else the profile label's.
+/// The agent a readiness check can name: the label's, the profile label's, else the only one.
 fn known_agent(config: &DispatcherConfig, labels: &[String]) -> Option<AgentKind> {
-    label_agent(labels).or_else(|| {
-        let profile = config.profile(profile_label(labels)?)?;
-        Some(profile.agent)
-    })
+    label_agent(labels)
+        .or_else(|| Some(config.profile(profile_label(labels)?)?.agent))
+        .or_else(|| {
+            let first = config.profiles.first()?.agent;
+            let shared = config.profiles.iter().all(|profile| profile.agent == first);
+            shared.then_some(first)
+        })
 }
 
 /// The problem of a model no agent takes; with the agent unknown, any agent's take counts.
@@ -256,9 +259,15 @@ mod tests {
         let refused = codex(&["agent:codex", "model:sonnet"]).unwrap();
         assert!(refused.starts_with("label model:sonnet - unknown Codex model"));
         assert!(codex(&["agent:claude", "model:gpt-6.2-sol"]).is_some());
-        // a model of no agent stops readiness; the agent may still be unknown then
-        assert!(codex(&["model:gpt-6.2-sol"]).is_none());
+        // a Claude-only config refuses a Codex model as before
+        assert!(codex(&["model:gpt-6.2-sol"]).is_some());
         assert!(codex(&["model:gpt"]).is_some());
+        // with mixed agents and none named, any agent's model passes
+        let mut mixed = config.clone();
+        mixed.profiles[0].agent = AgentKind::Codex;
+        assert!(label_problem(&mixed, &strings(&["model:gpt-6.2-sol"])).is_none());
+        assert!(label_problem(&mixed, &strings(&["model:opus"])).is_none());
+        assert!(label_problem(&mixed, &strings(&["model:gpt"])).is_some());
         let mut with_codex = config.clone();
         with_codex.profiles[0].agent = AgentKind::Codex;
         let by_profile = label_problem(&with_codex, &strings(&["profile:small", "model:opus"]));

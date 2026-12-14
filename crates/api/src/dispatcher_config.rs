@@ -751,6 +751,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn refuses_an_account_of_the_wrong_kind_for_the_profile() {
+        let api = test_api().await;
+        let kind = nullradix_domain::AccountKind::Codex;
+        let codex = api
+            .accounts
+            .create_of_kind("cx", None, kind, None)
+            .await
+            .unwrap();
+        let mut config = get(&api).await["config"].clone();
+        config["profiles"][0]["accounts"] = json!([codex.slug().as_str()]);
+        let (status, problem) = put(&api, 1, &config).await;
+        assert_eq!(status, 422);
+        assert_eq!(problem["errors"][0]["field"], "profiles[0].accounts[0]");
+        let message = problem["errors"][0]["message"].as_str().unwrap();
+        assert!(message.contains("is a codex account"), "{message}");
+        assert_eq!(get(&api).await["version"], 1);
+    }
+
+    #[tokio::test]
     async fn refuses_a_stale_version_and_malformed_bodies() {
         let api = test_api().await;
         let mut config = get(&api).await["config"].clone();

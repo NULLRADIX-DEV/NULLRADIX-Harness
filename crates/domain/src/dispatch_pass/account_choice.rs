@@ -1343,7 +1343,7 @@ mod tests {
             let labels = vec![label.to_owned()];
             assert!(fallback_for(&config, "small", &labels, AccountReserve::default()).is_none());
         }
-        // the profile "medium" itself holds no fallback, so a loop cannot reach a third profile
+        // the hop stops at "medium" even when "medium" names a fallback of its own
         let mut looped = config.clone();
         looped.profiles[1].fallback = Some(String::from("small"));
         let hop = fallback_for(&looped, "small", &[], AccountReserve::default()).unwrap();
