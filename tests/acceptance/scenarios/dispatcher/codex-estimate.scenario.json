@@ -1,0 +1,273 @@
+{
+  "title": "A Codex estimator estimates a planned ticket from its final message",
+  "env": {
+    "FAKE_CODEX_MODE": "reply",
+    "FAKE_CODEX_REPLY": "{\"minutes\":25,\"level\":\"medium\",\"mode\":\"single\",\"reason\":\"Touches two crates.\",\"split\":[]}"
+  },
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": {
+          "key": "ARC",
+          "name": "Arches"
+        }
+      },
+      "save": {
+        "project": "json.id"
+      }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Main"
+        }
+      },
+      "save": {
+        "board": "json.id"
+      }
+    },
+    {
+      "name": "init a repository",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git init",
+          "program": "git",
+          "args": ["init", "-q", "-b", "main", "arches"],
+          "cwd": "{{WORK}}",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "init": "json.id"
+      }
+    },
+    {
+      "name": "initialized",
+      "wait": {
+        "path": "/api/v1/runs/{{init}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "first commit",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git commit",
+          "program": "git",
+          "args": [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init"
+          ],
+          "cwd": "{{WORK}}/arches",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "commit": "json.id"
+      }
+    },
+    {
+      "name": "committed",
+      "wait": {
+        "path": "/api/v1/runs/{{commit}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "long paths on already, so every platform prints the same",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git config",
+          "program": "git",
+          "args": ["config", "core.longpaths", "true"],
+          "cwd": "{{WORK}}/arches",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "config": "json.id"
+      }
+    },
+    {
+      "name": "configured",
+      "wait": {
+        "path": "/api/v1/runs/{{config}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "bind the board",
+      "cli": {
+        "args": ["board", "repo", "{{board}}", "{{WORK}}/arches"]
+      }
+    },
+    {
+      "name": "a ticket the estimator has to estimate",
+      "cli": {
+        "args": [
+          "ticket",
+          "create",
+          "Build the login",
+          "--board",
+          "{{board}}",
+          "--label",
+          "auto",
+          "--acceptance",
+          "Login works",
+          "--planned"
+        ]
+      }
+    },
+    {
+      "name": "plan it",
+      "cli": {
+        "args": ["plan", "write", "ARC-1", "--plan", "Build it", "--handbook", "cargo test"]
+      }
+    },
+    {
+      "name": "the estimator runs on Codex",
+      "file": {
+        "path": "{{WORK}}/codex-estimator.json",
+        "lines": [
+          {
+            "estimator": {
+              "enabled": true,
+              "agent": "codex",
+              "model": null,
+              "effort": null,
+              "timeoutMinutes": 10,
+              "wip": 2,
+              "bufferPercent": 120,
+              "similarMin": 3
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "save the estimator",
+      "cli": {
+        "args": ["dispatcher", "config", "set", "--file", "{{WORK}}/codex-estimator.json"]
+      }
+    },
+    {
+      "name": "switch on",
+      "cli": {
+        "args": ["dispatcher", "enable"]
+      }
+    },
+    {
+      "name": "no Codex account is free, so no estimate starts",
+      "cli": {
+        "args": ["dispatcher", "run"]
+      }
+    },
+    {
+      "name": "the ticket waits for its estimate",
+      "cli": {
+        "args": ["dispatcher", "status"]
+      }
+    },
+    {
+      "name": "add a Codex account",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/accounts",
+        "body": {
+          "name": "Codex One",
+          "kind": "codex"
+        }
+      },
+      "save": {
+        "codexDir": "json.configDir"
+      }
+    },
+    {
+      "name": "the account holds a login",
+      "file": {
+        "path": "{{codexDir}}/auth.json",
+        "lines": [
+          {
+            "OPENAI_API_KEY": "sk-test"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a pass starts the estimate on Codex",
+      "cli": {
+        "args": ["dispatcher", "run"]
+      }
+    },
+    {
+      "name": "the estimate run",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/tickets/ARC-1/estimate"
+      },
+      "save": {
+        "run1": "json.runId"
+      }
+    },
+    {
+      "name": "the estimate run ended",
+      "wait": {
+        "path": "/api/v1/runs/{{run1}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "a pass settles the answer of the final message",
+      "cli": {
+        "args": ["dispatcher", "run"]
+      }
+    },
+    {
+      "name": "the estimate is proposed",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/tickets/ARC-1/estimate",
+        "keep": [
+          "version",
+          "state",
+          "minutes",
+          "proposedLevel",
+          "level",
+          "mode",
+          "source",
+          "confirmedBy"
+        ]
+      }
+    },
+    {
+      "name": "the ticket shows the estimate",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/tickets/ARC-1"
+      }
+    }
+  ]
+}

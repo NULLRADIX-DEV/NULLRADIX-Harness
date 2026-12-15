@@ -14,7 +14,6 @@ use nullradix_domain::{
     DispatcherConfig, EstimateSource, EstimateState, EstimateValues, Id, Level, NotReady, Run,
     RunKind, TicketEstimate, TicketKey, TicketRecord, TicketStatus, Timestamp, estimator_runs,
 };
-use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 use super::answer_runs::{
@@ -38,8 +37,6 @@ const SIMILAR_DAYS: i64 = 180;
 const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 /// Prompts built again with a new marker when a ticket text holds the marker.
 const MARKER_TRIES: usize = 3;
-/// Why no estimate starts while the estimator agent is Codex.
-const CODEX_HOLD: &str = "the estimator agent is Codex - Codex runs are not available yet";
 /// Longest failure text kept.
 const FAILURE_MAX: usize = 500;
 
@@ -189,8 +186,6 @@ pub struct EstimateParts {
 
 pub struct EstimateService {
     parts: EstimateParts,
-    /// The reason the last start was held, so the log names it once.
-    held: Mutex<Option<String>>,
 }
 
 impl std::fmt::Debug for EstimateService {
@@ -202,10 +197,7 @@ impl std::fmt::Debug for EstimateService {
 impl EstimateService {
     #[must_use]
     pub fn new(parts: EstimateParts) -> Arc<Self> {
-        Arc::new(Self {
-            parts,
-            held: Mutex::default(),
-        })
+        Arc::new(Self { parts })
     }
 
     /// The estimate of a ticket; never writes.
@@ -504,9 +496,7 @@ impl EstimateService {
         candidates: &[Candidate],
     ) -> Result<(), AppError> {
         let config = &context.config;
-        // the caller checked the switch, so only a Codex estimator is left to hold
         if !estimator_runs(config) {
-            self.hold(Some(CODEX_HOLD)).await;
             return Ok(());
         }
         let mut free = config
@@ -538,7 +528,6 @@ impl EstimateService {
             }
             match self.begin(record, config).await {
                 Ok(_) => {
-                    self.hold(None).await;
                     free -= 1;
                     self.parts
                         .log
@@ -547,10 +536,6 @@ impl EstimateService {
                 }
                 Err(error) if error.code() == "estimate-running" => {}
                 Err(error) if error.code() == "dispatch-no-account" => break,
-                Err(error) if error.code() == "codex-unavailable" => {
-                    self.hold(Some(error.message())).await;
-                    break;
-                }
                 Err(error) => {
                     report
                         .errors
@@ -559,27 +544,6 @@ impl EstimateService {
             }
         }
         Ok(())
-    }
-
-    /// Names a held start in the log once, until it starts again.
-    async fn hold(&self, reason: Option<&str>) {
-        let first = {
-            let mut held = self.held.lock();
-            let changed = held.as_deref() != reason;
-            *held = reason.map(str::to_owned);
-            changed
-        };
-        if let (true, Some(reason)) = (first, reason) {
-            self.parts
-                .log
-                .write(
-                    super::log::LogLevel::Warn,
-                    &format!("estimates are not started: {reason}"),
-                    None,
-                    None,
-                )
-                .await;
-        }
     }
 
     /// One step of the pass: settle, mark stale, confirm what nobody has to, then start.

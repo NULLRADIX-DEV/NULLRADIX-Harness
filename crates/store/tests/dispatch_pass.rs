@@ -11757,11 +11757,18 @@ impl Fixture {
 
     /// The run of the estimate ends as the runner reports it, with this output.
     async fn end_estimate(&self, key: &str, outcome: RunOutcome, output: Option<String>) {
+        self.end_estimate_lines(key, outcome, output.into_iter().collect())
+            .await;
+    }
+
+    /// The run of the estimate ends with these output lines.
+    async fn end_estimate_lines(&self, key: &str, outcome: RunOutcome, output: Vec<String>) {
         let run = self.estimate_of(key).await.unwrap().run.unwrap();
         let lines = output
             .into_iter()
-            .map(|text| OutputLine {
-                seq: 1,
+            .zip(1..)
+            .map(|(text, seq)| OutputLine {
+                seq,
                 stream: OutputStream::Stdout,
                 text,
                 continues: false,
@@ -11977,7 +11984,7 @@ async fn only_auto_tickets_are_estimated_by_the_pass() {
 }
 
 #[tokio::test]
-async fn a_codex_estimator_without_a_codex_account_starts_nothing_and_says_why() {
+async fn a_codex_estimator_without_a_codex_account_waits_without_an_error() {
     let f = fixture().await;
     f.estimator(|settings| {
         settings.enabled = true;
@@ -11993,6 +12000,81 @@ async fn a_codex_estimator_without_a_codex_account_starts_nothing_and_says_why()
     let report = f.dispatcher.pass.run().await;
     assert!(report.errors.is_empty(), "{report:?}");
     assert!(f.estimate_of(&key).await.is_none());
+    assert_eq!(f.status_row(&key).await, "no estimate yet");
+}
+
+#[tokio::test]
+async fn a_codex_estimate_run_starts_with_a_codex_account_and_records_the_estimate() {
+    let f = fixture().await;
+    f.estimator(|settings| {
+        settings.enabled = true;
+        settings.agent = AgentKind::Codex;
+        settings.model = Some(String::from("gpt-5.5"));
+        settings.effort = Some(String::from("max"));
+    })
+    .await;
+    let codex = f.codex_account().await;
+    let key = f.ready("Estimate me", &["auto"]).await;
+    // the estimate gates the build, and a pass starts it on Codex
+    f.enable().await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    let estimate = f.estimate_of(&key).await.unwrap();
+    assert_eq!(estimate.state, EstimateState::Running);
+    let (spec, input) = f.last_call();
+    assert_eq!(spec.agent, Some(AgentKind::Codex));
+    assert_eq!(spec.program, "codex");
+    assert_eq!(sandbox_of(&spec), "read-only");
+    assert_eq!(
+        spec.env.set.get("CODEX_HOME").map(String::as_str),
+        codex.config_dir().map(nullradix_domain::ConfigDir::as_str)
+    );
+    assert!(spec.args.iter().any(|arg| arg == "gpt-5.5"), "{spec:?}");
+    assert!(
+        spec.args.iter().any(|arg| arg.contains("'xhigh'")),
+        "{spec:?}"
+    );
+    assert!(input.contains(&key), "{input}");
+    let run = f.run_of(estimate.run.unwrap()).await;
+    assert!(run.dispatch().is_none());
+    f.end_estimate_lines(&key, RunOutcome::Succeeded, codex_output(ANSWER))
+        .await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    let estimate = f.estimate_of(&key).await.unwrap();
+    assert_eq!(estimate.state, EstimateState::Proposed);
+    assert_eq!(estimate.values.minutes, Some(25));
+    assert_eq!(estimate.values.proposed_level, Some(Level::Medium));
+    assert_eq!(estimate.values.source, Some(EstimateSource::Model));
+}
+
+#[tokio::test]
+async fn a_held_codex_makes_the_estimate_wait_in_a_pass_instead_of_starting() {
+    let f = fixture().await;
+    f.estimator(|settings| {
+        settings.enabled = true;
+        settings.agent = AgentKind::Codex;
+        settings.model = None;
+        settings.effort = None;
+    })
+    .await;
+    f.codex_account().await;
+    let key = f.ready("Estimate me", &["auto"]).await;
+    f.enable().await;
+    hold_codex(&f);
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert!(report.started.is_empty(), "{report:?}");
+    assert!(f.estimate_of(&key).await.is_none());
+    assert!(f.machine.specs.lock().unwrap().is_empty());
+    f.dispatcher.accounts.holds().clear();
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert_eq!(
+        f.estimate_of(&key).await.unwrap().state,
+        EstimateState::Running
+    );
+    assert_eq!(f.last_call().0.agent, Some(AgentKind::Codex));
 }
 
 #[tokio::test]

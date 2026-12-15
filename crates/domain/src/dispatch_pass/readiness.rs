@@ -1,9 +1,7 @@
 use std::fmt;
 
 use crate::dispatcher_config::{opt_in_missing, opted_out};
-use crate::{
-    AccountSlug, AgentKind, DispatcherConfig, EstimateState, Level, TicketKey, TicketStatus,
-};
+use crate::{AccountSlug, DispatcherConfig, EstimateState, Level, TicketKey, TicketStatus};
 
 use super::account_choice::{ACCOUNT_LABEL_PREFIX, account_label};
 use super::escalation::label_level;
@@ -245,11 +243,10 @@ pub fn not_ready(
         .map(|text| NotReady::AgentHeld(text.to_owned()))
 }
 
-/// Whether estimates are made at all: the estimator is on and its agent can run.
+/// Whether estimates are made at all: the estimator is on, whatever its agent.
 #[must_use]
 pub fn estimator_runs(config: &DispatcherConfig) -> bool {
-    // Codex estimate runs are not available yet, so a Codex estimator gates nothing
-    config.estimator.enabled && config.estimator.agent != AgentKind::Codex
+    config.estimator.enabled
 }
 
 /// A level or `profile:` label fixes the level, so nobody has to confirm the estimate.
@@ -292,6 +289,7 @@ pub(super) fn profile_label(labels: &[String]) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AgentKind;
 
     fn key(text: &str) -> TicketKey {
         TicketKey::parse(text).unwrap()
@@ -733,16 +731,18 @@ mod tests {
     }
 
     #[test]
-    fn a_codex_estimator_gates_nothing() {
+    fn a_codex_estimator_gates_like_a_claude_one() {
         let parts = parts();
         let mut config = config();
         assert!(estimator_runs(&config));
+        let claude = waits(&parts, &config, at(None, true));
+        assert_eq!(claude, Some(NotReady::EstimateMissing));
         config.estimator.agent = AgentKind::Codex;
-        assert!(!estimator_runs(&config));
-        assert_eq!(waits(&parts, &config, at(None, true)), None);
-        config.estimator.agent = AgentKind::Claude;
+        assert!(estimator_runs(&config));
+        assert_eq!(waits(&parts, &config, at(None, true)), claude);
         config.estimator.enabled = false;
         assert!(!estimator_runs(&config));
+        assert_eq!(waits(&parts, &config, at(None, true)), None);
     }
 
     #[test]

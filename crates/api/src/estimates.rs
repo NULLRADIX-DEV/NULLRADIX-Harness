@@ -302,7 +302,7 @@ pub(crate) async fn get_estimate(
         (status = 401, body = Problem),
         (status = 403, description = "`estimate-needs-person` for a run or session of an agent", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`estimate-running`, `estimate-not-possible` (the estimator is off, the ticket is not planned or has no plan), `budget-reached` (a budget of all runs or of the project is reached), `dispatch-no-account` (no Claude account is free) or `codex-unavailable` (the estimator agent is Codex, which cannot run yet)", body = Problem),
+        (status = 409, description = "`estimate-running`, `estimate-not-possible` (the estimator is off, the ticket is not planned or has no plan), `budget-reached` (a budget of all runs or of the project is reached), or `dispatch-no-account` (no account of the estimator agent is free)", body = Problem),
         (status = 422, description = "`estimate-prompt-invalid`: the ticket texts make no prompt; `dispatch-profile-unknown`: the planning profile the run follows is gone", body = Problem),
         (status = 503, description = "The runner could not start it", body = Problem),
     )

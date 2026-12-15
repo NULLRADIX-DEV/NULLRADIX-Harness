@@ -23714,7 +23714,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `estimate-running`, `estimate-not-possible` (the estimator is off, the ticket is not planned or has no plan), `budget-reached` (a budget of all runs or of the project is reached), `dispatch-no-account` (no Claude account is free) or `codex-unavailable` (the estimator agent is Codex, which cannot run yet) */
+            /** @description `estimate-running`, `estimate-not-possible` (the estimator is off, the ticket is not planned or has no plan), `budget-reached` (a budget of all runs or of the project is reached), or `dispatch-no-account` (no account of the estimator agent is free) */
             409: {
                 headers: {
                     [name: string]: unknown;
