@@ -39,6 +39,8 @@ pub struct LocalLoginRunner {
     prefix: Vec<String>,
     codex_program: String,
     codex_prefix: Vec<String>,
+    /// Takes the place of a plain `codex` command, as `NULLRADIX_CODEX` names it.
+    codex_override: Option<(String, Vec<String>)>,
     /// What `~` stands for in an account folder.
     home: Option<PathBuf>,
     /// Folder for the default account; otherwise it follows the environment of the daemon.
@@ -60,14 +62,24 @@ fn launcher(windows: bool, command: &str) -> (String, Vec<String>) {
 }
 
 impl LocalLoginRunner {
-    /// The `claude` of the path, or the command named by `NULLRADIX_CLAUDE`.
+    /// The `claude` of the path, or the command named by `NULLRADIX_CLAUDE`; likewise `codex`.
     #[must_use]
     pub fn claude() -> Self {
         let command = std::env::var("NULLRADIX_CLAUDE")
             .ok()
             .filter(|command| !command.trim().is_empty())
             .unwrap_or_else(|| String::from("claude"));
-        Self::command(&command)
+        let codex = std::env::var("NULLRADIX_CODEX")
+            .ok()
+            .filter(|command| !command.trim().is_empty());
+        Self::command(&command).with_codex_override(codex.as_deref())
+    }
+
+    /// A plain `codex` command is replaced by `command`; any other stays as it is.
+    #[must_use]
+    fn with_codex_override(mut self, command: Option<&str>) -> Self {
+        self.codex_override = command.map(|command| launcher(cfg!(windows), command));
+        self
     }
 
     #[must_use]
@@ -85,6 +97,7 @@ impl LocalLoginRunner {
             prefix,
             codex_program,
             codex_prefix,
+            codex_override: None,
             home: nullradix_os::home_dir(),
             default_folder: None,
             shares: NetworkShares::default(),
@@ -143,9 +156,11 @@ impl LocalLoginRunner {
 
     /// `codex login` with the account's folder as its home.
     fn build_codex(&self, spec: &LoginSpec) -> Command {
-        let (program, prefix) = match &spec.command {
-            Some(command) => launcher(cfg!(windows), command),
-            None => (self.codex_program.clone(), self.codex_prefix.clone()),
+        let (program, prefix) = match (&spec.command, &self.codex_override) {
+            (Some(command), Some(replacement)) if command == "codex" => replacement.clone(),
+            (Some(command), _) => launcher(cfg!(windows), command),
+            (None, Some(replacement)) => replacement.clone(),
+            (None, None) => (self.codex_program.clone(), self.codex_prefix.clone()),
         };
         let mut command = ProcessTree::command(&program);
         command
@@ -491,6 +506,26 @@ mod tests {
         };
         let command = runner.build(&spec);
         assert_eq!(command.get_program(), "/opt/codex.exe");
+    }
+
+    #[test]
+    fn the_named_codex_replaces_only_a_plain_codex_command() {
+        let runner = LocalLoginRunner::with_launcher(String::from("claude"), Vec::new())
+            .with_codex_override(Some("/test/fake-codex.exe"));
+        let plain = LoginSpec {
+            command: Some(String::from("codex")),
+            ..codex_spec(Some("/data/accounts/gpt"), false)
+        };
+        assert_eq!(runner.build(&plain).get_program(), "/test/fake-codex.exe");
+        let unset = codex_spec(Some("/data/accounts/gpt"), false);
+        assert_eq!(runner.build(&unset).get_program(), "/test/fake-codex.exe");
+        let own = LoginSpec {
+            command: Some(String::from("/opt/codex.exe")),
+            ..codex_spec(Some("/data/accounts/gpt"), false)
+        };
+        assert_eq!(runner.build(&own).get_program(), "/opt/codex.exe");
+        let none = LocalLoginRunner::with_launcher(String::from("claude"), Vec::new());
+        assert_ne!(none.build(&plain).get_program(), "/test/fake-codex.exe");
     }
 
     #[tokio::test]

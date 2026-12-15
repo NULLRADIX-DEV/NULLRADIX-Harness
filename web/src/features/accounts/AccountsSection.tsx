@@ -2,13 +2,17 @@ import { useQuery } from '@tanstack/react-query';
 import { Badge } from '../../shared/ui/Badge';
 import { Alert } from '../../shared/ui/Alert';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
-import { ACCOUNT_LABEL } from './labels';
+import { ACCOUNT_LABEL, KIND_LABEL, LOGIN_WITH } from './labels';
 import { initials, reachedLimit, resetTime } from './usageRing';
 import { useSection, useSectionLabel } from '../settings/sectionContext';
 import { useUnsavedChanges } from '../settings/unsaved';
 import { useId, useState, type CSSProperties, type SubmitEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { CLAUDE_NOT_FOUND_MESSAGE, problemMessage } from '../../shared/api/problemMessage';
+import {
+  CLAUDE_NOT_FOUND_MESSAGE,
+  CODEX_NOT_FOUND_MESSAGE,
+  problemMessage,
+} from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import {
   accountsQuery,
@@ -26,6 +30,7 @@ import {
   useCreateAccountLogin,
   useUpdateAccount,
   type Account,
+  type AccountKind,
   type AccountStatus,
   type LoginStatus,
   type SecretsHealth,
@@ -34,6 +39,7 @@ import './accounts.css';
 import { Button } from '../../shared/ui/Button';
 import { IconButton } from '../../shared/ui/IconButton';
 import { Panel } from '../../shared/ui/Panel';
+import { Select } from '../../shared/ui/Select';
 import { FormDialog } from '../settings/FormDialog';
 import { useOpenedItem } from '../settings/openedItem';
 import { STEP_UP_HOW, StepUpPanel } from '../stepUp/StepUpPanel';
@@ -42,6 +48,8 @@ import { askedForConfirmation, useConfirmation } from '../stepUp/useConfirmation
 export const NAME_MAX_LENGTH = 60;
 export const CONFLICT_MESSAGE = 'This account changed in the meantime. The list is up to date now.';
 export const GONE_MESSAGE = 'This account no longer exists.';
+export const CODEX_LOGIN_BUSY_MESSAGE =
+  'Another Codex login is running. Finish or cancel it first, then try again.';
 export const LIMIT_MESSAGE = 'Enter a whole number from 1 to 100, or leave the field empty.';
 
 const MESSAGES = {
@@ -53,6 +61,8 @@ const MESSAGES = {
   'secret-vault-changed': 'The secrets were reset in the meantime. Enter the token again.',
   'command-change-needs-person': 'Only the person in the app can change a run token.',
   'claude-not-found': CLAUDE_NOT_FOUND_MESSAGE,
+  'codex-not-found': CODEX_NOT_FOUND_MESSAGE,
+  'codex-login-busy': CODEX_LOGIN_BUSY_MESSAGE,
 };
 
 const REMOVE_MESSAGES = {
@@ -93,8 +103,18 @@ export const REASONS = {
   'token-expired': 'The login expired. Log in again with Claude Code.',
   'request-failed': 'Anthropic did not answer. Trying again soon.',
   'rate-limited': 'Anthropic asked to wait. Trying again later.',
-  'no-data': 'No limits yet. Codex records them after a run.',
+  'no-data': 'No data yet. Codex records the limits after a run.',
 } as const;
+
+// Codex has no Claude usage switch behind these.
+const CODEX_REASONS: Partial<Record<keyof typeof REASONS, string>> = {
+  off: 'Usage is switched off, so no limits are read.',
+  'no-login': 'Log in with ChatGPT to see usage.',
+};
+
+function reasonText(kind: AccountKind, reason: keyof typeof REASONS): string {
+  return (kind === 'codex' ? CODEX_REASONS[reason] : undefined) ?? REASONS[reason];
+}
 
 function UsageRing({
   account,
@@ -178,10 +198,28 @@ function LoginBox({
   loggedIn: boolean | null;
 }) {
   const [code, setCode] = useState('');
+  const [device, setDevice] = useState(false);
   useUnsavedChanges(code !== '');
   const start = useStartLogin();
   const send = useSendLoginCode();
   const cancel = useCancelLogin();
+  const codex = account.kind === 'codex';
+  const provider = LOGIN_WITH[account.kind];
+  const begin = () => {
+    start.mutate({ id: account.id, ...(codex && device ? { device } : {}) });
+  };
+  const deviceSwitch = codex && (
+    <label className="check">
+      <input
+        type="checkbox"
+        checked={device}
+        onChange={(event) => {
+          setDevice(event.target.checked);
+        }}
+      />
+      <span>{ACCOUNT_LABEL.deviceLogin}</span>
+    </label>
+  );
   if (!login || login.state === 'done' || login.state === 'cancelled') {
     return (
       <div className="account-login account-login-action">
@@ -189,13 +227,12 @@ function LoginBox({
           type="button"
           variant={loggedIn === false ? 'primary' : 'secondary'}
           disabled={start.isPending || !account.enabled}
-          aria-label={`Log in ${account.name} with Claude`}
-          onClick={() => {
-            start.mutate({ id: account.id });
-          }}
+          aria-label={`Log in ${account.name} with ${provider}`}
+          onClick={begin}
         >
-          {loggedIn === true ? 'Log in again' : 'Log in with Claude'}
+          {loggedIn === true ? 'Log in again' : `Log in with ${provider}`}
         </Button>
+        {deviceSwitch}
         <FormError message={problemMessage(start.error, MESSAGES, 'Could not start the login.')} />
       </div>
     );
@@ -207,16 +244,50 @@ function LoginBox({
       <div className="account-login" role="group" aria-label={`Login of ${account.name}`}>
         <p className="form-error">The login failed.</p>
         {reason !== '' && <pre className="account-login-output">{reason}</pre>}
-        <Button
-          type="button"
-          disabled={start.isPending}
-          onClick={() => {
-            start.mutate({ id: account.id });
-          }}
-        >
+        <Button type="button" disabled={start.isPending} onClick={begin}>
           Try again
         </Button>
+        {deviceSwitch}
         <FormError message={problemMessage(start.error, MESSAGES, 'Could not start the login.')} />
+      </div>
+    );
+  }
+
+  // a Codex login ends by itself in the browser; there is no code to hand over
+  if (codex) {
+    return (
+      <div className="account-login" role="group" aria-label={`Login of ${account.name}`}>
+        {login.deviceCode ? (
+          <>
+            <p>Open the login page and enter this code:</p>
+            <p>
+              <code className="account-device-code">{login.deviceCode}</code>
+            </p>
+          </>
+        ) : (
+          <p>Log in with this account in the browser. The login ends by itself.</p>
+        )}
+        {login.url ? (
+          <p className="field-hint muted">
+            {login.deviceCode ? '' : 'No window opened? '}
+            <a href={login.url} target="_blank" rel="noreferrer">
+              Open the login page
+            </a>
+          </p>
+        ) : (
+          <p className="field-hint muted">Waiting for the login page...</p>
+        )}
+        <div className="form-row">
+          <Button
+            type="button"
+            disabled={cancel.isPending}
+            onClick={() => {
+              cancel.mutate(account.id);
+            }}
+          >
+            Cancel login
+          </Button>
+        </div>
       </div>
     );
   }
@@ -291,9 +362,11 @@ function loginTone(status: AccountStatus): string {
 }
 
 // A login nobody looked at is no missing login: the usage switch keeps the files unread.
-function loginText(status: AccountStatus): string {
+function loginText(status: AccountStatus, kind: AccountKind): string {
   if (status.login?.state === 'running') return 'login in progress';
-  if (typeof status.loggedIn !== 'boolean') return 'login not checked while Claude usage is off';
+  if (typeof status.loggedIn !== 'boolean') {
+    return `login not checked while ${kind === 'codex' ? '' : 'Claude '}usage is off`;
+  }
   return status.loggedIn ? 'logged in' : 'not logged in';
 }
 
@@ -301,14 +374,16 @@ function loginText(status: AccountStatus): string {
 function UsageLine({ account, status }: { account: Account; status: AccountStatus | undefined }) {
   if (!status) return <p className="account-usage-note muted">Usage unavailable</p>;
   const { usage } = status;
-  const reason = usage.reason ? REASONS[usage.reason] : null;
+  const reason = usage.reason ? reasonText(account.kind, usage.reason) : null;
   return (
     <div className="account-usage" aria-label={`Usage of ${account.name}`}>
       <div className="account-status">
         {status.email && <span className="account-email muted">{status.email}</span>}
         {usage.plan && <Badge>{usage.plan}</Badge>}
         {account.enabled && (
-          <span className={`account-login-state ${loginTone(status)}`}>{loginText(status)}</span>
+          <span className={`account-login-state ${loginTone(status)}`}>
+            {loginText(status, account.kind)}
+          </span>
         )}
       </div>
       {reason === null && account.enabled ? (
@@ -323,13 +398,23 @@ function UsageLine({ account, status }: { account: Account; status: AccountStatu
   );
 }
 
+// The providers a person adds accounts for; OpenRouter accounts have no login to run.
+const ADDABLE_KINDS = [
+  { value: 'claude', label: 'Claude' },
+  { value: 'codex', label: 'ChatGPT (Codex)' },
+] as const;
+
 function AddAccountDialog({ onClose }: { onClose: () => void }) {
+  const [kind, setKind] = useState<(typeof ADDABLE_KINDS)[number]['value']>('claude');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [dir, setDir] = useState('');
+  const [device, setDevice] = useState(false);
   const create = useCreateAccount();
   const createWithLogin = useCreateAccountLogin();
   const busy = create.isPending || createWithLogin.isPending;
+  const codex = kind === 'codex';
+  const provider = LOGIN_WITH[kind];
 
   // a typed folder is taken over as it is; a login would make a new one
   const adopting = dir.trim() !== '';
@@ -337,23 +422,32 @@ function AddAccountDialog({ onClose }: { onClose: () => void }) {
   function addAndLogIn() {
     createWithLogin.mutate(
       {
+        ...(codex ? { kind } : {}),
         ...(name.trim() === '' ? {} : { name }),
-        ...(email.trim() === '' ? {} : { email: email.trim() }),
+        ...(!codex && email.trim() !== '' ? { email: email.trim() } : {}),
+        ...(codex && device ? { device } : {}),
       },
       { onSuccess: onClose },
     );
   }
 
   function add() {
-    create.mutate({ name, ...(adopting ? { configDir: dir.trim() } : {}) }, { onSuccess: onClose });
+    create.mutate(
+      { name, ...(codex ? { kind } : {}), ...(adopting ? { configDir: dir.trim() } : {}) },
+      { onSuccess: onClose },
+    );
   }
 
   const plainAdd = { label: ACCOUNT_LABEL.add, ready: name.trim() !== '', onClick: add };
   return (
     <FormDialog
       title="New account"
-      hint="The email is optional and fills the login page. Without a name, the account is named after the email once it is logged in."
-      submitLabel={adopting ? ACCOUNT_LABEL.add : 'Add and log in with Claude'}
+      hint={
+        codex
+          ? 'Without a name, the account is named after the email once it is logged in.'
+          : 'The email is optional and fills the login page. Without a name, the account is named after the email once it is logged in.'
+      }
+      submitLabel={adopting ? ACCOUNT_LABEL.add : `Add and log in with ${provider}`}
       ready={adopting ? name.trim() !== '' : true}
       pending={busy}
       dirty={name !== '' || email !== '' || dir !== ''}
@@ -361,6 +455,17 @@ function AddAccountDialog({ onClose }: { onClose: () => void }) {
       onClose={onClose}
       {...(adopting ? {} : { secondary: plainAdd })}
     >
+      <label className="field">
+        <span>{ACCOUNT_LABEL.kind}</span>
+        <Select
+          value={kind}
+          options={ADDABLE_KINDS}
+          aria-label={ACCOUNT_LABEL.kind}
+          onChange={(value) => {
+            setKind(value === 'codex' ? 'codex' : 'claude');
+          }}
+        />
+      </label>
       <label className="field">
         <span>{ACCOUNT_LABEL.name}</span>
         <input
@@ -372,27 +477,42 @@ function AddAccountDialog({ onClose }: { onClose: () => void }) {
           }}
         />
       </label>
-      <label className="field">
-        <span>{ACCOUNT_LABEL.email}</span>
-        <input
-          type="email"
-          value={email}
-          placeholder="me@example.com"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) => {
-            setEmail(event.target.value);
-          }}
-        />
-      </label>
+      {codex ? (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={device}
+            onChange={(event) => {
+              setDevice(event.target.checked);
+            }}
+          />
+          <span>{ACCOUNT_LABEL.deviceLogin}</span>
+        </label>
+      ) : (
+        <label className="field">
+          <span>{ACCOUNT_LABEL.email}</span>
+          <input
+            type="email"
+            value={email}
+            placeholder="me@example.com"
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => {
+              setEmail(event.target.value);
+            }}
+          />
+        </label>
+      )}
       <details className="account-more">
-        <summary>{ACCOUNT_LABEL.existingFolder}</summary>
+        <summary>
+          {codex ? ACCOUNT_LABEL.existingCodexFolder : ACCOUNT_LABEL.existingFolder}
+        </summary>
         <label className="field">
           <span>{ACCOUNT_LABEL.folder}</span>
           <input
             className="mono"
             value={dir}
-            placeholder="~/.mcacc/work/claude"
+            placeholder={codex ? '~/.codex' : '~/.mcacc/work/claude'}
             autoComplete="off"
             spellCheck={false}
             onChange={(event) => {
@@ -401,8 +521,10 @@ function AddAccountDialog({ onClose }: { onClose: () => void }) {
           />
         </label>
         <p className="field-hint muted">
-          For a folder where Claude Code is already logged in; the account takes it over without a
-          new login. Without one, the account gets its own folder.
+          {codex
+            ? 'For a folder where Codex is already logged in; the account takes it over without a new login.'
+            : 'For a folder where Claude Code is already logged in; the account takes it over without a new login.'}{' '}
+          Without one, the account gets its own folder.
         </p>
       </details>
       <FormError message={problemMessage(create.error, MESSAGES, 'Could not add the account.')} />
@@ -643,7 +765,7 @@ function RemoveDialog({
               setDeleteDir(event.target.checked);
             }}
           />
-          <span>Also delete its Claude folder with the login</span>
+          <span>Also delete its {KIND_LABEL[account.kind]} folder with the login</span>
         </label>
       )}
       {(needsConfirmation || refused) && (
@@ -821,6 +943,7 @@ function AccountRow({
           <h3>{account.name}</h3>
           <UsageLine account={account} status={status} />
           <div className="account-status">
+            <Badge>{KIND_LABEL[account.kind]}</Badge>
             {!account.configDir && <Badge>server login</Badge>}
             {!account.enabled && <Badge>disabled</Badge>}
             {account.enabled && account.fallback && <Badge>fallback</Badge>}
@@ -875,12 +998,14 @@ function AccountRow({
         <FormError
           message={problemMessage(update.error, MESSAGES, 'Could not save the account.')}
         />
-        <RunTokenLine
-          account={account}
-          onSet={() => {
-            setMode('token');
-          }}
-        />
+        {account.kind === 'claude' && (
+          <RunTokenLine
+            account={account}
+            onSet={() => {
+              setMode('token');
+            }}
+          />
+        )}
       </div>
       <div className="account-tools">
         <LoginBox account={account} login={status?.login} loggedIn={status?.loggedIn ?? null} />

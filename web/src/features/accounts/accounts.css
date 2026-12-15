@@ -364,6 +364,16 @@
   white-space: pre-wrap;
 }
 
+.account-device-code {
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--idle-bg);
+  font-family: var(--font-mono);
+  font-size: var(--text-lg);
+  letter-spacing: 0.12em;
+  user-select: all;
+}
+
 .account-token-field {
   flex: 1;
   min-width: min(100%, 180px);

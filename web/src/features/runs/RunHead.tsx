@@ -7,6 +7,7 @@ import {
   runTitle,
   totalTokens,
 } from './format';
+import { Badge } from '../../shared/ui/Badge';
 import { minutesText, passedBudget } from '../estimates/format';
 import type { Run } from './queries';
 
@@ -21,6 +22,7 @@ export function RunHead({
   budgetMinutes?: number | null;
 }) {
   const outcome = runOutcome(run);
+  const profile = run.dispatch?.profile;
   const usage = run.result?.usage;
   const tokens = totalTokens(usage);
   const facts = [
@@ -38,6 +40,12 @@ export function RunHead({
     <>
       <span className={`run-status run-tone-${outcome.tone}`}>{outcome.label}</span>
       <span className="run-title">{runTitle(run)}</span>
+      {profile && (
+        <Badge size="sm" tone={profile.agent === 'codex' ? 'accent' : 'neutral'}>
+          {profile.agent === 'codex' ? 'Codex' : 'Claude'}
+        </Badge>
+      )}
+      {profile?.fallbackFrom && <Badge size="sm">{`fallback from ${profile.fallbackFrom}`}</Badge>}
       {facts.length > 0 && <span className="muted run-facts">{facts.join(' \u00b7 ')}</span>}
       {budget !== null && (
         <span

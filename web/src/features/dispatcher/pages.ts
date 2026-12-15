@@ -79,10 +79,10 @@ export const DISPATCHER_PAGES: readonly [DispatcherPage, ...DispatcherPage[]] = 
     {
       id: 'claude',
       label: 'Claude call',
-      hint: 'How the dispatcher calls Claude Code, and the confirmation for commands.',
+      hint: 'How the dispatcher calls Claude Code and Codex, and the confirmation for commands.',
       icon: 'M4 5h16v14H4zM8 10l3 2-3 2M13 14h3',
     },
-    ['claude', 'confirmation'],
+    ['claude', 'codex', 'confirmation'],
   ),
   page(
     {
@@ -110,7 +110,7 @@ const FIELD_PAGES: readonly [RegExp, string][] = [
   [/^(profiles|levels|ladder|rules|defaultProfile|escalate|allowFable)/, 'profiles'],
   [/^account/, 'accounts'],
   [/^(research|planning|estimator)/, 'research'],
-  [/^(claude|promptExtra)/, 'claude'],
+  [/^(claude|codex|promptExtra)/, 'claude'],
   [/^prompts/, 'prompts'],
 ];
 

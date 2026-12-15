@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import {
-  EFFORT_LEVELS,
+  effortLevels,
+  withAgent,
   addCheckStep,
   addLadderStep,
   addProfile,
@@ -13,6 +14,7 @@ import {
   moveRule,
   moveSetupStep,
   removeProfile,
+  type Agent,
   type DispatcherForm,
   type FieldErrors,
   type ProfileRow,
@@ -20,11 +22,12 @@ import {
 } from './configForm';
 import { AccountPicker, type AccountChoice } from './controls';
 import type { DispatcherConfig } from './queries';
+import { Badge } from '../../shared/ui/Badge';
 import { Button } from '../../shared/ui/Button';
 import { IconButton } from '../../shared/ui/IconButton';
 import { Combobox } from '../../shared/ui/Combobox';
 import { Select, type SelectOption } from '../../shared/ui/Select';
-import { useKnownChoices } from '../knownValues/queries';
+import { useKnownChoices, useModelChoices } from '../knownValues/queries';
 import { FormDialog } from '../settings/FormDialog';
 import { PRIORITIES } from '../tickets/labels';
 import { LABEL } from './labels';
@@ -133,19 +136,34 @@ function Move({
   );
 }
 
-// The dialog edits no agent or fallback yet, so an apply leaves them alone.
-type ProfileFields = Omit<ProfileRow, 'key' | 'id' | 'ref' | 'agent' | 'fallback'>;
+type ProfileFields = Omit<ProfileRow, 'key' | 'id' | 'ref'>;
 
 function profileFields({
   name,
+  agent,
   model,
   effort,
   thinking,
+  fallback,
   maxTurns,
   timeoutMinutes,
   accounts,
 }: ProfileRow) {
-  return { name, model, effort, thinking, maxTurns, timeoutMinutes, accounts };
+  return { name, agent, model, effort, thinking, fallback, maxTurns, timeoutMinutes, accounts };
+}
+
+const AGENTS: SelectOption[] = [
+  { value: 'claude', label: 'Claude' },
+  { value: 'codex', label: 'Codex' },
+];
+
+const AGENT_LABEL: Record<Agent, string> = { claude: 'Claude', codex: 'Codex' };
+
+// The levels of the agent; a stored level it lacks stays visible until changed.
+function effortOptions(agent: Agent, current: string): SelectOption[] {
+  const levels = effortLevels(agent);
+  const shown = current === '' || levels.includes(current) ? levels : [...levels, current];
+  return shown.map((level) => ({ value: level, label: level }));
 }
 
 function accountsText(
@@ -164,26 +182,32 @@ function ProfileDialog({
   title,
   initial,
   accounts,
+  others,
   onApply,
   onClose,
 }: {
   title: string;
   initial: ProfileFields;
   accounts: readonly AccountChoice[];
+  // names of the other profiles, which a fallback can point to
+  others: readonly string[];
   onApply: (fields: ProfileFields) => void;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState(initial);
   const modelId = useId();
-  const models = useKnownChoices('models');
+  const models = useModelChoices(draft.agent);
   const set = (patch: Partial<ProfileFields>) => {
     setDraft((current) => ({ ...current, ...patch }));
   };
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const own = accounts.filter((account) => account.kind === draft.agent);
+  const kinds = new Map(accounts.map((account) => [account.slug, account.kind]));
+  const fallbacks = others.filter((name) => name !== draft.name.trim());
   return (
     <FormDialog
       title={title}
-      hint="Empty fields use the defaults of Claude Code. Changes count once the dispatcher settings are saved."
+      hint={`Empty fields use the defaults of ${AGENT_LABEL[draft.agent]}. Changes count once the dispatcher settings are saved.`}
       submitLabel="Apply"
       ready={draft.name.trim() !== ''}
       pending={false}
@@ -205,6 +229,29 @@ function ProfileDialog({
         />
       </label>
       <div className="form-row dispatcher-dialog-row">
+        <label className="field">
+          <span>{PROFILE_FIELD.agent}</span>
+          <Select
+            value={draft.agent}
+            options={AGENTS}
+            onChange={(value) => {
+              const agent = value === 'codex' ? 'codex' : 'claude';
+              if (agent !== draft.agent) set({ agent, ...withAgent(draft, agent, kinds) });
+            }}
+          />
+        </label>
+        <label className="field">
+          <span>{PROFILE_FIELD.fallback}</span>
+          <Select
+            value={draft.fallback}
+            options={profileOptions(fallbacks, draft.fallback, 'None')}
+            onChange={(fallback) => {
+              set({ fallback });
+            }}
+          />
+        </label>
+      </div>
+      <div className="form-row dispatcher-dialog-row">
         <div className="field">
           <label htmlFor={modelId}>{PROFILE_FIELD.model}</label>
           <Combobox
@@ -214,7 +261,7 @@ function ProfileDialog({
             options={models.options}
             problem={models.problem}
             marksNew={false}
-            placeholder="sonnet, opus ..."
+            placeholder={draft.agent === 'codex' ? 'CLI default' : 'sonnet, opus ...'}
             onChange={(model) => {
               set({ model });
             }}
@@ -224,10 +271,7 @@ function ProfileDialog({
           <span>{PROFILE_FIELD.effort}</span>
           <Select
             value={draft.effort}
-            options={[
-              { value: '', label: 'Default' },
-              ...EFFORT_LEVELS.map((level) => ({ value: level, label: level })),
-            ]}
+            options={[{ value: '', label: 'Default' }, ...effortOptions(draft.agent, draft.effort)]}
             onChange={(effort) => {
               set({ effort });
             }}
@@ -275,7 +319,7 @@ function ProfileDialog({
         <AccountPicker
           label={PROFILE_FIELD.accounts}
           value={draft.accounts}
-          accounts={accounts}
+          accounts={own}
           emptyText="any"
           onChange={(value) => {
             set({ accounts: value });
@@ -347,7 +391,15 @@ export function ProfilesEditor({
           return (
             <li key={profile.key} className="dispatcher-item" aria-label={label}>
               <div className="dispatcher-row profile">
-                <strong className="dispatcher-cell">{profile.name || '-'}</strong>
+                <span className="dispatcher-profile-name">
+                  <strong className="dispatcher-cell">{profile.name || '-'}</strong>
+                  <Badge size="sm" tone={profile.agent === 'codex' ? 'accent' : 'neutral'}>
+                    {AGENT_LABEL[profile.agent]}
+                  </Badge>
+                  {profile.fallback !== '' && (
+                    <Badge size="sm">{`fallback: ${profile.fallback}`}</Badge>
+                  )}
+                </span>
                 <span className="dispatcher-cell">{profile.model || 'default'}</span>
                 <span className="dispatcher-cell">{profile.effort || 'default'}</span>
                 <span className="dispatcher-cell">{profile.maxTurns || '-'}</span>
@@ -390,6 +442,10 @@ export function ProfilesEditor({
           title={open.key === null ? 'New profile' : `Edit profile ${shown.name || ''}`.trim()}
           initial={profileFields(shown)}
           accounts={accounts}
+          others={profileNames({
+            ...form,
+            profiles: form.profiles.filter((profile) => profile.key !== open.key),
+          })}
           onApply={(fields) => {
             edit((current) => {
               if (open.key !== null) return changeProfile(current, open.key, fields);
@@ -481,6 +537,7 @@ function RuleDialog({
   title,
   initial,
   names,
+  agents,
   accounts,
   onApply,
   onClose,
@@ -488,11 +545,15 @@ function RuleDialog({
   title: string;
   initial: RuleFields;
   names: readonly string[];
+  agents: ReadonlyMap<string, Agent>;
   accounts: readonly AccountChoice[];
   onApply: (fields: RuleFields) => void;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState(initial);
+  // only the accounts of the agent that runs the profile can take the ticket
+  const agent = agents.get(draft.profile.trim());
+  const listed = agent === undefined ? accounts : accounts.filter((item) => item.kind === agent);
   const labelsId = useId();
   const priorityId = useId();
   const labels = useKnownChoices('labels');
@@ -580,7 +641,7 @@ function RuleDialog({
         <AccountPicker
           label={RULE_FIELD.accounts}
           value={draft.accounts}
-          accounts={accounts}
+          accounts={listed}
           emptyText="as profile"
           onChange={(value) => {
             set({ accounts: value });
@@ -667,6 +728,7 @@ export function RulesEditor({ form, errors, accounts, edit }: EditorProps) {
           }
           initial={ruleFields(shown)}
           names={names}
+          agents={new Map(form.profiles.map((profile) => [profile.name.trim(), profile.agent]))}
           accounts={accounts}
           onApply={(fields) => {
             edit((current) => {

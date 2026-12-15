@@ -1,0 +1,41 @@
+{
+  "title": "A Codex account logs in from the CLI with a browser page or a device code",
+  "steps": [
+    {
+      "name": "add a Codex account",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/accounts",
+        "body": { "name": "GPT", "kind": "codex" }
+      },
+      "save": { "gpt": "json.id" }
+    },
+    { "name": "log it in from the CLI", "cli": { "args": ["account", "login", "gpt"] } },
+    {
+      "name": "the login is done",
+      "http": { "method": "GET", "path": "/api/v1/accounts/{{gpt}}/login" }
+    },
+    {
+      "name": "log in again with a device code",
+      "cli": { "args": ["account", "login", "gpt", "--device"] }
+    },
+    {
+      "name": "the device login keeps its page and code",
+      "http": { "method": "GET", "path": "/api/v1/accounts/{{gpt}}/login" }
+    },
+    {
+      "name": "an email is for Claude accounts",
+      "cli": { "args": ["account", "login", "gpt", "--email", "me@example.com"] }
+    },
+    {
+      "name": "a device code is for Codex accounts",
+      "cli": { "args": ["account", "add", "Max", "--login", "--device"] }
+    },
+    {
+      "name": "add a second Codex account and log it in",
+      "cli": { "args": ["account", "add", "Work", "--kind", "codex", "--login"] }
+    },
+    { "name": "the accounts in the CLI", "cli": { "args": ["account", "list"] } },
+    { "name": "the accounts over HTTP", "http": { "method": "GET", "path": "/api/v1/accounts" } }
+  ]
+}

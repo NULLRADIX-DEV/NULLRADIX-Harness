@@ -16,6 +16,9 @@ fn main() -> ExitCode {
     if args.starts_with(&[String::from("auth"), String::from("login")]) {
         return auth_login(&args);
     }
+    if args.iter().any(|arg| arg == "login") {
+        return codex_login(&args);
+    }
     let mut prompt = String::new();
     let _ = io::stdin().read_to_string(&mut prompt);
     if is_codex_exec(&args) {
@@ -538,5 +541,37 @@ fn auth_login(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     write(b"\nLogin successful.\n");
+    ExitCode::SUCCESS
+}
+
+/// An id token whose claims name `fake-codex@example.com` and the plan `plus`.
+const CODEX_ID_TOKEN: &str = "eyJhbGciOiJub25lIn0.eyJlbWFpbCI6ImZha2UtY29kZXhAZXhhbXBsZS5jb20iLCJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9wbGFuX3R5cGUiOiJwbHVzIn19.sig";
+
+/// `codex login`: shows the login page, or a page and a code with `--device-auth`, then logs in.
+fn codex_login(args: &[String]) -> ExitCode {
+    if args.iter().any(|arg| arg == "--device-auth") {
+        write(b"Follow these steps to sign in with ChatGPT:\n");
+        write(b"1. Open this link in your browser\n   https://auth.openai.com/codex/device\n");
+        write(b"2. Enter this one-time code\n   FAKE-1234\n");
+    } else {
+        write(b"If your browser did not open, navigate to this URL:\n\n");
+        write(b"https://auth.openai.com/oauth/authorize?client=fake-codex\n");
+    }
+    let Some(home) = env::var_os("CODEX_HOME") else {
+        let _ = io::stderr().write_all(b"error: no CODEX_HOME\n");
+        return ExitCode::FAILURE;
+    };
+    let home = std::path::Path::new(&home);
+    let auth = json!({
+        "OPENAI_API_KEY": null,
+        "tokens": { "id_token": CODEX_ID_TOKEN, "access_token": "fake-access" },
+    });
+    let written = std::fs::create_dir_all(home)
+        .and_then(|()| std::fs::write(home.join("auth.json"), auth.to_string()));
+    if written.is_err() {
+        let _ = io::stderr().write_all(b"error: cannot write auth.json\n");
+        return ExitCode::FAILURE;
+    }
+    write(b"\nSuccessfully logged in\n");
     ExitCode::SUCCESS
 }

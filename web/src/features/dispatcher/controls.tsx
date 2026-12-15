@@ -210,6 +210,7 @@ export interface AccountChoice {
   slug: string;
   name: string;
   enabled: boolean;
+  kind: 'claude' | 'codex' | 'openrouter';
 }
 
 // Several accounts in the order they were ticked; ids no account has any more stay visible.
@@ -233,7 +234,7 @@ export function AccountPicker({
     ...accounts,
     ...value
       .filter((slug) => !known.has(slug))
-      .map((slug) => ({ slug, name: slug, enabled: false })),
+      .map((slug) => ({ slug, name: slug, enabled: false, kind: 'claude' as const })),
   ];
   const name = (slug: string) => choices.find((choice) => choice.slug === slug)?.name ?? slug;
   const toggle = (slug: string) => {

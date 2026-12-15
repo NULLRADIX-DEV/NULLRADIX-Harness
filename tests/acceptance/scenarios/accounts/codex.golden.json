@@ -1,0 +1,207 @@
+[
+  {
+    "name": "add a Codex account",
+    "request": {
+      "body": {
+        "kind": "codex",
+        "name": "GPT"
+      },
+      "method": "POST",
+      "path": "/api/v1/accounts"
+    },
+    "response": {
+      "json": {
+        "configDir": "<HOME>/data/accounts/gpt",
+        "createdAt": "<TIME>",
+        "enabled": true,
+        "fallback": false,
+        "hasRunToken": false,
+        "id": "<ID-1>",
+        "kind": "codex",
+        "limitFiveHour": null,
+        "limitWeek": null,
+        "name": "GPT",
+        "pauseReason": null,
+        "pausedUntil": null,
+        "slug": "gpt",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/accounts/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "cli": [
+      "account",
+      "login",
+      "gpt"
+    ],
+    "exitCode": 0,
+    "name": "log it in from the CLI",
+    "stderr": "If no browser opened, visit https://auth.openai.com/oauth/authorize?client=fake-codex\n",
+    "stdout": "login started for gpt\ngpt is logged in\n"
+  },
+  {
+    "name": "the login is done",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/accounts/<ID-1>/login"
+    },
+    "response": {
+      "json": {
+        "deviceCode": null,
+        "output": "If your browser did not open, navigate to this URL:\n\nhttps://auth.openai.com/oauth/authorize?client=fake-codex\n\nSuccessfully logged in\n",
+        "startedAt": "<TIME>",
+        "state": "done",
+        "url": "https://auth.openai.com/oauth/authorize?client=fake-codex"
+      },
+      "status": 200
+    }
+  },
+  {
+    "cli": [
+      "account",
+      "login",
+      "gpt",
+      "--device"
+    ],
+    "exitCode": 0,
+    "name": "log in again with a device code",
+    "stderr": "If no browser opened, visit https://auth.openai.com/codex/device\nEnter the code FAKE-1234 on that page.\n",
+    "stdout": "login started for gpt\ngpt is logged in\n"
+  },
+  {
+    "name": "the device login keeps its page and code",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/accounts/<ID-1>/login"
+    },
+    "response": {
+      "json": {
+        "deviceCode": "FAKE-1234",
+        "output": "Follow these steps to sign in with ChatGPT:\n1. Open this link in your browser\n   https://auth.openai.com/codex/device\n2. Enter this one-time code\n   FAKE-1234\n\nSuccessfully logged in\n",
+        "startedAt": "<TIME>",
+        "state": "done",
+        "url": "https://auth.openai.com/codex/device"
+      },
+      "status": 200
+    }
+  },
+  {
+    "cli": [
+      "account",
+      "login",
+      "gpt",
+      "--email",
+      "me@example.com"
+    ],
+    "exitCode": 1,
+    "name": "an email is for Claude accounts",
+    "stderr": "error: --email is for Claude accounts; the login page of Codex asks for the email itself\n",
+    "stdout": ""
+  },
+  {
+    "cli": [
+      "account",
+      "add",
+      "Max",
+      "--login",
+      "--device"
+    ],
+    "exitCode": 1,
+    "name": "a device code is for Codex accounts",
+    "stderr": "error: --device is for Codex accounts; Claude shows a code on its login page instead\n",
+    "stdout": ""
+  },
+  {
+    "cli": [
+      "account",
+      "add",
+      "Work",
+      "--kind",
+      "codex",
+      "--login"
+    ],
+    "exitCode": 0,
+    "name": "add a second Codex account and log it in",
+    "stderr": "If no browser opened, visit https://auth.openai.com/oauth/authorize?client=fake-codex\n",
+    "stdout": "added work (Work)\nwork is logged in\n"
+  },
+  {
+    "cli": [
+      "account",
+      "list"
+    ],
+    "exitCode": 0,
+    "name": "the accounts in the CLI",
+    "stderr": "",
+    "stdout": "default          Default              enabled  5h -     week -     token none the server's own login\ngpt              GPT                  enabled  5h -     week -     token none <HOME>/data/accounts/gpt  codex\nwork             Work                 enabled  5h -     week -     token none <HOME>/data/accounts/work  codex\n"
+  },
+  {
+    "name": "the accounts over HTTP",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/accounts"
+    },
+    "response": {
+      "json": {
+        "accountsDir": "<HOME>/data/accounts",
+        "items": [
+          {
+            "configDir": null,
+            "createdAt": "<TIME>",
+            "enabled": true,
+            "fallback": false,
+            "hasRunToken": false,
+            "id": "<ID-2>",
+            "kind": "claude",
+            "limitFiveHour": null,
+            "limitWeek": null,
+            "name": "Default",
+            "pauseReason": null,
+            "pausedUntil": null,
+            "slug": "default",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "configDir": "<HOME>/data/accounts/gpt",
+            "createdAt": "<TIME>",
+            "enabled": true,
+            "fallback": false,
+            "hasRunToken": false,
+            "id": "<ID-1>",
+            "kind": "codex",
+            "limitFiveHour": null,
+            "limitWeek": null,
+            "name": "GPT",
+            "pauseReason": null,
+            "pausedUntil": null,
+            "slug": "gpt",
+            "updatedAt": "<TIME>",
+            "version": 1
+          },
+          {
+            "configDir": "<HOME>/data/accounts/work",
+            "createdAt": "<TIME>",
+            "enabled": true,
+            "fallback": false,
+            "hasRunToken": false,
+            "id": "<ID-3>",
+            "kind": "codex",
+            "limitFiveHour": null,
+            "limitWeek": null,
+            "name": "Work",
+            "pauseReason": null,
+            "pausedUntil": null,
+            "slug": "work",
+            "updatedAt": "<TIME>",
+            "version": 1
+          }
+        ]
+      },
+      "status": 200
+    }
+  }
+]

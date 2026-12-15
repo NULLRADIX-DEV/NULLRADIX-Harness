@@ -30,6 +30,7 @@ describe('the sub-pages of the dispatcher', () => {
     ['estimator.wip', 'research'],
     ['levels.light', 'profiles'],
     ['claude.command', 'claude'],
+    ['codex.command', 'claude'],
     ['promptExtra', 'claude'],
     ['prompts.work', 'prompts'],
   ])('puts the field %s on %s', (field, page) => {

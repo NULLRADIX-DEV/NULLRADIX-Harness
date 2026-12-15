@@ -17,6 +17,7 @@ export const GROUP = {
   planning: 'Planning',
   estimator: 'Estimate',
   claude: 'Claude',
+  codex: 'Codex',
   confirmation: 'Confirmation',
   prompts: 'Prompts',
 } as const;
@@ -48,6 +49,8 @@ export const LABEL = {
   checks: {},
   profiles: {
     thinking: 'Thinking',
+    agent: 'Agent',
+    fallback: 'Fallback profile',
     name: 'Name',
     model: 'Model',
     effort: 'Effort',
@@ -107,6 +110,12 @@ export const LABEL = {
     gitBashPathWindowsOnly: 'Git Bash path (Windows only)',
     allowedToolsOnePerLine: 'Allowed tools (one per line)',
     extraTextForEveryPrompt: 'Extra text for every prompt',
+  },
+  codex: {
+    codexCommand: 'Codex command',
+    codexModel: 'Codex model',
+    codexEffort: 'Codex effort',
+    extraArgumentsOnePerLine: 'Extra arguments (one per line)',
   },
   confirmation: {
     stepUp: STEP_UP_LABEL,

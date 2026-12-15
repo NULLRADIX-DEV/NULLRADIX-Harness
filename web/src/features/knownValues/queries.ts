@@ -218,3 +218,9 @@ export function useKnownChoices(list: KnownList): Choices {
   const everywhere = useQuery(knownValuesQuery());
   return choices(picked(everywhere, list));
 }
+
+// The daemon lists only the Claude aliases; Codex model names are typed.
+export function useModelChoices(agent: 'claude' | 'codex'): Choices {
+  const claude = useKnownChoices('models');
+  return agent === 'codex' ? { options: [], problem: undefined } : claude;
+}

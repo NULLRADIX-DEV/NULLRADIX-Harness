@@ -71,7 +71,7 @@ interface Verdict {
 }
 
 const TITLES: Readonly<Record<SetupStep, string>> = {
-  account: 'Connect a Claude account',
+  account: 'Connect an account',
   plugin: 'Install the Claude plugin',
   board: 'Create a project and a board',
   repository: 'Link a repository',
@@ -79,7 +79,7 @@ const TITLES: Readonly<Record<SetupStep, string>> = {
 };
 
 const HINTS: Readonly<Record<SetupStep, string>> = {
-  account: 'Runs use the Claude login of an account. Add one and log in.',
+  account: 'Runs use the login of an account, Claude or ChatGPT with Codex. Add one and log in.',
   plugin: 'The plugin gives Claude Code the NULLRADIX tools and hooks. It goes into every account.',
   board: 'A board holds the tickets of a project. The first board creates its project too.',
   repository: 'Claude works in the folder of the repository on this machine, so a board needs it.',
@@ -105,21 +105,23 @@ function accountVerdict({ accounts, usage }: SetupInput): Verdict {
   const open = { label: 'Open accounts', to: '/settings#accounts' };
   if (accounts.error !== null) return { ...failure(accounts.error), action: open };
   if (accounts.data === undefined) return { state: 'loading' };
-  const claude = accounts.data.items.filter((item) => item.kind === 'claude' && item.enabled);
-  if (claude.length === 0) {
-    return { state: 'open', detail: 'No Claude account is connected yet.', action: open };
+  const usable = accounts.data.items.filter(
+    (item) => (item.kind === 'claude' || item.kind === 'codex') && item.enabled,
+  );
+  if (usable.length === 0) {
+    return { state: 'open', detail: 'No account is connected yet.', action: open };
   }
   if (usage.error !== null) return { ...failure(usage.error), action: open };
   if (usage.data === undefined) return { state: 'loading' };
   const { enabled, items } = usage.data;
   // only a reading that says so counts; the answer is empty while the usage is off
-  const loggedOut = claude.every(
+  const loggedOut = usable.every(
     (account) => items.find((status) => status.accountId === account.id)?.loggedIn === false,
   );
   if (enabled && loggedOut) {
     return {
       state: 'open',
-      detail: 'No account is logged in to Claude yet.',
+      detail: 'No account is logged in yet.',
       action: { label: 'Log in', to: '/settings#accounts' },
     };
   }

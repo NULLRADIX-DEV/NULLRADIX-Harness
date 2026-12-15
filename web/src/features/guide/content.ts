@@ -261,9 +261,9 @@ const DISPATCHER: GuideSection = {
           when: 'The board needs a repository with a checkout on this machine. Without it the dispatcher takes no ticket of the board.',
         },
         {
-          step: 'Connect a Claude account',
+          step: 'Connect an account',
           place: 'Settings, Accounts',
-          when: 'Runs use the Claude accounts of NULLRADIX. At least one enabled account must be logged in.',
+          when: 'Runs use the accounts of NULLRADIX, Claude or ChatGPT with Codex. At least one enabled account must be logged in.',
         },
         {
           step: 'Switch it on',
@@ -463,9 +463,9 @@ const SETUP: GuideSection = {
           ],
         },
         {
-          step: 'Connect a Claude account',
-          place: 'Get started, Connect a Claude account',
-          when: 'Runs are spread over your Claude accounts. Add one under Settings, Accounts and log it in.',
+          step: 'Connect an account',
+          place: 'Get started, Connect an account',
+          when: 'Runs are spread over your accounts. Add one under Settings, Accounts and log it in.',
         },
         {
           step: 'Add a project and a board',

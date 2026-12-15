@@ -24,7 +24,7 @@ async function step(title: string) {
   return within(await list.findByRole('listitem', { name: title }));
 }
 
-const ACCOUNT_STEP = 'Connect a Claude account';
+const ACCOUNT_STEP = 'Connect an account';
 const PLUGIN_STEP = 'Install the Claude plugin';
 const BOARD_STEP = 'Create a project and a board';
 const REPOSITORY_STEP = 'Link a repository';

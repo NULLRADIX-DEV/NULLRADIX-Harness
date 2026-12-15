@@ -2,6 +2,27 @@ import type { DispatcherConfig, ProfileDto, RuleDto } from './queries';
 
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
+export type Agent = NonNullable<ProfileDto['agent']>;
+
+// Codex has no max level; the daemon would run it as xhigh.
+export function effortLevels(agent: Agent): readonly string[] {
+  return agent === 'codex' ? EFFORT_LEVELS.filter((level) => level !== 'max') : EFFORT_LEVELS;
+}
+
+// What a profile keeps of its model, effort and accounts when its agent changes.
+export function withAgent(
+  fields: { model: string; effort: string; accounts: string[] },
+  agent: Agent,
+  kinds: ReadonlyMap<string, string>,
+): { model: string; effort: string; accounts: string[] } {
+  return {
+    // the model names of one agent mean nothing to the other
+    model: '',
+    effort: effortLevels(agent).includes(fields.effort) ? fields.effort : '',
+    accounts: fields.accounts.filter((slug) => kinds.get(slug) === agent),
+  };
+}
+
 // Numbers and lists stay text while typing; half-typed input never breaks the form.
 export interface ProfileRow {
   key: number;
@@ -104,6 +125,10 @@ export interface DispatcherForm {
   permissionMode: string;
   gitBashPath: string;
   allowedTools: string;
+  codexCommand: string;
+  codexModel: string;
+  codexEffort: string;
+  codexExtraArgs: string;
   promptExtra: string;
 }
 
@@ -117,6 +142,12 @@ export const ESTIMATOR_DEFAULTS = {
   bufferPercent: 150,
   similarMin: 5,
 } as const;
+
+// What the daemon uses when a config has no codex block.
+const CODEX_DEFAULTS: NonNullable<DispatcherConfig['codex']> = {
+  command: 'codex',
+  extraArgs: [],
+};
 
 export type FieldErrors = Readonly<Record<string, string>>;
 
@@ -136,6 +167,7 @@ const number = (value: string): number => (value.trim() === '' ? Number.NaN : Nu
 export function toForm(config: DispatcherConfig): DispatcherForm {
   const estimator: NonNullable<DispatcherConfig['estimator']> =
     config.estimator ?? ESTIMATOR_DEFAULTS;
+  const codex = config.codex ?? CODEX_DEFAULTS;
   return {
     enabled: config.enabled,
     wip: text(config.wip),
@@ -218,6 +250,10 @@ export function toForm(config: DispatcherConfig): DispatcherForm {
     permissionMode: text(config.claude.permissionMode),
     gitBashPath: text(config.claude.gitBashPath),
     allowedTools: config.claude.allowedTools.join('\n'),
+    codexCommand: codex.command,
+    codexModel: text(codex.model),
+    codexEffort: text(codex.effort),
+    codexExtraArgs: codex.extraArgs.join('\n'),
     promptExtra: config.promptExtra,
   };
 }
@@ -287,6 +323,13 @@ export function toConfig(form: DispatcherForm, base: DispatcherConfig): Dispatch
       permissionMode: optional(form.permissionMode),
       gitBashPath: optional(form.gitBashPath),
       allowedTools: list(form.allowedTools, /\n/),
+    },
+    codex: {
+      ...base.codex,
+      command: form.codexCommand.trim() === '' ? 'codex' : form.codexCommand.trim(),
+      model: optional(form.codexModel),
+      effort: optional(form.codexEffort),
+      extraArgs: list(form.codexExtraArgs, /\n/),
     },
     profiles: form.profiles.map(profileOf),
     levels: {
