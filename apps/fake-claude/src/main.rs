@@ -1,5 +1,4 @@
-//! Stands in for Claude Code, and for Codex when called as `codex exec` or `codex login`, in tests.
-//! Never shipped.
+//! A test stand-in for Claude Code and for `codex exec` or `codex login`; never shipped.
 
 use std::env;
 use std::io::{self, Read, Write};
