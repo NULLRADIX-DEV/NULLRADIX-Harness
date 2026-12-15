@@ -18660,6 +18660,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent and gives a label `effort:` or `profile:`, which fixes the level of the build */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -23185,7 +23194,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent and would move a ticket that waits for a person, take off the autopilot except label, or remove a dependency that is still open */
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent and would move a ticket that waits for a person, take off the autopilot except label, add or change a label `effort:` or `profile:` (which fixes the level of the build), or remove a dependency that is still open */
             403: {
                 headers: {
                     [name: string]: unknown;

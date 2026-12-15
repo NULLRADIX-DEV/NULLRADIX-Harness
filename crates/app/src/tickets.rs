@@ -11,9 +11,9 @@ use nullradix_domain::{
     Priority, Project, ProjectKey, RuleError, SPEC_MAX, SPEC_TASK_MAX, StatusFacts, StatusLock,
     StatusRequest, Step, StepEdit, StepError, TargetBranch, TextError, Ticket, TicketDraft,
     TicketError, TicketKey, TicketRecord, TicketStatus, TicketTitle, Timestamp, Tombstone, Version,
-    changed_dependencies, changes, check_agent_write, check_status_change, check_target_lock,
-    display_order, normalize_areas, normalize_dependencies, normalize_labels, optional_text,
-    planning_candidate, step, validate_dependencies,
+    changed_dependencies, changes, check_agent_labels, check_agent_write, check_status_change,
+    check_target_lock, display_order, normalize_areas, normalize_dependencies, normalize_labels,
+    optional_text, planning_candidate, step, validate_dependencies,
 };
 
 use crate::comments::{CommentLine, CommentWrite};
@@ -774,6 +774,10 @@ impl TicketService {
                 .map_err(|error| broken_rule(&error))?;
         }
         let labels = normalize_labels(&input.labels).map_err(|error| broken_rule(&error))?;
+        if options.from_agent {
+            check_agent_labels(&labels)
+                .map_err(|refusal| crate::auth::decision_needs_person(&refusal.to_string()))?;
+        }
         let target_branch = match input.target_branch.as_deref() {
             Some(text) => TargetBranch::parse(text).map_err(|error| invalid(&error))?,
             None => None,

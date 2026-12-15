@@ -350,8 +350,8 @@ pub use ticket::{
     ASSIGNEE_MAX, AgentWriteRefusal, BLOCKED_REASON_MAX, BRANCH_MAX, FieldChange,
     HUMAN_INTERACTION, HistoryEntry, PLANNING_CLAIM_TTL, SPEC_MAX, SPEC_TASK_MAX, TITLE_MAX,
     TargetBranch, Ticket, TicketDraft, TicketRecord, TicketTitle, Tombstone, changes,
-    check_agent_write, check_target_lock, planning_candidate, planning_claim_alive, same_label,
-    strip_fence, waits_for_a_person,
+    check_agent_labels, check_agent_write, check_target_lock, is_level_label, planning_candidate,
+    planning_claim_alive, same_label, strip_fence, waits_for_a_person,
 };
 pub use ticket_estimate::{
     CardEstimate, EstimateSource, EstimateState, EstimateValues, TicketEstimate,
