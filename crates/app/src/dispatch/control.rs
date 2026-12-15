@@ -518,7 +518,11 @@ impl DispatcherService {
         let record = candidate.ticket().record();
         let level = candidate.build.map(|build| build.level);
         let choice = choose_profile(config, &record.labels, record.priority, &record.plan, level);
-        let request = AccountRequest::for_ticket(config, &choice, &record.labels);
+        let request = AccountRequest::for_ticket(config, &choice, &record.labels).with_fallback(
+            config,
+            &choice.profile,
+            &record.labels,
+        );
         Ok(
             match self
                 .accounts
@@ -779,6 +783,7 @@ impl DispatcherService {
     /// Turns starting new tickets on or off, whatever the configuration says.
     pub async fn set_enabled(&self, enabled: bool) -> Result<DispatcherStatus, AppError> {
         self.state.set_enabled(Some(enabled)).await?;
+        self.accounts.holds().clear();
         self.status(None).await
     }
 
@@ -793,6 +798,7 @@ impl DispatcherService {
     pub async fn resume(&self) -> Result<DispatcherStatus, AppError> {
         self.state.resume().await?;
         self.accounts.pauses().resume_all().await?;
+        self.accounts.holds().clear();
         self.status(None).await
     }
 

@@ -5,17 +5,19 @@ use std::sync::Arc;
 
 use nullradix_domain::estimate;
 use nullradix_domain::{
-    Board, BuildEstimate, DispatcherConfig, EstimateFacts, EstimateState, Id, NotReady, Project,
-    ReadinessFacts, ReadinessMode, RepositoryFact, Ticket, TicketKey, TicketStatus, not_ready,
+    AgentKind, Board, BuildEstimate, DispatcherConfig, EstimateFacts, EstimateState, Id, Level,
+    NotReady, Project, ReadinessFacts, ReadinessMode, RepositoryFact, Ticket, TicketKey,
+    TicketStatus, choose_profile, label_agent, not_ready, run_agent,
 };
 
+use super::agent_holds::{AgentHolds, agent_command};
 use super::estimate_store::{EstimateRepository, PlannedState};
-use crate::AppError;
 use crate::boards::BoardRepository;
 use crate::budgets::BudgetService;
 use crate::projects::ProjectRepository;
 use crate::repositories::RunnerService;
 use crate::tickets::{TicketFilter, TicketService, TicketView};
+use crate::{AppError, Clock};
 
 /// A planned ticket and what keeps the dispatcher from taking it.
 #[derive(Debug, Clone)]
@@ -75,6 +77,33 @@ fn build_of(
     })
 }
 
+/// The agents whose program is missing right now, and the clock their holds run on.
+#[derive(Clone)]
+pub struct HeldAgents {
+    clock: Arc<dyn Clock>,
+    holds: Arc<AgentHolds>,
+}
+
+impl HeldAgents {
+    #[must_use]
+    pub fn new(clock: Arc<dyn Clock>, holds: Arc<AgentHolds>) -> Self {
+        Self { clock, holds }
+    }
+
+    fn active(&self, config: &DispatcherConfig) -> Vec<(AgentKind, String)> {
+        let now = self.clock.now();
+        AgentKind::ALL
+            .into_iter()
+            .filter_map(|agent| {
+                let text = self
+                    .holds
+                    .active(agent, now, agent_command(config, agent))?;
+                Some((agent, text))
+            })
+            .collect()
+    }
+}
+
 pub struct Candidates {
     tickets: Arc<TicketService>,
     boards: Arc<dyn BoardRepository>,
@@ -82,12 +111,38 @@ pub struct Candidates {
     budgets: Arc<BudgetService>,
     estimates: Arc<dyn EstimateRepository>,
     projects: Arc<dyn ProjectRepository>,
+    watch: HeldAgents,
 }
 
 impl std::fmt::Debug for Candidates {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Candidates").finish_non_exhaustive()
     }
+}
+
+/// The reason the agent a ticket would run with is held, if it is.
+fn held_agent<'a>(
+    config: &DispatcherConfig,
+    record: &nullradix_domain::TicketRecord,
+    holds: &'a [(AgentKind, String)],
+    level: Option<Level>,
+) -> Option<&'a str> {
+    if holds.is_empty() {
+        return None;
+    }
+    let choice = choose_profile(config, &record.labels, record.priority, &record.plan, level);
+    // an escalation may change the agent; the start looks at it then
+    let pinned = label_agent(&record.labels).is_some()
+        || !config.escalate
+        || !config.ladder.contains(&choice.profile);
+    if !pinned {
+        return None;
+    }
+    let agent = run_agent(config, &choice.profile, &record.labels).agent;
+    holds
+        .iter()
+        .find(|(held, _)| *held == agent)
+        .map(|(_, text)| text.as_str())
 }
 
 impl Candidates {
@@ -99,6 +154,7 @@ impl Candidates {
         budgets: Arc<BudgetService>,
         estimates: Arc<dyn EstimateRepository>,
         projects: Arc<dyn ProjectRepository>,
+        watch: HeldAgents,
     ) -> Self {
         Self {
             tickets,
@@ -107,6 +163,7 @@ impl Candidates {
             budgets,
             estimates,
             projects,
+            watch,
         }
     }
 
@@ -152,6 +209,7 @@ impl Candidates {
         let holds = self.budgets.holds_now().await?;
         // one read of every estimate and one of the projects, whatever the number of tickets
         let (states, confirm) = self.estimate_facts(config).await?;
+        let agent_holds = self.watch.active(config);
         let boards = self.boards.list(None).await?;
         let views = self.tickets.list(&TicketFilter::default()).await?;
         let merged: HashMap<&TicketKey, bool> = views
@@ -217,6 +275,12 @@ impl Candidates {
                         project_confirm: confirm.get(&record.project).copied().unwrap_or(true),
                         build,
                     },
+                    agent_held: held_agent(
+                        config,
+                        record,
+                        &agent_holds,
+                        build.map(|found| found.level),
+                    ),
                 };
                 let held = || {
                     holds
