@@ -305,6 +305,7 @@
         "tickets": [
           {
             "key": "ARC-0001",
+            "note": null,
             "ready": true,
             "reason": "ready",
             "title": "Build the login",
