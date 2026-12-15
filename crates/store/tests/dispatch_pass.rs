@@ -12095,6 +12095,9 @@ async fn a_person_confirms_the_proposal_or_changes_it() {
             (error.kind(), error.code()),
             (nullradix_app::ErrorKind::Invalid, "estimate-invalid")
         );
+        // the refusal names the field that broke the rule
+        let named: Vec<&str> = error.fields().iter().map(|f| f.field.as_str()).collect();
+        assert_eq!(named, ["minutes"]);
     }
     // the same values again keep the person as the source
     let again = f

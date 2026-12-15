@@ -89,6 +89,14 @@ export interface DispatcherForm {
   planningWip: string;
   planningAcceptance: boolean;
   planningProfile: string;
+  estimatorEnabled: boolean;
+  estimatorAgent: NonNullable<ProfileDto['agent']>;
+  estimatorModel: string;
+  estimatorEffort: string;
+  estimatorTimeoutMinutes: string;
+  estimatorWip: string;
+  estimatorBufferPercent: string;
+  estimatorSimilarMin: string;
   autopilotEnabled: boolean;
   autopilotExceptLabel: string;
   autopilotMaxMergeSessions: string;
@@ -98,6 +106,17 @@ export interface DispatcherForm {
   allowedTools: string;
   promptExtra: string;
 }
+
+// What the daemon uses when a config has no estimator block.
+export const ESTIMATOR_DEFAULTS = {
+  enabled: true,
+  agent: 'claude',
+  model: 'haiku',
+  timeoutMinutes: 3,
+  wip: 2,
+  bufferPercent: 150,
+  similarMin: 5,
+} as const;
 
 export type FieldErrors = Readonly<Record<string, string>>;
 
@@ -115,6 +134,8 @@ const optional = (value: string): string | null => (value.trim() === '' ? null :
 const number = (value: string): number => (value.trim() === '' ? Number.NaN : Number(value));
 
 export function toForm(config: DispatcherConfig): DispatcherForm {
+  const estimator: NonNullable<DispatcherConfig['estimator']> =
+    config.estimator ?? ESTIMATOR_DEFAULTS;
   return {
     enabled: config.enabled,
     wip: text(config.wip),
@@ -182,6 +203,14 @@ export function toForm(config: DispatcherConfig): DispatcherForm {
     planningWip: text(config.planning.wip),
     planningAcceptance: config.planning.acceptance,
     planningProfile: text(config.planning.profile),
+    estimatorEnabled: estimator.enabled,
+    estimatorAgent: estimator.agent,
+    estimatorModel: text(estimator.model),
+    estimatorEffort: text(estimator.effort),
+    estimatorTimeoutMinutes: text(estimator.timeoutMinutes),
+    estimatorWip: text(estimator.wip),
+    estimatorBufferPercent: text(estimator.bufferPercent),
+    estimatorSimilarMin: text(estimator.similarMin),
     autopilotEnabled: config.autopilot.enabled,
     autopilotExceptLabel: text(config.autopilot.exceptLabel),
     autopilotMaxMergeSessions: text(config.autopilot.maxMergeSessions),
@@ -261,6 +290,7 @@ export function toConfig(form: DispatcherForm, base: DispatcherConfig): Dispatch
     },
     profiles: form.profiles.map(profileOf),
     levels: {
+      ...base.levels,
       light: optional(form.levels.light),
       medium: optional(form.levels.medium),
       strong: optional(form.levels.strong),
@@ -281,6 +311,17 @@ export function toConfig(form: DispatcherForm, base: DispatcherConfig): Dispatch
       wip: number(form.planningWip),
       acceptance: form.planningAcceptance,
       profile: optional(form.planningProfile),
+    },
+    estimator: {
+      ...base.estimator,
+      enabled: form.estimatorEnabled,
+      agent: form.estimatorAgent,
+      model: optional(form.estimatorModel),
+      effort: optional(form.estimatorEffort),
+      timeoutMinutes: number(form.estimatorTimeoutMinutes),
+      wip: number(form.estimatorWip),
+      bufferPercent: number(form.estimatorBufferPercent),
+      similarMin: number(form.estimatorSimilarMin),
     },
     autopilot: {
       enabled: form.autopilotEnabled,
@@ -326,6 +367,10 @@ export function checkForm(form: DispatcherForm): Record<string, string> {
   whole('research.wip', form.researchWip, 1, 5);
   whole('research.maxPerDay', form.researchMaxPerDay, 1);
   whole('planning.wip', form.planningWip, 1, 5);
+  whole('estimator.timeoutMinutes', form.estimatorTimeoutMinutes, 1, 30);
+  whole('estimator.wip', form.estimatorWip, 1, 5);
+  whole('estimator.bufferPercent', form.estimatorBufferPercent, 100, 400);
+  whole('estimator.similarMin', form.estimatorSimilarMin, 1, 50);
   whole('autopilot.maxMergeSessions', form.autopilotMaxMergeSessions, 1, 5);
   if (form.defaultProfile.trim() === '') errors['defaultProfile'] = 'Pick a profile.';
   const oneTime = form.from.trim() === '' || form.to.trim() === '';

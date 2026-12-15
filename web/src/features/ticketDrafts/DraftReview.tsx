@@ -62,6 +62,7 @@ export function ReviewStep({
   onRetry,
   onLeave,
   onKeep,
+  createLabel,
 }: {
   board: Board;
   rows: readonly DraftRow[];
@@ -75,9 +76,12 @@ export function ReviewStep({
   // edited drafts are about to be thrown away: the person is asked first
   leaving: Leaving | null;
   onDiscard: () => void;
-  onRetry: () => void;
+  // none hides Try again: the drafts did not come from a run
+  onRetry?: (() => void) | undefined;
   onLeave: () => void;
   onKeep: () => void;
+  // the whole text of the submit button; the default is Create and the count
+  createLabel?: ((count: number) => string) | undefined;
 }) {
   const hintId = useId();
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -246,11 +250,15 @@ export function ReviewStep({
             disabled={!canCreate(rows) || pending}
             {...(untitled > 0 ? { 'aria-describedby': hintId } : {})}
           >
-            Create {ticketCount(rows.length)}
+            {createLabel === undefined
+              ? `Create ${ticketCount(rows.length)}`
+              : createLabel(rows.length)}
           </Button>
-          <Button type="button" disabled={pending} onClick={onRetry}>
-            Try again
-          </Button>
+          {onRetry !== undefined && (
+            <Button type="button" disabled={pending} onClick={onRetry}>
+              Try again
+            </Button>
+          )}
           <Button type="button" variant="ghost" disabled={pending} onClick={onDiscard}>
             Discard
           </Button>

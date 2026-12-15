@@ -27,6 +27,8 @@ describe('the sub-pages of the dispatcher', () => {
     ['accountReserveWeek', 'accounts'],
     ['research.maxPerDay', 'research'],
     ['planning.profile', 'research'],
+    ['estimator.wip', 'research'],
+    ['levels.light', 'profiles'],
     ['claude.command', 'claude'],
     ['promptExtra', 'claude'],
     ['prompts.work', 'prompts'],

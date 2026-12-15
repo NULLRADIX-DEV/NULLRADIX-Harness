@@ -13,6 +13,12 @@ export interface RenameProjectInput {
   version: number;
 }
 
+export interface EstimateConfirmInput {
+  id: string;
+  estimateConfirm: boolean;
+  version: number;
+}
+
 export interface DeleteProjectInput {
   id: string;
   version: number;
@@ -51,6 +57,20 @@ export function useRenameProject() {
         await api.PATCH('/api/v1/projects/{projectId}', {
           params: { path: { projectId: id } },
           body: { name, version },
+        }),
+      ),
+    onSettled: invalidate,
+  });
+}
+
+export function useSetEstimateConfirm() {
+  const invalidate = useInvalidate(projectKeys.all);
+  return useMutation({
+    mutationFn: async ({ id, estimateConfirm, version }: EstimateConfirmInput) =>
+      unwrap(
+        await api.PATCH('/api/v1/projects/{projectId}', {
+          params: { path: { projectId: id } },
+          body: { estimateConfirm, version },
         }),
       ),
     onSettled: invalidate,

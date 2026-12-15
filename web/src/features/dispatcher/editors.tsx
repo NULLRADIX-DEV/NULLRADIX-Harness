@@ -133,11 +133,19 @@ function Move({
   );
 }
 
-// The dialog edits no agent, thinking or fallback yet, so an apply leaves them alone.
-type ProfileFields = Omit<ProfileRow, 'key' | 'id' | 'ref' | 'agent' | 'thinking' | 'fallback'>;
+// The dialog edits no agent or fallback yet, so an apply leaves them alone.
+type ProfileFields = Omit<ProfileRow, 'key' | 'id' | 'ref' | 'agent' | 'fallback'>;
 
-function profileFields({ name, model, effort, maxTurns, timeoutMinutes, accounts }: ProfileRow) {
-  return { name, model, effort, maxTurns, timeoutMinutes, accounts };
+function profileFields({
+  name,
+  model,
+  effort,
+  thinking,
+  maxTurns,
+  timeoutMinutes,
+  accounts,
+}: ProfileRow) {
+  return { name, model, effort, thinking, maxTurns, timeoutMinutes, accounts };
 }
 
 function accountsText(
@@ -226,6 +234,20 @@ function ProfileDialog({
           />
         </label>
       </div>
+      <label className="field">
+        <span>{PROFILE_FIELD.thinking}</span>
+        <Select
+          value={draft.thinking}
+          options={[
+            { value: 'default', label: 'Default' },
+            // Neither CLI can switch thinking off today, so the server refuses it.
+            { value: 'off', label: 'Off (not supported)', disabled: true },
+          ]}
+          onChange={(thinking) => {
+            set({ thinking: thinking === 'off' ? 'off' : 'default' });
+          }}
+        />
+      </label>
       <div className="form-row dispatcher-dialog-row">
         <label className="field">
           <span>{PROFILE_FIELD.turns}</span>
