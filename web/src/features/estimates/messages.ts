@@ -14,10 +14,10 @@ export const ESTIMATE_MESSAGES: ProblemMessages = {
   'estimate-prompt-invalid': 'The texts of this ticket make no prompt. Shorten them and try again.',
   'version-conflict': CONFLICT_MESSAGE,
   'budget-reached': 'A budget is reached, so no new run starts. Release or raise it first.',
-  'dispatch-no-account': 'No Claude account is free right now. Try again when a limit resets.',
+  'dispatch-no-account':
+    'No account of the estimator agent is free right now. Try again when a limit resets.',
   'dispatch-profile-unknown':
     'The planning profile is gone. Pick another one in the dispatcher settings.',
-  'codex-unavailable': 'The estimator agent is Codex, which cannot run yet. Pick Claude instead.',
   'ticket-not-found': 'This ticket no longer exists.',
 };
 
