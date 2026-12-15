@@ -172,7 +172,7 @@ fn runs_script(shell: Shell, option: &str) -> bool {
 }
 
 /// The script a shell runs for `shell -c script`; any other command stays as it is.
-fn inner_command(command: &str) -> &str {
+pub fn inner_command(command: &str) -> &str {
     let command = command.trim();
     let Some((shell, mut rest)) = split_shell(command) else {
         return command;

@@ -7962,7 +7962,7 @@ export interface components {
         SessionDetailDto: {
             /** @description Last branch the transcript names. */
             branch?: string | null;
-            /** @description Claude Code version from the transcript. */
+            /** @description Claude Code version from the transcript, or the Codex CLI version for a Codex session. */
             claudeVersion?: string | null;
             /** @description The run, else the hooks, else the transcript. */
             client: components["schemas"]["SessionClientDto"];
@@ -8837,7 +8837,7 @@ export interface components {
             text: string;
         };
         TranscriptInfoDto: {
-            /** @description Whether the runner could read the transcript the hooks named. */
+            /** @description Whether the runner could read the transcript or Codex rollout file of the session. */
             available: boolean;
             path?: string | null;
             /** Format: int64 */
