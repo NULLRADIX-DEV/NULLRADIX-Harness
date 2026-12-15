@@ -169,20 +169,33 @@ fn git_bash_env(spec: &SpecFile) -> EnvFile {
 
 /// A plain `claude` run may use `NULLRADIX_CLAUDE` as its command; no other agent does.
 fn claude_override(spec: &SpecFile, replacement: Option<String>) -> SpecFile {
+    replaced(spec, AgentKind::Claude, "claude", replacement)
+}
+
+/// A plain `codex` run may use `NULLRADIX_CODEX` as its command; no other agent does.
+fn codex_override(spec: &SpecFile, replacement: Option<String>) -> SpecFile {
+    replaced(spec, AgentKind::Codex, "codex", replacement)
+}
+
+fn replaced(
+    spec: &SpecFile,
+    agent: AgentKind,
+    plain: &str,
+    replacement: Option<String>,
+) -> SpecFile {
     let replacement = replacement.filter(|command| !command.trim().is_empty());
     match replacement {
-        Some(command) if spec.agent() == Some(AgentKind::Claude) && spec.program == "claude" => {
-            SpecFile {
-                program: command,
-                ..spec.clone()
-            }
-        }
+        Some(command) if spec.agent() == Some(agent) && spec.program == plain => SpecFile {
+            program: command,
+            ..spec.clone()
+        },
         _ => spec.clone(),
     }
 }
 
 fn execute(files: &RunFiles, spec: &SpecFile) -> io::Result<ResultFile> {
     let spec = &claude_override(spec, std::env::var("NULLRADIX_CLAUDE").ok());
+    let spec = &codex_override(spec, std::env::var("NULLRADIX_CODEX").ok());
     let agent = spec.agent();
     let with_claude = |file: ResultFile| ResultFile {
         claude: agent.map(|agent| ClaudeFile {
@@ -245,7 +258,7 @@ fn execute(files: &RunFiles, spec: &SpecFile) -> io::Result<ResultFile> {
     if let Some(stderr) = tree.take_stderr() {
         forward(stderr, "stderr", sender, Arc::new(SystemClock));
     }
-    let mut output = OutputWriter::create(files, agent)?;
+    let mut output = OutputWriter::create(files, agent, &spec.args)?;
     let deadline = spec
         .timeout_ms
         .and_then(|millis| Instant::now().checked_add(Duration::from_millis(millis)));
@@ -388,6 +401,19 @@ impl<R: Read> Lines<R> {
     }
 }
 
+/// The model a Codex call asks for; the stream itself never learns it.
+fn model_arg(args: &[String]) -> Option<&str> {
+    let before = args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(args.len());
+    args[..before]
+        .windows(2)
+        .rev()
+        .find(|pair| pair[0] == "-m" || pair[0] == "--model")
+        .map(|pair| pair[1].as_str())
+}
+
 /// Reads an agent run's output while it is written: usage, errors and screenshots.
 struct AgentWatch {
     agent: AgentKind,
@@ -399,10 +425,10 @@ struct AgentWatch {
 }
 
 impl AgentWatch {
-    fn new(files: &RunFiles, agent: AgentKind) -> Self {
+    fn new(files: &RunFiles, agent: AgentKind, args: &[String]) -> Self {
         let stream: Box<dyn AgentStream> = match agent {
             AgentKind::Claude => Box::new(ClaudeStream::new()),
-            AgentKind::Codex => Box::new(CodexStream::new()),
+            AgentKind::Codex => Box::new(CodexStream::new().with_model(model_arg(args))),
         };
         Self {
             agent,
@@ -499,13 +525,13 @@ struct OutputWriter {
 }
 
 impl OutputWriter {
-    fn create(files: &RunFiles, agent: Option<AgentKind>) -> io::Result<Self> {
+    fn create(files: &RunFiles, agent: Option<AgentKind>, args: &[String]) -> io::Result<Self> {
         Ok(Self {
             output: File::create(files.output())?,
             index: File::create(files.index())?,
             offset: 0,
             seq: 0,
-            watch: agent.map(|agent| AgentWatch::new(files, agent)),
+            watch: agent.map(|agent| AgentWatch::new(files, agent, args)),
         })
     }
 
@@ -617,6 +643,43 @@ mod tests {
     }
 
     #[test]
+    fn the_model_of_a_codex_call_comes_from_its_arguments() {
+        let args = |list: &[&str]| list.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            model_arg(&args(&["exec", "-m", "gpt-5", "--", "-"])),
+            Some("gpt-5")
+        );
+        assert_eq!(model_arg(&args(&["exec", "--", "-m", "x"])), None);
+        assert_eq!(model_arg(&args(&["exec", "--", "-"])), None);
+    }
+
+    #[test]
+    fn the_codex_environment_replaces_only_a_plain_codex_run() {
+        let codex = SpecFile {
+            program: String::from("codex"),
+            agent: Some(AgentFile::Codex),
+            ..SpecFile::default()
+        };
+        assert_eq!(
+            codex_override(&codex, Some(String::from("/bin/fake"))).program,
+            "/bin/fake"
+        );
+        assert_eq!(
+            codex_override(&codex, Some(String::from(" "))).program,
+            "codex"
+        );
+        let claude = SpecFile {
+            program: String::from("codex"),
+            agent: Some(AgentFile::Claude),
+            ..SpecFile::default()
+        };
+        assert_eq!(
+            codex_override(&claude, Some(String::from("/bin/fake"))).program,
+            "codex"
+        );
+    }
+
+    #[test]
     fn the_claude_environment_never_replaces_the_program_of_a_codex_run() {
         for program in ["codex", "claude"] {
             let codex = SpecFile {
@@ -667,6 +730,22 @@ mod tests {
             ..codex
         };
         assert!(agent_launch(&plain, "C:\\npm", &exists).is_none());
+    }
+
+    #[test]
+    fn a_codex_shim_refuses_a_folder_cmd_would_interpret_and_names_the_agent() {
+        let exists = |path: &str| path == "C:\\npm\\codex.cmd";
+        for folder in ["C:\\100%\\work", "C:\\a!b", "C:\\a^b"] {
+            let codex = SpecFile {
+                program: String::from("codex"),
+                args: vec![String::from("exec"), String::from("-C"), folder.to_owned()],
+                agent: Some(AgentFile::Codex),
+                ..SpecFile::default()
+            };
+            let refused = agent_launch(&codex, "C:\\npm", &exists).unwrap();
+            let reason = refused.unwrap_err();
+            assert!(reason.starts_with("codex-arg-unsafe:"), "{reason}");
+        }
     }
 
     #[test]
@@ -734,7 +813,7 @@ two
     fn the_output_file_holds_the_read_time_of_each_piece() {
         let dir = nullradix_testkit::tempdir();
         let files = RunFiles::at(dir.path());
-        let mut writer = OutputWriter::create(&files, None).unwrap();
+        let mut writer = OutputWriter::create(&files, None, &[]).unwrap();
         writer
             .write(&Piece {
                 stream: "stdout",
@@ -1106,6 +1185,22 @@ next",
         assert_eq!(usage.cost_usd, None);
         assert_eq!(usage.num_turns, Some(2));
         assert_eq!(codex.screenshots.len(), 0);
+    }
+
+    #[test]
+    fn the_model_asked_for_with_dash_m_reaches_the_report_of_a_codex_run() {
+        let dir = nullradix_testkit::tempdir();
+        let args: Vec<String> = ["exec", "--json", "-m", "gpt-5", "--", "-"]
+            .iter()
+            .map(|arg| (*arg).to_owned())
+            .collect();
+        let mut watch = AgentWatch::new(&RunFiles::at(dir.path()), AgentKind::Codex, &args);
+        for line in TWO_TURNS.lines() {
+            watch.line(Pipe::Stdout, line);
+        }
+        let usage = watch.into_file().usage.unwrap();
+        assert_eq!(usage.models.len(), 1);
+        assert_eq!(usage.models[0].model, "gpt-5");
     }
 
     #[test]

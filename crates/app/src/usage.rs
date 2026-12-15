@@ -114,6 +114,27 @@ pub struct CodexLogin {
     pub updated_at: Option<Timestamp>,
 }
 
+/// What reading the login of a Codex home found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CodexLoginRead {
+    /// No login, or no folder to read it from.
+    Missing,
+    /// There is a file that cannot be read now: locked, or half written during a refresh.
+    Unknown,
+    Found(CodexLogin),
+}
+
+impl CodexLoginRead {
+    /// The login, none when it is missing or unknown.
+    #[must_use]
+    pub fn found(self) -> Option<CodexLogin> {
+        match self {
+            Self::Found(login) => Some(login),
+            Self::Missing | Self::Unknown => None,
+        }
+    }
+}
+
 /// The limits Codex last wrote into its session files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexUsage {
@@ -124,17 +145,19 @@ pub struct CodexUsage {
 
 /// A Codex login read a moment ago, so one status poll reads the file once.
 #[derive(Clone)]
-struct CodexRead(Option<CodexLogin>);
+struct CodexRead(CodexLoginRead);
 
 /// Codex's own files of an account; Codex renews its tokens itself.
 #[async_trait]
 pub trait CodexAccounts: Send + Sync {
-    /// The login in the home, none when there is none.
-    async fn login(&self, dir: Option<&ConfigDir>) -> Option<CodexLogin>;
+    /// The login in the home.
+    async fn login(&self, dir: Option<&ConfigDir>) -> CodexLoginRead;
     /// The limits of the newest session files, none when they hold none.
     async fn limits(&self, dir: Option<&ConfigDir>) -> Option<CodexUsage>;
     /// The `CODEX_HOME` of the account, with `~` resolved.
     fn folder(&self, dir: Option<&ConfigDir>) -> String;
+    /// Keeps `rules/nullradix.rules` in the home with this content; an equal file stays untouched.
+    async fn ensure_rules(&self, dir: Option<&ConfigDir>, content: &str) -> Result<(), String>;
 }
 
 /// How renewing the login of a folder ended.
@@ -306,7 +329,8 @@ impl UsageService {
         let reads = accounts.iter().map(|account| async move {
             let dir = account.config_dir();
             let found = if account.kind() == AccountKind::Codex {
-                self.codex_login(dir).await.is_some()
+                // a login that cannot be read this moment is no reason to leave the account out
+                !matches!(self.codex_login(dir).await, CodexLoginRead::Missing)
             } else {
                 self.logins.email(dir).await.is_some()
                     || !matches!(self.logins.read(dir).await, LoginRead::Missing)
@@ -319,8 +343,11 @@ impl UsageService {
             .collect()
     }
 
-    async fn codex_login(&self, dir: Option<&ConfigDir>) -> Option<CodexLogin> {
-        self.codex.as_ref()?.login(dir).await
+    async fn codex_login(&self, dir: Option<&ConfigDir>) -> CodexLoginRead {
+        match &self.codex {
+            Some(codex) => codex.login(dir).await,
+            None => CodexLoginRead::Missing,
+        }
     }
 
     async fn account_status(&self, account: &Account, fresh: bool) -> AccountStatus {
@@ -331,7 +358,8 @@ impl UsageService {
             None
         };
         let email = match &codex {
-            Some(CodexRead(login)) => login.as_ref().and_then(|login| login.email.clone()),
+            Some(CodexRead(CodexLoginRead::Found(login))) => login.email.clone(),
+            Some(CodexRead(_)) => None,
             None => self.logins.email(dir).await,
         };
         let usage = if account.enabled() {
@@ -341,7 +369,7 @@ impl UsageService {
         };
         // a disabled account is not asked; only its email says it is logged in
         let logged_in = match &codex {
-            Some(CodexRead(login)) => login.is_some(),
+            Some(CodexRead(login)) => *login != CodexLoginRead::Missing,
             None => {
                 email.is_some() || (account.enabled() && usage.reason != Some(UsageReason::NoLogin))
             }
@@ -440,8 +468,15 @@ impl UsageService {
             Some(CodexRead(login)) => login,
             None => codex.login(dir).await,
         };
-        let Some(login) = login else {
-            return failed(UsageReason::NoLogin, None, FAILURE_TTL, false);
+        let login = match login {
+            CodexLoginRead::Found(login) => login,
+            CodexLoginRead::Missing => {
+                return failed(UsageReason::NoLogin, None, FAILURE_TTL, false);
+            }
+            // the file is there but cannot be read now: no numbers, and no verdict on the login
+            CodexLoginRead::Unknown => {
+                return failed(UsageReason::NoData, None, FAILURE_TTL, false);
+            }
         };
         let Some(found) = codex.limits(dir).await else {
             return failed(UsageReason::NoData, login.plan, SUCCESS_TTL, false);
@@ -1046,13 +1081,28 @@ mod tests {
         usage: Option<CodexUsage>,
         reads: Mutex<u32>,
         logins: Mutex<u32>,
+        /// The login file exists but cannot be read now.
+        unreadable: bool,
     }
 
     #[async_trait]
     impl CodexAccounts for Codex {
-        async fn login(&self, _dir: Option<&ConfigDir>) -> Option<CodexLogin> {
+        async fn login(&self, _dir: Option<&ConfigDir>) -> CodexLoginRead {
             *self.logins.lock() += 1;
-            self.login.clone()
+            if self.unreadable {
+                return CodexLoginRead::Unknown;
+            }
+            self.login
+                .clone()
+                .map_or(CodexLoginRead::Missing, CodexLoginRead::Found)
+        }
+
+        async fn ensure_rules(
+            &self,
+            _dir: Option<&ConfigDir>,
+            _content: &str,
+        ) -> Result<(), String> {
+            Ok(())
         }
 
         async fn limits(&self, _dir: Option<&ConfigDir>) -> Option<CodexUsage> {
@@ -1091,6 +1141,7 @@ mod tests {
             usage,
             reads: Mutex::new(0),
             logins: Mutex::new(0),
+            unreadable: false,
         });
         rig.service = rig.service.with_codex(codex.clone());
         (rig, codex)
@@ -1165,6 +1216,28 @@ mod tests {
         let found = rig.service.logged_in(std::slice::from_ref(&account)).await;
         assert_eq!(found.get(&account.id()), Some(&false));
         assert!(rig.api.tokens.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_codex_login_that_cannot_be_read_now_does_not_leave_the_account_out() {
+        let mut rig = rig(vec![login_read_for_codex()], vec![]);
+        let codex = Arc::new(Codex {
+            login: None,
+            usage: None,
+            reads: Mutex::new(0),
+            logins: Mutex::new(0),
+            unreadable: true,
+        });
+        rig.service = rig.service.with_codex(codex);
+        let account = codex_account();
+        let found = rig.service.logged_in(std::slice::from_ref(&account)).await;
+        assert_eq!(found.get(&account.id()), Some(&true));
+        let statuses = rig
+            .service
+            .status(std::slice::from_ref(&account), false)
+            .await;
+        assert!(statuses[0].logged_in);
+        assert_eq!(reason(&statuses[0].usage), Some("no-data"));
     }
 
     #[tokio::test]

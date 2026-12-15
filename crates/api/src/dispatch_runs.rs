@@ -689,7 +689,7 @@ fn screenshot_response(media_type: &str, bytes: Vec<u8>) -> Response {
         .into_response()
 }
 
-/// A Claude run to start from the dispatcher configuration; the scheduler uses the same use case.
+/// A run to start from the dispatcher configuration; the scheduler uses the same use case.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StartDispatchRunBody {
@@ -715,9 +715,9 @@ pub struct StartDispatchRunBody {
         (status = 401, body = Problem),
         (status = 403, description = "Browser sessions cannot start runs", body = Problem),
         (status = 404, description = "The ticket or question does not exist", body = Problem),
-        (status = 409, description = "`codex-unavailable`: the profile runs Codex, which cannot run yet", body = Problem),
-        (status = 422, body = Problem),
-        (status = 503, description = "The runner could not start it", body = Problem),
+        (status = 409, description = "`dispatch-no-account`: no account of the run's agent is free", body = Problem),
+        (status = 422, description = "`run-account-invalid`: the account is of another agent than the profile's", body = Problem),
+        (status = 503, description = "The runner could not start it, or `codex-rules-unwritable`: the rules file of a Codex work or merge run cannot be written", body = Problem),
     )
 )]
 pub(crate) async fn start_dispatch_run(
@@ -726,21 +726,30 @@ pub(crate) async fn start_dispatch_run(
     ApiJson(input): ApiJson<StartDispatchRunBody>,
 ) -> Result<(StatusCode, HeaderMap, Json<RunDto>), ApiError> {
     require_token(&principal, "start runs")?;
+    let kind = input.kind.into();
+    let chosen = state
+        .dispatcher
+        .pick_run_account(input.profile.as_deref(), kind)
+        .await?;
     let run = state
         .dispatch_runs
         .start(StartDispatchRun {
-            kind: input.kind.into(),
+            kind,
             trigger: RunTrigger::Manual,
             subject: input.subject_key,
             prompt: input.prompt,
             cwd: PathBuf::from(input.cwd),
             profile: input.profile,
-            account: None,
+            account: chosen.as_ref().map(|chosen| chosen.account),
             extra_tools: Vec::new(),
             agent: None,
             overrides: nullradix_domain::LabelOverrides::default(),
+            resolved: None,
         })
         .await?;
+    if let Some(chosen) = &chosen {
+        state.dispatcher.record_run_start(run.id(), chosen).await;
+    }
     let run = RunDto::from(run);
     let mut headers = HeaderMap::new();
     if let Ok(location) = HeaderValue::from_str(&format!("{API_PREFIX}/runs/{}", run.id)) {
@@ -767,7 +776,7 @@ pub(crate) struct ResearchRunPath {
             headers(("Location" = String, description = "URL of the run"))),
         (status = 401, body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`research-running`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), or `codex-unavailable` (the profile runs Codex, which cannot run yet)", body = Problem),
+        (status = 409, description = "`research-running`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no account of the run's agent is free)", body = Problem),
         (status = 422, description = "The question is not open or has no board with a repository", body = Problem),
         (status = 503, description = "The runner could not start it", body = Problem),
     )
@@ -802,7 +811,7 @@ pub(crate) struct PlanRunPath {
             headers(("Location" = String, description = "URL of the run"))),
         (status = 401, body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`plan-running`, `plan-claimed`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), or `codex-unavailable` (the profile runs Codex, which cannot run yet)", body = Problem),
+        (status = 409, description = "`plan-running`, `plan-claimed`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no account of the run's agent is free)", body = Problem),
         (status = 422, description = "The ticket cannot be planned now: its status, an open question, another run or no board with a repository", body = Problem),
         (status = 503, description = "The runner could not start it", body = Problem),
     )
@@ -863,7 +872,7 @@ pub(crate) struct WorkRunPath {
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person`: tokens and agents may not start work by hand", body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "`dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), `codex-unavailable` (the profile runs Codex, which cannot run yet), `work-folder-busy` or `work-start-conflict`", body = Problem),
+        (status = 409, description = "`dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no account of the run's agent is free), `work-folder-busy` or `work-start-conflict`", body = Problem),
         (status = 422, description = "`work-not-ready`: the ticket is not planned or lacks a plan, handbook or acceptance, or its board has no repository", body = Problem),
         (status = 503, description = "`work-start-failed`: the runner could not start it or the daemon shuts down", body = Problem),
     )
@@ -1105,7 +1114,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_codex_profile_starts_no_run_and_says_why() {
+    async fn a_codex_profile_records_a_codex_run_with_its_own_call() {
         let api = test_api().await;
         add_ticket(&api).await;
         let (_, view) = get(&api, "/api/v1/dispatcher/config").await;
@@ -1124,18 +1133,33 @@ mod tests {
         let body = json!({
             "kind": "work", "subjectKey": "arc-1", "prompt": "Go.", "cwd": cwd, "profile": "small"
         });
+        // a Codex run needs the home of a Codex account; none is free yet
         let (status, problem) = start(&api, &body).await;
         assert_eq!(
             (status, problem["code"].as_str()),
-            (409, Some("codex-unavailable"))
+            (409, Some("dispatch-no-account"))
         );
+        let (_, empty) = get(&api, "/api/v1/runs?ticketKey=ARC-0001").await;
+        assert_eq!(empty["items"], json!([]));
+        api.accounts
+            .create_of_kind("Codex", None, nullradix_domain::AccountKind::Codex, None)
+            .await
+            .unwrap();
+        // the test runner has no supervisor to start
+        let (status, problem) = start(&api, &body).await;
         assert_eq!(
-            problem["detail"],
-            "profile small runs Codex - Codex runs are not available yet"
+            (status, problem["code"].as_str()),
+            (503, Some("runner-failed"))
         );
-        // nothing was recorded as a failed Claude run
         let (_, list) = get(&api, "/api/v1/runs?ticketKey=ARC-0001").await;
-        assert_eq!(list["items"], json!([]));
+        assert_eq!(list["items"][0]["dispatch"]["profile"]["agent"], "codex");
+        let id = list["items"][0]["id"].as_str().unwrap();
+        let (_, detail) = get(&api, &format!("/api/v1/runs/{id}")).await;
+        assert_eq!(detail["args"][1], "exec");
+        // the prompt kept is the input the Codex run got, its forbidden commands included
+        let prompt = detail["prompt"].as_str().unwrap();
+        assert!(prompt.contains("Go."), "{prompt}");
+        assert!(prompt.contains("Never run these commands"), "{prompt}");
     }
 
     #[tokio::test]

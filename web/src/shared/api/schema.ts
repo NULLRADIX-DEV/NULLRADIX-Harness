@@ -8380,7 +8380,7 @@ export interface components {
             /** @description By spec. */
             items: components["schemas"]["SpecProgressDto"][];
         };
-        /** @description A Claude run to start from the dispatcher configuration; the scheduler uses the same use case. */
+        /** @description A run to start from the dispatcher configuration; the scheduler uses the same use case. */
         StartDispatchRunBody: {
             /** @description Absolute working directory on the daemon's machine. */
             cwd: string;
@@ -12079,7 +12079,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `codex-unavailable`: the profile runs Codex, which cannot run yet */
+            /** @description `dispatch-no-account`: no account of the run's agent is free */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12088,6 +12088,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `run-account-invalid`: the account is of another agent than the profile's */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -12096,7 +12097,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The runner could not start it */
+            /** @description The runner could not start it, or `codex-rules-unwritable`: the rules file of a Codex work or merge run cannot be written */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -17750,7 +17751,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `question-draft-running`: the board has a running question draft; `dispatch-no-account`: no Claude account is free; `codex-unavailable`: the profile runs Codex, which cannot run yet */
+            /** @description `question-draft-running`: the board has a running question draft; `dispatch-no-account`: no account of the run's agent is free */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17834,7 +17835,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `doc-changed`: the document no longer has `expectedHash`; `doc-revision-running`: the board has a running revision; `dispatch-no-account`: no Claude account is free; `codex-unavailable`: the profile runs Codex, which cannot run yet */
+            /** @description `doc-changed`: the document no longer has `expectedHash`; `doc-revision-running`: the board has a running revision; `dispatch-no-account`: no account of the run's agent is free */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18395,7 +18396,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `ticket-draft-running`: the board has a running draft; `dispatch-no-account`: no Claude account is free; `codex-unavailable`: the profile runs Codex, which cannot run yet */
+            /** @description `ticket-draft-running`: the board has a running draft; `dispatch-no-account`: no account of the run's agent is free */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19749,7 +19750,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `research-running`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), or `codex-unavailable` (the profile runs Codex, which cannot run yet) */
+            /** @description `research-running`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no account of the run's agent is free) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -23797,7 +23798,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), `codex-unavailable` (the profile runs Codex, which cannot run yet), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy` or `work-start-conflict` */
+            /** @description Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no account of the run's agent is free), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy` or `work-start-conflict` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -23924,7 +23925,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `plan-running`, `plan-claimed`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), or `codex-unavailable` (the profile runs Codex, which cannot run yet) */
+            /** @description `plan-running`, `plan-claimed`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no account of the run's agent is free) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -24925,7 +24926,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), `codex-unavailable` (the profile runs Codex, which cannot run yet), `work-folder-busy` or `work-start-conflict` */
+            /** @description `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no account of the run's agent is free), `work-folder-busy` or `work-start-conflict` */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use nullradix_domain::{
     ActorKind, DispatchOutcome, IdleReason, LabelOverrides, MergePhase, ProfileChoice,
-    ReportComment, Run, RunKind, RunStatus, RunTrigger, SystemMarker, TicketStatus, choose_profile,
-    codex_hold, escalate, failed_attempts, hold_files, label_overrides, merge_session_choice,
+    ReportComment, Run, RunAgent, RunKind, RunStatus, RunTrigger, SystemMarker, TicketStatus,
+    choose_profile, escalate, failed_attempts, hold_files, label_overrides, merge_session_choice,
     merge_session_limit, previous_attempts, run_agent, session_failed_note, session_started_note,
 };
 
@@ -202,7 +202,7 @@ impl MergeAll {
         detail: &TicketDetail,
         session: u32,
         context: &PassContext,
-    ) -> Result<(ProfileChoice, LabelOverrides, Chosen), AppError> {
+    ) -> Result<(ProfileChoice, LabelOverrides, RunAgent, Chosen), AppError> {
         let config = &context.config;
         let record = detail.view.ticket.record();
         let actor = self.parts.starter.actor().await?;
@@ -217,16 +217,10 @@ impl MergeAll {
         );
         let autopilot = config.autopilot_applies(&record.labels);
         let choice = merge_session_choice(config, base.clone(), session, autopilot);
-        if let Some(reason) = codex_hold(config, &choice.profile, &record.labels) {
-            return Err(crate::dispatch::control::codex_unavailable(reason));
-        }
+        let resolved = run_agent(config, &choice.profile, &record.labels);
         // a profile the session replaced takes no label override with it
         let overrides = if choice.profile == base.profile {
-            label_overrides(
-                config,
-                &record.labels,
-                run_agent(config, &choice.profile, &record.labels).agent,
-            )
+            label_overrides(config, &record.labels, resolved.agent)
         } else {
             LabelOverrides::default()
         };
@@ -243,10 +237,10 @@ impl MergeAll {
             .pick(&request, config, PickMode::Start)
             .await?
         {
-            AccountPick::Picked(chosen) => Ok((choice, overrides, chosen)),
+            AccountPick::Picked(chosen) => Ok((choice, overrides, resolved, chosen)),
             AccountPick::Waiting { reason, .. } => Err(AppError::unavailable(
                 "account-unavailable",
-                format!("no Claude account is free - {reason}"),
+                format!("no account is free - {reason}"),
             )),
         }
     }
@@ -289,7 +283,8 @@ impl MergeAll {
         let sessions = job.record().conflict_sessions + 1;
         let autopilot = config.autopilot_applies(&first.labels);
         let max = merge_session_limit(config);
-        let (choice, overrides, chosen) = self.pick_session(detail, sessions, context).await?;
+        let (choice, overrides, resolved, chosen) =
+            self.pick_session(detail, sessions, context).await?;
         let agent = config.work_agent(&key);
         let previous = (job.record().conflict_sessions > 0).then(|| {
             let lines: Vec<ReportComment<'_>> = detail
@@ -320,6 +315,7 @@ impl MergeAll {
                 cwd: PathBuf::from(&folder.path),
                 profile: Some(choice.profile.clone()),
                 overrides,
+                resolved: Some(resolved),
                 account: Some(chosen.account),
                 extra_tools: Vec::new(),
                 agent: Some(agent),

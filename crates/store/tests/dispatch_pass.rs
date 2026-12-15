@@ -61,7 +61,10 @@ use nullradix_app::tickets::{
     NewTicket, TicketPatch, TicketRead, TicketRepository, TicketScope, TicketService,
     TicketSnapshot, TicketWrite, WriteOptions,
 };
-use nullradix_app::usage::{AccountStatus, AccountUsage, UsageReason, UsageWindow};
+use nullradix_app::usage::{
+    AccountStatus, AccountUsage, CodexAccounts, CodexLoginRead, CodexUsage, UsageReason,
+    UsageWindow,
+};
 use nullradix_app::worktrees::{
     CreatedWorktree, EnsureWorktree, EnsuredWorktree, NewWorktree, RemoveWorktree, StartMode,
     WorktreeRemoval, WorktreeService,
@@ -1056,7 +1059,38 @@ impl Notifier for Notices {
     }
 }
 
+/// The rules files Codex runs got, as the daemon would write them to the Codex home.
+#[derive(Default)]
+struct Rules {
+    written: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl CodexAccounts for Rules {
+    async fn login(&self, _dir: Option<&nullradix_domain::ConfigDir>) -> CodexLoginRead {
+        CodexLoginRead::Missing
+    }
+
+    async fn limits(&self, _dir: Option<&nullradix_domain::ConfigDir>) -> Option<CodexUsage> {
+        None
+    }
+
+    fn folder(&self, _dir: Option<&nullradix_domain::ConfigDir>) -> String {
+        String::new()
+    }
+
+    async fn ensure_rules(
+        &self,
+        _dir: Option<&nullradix_domain::ConfigDir>,
+        content: &str,
+    ) -> Result<(), String> {
+        self.written.lock().unwrap().push(content.to_owned());
+        Ok(())
+    }
+}
+
 struct Fixture {
+    rules: Arc<Rules>,
     notices: Arc<Notices>,
     hook: Arc<Hooked>,
     clock: Arc<FakeClock>,
@@ -1232,15 +1266,19 @@ async fn fixture() -> Fixture {
         signal.clone(),
         std::time::Duration::from_millis(20),
     );
-    let dispatch = Arc::new(DispatchRuns::new(
-        runs.clone(),
-        config.clone(),
-        accounts.clone(),
-        store.clone(),
-        store.clone(),
-        machine.clone(),
-        "nullradix",
-    ));
+    let rules = Arc::new(Rules::default());
+    let dispatch = Arc::new(
+        DispatchRuns::new(
+            runs.clone(),
+            config.clone(),
+            accounts.clone(),
+            store.clone(),
+            store.clone(),
+            machine.clone(),
+            "nullradix",
+        )
+        .with_codex_accounts(rules.clone()),
+    );
     let memory = Arc::new(nullradix_app::memory::MemoryService::new(
         store.clone(),
         store.clone(),
@@ -1322,6 +1360,7 @@ async fn fixture() -> Fixture {
         drafts_dir: std::env::temp_dir(),
     });
     Fixture {
+        rules,
         notices,
         hook,
         clock,
@@ -11358,32 +11397,82 @@ fn make_codex(config: &mut nullradix_domain::DispatcherConfig, name: &str) {
     }
 }
 
-#[tokio::test]
-async fn an_agent_claude_label_does_not_lift_the_hold_on_a_codex_profile() {
-    let f = fixture().await;
-    f.enable().await;
-    f.configure(|config| make_codex(config, "medium")).await;
-    let key = f.ready("Labelled", &["auto", "agent:claude"]).await;
-    let report = f.dispatcher.pass.run().await;
-    assert!(report.started.is_empty(), "{report:?}");
-    assert!(report.errors.is_empty(), "{report:?}");
-    let record = f.record(&key).await;
-    assert_eq!(record.status, TicketStatus::Planned);
-    assert_eq!(record.assignee, None);
-    assert!(f.started_cwds().is_empty());
-    assert!(f.abort_bodies(&key).await.is_empty());
-    let row = f.status_row(&key).await;
-    assert!(row.contains("profile medium runs Codex"), "{row}");
+impl Fixture {
+    async fn codex_account(&self) -> Account {
+        self.accounts
+            .create_of_kind(
+                "Codex One",
+                None,
+                nullradix_domain::AccountKind::Codex,
+                None,
+            )
+            .await
+            .unwrap()
+    }
+
+    /// The last call the runner got, as its arguments and its input.
+    fn last_call(&self) -> (nullradix_app::runs::RunSpec, String) {
+        let spec = self.machine.specs.lock().unwrap().last().unwrap().clone();
+        let input = spec.stdin.clone().unwrap_or_default();
+        (spec, input)
+    }
+}
+
+fn sandbox_of(spec: &nullradix_app::runs::RunSpec) -> &str {
+    let at = spec.args.iter().position(|arg| arg == "-s").unwrap();
+    &spec.args[at + 1]
 }
 
 #[tokio::test]
-async fn a_ladder_lift_onto_a_codex_profile_says_why_and_counts_no_attempt() {
+async fn a_ticket_with_agent_codex_runs_with_a_codex_account_and_records_the_agent() {
+    let f = fixture().await;
+    f.enable().await;
+    let codex = f.codex_account().await;
+    let key = f.ready("Labelled", &["auto", "agent:codex"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [key.clone()], "{report:?}");
+    let (spec, input) = f.last_call();
+    assert_eq!(spec.agent, Some(nullradix_domain::AgentKind::Codex));
+    assert_eq!(spec.program, "codex");
+    assert_eq!(sandbox_of(&spec), "danger-full-access");
+    assert!(input.contains("Labelled"), "{input}");
+    assert_eq!(
+        spec.env.set.get("CODEX_HOME").map(String::as_str),
+        codex.config_dir().map(nullradix_domain::ConfigDir::as_str)
+    );
+    let runs = f.active_runs().await;
+    let dispatch = runs[0].dispatch().unwrap();
+    assert_eq!(dispatch.profile.agent, nullradix_domain::AgentKind::Codex);
+    assert_eq!(dispatch.account, Some(codex.id().as_uuid()));
+}
+
+#[tokio::test]
+async fn a_ticket_with_agent_codex_waits_without_a_codex_account_and_says_so() {
+    let f = fixture().await;
+    f.enable().await;
+    let key = f.ready("Labelled", &["auto", "agent:codex"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.started.is_empty(), "{report:?}");
+    assert!(f.machine.specs.lock().unwrap().is_empty());
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Planned);
+    assert_eq!(record.assignee, None);
+    let row = f.status_row(&key).await;
+    assert!(row.contains("no codex account"), "{row}");
+    let error = f.dispatcher.service.start_work(&key).await.unwrap_err();
+    assert_eq!(error.code(), "dispatch-no-account");
+    assert!(f.machine.specs.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_ladder_lift_onto_a_codex_profile_starts_with_a_codex_account() {
     let f = fixture().await;
     f.configure(|config| {
         config.enabled = true;
         config.max_attempts = 3;
     })
     .await;
+    f.codex_account().await;
     let key = f.ready("Build", &["auto"]).await;
     let report = f.dispatcher.pass.run().await;
     assert_eq!(report.started, [key.clone()]);
@@ -11391,58 +11480,52 @@ async fn a_ladder_lift_onto_a_codex_profile_says_why_and_counts_no_attempt() {
     // the second attempt climbs to large, which now runs Codex
     f.configure(|config| make_codex(config, "large")).await;
     let report = f.dispatcher.pass.run().await;
-    assert!(report.started.is_empty(), "{report:?}");
-    let idle = report.idle.unwrap_or_default();
-    assert!(idle.contains("profile large runs Codex"), "{idle}");
-    assert!(idle.contains(&key), "{idle}");
-    let row = f.status_row(&key).await;
-    assert!(row.contains("profile large runs Codex"), "{row}");
-    let record = f.record(&key).await;
-    assert_eq!(record.status, TicketStatus::Planned);
-    assert_eq!(record.assignee, None);
-    assert_eq!(f.machine.specs.lock().unwrap().len(), 1);
-    // only the timeout counted; the held start is no attempt
-    assert_eq!(f.abort_bodies(&key).await.len(), 1);
-    f.dispatcher.pass.run().await;
-    assert_eq!(f.abort_bodies(&key).await.len(), 1);
-    assert_eq!(f.machine.specs.lock().unwrap().len(), 1);
+    assert_eq!(report.started, [key.clone()], "{report:?}");
+    let (spec, _) = f.last_call();
+    assert_eq!(spec.agent, Some(nullradix_domain::AgentKind::Codex));
 }
 
 #[tokio::test]
-async fn a_manual_work_start_on_a_codex_profile_answers_codex_unavailable() {
-    let f = fixture().await;
-    f.configure(|config| make_codex(config, "medium")).await;
-    let key = f.ready("Build", &["auto"]).await;
-    let error = f.dispatcher.service.start_work(&key).await.unwrap_err();
-    assert_eq!(error.code(), "codex-unavailable");
-    let record = f.record(&key).await;
-    assert_eq!(record.status, TicketStatus::Planned);
-    assert_eq!(record.assignee, None);
-    assert!(f.machine.specs.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn a_merge_session_on_a_codex_profile_does_not_start() {
+async fn a_merge_session_on_a_codex_profile_runs_with_full_access() {
     let f = fixture().await;
     let key = f.finished_ticket().await;
     f.configure(|config| make_codex(config, "medium")).await;
+    f.codex_account().await;
     f.conflict_in(&["a.rs"]);
-    let started = f.machine.specs.lock().unwrap().len();
     f.dispatcher.pass.run().await;
-    assert_eq!(f.sessions_of(&key).await, 0);
-    assert_eq!(f.machine.specs.lock().unwrap().len(), started);
-    let record = f.record(&key).await;
-    assert_eq!(record.status, TicketStatus::Blocked);
-    let reason = record.blocked_reason.unwrap();
-    assert!(reason.contains("runs Codex"), "{reason}");
+    assert_eq!(f.sessions_of(&key).await, 1);
+    let (spec, _) = f.last_call();
+    assert_eq!(spec.agent, Some(nullradix_domain::AgentKind::Codex));
+    assert_eq!(sandbox_of(&spec), "danger-full-access");
 }
 
 #[tokio::test]
-async fn planning_on_a_codex_profile_is_refused_before_a_claim_or_a_worktree() {
+async fn planning_on_a_codex_profile_runs_read_only_and_asks_for_the_plan_as_its_final_message() {
+    let f = fixture().await;
+    f.configure(|config| make_codex(config, "medium")).await;
+    f.codex_account().await;
+    let key = f.unplanned("Plan me", None).await;
+    f.dispatcher.service.start_planning(&key).await.unwrap();
+    let (spec, input) = f.last_call();
+    assert_eq!(spec.agent, Some(nullradix_domain::AgentKind::Codex));
+    assert_eq!(sandbox_of(&spec), "read-only");
+    assert!(input.contains("final answer as one JSON object"), "{input}");
+    assert!(
+        input.contains("You cannot run nullradix commands"),
+        "{input}"
+    );
+    // the ticket comes with the instruction, as the run cannot read it
+    assert!(input.contains("Material of ticket"), "{input}");
+    assert!(input.contains("Plan me"), "{input}");
+    assert!(!input.contains("--file -"), "{input}");
+}
+
+#[tokio::test]
+async fn planning_on_a_codex_profile_without_a_codex_account_is_refused_before_a_claim() {
     let f = fixture().await;
     f.configure(|config| make_codex(config, "medium")).await;
     let key = f.unplanned("Plan me", None).await;
-    assert_eq!(f.plan_error(&key).await, "codex-unavailable");
+    assert_eq!(f.plan_error(&key).await, "dispatch-no-account");
     assert_eq!(f.record(&key).await.planning_claim, None);
     assert!(f.detached.created.lock().unwrap().is_empty());
     assert!(f.machine.specs.lock().unwrap().is_empty());
@@ -11450,14 +11533,182 @@ async fn planning_on_a_codex_profile_is_refused_before_a_claim_or_a_worktree() {
 }
 
 #[tokio::test]
-async fn research_on_a_codex_profile_is_refused_before_a_worktree() {
+async fn research_on_a_codex_profile_runs_read_only() {
     let f = fixture().await;
     f.configure(|config| make_codex(config, "medium")).await;
+    f.codex_account().await;
     let key = f.open_question("Which database?").await;
-    assert_eq!(f.error_code(&key).await, "codex-unavailable");
-    assert!(f.detached.created.lock().unwrap().is_empty());
-    assert!(f.machine.specs.lock().unwrap().is_empty());
-    assert!(f.research_runs(&key).await.is_empty());
+    f.dispatcher.service.start_research(&key).await.unwrap();
+    let (spec, input) = f.last_call();
+    assert_eq!(spec.agent, Some(nullradix_domain::AgentKind::Codex));
+    assert_eq!(sandbox_of(&spec), "read-only");
+    assert!(input.contains("final answer as one JSON object"), "{input}");
+    assert!(input.contains("Material of question"), "{input}");
+    assert!(input.contains("Which database?"), "{input}");
+    assert!(input.contains("\"options\""), "{input}");
+}
+
+/// The lines a Codex run prints when its last message is `message`.
+fn codex_output(message: &str) -> Vec<String> {
+    let event = |value: serde_json::Value| value.to_string();
+    vec![
+        event(serde_json::json!({"type": "thread.started", "thread_id": "t1"})),
+        event(serde_json::json!({"type": "turn.started"})),
+        event(serde_json::json!({
+            "type": "item.completed",
+            "item": {"id": "i0", "type": "agent_message", "text": message}
+        })),
+        event(serde_json::json!({
+            "type": "turn.completed",
+            "usage": {"input_tokens": 10, "cached_input_tokens": 0, "output_tokens": 5}
+        })),
+    ]
+}
+
+#[tokio::test]
+async fn a_codex_plan_run_stores_the_plan_of_its_final_message() {
+    let f = fixture().await;
+    f.configure(|config| make_codex(config, "medium")).await;
+    f.codex_account().await;
+    let key = f.unplanned("Plan me", None).await;
+    f.dispatcher.service.start_planning(&key).await.unwrap();
+    let run = f.latest_run(&key).await.id();
+    let message = "{\"plan\": \"Do it in two steps.\", \"handbook\": \"cargo test\", \"diagram\": \"graph TD\"}";
+    f.print(run, &codex_output(message));
+    f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(
+        f.outcome(run).await,
+        Some(DispatchOutcome::Planned),
+        "{report:?}"
+    );
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Planned);
+    assert_eq!(record.plan, "Do it in two steps.");
+    assert_eq!(record.handbook, "cargo test");
+    assert_eq!(
+        record.planned.as_ref().map(|(by, _)| by.as_str()),
+        Some(AGENT_P1)
+    );
+    assert!(f.marked(&key, SystemMarker::PlanEmpty).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_codex_plan_run_with_an_invalid_final_message_ends_without_a_plan_and_says_why() {
+    let f = fixture().await;
+    f.configure(|config| make_codex(config, "medium")).await;
+    f.codex_account().await;
+    let key = f.unplanned("Plan me", None).await;
+    f.dispatcher.service.start_planning(&key).await.unwrap();
+    let run = f.latest_run(&key).await.id();
+    f.print(run, &codex_output("I looked around but have no plan yet."));
+    f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.outcome(run).await, Some(DispatchOutcome::Other));
+    let bodies = f.marked(&key, SystemMarker::PlanEmpty).await;
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert!(
+        bodies[0].starts_with("[dispatch] plan-empty: the final message holds no JSON object"),
+        "{bodies:?}"
+    );
+    assert_eq!(f.record(&key).await.plan, "");
+}
+
+#[tokio::test]
+async fn a_codex_plan_run_with_an_empty_plan_object_is_refused_with_the_reason_of_the_write() {
+    let f = fixture().await;
+    f.configure(|config| make_codex(config, "medium")).await;
+    f.codex_account().await;
+    let key = f.unplanned("Plan me", None).await;
+    f.dispatcher.service.start_planning(&key).await.unwrap();
+    let run = f.latest_run(&key).await.id();
+    f.print(run, &codex_output("{}"));
+    f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    f.dispatcher.pass.run().await;
+    let bodies = f.marked(&key, SystemMarker::PlanEmpty).await;
+    assert!(
+        bodies[0].starts_with("[dispatch] plan-empty: the plan was refused: give at least a plan"),
+        "{bodies:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_codex_research_run_stores_the_research_of_its_final_message() {
+    let f = fixture().await;
+    f.configure(|config| make_codex(config, "medium")).await;
+    f.codex_account().await;
+    let key = f.open_question("Which database?").await;
+    f.dispatcher.service.start_research(&key).await.unwrap();
+    let run = f.latest_run(&key).await.id();
+    let message = "{\"context\": \"Today.\", \"options\": [{\"title\": \"A\", \"text\": \"x\", \"recommended\": true}, {\"title\": \"B\", \"text\": \"y\"}]}";
+    f.print(run, &codex_output(message));
+    f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(
+        f.outcome(run).await,
+        Some(DispatchOutcome::Research),
+        "{report:?}"
+    );
+    let detail = f.questions.get(&key).await.unwrap();
+    assert_eq!(detail.research.len(), 1);
+    assert_eq!(detail.research[0].options.len(), 2);
+    assert!(detail.comments.is_empty());
+}
+
+#[tokio::test]
+async fn a_codex_research_run_with_an_invalid_final_message_ends_without_research_and_says_why() {
+    let f = fixture().await;
+    f.configure(|config| make_codex(config, "medium")).await;
+    f.codex_account().await;
+    let key = f.open_question("Which database?").await;
+    f.dispatcher.service.start_research(&key).await.unwrap();
+    let run = f.latest_run(&key).await.id();
+    f.print(run, &codex_output("{\"context\": 5}"));
+    f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.outcome(run).await, Some(DispatchOutcome::Other));
+    let detail = f.questions.get(&key).await.unwrap();
+    assert!(detail.research.is_empty());
+    let body = detail.comments[0].comment.record().body.as_str();
+    assert!(
+        body.starts_with("[dispatch] research-empty: the final message is not a research"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_codex_work_run_names_the_forbidden_commands_and_gets_its_rules_file() {
+    let f = fixture().await;
+    f.configure(|config| make_codex(config, "medium")).await;
+    f.codex_account().await;
+    f.enable().await;
+    let key = f.ready("Labelled", &["auto", "agent:codex"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [key], "{report:?}");
+    let (spec, input) = f.last_call();
+    assert_eq!(sandbox_of(&spec), "danger-full-access");
+    for needle in [
+        "Never run these commands",
+        "nullradix run,",
+        "nullradix ticket merge",
+        "--profile",
+    ] {
+        assert!(input.contains(needle), "{needle}");
+    }
+    let written = f.rules.written.lock().unwrap().clone();
+    assert_eq!(written.len(), 1, "{written:?}");
+    assert!(written[0].contains("decision=\"forbidden\""));
+    assert!(written[0].contains("\"ticket\", \"merge\""));
+}
+
+#[tokio::test]
+async fn a_codex_plan_run_writes_no_rules_file() {
+    let f = fixture().await;
+    f.configure(|config| make_codex(config, "medium")).await;
+    f.codex_account().await;
+    let key = f.unplanned("Plan me", None).await;
+    f.dispatcher.service.start_planning(&key).await.unwrap();
+    assert!(f.rules.written.lock().unwrap().is_empty());
 }
 
 impl Fixture {
@@ -11694,7 +11945,7 @@ async fn only_auto_tickets_are_estimated_by_the_pass() {
 }
 
 #[tokio::test]
-async fn a_codex_estimator_starts_nothing_and_says_why() {
+async fn a_codex_estimator_without_a_codex_account_starts_nothing_and_says_why() {
     let f = fixture().await;
     f.estimator(|settings| {
         settings.enabled = true;
@@ -11705,7 +11956,7 @@ async fn a_codex_estimator_starts_nothing_and_says_why() {
     .await;
     let key = f.ready("Auto", &["auto"]).await;
     let error = f.dispatcher.service.start_estimate(&key).await.unwrap_err();
-    assert_eq!(error.code(), "codex-unavailable", "{}", error.message());
+    assert_eq!(error.code(), "dispatch-no-account", "{}", error.message());
     f.enable().await;
     let report = f.dispatcher.pass.run().await;
     assert!(report.errors.is_empty(), "{report:?}");

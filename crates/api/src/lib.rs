@@ -1444,12 +1444,47 @@ pub(crate) mod tests {
         ))
     }
 
+    /// Codex homes that always hold a login and no limits.
+    struct LoggedInCodex;
+
+    #[async_trait::async_trait]
+    impl nullradix_app::usage::CodexAccounts for LoggedInCodex {
+        async fn login(
+            &self,
+            _dir: Option<&nullradix_domain::ConfigDir>,
+        ) -> nullradix_app::usage::CodexLoginRead {
+            nullradix_app::usage::CodexLoginRead::Found(nullradix_app::usage::CodexLogin {
+                email: None,
+                plan: None,
+                updated_at: None,
+            })
+        }
+
+        async fn ensure_rules(
+            &self,
+            _dir: Option<&nullradix_domain::ConfigDir>,
+            _content: &str,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        async fn limits(
+            &self,
+            _dir: Option<&nullradix_domain::ConfigDir>,
+        ) -> Option<nullradix_app::usage::CodexUsage> {
+            None
+        }
+
+        fn folder(&self, _dir: Option<&nullradix_domain::ConfigDir>) -> String {
+            String::new()
+        }
+    }
+
     fn test_usage(claude: &Arc<FakeClaude>) -> Arc<UsageService> {
-        Arc::new(UsageService::new(
-            claude.clone(),
-            claude.clone(),
-            Arc::new(SystemClock),
-        ))
+        Arc::new(
+            UsageService::new(claude.clone(), claude.clone(), Arc::new(SystemClock))
+                .with_codex(Arc::new(LoggedInCodex)),
+        )
     }
 
     fn test_accounts(
@@ -1627,15 +1662,18 @@ pub(crate) mod tests {
             Arc::new(UuidV7Generator),
             signal.clone(),
         ));
-        let dispatch_runs = Arc::new(DispatchRuns::new(
-            runs.clone(),
-            dispatcher_config.clone(),
-            accounts.clone(),
-            store.clone(),
-            store.clone(),
-            runner.clone(),
-            "nullradix",
-        ));
+        let dispatch_runs = Arc::new(
+            DispatchRuns::new(
+                runs.clone(),
+                dispatcher_config.clone(),
+                accounts.clone(),
+                store.clone(),
+                store.clone(),
+                runner.clone(),
+                "nullradix",
+            )
+            .with_codex_accounts(Arc::new(LoggedInCodex)),
+        );
         let (sessions, favorites) = session_services(&store, &runners, &signal);
         let index_requests = Arc::new(IndexRequestLog::default());
         // a loaded machine must not make a session start give up on its code map hint

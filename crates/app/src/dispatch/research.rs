@@ -6,19 +6,22 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    AUTOPILOT_PREFIX, AbortCategory, Board, DispatchOutcome, DispatcherConfig, Id, IdleReason,
-    LabelOverrides, ProfileChoice, ProfileReason, Project, QuestionKey, QuestionOption,
-    QuestionRecord, QuestionState, RESEARCH_AGENT_PREFIX, Run, RunKind, RunStatus, RunTrigger,
-    SystemMarker, TicketRecord, TicketStatus, Timestamp, escalate, idle_reason,
+    AUTOPILOT_PREFIX, AbortCategory, AgentKind, Board, DispatchOutcome, DispatcherConfig, Id,
+    IdleReason, LabelOverrides, ProfileChoice, ProfileReason, Project, QuestionKey, QuestionOption,
+    QuestionRecord, QuestionState, RESEARCH_AGENT_PREFIX, Run, RunAgent, RunKind, RunStatus,
+    RunTrigger, SystemMarker, TicketRecord, TicketStatus, Timestamp, escalate, idle_reason,
+    run_agent,
 };
 use parking_lot::Mutex;
 use uuid::Uuid;
 
 use super::accounts::{AccountPick, AccountPicker, AccountRequest, Chosen, PickMode};
+use super::answer_runs::final_text;
 use super::detached::{
     DetachedCreate, DetachedCreated, DetachedPurpose, DetachedRemove, DetachedRemoved,
     DetachedWorktreePort, detached_busy, detached_root,
 };
+use super::final_result::research_of;
 use super::local_time::LocalTime;
 use super::log::{DispatchLog, LogLevel};
 use super::outcome::never_spawned;
@@ -28,6 +31,7 @@ use super::runs::{DispatchRuns, StartDispatchRun};
 use super::start::TicketStarter;
 use super::state::DispatcherStateService;
 use super::tracking::{AutoRunRepository, TrackKind, Tracked};
+use crate::authors::Author;
 use crate::boards::BoardRepository;
 use crate::budgets::{BudgetHolds, BudgetService};
 use crate::comments::CommentService;
@@ -320,14 +324,14 @@ impl ResearchRuns {
             .await?
             .ok_or_else(|| no_repo(&record.key))?;
         let choice = Self::choice(config, attempt);
-        // before any pick or worktree: every retry would repeat their side effects
-        if let Some(reason) = nullradix_domain::codex_hold(config, &choice.profile, &[]) {
-            return Err(super::control::codex_unavailable(reason));
-        }
         let chosen = match self
             .parts
             .accounts
-            .pick(&AccountRequest::default(), config, PickMode::Start)
+            .pick(
+                &AccountRequest::for_profile(config, &choice.profile),
+                config,
+                PickMode::Start,
+            )
             .await?
         {
             AccountPick::Picked(chosen) => chosen,
@@ -335,7 +339,10 @@ impl ResearchRuns {
                 return Err(super::control::no_account_free(reason));
             }
         };
-        let (run, path) = self.launch(&text, &root, trigger, &choice, &chosen).await?;
+        let resolved = run_agent(config, &choice.profile, &[]);
+        let (run, path) = self
+            .launch(&text, &root, trigger, &choice, &chosen, resolved)
+            .await?;
         self.parts.accounts.record_start(run.id(), &chosen).await;
         self.note_start(record.id.as_uuid(), &text, trigger, &choice, &path, &run)
             .await;
@@ -350,6 +357,7 @@ impl ResearchRuns {
         trigger: ResearchTrigger,
         choice: &ProfileChoice,
         chosen: &Chosen,
+        resolved: RunAgent,
     ) -> Result<(Run, String), AppError> {
         let created = self
             .parts
@@ -367,7 +375,7 @@ impl ResearchRuns {
                 return Err(detached_busy(DetachedPurpose::Research, &path));
             }
         };
-        let started = match self.parts.prompts.research_prompt(text).await {
+        let started = match self.prompt(text, resolved.agent).await {
             Ok(prompt) => {
                 self.parts
                     .dispatch
@@ -385,6 +393,7 @@ impl ResearchRuns {
                         extra_tools: Vec::new(),
                         agent: Some(format!("{RESEARCH_AGENT_PREFIX}{text}")),
                         overrides: LabelOverrides::default(),
+                        resolved: Some(resolved),
                     })
                     .await
             }
@@ -397,6 +406,74 @@ impl ResearchRuns {
                 Err(error)
             }
         }
+    }
+
+    /// The instruction of the run; a Codex run reads the question in it, as it cannot ask for it.
+    async fn prompt(&self, key: &str, agent: AgentKind) -> Result<String, AppError> {
+        let prompt = self.parts.prompts.research_prompt(key).await?;
+        if agent != AgentKind::Codex {
+            return Ok(prompt);
+        }
+        let material = self.parts.prompts.research_material(key).await?;
+        Ok(format!("{prompt}\n\n{material}"))
+    }
+
+    /// A Codex run saves its research from its final message; the reason it could not, if any.
+    async fn save_final(
+        &self,
+        run: &Run,
+        key: &str,
+        agent: &str,
+        since: Timestamp,
+    ) -> Option<String> {
+        let dispatch = run.dispatch()?;
+        let ended_well = run.result().is_none_or(|result| result.abort.is_none())
+            && run.status() != RunStatus::Cancelled;
+        if dispatch.profile.agent != AgentKind::Codex || never_spawned(run) || !ended_well {
+            return None;
+        }
+        // a run that did not succeed has no final message to read; its own error is the reason
+        if run.status() != RunStatus::Succeeded {
+            return Some(run.error().unwrap_or("the run did not succeed").to_owned());
+        }
+        self.write_final(run, key, agent, since).await.err()
+    }
+
+    async fn write_final(
+        &self,
+        run: &Run,
+        key: &str,
+        agent: &str,
+        since: Timestamp,
+    ) -> Result<(), String> {
+        let message = |error: AppError| error.message().to_owned();
+        if self
+            .parts
+            .questions
+            .researched_by(key, agent, since)
+            .await
+            .map_err(message)?
+        {
+            return Ok(());
+        }
+        let text = final_text(&self.parts.runs, run.id(), Some(AgentKind::Codex))
+            .await
+            .map_err(message)?
+            .map_err(|failure| failure.message)?;
+        let research = research_of(&text)?;
+        let person = self.parts.starter.actor().await.map_err(message)?;
+        let session = run.id().to_string();
+        let author = Author {
+            by_person: false,
+            name: Some(agent),
+            session: Some(&session),
+        };
+        self.parts
+            .questions
+            .add_research(key, &research, author, true, person)
+            .await
+            .map_err(|error| format!("the research was refused: {}", error.message()))?;
+        Ok(())
     }
 
     /// Counts the start and writes it to the log; neither may undo a started run.
@@ -526,6 +603,7 @@ impl ResearchRuns {
         let agent = agent.map_or_else(|| format!("{RESEARCH_AGENT_PREFIX}{key}"), str::to_owned);
         let started = run.started_at().unwrap_or_else(|| run.created_at());
         let since = Timestamp::from_millis(started.as_millis().saturating_sub(CLOCK_SKEW_MS));
+        let failure = self.save_final(run, key, &agent, since).await;
         if self
             .parts
             .questions
@@ -582,7 +660,7 @@ impl ResearchRuns {
                 return Ok(outcome_of(kind));
             }
         }
-        let why = why_empty(run);
+        let why = failure.unwrap_or_else(|| why_empty(run));
         let body = format!(
             "[dispatch] research-empty: {why}.\nNo automatic retry - \"Research\" on the question starts a new one.\n\nRun: {}",
             run.id()
@@ -988,13 +1066,8 @@ impl ResearchRuns {
             }
             // a held project leaves its question for later and the others go on
             Err(error) if error.code() == "budget-reached" => Ok(None),
-            // a busy account, a pause or a Codex hold ends the round without blaming anything
-            Err(error)
-                if matches!(
-                    error.code(),
-                    "dispatch-paused" | "dispatch-no-account" | "codex-unavailable"
-                ) =>
-            {
+            // a busy account or a pause ends the round without blaming anything
+            Err(error) if matches!(error.code(), "dispatch-paused" | "dispatch-no-account") => {
                 Err(error)
             }
             Err(error) => {

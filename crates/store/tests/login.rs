@@ -10,7 +10,9 @@ use nullradix_app::login::{
     LoginProcess, LoginRunner, LoginService, LoginSpec, LoginState, LoginStatus,
 };
 use nullradix_app::secrets::testing::memory_vault;
-use nullradix_app::usage::{ClaudeLogins, CodexAccounts, CodexLogin, CodexUsage, LoginRead};
+use nullradix_app::usage::{
+    ClaudeLogins, CodexAccounts, CodexLogin, CodexLoginRead, CodexUsage, LoginRead,
+};
 use nullradix_app::{AppError, ChangeSignal, ErrorKind, SystemClock, UuidV7Generator};
 use nullradix_domain::{Account, AccountKind, AccountSlug, ConfigDir};
 use nullradix_store::Store;
@@ -124,8 +126,16 @@ struct CodexFiles(Mutex<Option<CodexLogin>>);
 
 #[async_trait]
 impl CodexAccounts for CodexFiles {
-    async fn login(&self, _dir: Option<&ConfigDir>) -> Option<CodexLogin> {
-        self.0.lock().unwrap().clone()
+    async fn login(&self, _dir: Option<&ConfigDir>) -> CodexLoginRead {
+        self.0
+            .lock()
+            .unwrap()
+            .clone()
+            .map_or(CodexLoginRead::Missing, CodexLoginRead::Found)
+    }
+
+    async fn ensure_rules(&self, _dir: Option<&ConfigDir>, _content: &str) -> Result<(), String> {
+        Ok(())
     }
 
     async fn limits(&self, _dir: Option<&ConfigDir>) -> Option<CodexUsage> {

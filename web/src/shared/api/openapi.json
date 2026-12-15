@@ -3419,7 +3419,7 @@
             }
           },
           "409": {
-            "description": "`codex-unavailable`: the profile runs Codex, which cannot run yet",
+            "description": "`dispatch-no-account`: no account of the run's agent is free",
             "content": {
               "application/json": {
                 "schema": {
@@ -3429,6 +3429,7 @@
             }
           },
           "422": {
+            "description": "`run-account-invalid`: the account is of another agent than the profile's",
             "content": {
               "application/json": {
                 "schema": {
@@ -3438,7 +3439,7 @@
             }
           },
           "503": {
-            "description": "The runner could not start it",
+            "description": "The runner could not start it, or `codex-rules-unwritable`: the rules file of a Codex work or merge run cannot be written",
             "content": {
               "application/json": {
                 "schema": {
@@ -10826,7 +10827,7 @@
             }
           },
           "409": {
-            "description": "`question-draft-running`: the board has a running question draft; `dispatch-no-account`: no Claude account is free; `codex-unavailable`: the profile runs Codex, which cannot run yet",
+            "description": "`question-draft-running`: the board has a running question draft; `dispatch-no-account`: no account of the run's agent is free",
             "content": {
               "application/json": {
                 "schema": {
@@ -10945,7 +10946,7 @@
             }
           },
           "409": {
-            "description": "`doc-changed`: the document no longer has `expectedHash`; `doc-revision-running`: the board has a running revision; `dispatch-no-account`: no Claude account is free; `codex-unavailable`: the profile runs Codex, which cannot run yet",
+            "description": "`doc-changed`: the document no longer has `expectedHash`; `doc-revision-running`: the board has a running revision; `dispatch-no-account`: no account of the run's agent is free",
             "content": {
               "application/json": {
                 "schema": {
@@ -11759,7 +11760,7 @@
             }
           },
           "409": {
-            "description": "`ticket-draft-running`: the board has a running draft; `dispatch-no-account`: no Claude account is free; `codex-unavailable`: the profile runs Codex, which cannot run yet",
+            "description": "`ticket-draft-running`: the board has a running draft; `dispatch-no-account`: no account of the run's agent is free",
             "content": {
               "application/json": {
                 "schema": {
@@ -13580,7 +13581,7 @@
             }
           },
           "409": {
-            "description": "`research-running`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), or `codex-unavailable` (the profile runs Codex, which cannot run yet)",
+            "description": "`research-running`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no account of the run's agent is free)",
             "content": {
               "application/json": {
                 "schema": {
@@ -18878,7 +18879,7 @@
             }
           },
           "409": {
-            "description": "Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), `codex-unavailable` (the profile runs Codex, which cannot run yet), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy` or `work-start-conflict`",
+            "description": "Stale version (`version-conflict`), or from a person moving into In Planning or In Progress: `ticket-run-under-way`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no account of the run's agent is free), `plan-running`, `plan-claimed`, `plan-worktree-busy`, `work-folder-busy` or `work-start-conflict`",
             "content": {
               "application/json": {
                 "schema": {
@@ -19042,7 +19043,7 @@
             }
           },
           "409": {
-            "description": "`plan-running`, `plan-claimed`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), or `codex-unavailable` (the profile runs Codex, which cannot run yet)",
+            "description": "`plan-running`, `plan-claimed`, `dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no account of the run's agent is free)",
             "content": {
               "application/json": {
                 "schema": {
@@ -20363,7 +20364,7 @@
             }
           },
           "409": {
-            "description": "`dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no Claude account is free), `codex-unavailable` (the profile runs Codex, which cannot run yet), `work-folder-busy` or `work-start-conflict`",
+            "description": "`dispatch-paused` (the dispatcher is paused), `budget-reached` (a budget over all runs or of the project is reached), `dispatch-no-account` (no account of the run's agent is free), `work-folder-busy` or `work-start-conflict`",
             "content": {
               "application/json": {
                 "schema": {
@@ -34546,7 +34547,7 @@
       },
       "StartDispatchRunBody": {
         "type": "object",
-        "description": "A Claude run to start from the dispatcher configuration; the scheduler uses the same use case.",
+        "description": "A run to start from the dispatcher configuration; the scheduler uses the same use case.",
         "required": [
           "kind",
           "subjectKey",

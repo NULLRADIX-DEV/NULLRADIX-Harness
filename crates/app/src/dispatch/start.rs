@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use nullradix_domain::{
     Actor, ActorKind, ActorName, DispatcherConfig, Id, LabelOverrides, NotReady, ProfileChoice,
-    ReadinessMode, Run, RunKind, RunTrigger, SETUP_REASON, SetupState, StartText, SystemMarker,
-    TicketKey, TicketRecord, TicketStatus, Timestamp, Version, choose_profile, codex_hold,
-    escalate, failed_attempts, label_overrides, run_agent, start_comment,
+    ReadinessMode, Run, RunAgent, RunKind, RunTrigger, SETUP_REASON, SetupState, StartText,
+    SystemMarker, TicketKey, TicketStatus, Timestamp, Version, choose_profile, escalate,
+    failed_attempts, label_overrides, run_agent, start_comment,
 };
 use parking_lot::Mutex;
 use tokio::sync::OnceCell;
@@ -62,8 +62,6 @@ pub enum StartOutcome {
     WaitsForAccount(String),
     /// A budget of the ticket's project is reached; the text names it.
     BudgetReached(String),
-    /// The ladder lifted the ticket onto a Codex profile, which cannot start yet.
-    CodexHeld(String),
     /// Starting failed after the ticket was claimed, and it was given back.
     Failed(String),
 }
@@ -83,6 +81,8 @@ struct Picked {
     account: Chosen,
     request: AccountRequest,
     overrides: LabelOverrides,
+    /// The agent of the run with the model and effort that fit it.
+    resolved: RunAgent,
     /// Who started the run.
     trigger: RunTrigger,
 }
@@ -122,8 +122,6 @@ pub struct TicketStarter {
     pub(super) launching: Mutex<HashMap<String, Launching>>,
     /// Tickets whose run could not be started: the version they were given back at and until when.
     held: Mutex<HashMap<String, (Version, Timestamp)>>,
-    /// Tickets the ladder lifted onto a Codex profile: the version and the reason.
-    codex_held: Mutex<HashMap<String, (Version, String)>>,
     /// Stops the setups and checks running in the background.
     pub(super) cancel: CancellationToken,
 }
@@ -158,29 +156,6 @@ pub struct StarterParts {
 pub(super) fn same_folder(left: &str, right: &str) -> bool {
     let plain = |text: &str| text.replace('\\', "/").trim_end_matches('/').to_owned();
     plain(left) == plain(right)
-}
-
-/// The outcome of a start that a reached budget or a Codex profile holds back.
-fn held_start(reason: &NotReady) -> Option<StartOutcome> {
-    match reason {
-        NotReady::BudgetReached(text) => Some(StartOutcome::BudgetReached(text.clone())),
-        NotReady::CodexUnavailable(text) => Some(StartOutcome::CodexHeld(text.clone())),
-        _ => None,
-    }
-}
-
-/// The profile after the ladder; the ladder may lift a ticket to a Codex profile, which waits.
-fn lifted_choice(
-    config: &DispatcherConfig,
-    record: &TicketRecord,
-    attempt: usize,
-) -> Result<ProfileChoice, String> {
-    let base = choose_profile(config, &record.labels, record.priority, &record.plan);
-    let choice = escalate(config, base, attempt);
-    match codex_hold(config, &choice.profile, &record.labels) {
-        Some(reason) => Err(reason),
-        None => Ok(choice),
-    }
 }
 
 fn tail(text: &str, limit: usize) -> String {
@@ -219,7 +194,6 @@ impl TicketStarter {
             actor: OnceCell::new(),
             launching: Mutex::default(),
             held: Mutex::default(),
-            codex_held: Mutex::default(),
             cancel: CancellationToken::new(),
         })
     }
@@ -246,29 +220,6 @@ impl TicketStarter {
         self.held
             .lock()
             .insert(key.to_owned(), (version, Timestamp::from_millis(until)));
-    }
-
-    /// Why the ladder holds the ticket at this version, if the last start found it on Codex.
-    pub(super) fn codex_held(&self, key: &str, version: Version) -> Option<String> {
-        let held = self.codex_held.lock();
-        held.get(key)
-            .filter(|(at, _)| *at == version)
-            .map(|(_, reason)| reason.clone())
-    }
-
-    /// Notes a hold of the ladder for the status until the ticket changes; a start clears it.
-    fn remember_codex(
-        &self,
-        key: &str,
-        version: Version,
-        lifted: Result<ProfileChoice, String>,
-    ) -> Result<ProfileChoice, String> {
-        let mut held = self.codex_held.lock();
-        match &lifted {
-            Ok(_) => held.remove(key),
-            Err(reason) => held.insert(key.to_owned(), (version, reason.clone())),
-        };
-        lifted
     }
 
     /// Why a fresh candidate is not taken now, if it is not.
@@ -422,8 +373,8 @@ impl TicketStarter {
                 String::from("no longer planned")
             }));
         };
-        if let Some(held) = fresh.not_ready.as_ref().and_then(held_start) {
-            return Ok(held);
+        if let Some(NotReady::BudgetReached(reason)) = &fresh.not_ready {
+            return Ok(StartOutcome::BudgetReached(reason.clone()));
         }
         if let Some(reason) = self.not_to_start(&fresh, mode) {
             return Ok(StartOutcome::NotReady(reason));
@@ -446,13 +397,13 @@ impl TicketStarter {
             comments.iter().map(|line| line.comment.record()),
             actor.id(),
         );
-        let lifted = lifted_choice(config, record, earlier + 1);
-        let mut choice = match self.remember_codex(&text, record.version, lifted) {
-            Ok(choice) => choice,
-            Err(reason) => return Ok(StartOutcome::CodexHeld(reason)),
-        };
-        let agent = run_agent(config, &choice.profile, &record.labels).agent;
-        let overrides = label_overrides(config, &record.labels, agent);
+        let mut choice = escalate(
+            config,
+            choose_profile(config, &record.labels, record.priority, &record.plan),
+            earlier + 1,
+        );
+        let resolved = run_agent(config, &choice.profile, &record.labels);
+        let overrides = label_overrides(config, &record.labels, resolved.agent);
         choice.why.push_str(&overrides.note());
         // the account is chosen before the claim: with none free the ticket waits unclaimed
         let mut request = AccountRequest::for_ticket(config, &choice, &record.labels);
@@ -477,6 +428,7 @@ impl TicketStarter {
             account,
             request,
             overrides,
+            resolved,
             trigger,
         };
         let agent = config.work_agent(&text);
@@ -519,8 +471,7 @@ impl TicketStarter {
         config: &DispatcherConfig,
         error: &AppError,
     ) {
-        // a profile switched to Codex since the snapshot is a hold, no failed attempt
-        if !crate::runs::is_start_failure(error) && error.code() != "codex-unavailable" {
+        if !crate::runs::is_start_failure(error) {
             self.count_failed_start(key, agent, config, error.message())
                 .await;
         }
@@ -913,6 +864,7 @@ impl TicketStarter {
                 cwd: PathBuf::from(&launch.cwd),
                 profile: Some(launch.picked.choice.profile.clone()),
                 overrides: launch.picked.overrides.clone(),
+                resolved: Some(launch.picked.resolved.clone()),
                 account: Some(account.account),
                 extra_tools: Vec::new(),
                 agent: Some(launch.agent.clone()),

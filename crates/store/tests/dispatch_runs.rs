@@ -15,6 +15,7 @@ use async_trait::async_trait;
 use nullradix_app::accounts::{AccountFolders, AccountService};
 use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::commits::{CommitRequest, CommitsRead};
+use nullradix_app::dispatch::codex_stream::CodexStream;
 use nullradix_app::dispatch::runs::{DispatchRuns, RunFilesPort, RunSubject, StartDispatchRun};
 use nullradix_app::dispatch::stream::{ClaudeStream, Pipe};
 use nullradix_app::dispatcher_config::DispatcherConfigService;
@@ -31,13 +32,14 @@ use nullradix_app::session_detail::{
     TranscriptSource, TranscriptSummary,
 };
 use nullradix_app::tickets::{NewTicket, TicketService, WriteOptions};
+use nullradix_app::usage::{CodexAccounts, CodexLoginRead, CodexUsage};
 use nullradix_app::worktrees::{
     CreatedWorktree, EnsureWorktree, EnsuredWorktree, NewWorktree, RemoveWorktree, WorktreeRemoval,
 };
 use nullradix_app::{AppError, ChangeSignal, SystemClock, UuidV7Generator};
 use nullradix_domain::{
-    AbortCategory, AccountSlug, AgentKind, CheckReport, CheckResult, CheckStatus, ConfigDir, Id,
-    Run, RunEnd, RunKind, RunOutcome, RunStatus, Screenshot,
+    AbortCategory, AccountKind, AccountSlug, AgentKind, CheckReport, CheckResult, CheckStatus,
+    ConfigDir, Id, Run, RunEnd, RunKind, RunOutcome, RunStatus, Screenshot,
 };
 use nullradix_store::Store;
 
@@ -247,6 +249,7 @@ struct Fixture {
     runs: Arc<RunService>,
     dispatch: DispatchRuns,
     config: Arc<DispatcherConfigService>,
+    accounts: Arc<AccountService>,
 }
 
 fn run_service(
@@ -333,7 +336,7 @@ async fn fixture() -> Fixture {
     let dispatch = DispatchRuns::new(
         runs.clone(),
         config.clone(),
-        accounts,
+        accounts.clone(),
         store.clone(),
         store.clone(),
         runner.clone(),
@@ -345,6 +348,7 @@ async fn fixture() -> Fixture {
         runs,
         dispatch,
         config,
+        accounts,
     }
 }
 
@@ -360,6 +364,7 @@ fn request(subject: &str) -> StartDispatchRun {
         extra_tools: Vec::new(),
         agent: None,
         overrides: nullradix_domain::LabelOverrides::default(),
+        resolved: None,
     }
 }
 
@@ -507,6 +512,167 @@ async fn a_changed_tool_list_gets_no_memory_tools_added() {
     let spec = fx.runner.specs.lock().unwrap().pop().unwrap();
     assert_eq!(memory_grants(&spec.args), Vec::<&str>::new());
     assert!(spec.args.contains(&String::from("Edit")), "{:?}", spec.args);
+}
+
+const CODEX_TURNS: &str =
+    include_str!("../../app/src/dispatch/fixtures/codex/two-turns.hand-made.jsonl");
+
+async fn make_codex(fx: &Fixture, profile: &str) {
+    let view = fx.config.get().await.unwrap();
+    let mut config = view.config;
+    for found in &mut config.profiles {
+        if found.name == profile {
+            found.agent = AgentKind::Codex;
+            found.model = Some(String::from("gpt-5-codex"));
+            found.effort = None;
+        }
+    }
+    fx.config.update(config, view.version, None).await.unwrap();
+}
+
+/// A Codex home that takes its rules file.
+struct RulesPort;
+
+#[async_trait]
+impl CodexAccounts for RulesPort {
+    async fn login(&self, _dir: Option<&ConfigDir>) -> CodexLoginRead {
+        CodexLoginRead::Missing
+    }
+
+    async fn limits(&self, _dir: Option<&ConfigDir>) -> Option<CodexUsage> {
+        None
+    }
+
+    fn folder(&self, _dir: Option<&ConfigDir>) -> String {
+        String::new()
+    }
+
+    async fn ensure_rules(&self, _dir: Option<&ConfigDir>, _content: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_codex_work_run_without_a_way_to_write_its_rules_is_refused() {
+    let fx = fixture().await;
+    make_codex(&fx, "medium").await;
+    let account = fx
+        .accounts
+        .create_of_kind("Codex One", None, AccountKind::Codex, None)
+        .await
+        .unwrap();
+    let error = fx
+        .dispatch
+        .start(StartDispatchRun {
+            account: Some(account.id()),
+            ..request("ARC-0001")
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "codex-rules-unwritable");
+}
+
+#[tokio::test]
+async fn a_codex_run_starts_the_codex_call_and_records_its_agent_model_and_tokens() {
+    let mut fx = fixture().await;
+    fx.dispatch = fx.dispatch.with_codex_accounts(Arc::new(RulesPort));
+    make_codex(&fx, "medium").await;
+    let account = fx
+        .accounts
+        .create_of_kind("Codex One", None, AccountKind::Codex, None)
+        .await
+        .unwrap();
+    let run = fx
+        .dispatch
+        .start(StartDispatchRun {
+            account: Some(account.id()),
+            ..request("ARC-0001")
+        })
+        .await
+        .unwrap();
+    let profile = &run.dispatch().unwrap().profile;
+    assert_eq!(profile.agent, AgentKind::Codex);
+    assert_eq!(profile.model.as_deref(), Some("gpt-5-codex"));
+    let spec = fx.runner.specs.lock().unwrap().pop().unwrap();
+    assert_eq!(spec.agent, Some(AgentKind::Codex));
+    assert_eq!(spec.program, "codex");
+    assert_eq!(spec.args[..2], ["--no-daemon", "exec"]);
+    assert!(
+        spec.args
+            .windows(2)
+            .any(|pair| pair == ["-s", "danger-full-access"])
+    );
+    assert!(
+        spec.args
+            .windows(2)
+            .any(|pair| pair == ["-m", "gpt-5-codex"])
+    );
+    let input = spec.stdin.unwrap();
+    assert!(input.contains("Implement the ticket."), "{input}");
+    assert!(input.contains("you have no Read, Edit, Write"), "{input}");
+    assert_eq!(
+        spec.env.set.get("CODEX_HOME").map(String::as_str),
+        account.config_dir().map(ConfigDir::as_str)
+    );
+
+    let mut stream = CodexStream::new().with_model(Some("gpt-5-codex"));
+    for text in CODEX_TURNS.lines() {
+        stream.feed(Pipe::Stdout, text);
+    }
+    fx.runner.script(
+        run.id(),
+        Script {
+            report: Some(report(
+                RunOutcome::Succeeded,
+                0,
+                ClaudeReport {
+                    agent: AgentKind::Codex,
+                    output: stream.finish(),
+                    screenshots: Vec::new(),
+                },
+            )),
+            ..Script::default()
+        },
+    );
+    let done = wait_until_finished(&fx.runs, run.id()).await;
+    assert_eq!(done.status(), RunStatus::Succeeded);
+    let usage = done.result().unwrap().usage.clone().unwrap();
+    assert_eq!(
+        (usage.input_tokens, usage.output_tokens, usage.num_turns),
+        (Some(900), Some(120), Some(2))
+    );
+    assert_eq!(usage.model.as_deref(), Some("gpt-5-codex"));
+}
+
+#[tokio::test]
+async fn a_codex_run_refuses_a_claude_account_and_a_claude_run_a_codex_one() {
+    let fx = fixture().await;
+    let codex = fx
+        .accounts
+        .create_of_kind("Codex One", None, AccountKind::Codex, None)
+        .await
+        .unwrap();
+    let error = fx
+        .dispatch
+        .start(StartDispatchRun {
+            account: Some(codex.id()),
+            ..request("ARC-0001")
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "run-account-invalid");
+    make_codex(&fx, "medium").await;
+    let default = fx.accounts.find("default").await.unwrap();
+    let error = fx
+        .dispatch
+        .start(StartDispatchRun {
+            account: Some(default.id()),
+            ..request("ARC-0001")
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "run-account-invalid");
+    assert!(fx.runner.specs.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
