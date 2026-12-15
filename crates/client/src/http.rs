@@ -2266,6 +2266,7 @@ mod tests {
                 notifier: Arc::new(nullradix_app::notifier::NoNotifier),
                 interval: None,
                 projects: store.clone(),
+                estimates: store.clone(),
                 drafts_dir: scratch.join("drafts"),
             },
         );

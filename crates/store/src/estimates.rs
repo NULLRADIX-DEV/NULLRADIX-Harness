@@ -1,11 +1,14 @@
 use std::str::FromStr;
 
 use async_trait::async_trait;
-use nullradix_app::dispatch::estimate_store::{EstimateRepository, EstimateStart};
+use nullradix_app::dispatch::estimate_store::{
+    EstimateRepository, EstimateStart, PlannedEstimate, RunningEstimate,
+};
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
+use nullradix_domain::estimate::PastTicket;
 use nullradix_domain::{
-    EstimateMode, EstimateSource, EstimateState, EstimateValues, Id, Level, Run, Ticket,
-    TicketEstimate, Timestamp, Version,
+    EstimateMode, EstimateSource, EstimateState, EstimateValues, Id, Level, ProjectKey, Run,
+    Ticket, TicketEstimate, TicketKey, Timestamp, Version,
 };
 use sqlx::SqliteConnection;
 use uuid::Uuid;
@@ -132,6 +135,191 @@ impl EstimateRepository for Store {
         .await
         .map_err(database)?;
         Ok(row.map(Row::into_estimate).transpose()?)
+    }
+
+    async fn running(&self) -> Result<Vec<RunningEstimate>, AppError> {
+        let rows = sqlx::query_as!(
+            Row,
+            r#"SELECT ticket_id AS "ticket_id: Uuid", run_id AS "run_id: Uuid", plan_hash, state,
+                      minutes, proposed_level, level, proposed_mode, mode, reason, split,
+                      similar_count, similar_minutes, budget_minutes, source, failure,
+                      confirmed_by, confirmed_at, over_budget_at, actual_minutes, created_at,
+                      updated_at, version
+               FROM ticket_estimates WHERE state = 'running' ORDER BY created_at, ticket_id"#,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        let names = sqlx::query!(
+            r#"SELECT e.ticket_id AS "ticket_id: Uuid", p.key AS "project!: String",
+                      t.number AS "number!: i64"
+               FROM ticket_estimates e
+               JOIN tickets t ON t.id = e.ticket_id
+               JOIN projects p ON p.id = t.project_id
+               WHERE e.state = 'running'"#,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        let corrupt = |what: &str| StoreError::Corrupt(format!("invalid estimate {what}"));
+        let mut found = Vec::new();
+        for row in rows {
+            // a row whose ticket is gone has no names and nothing to settle
+            let Some(name) = names.iter().find(|name| name.ticket_id == row.ticket_id) else {
+                continue;
+            };
+            let project = ProjectKey::parse(&name.project).map_err(|_| corrupt("project"))?;
+            let number = u32::try_from(name.number).map_err(|_| corrupt("ticket"))?;
+            found.push(RunningEstimate {
+                key: TicketKey::new(project, number).to_string(),
+                project: name.project.clone(),
+                estimate: row.into_estimate()?,
+            });
+        }
+        Ok(found)
+    }
+
+    async fn planned_states(&self) -> Result<Vec<(Id<Ticket>, EstimateState)>, AppError> {
+        let rows = sqlx::query!(
+            r#"SELECT e.ticket_id AS "ticket_id: Uuid", e.state AS "state!: String"
+               FROM ticket_estimates e JOIN tickets t ON t.id = e.ticket_id
+               WHERE t.status = 'planned'"#,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        rows.into_iter()
+            .map(|row| Ok((Id::from_uuid(row.ticket_id), parsed(&row.state, "state")?)))
+            .collect()
+    }
+
+    async fn finished_of_planned(&self) -> Result<Vec<PlannedEstimate>, AppError> {
+        let rows = sqlx::query!(
+            r#"SELECT e.ticket_id AS "ticket_id: Uuid", e.plan_hash AS "plan_hash!: String",
+                      t.plan AS "plan!: String", t.acceptance AS "acceptance!: String",
+                      t.title AS "title!: String"
+               FROM ticket_estimates e JOIN tickets t ON t.id = e.ticket_id
+               WHERE t.status = 'planned' AND e.state IN ('proposed', 'confirmed', 'failed')"#,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| PlannedEstimate {
+                ticket: Id::from_uuid(row.ticket_id),
+                plan_hash: row.plan_hash,
+                plan: row.plan,
+                acceptance: row.acceptance,
+                title: row.title,
+            })
+            .collect())
+    }
+
+    async fn fail_runless(
+        &self,
+        values: &EstimateValues,
+        at: Timestamp,
+    ) -> Result<Vec<Change>, AppError> {
+        let millis = at.as_millis();
+        let tickets = sqlx::query_scalar!(
+            r#"SELECT ticket_id AS "ticket_id: Uuid" FROM ticket_estimates
+               WHERE state = 'running' AND run_id IS NULL"#,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        let mut changes = Vec::new();
+        for ticket in tickets {
+            let mut tx = self.begin().await?;
+            let written = sqlx::query!(
+                "UPDATE ticket_estimates SET state = 'failed', failure = ?, source = ?,
+                   updated_at = ?, version = version + 1
+                 WHERE ticket_id = ? AND state = 'running' AND run_id IS NULL",
+                values.failure,
+                values.source.map(EstimateSource::as_str),
+                millis,
+                ticket,
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(database)?;
+            let change = changed(&mut tx, ticket, written.rows_affected(), at).await?;
+            tx.commit().await.map_err(database)?;
+            changes.extend(change);
+        }
+        Ok(changes)
+    }
+
+    async fn similar_minutes(
+        &self,
+        project: &str,
+        level: Level,
+        since: Timestamp,
+        limit: i64,
+    ) -> Result<Vec<i64>, AppError> {
+        let level = level.as_str();
+        let since = since.as_millis();
+        // the partial index holds the finished tickets of one level, newest first
+        let rows = sqlx::query_scalar!(
+            r#"SELECT e.actual_minutes AS "minutes!: i64"
+               FROM ticket_estimates e INDEXED BY ix_estimates_similar
+               JOIN tickets t ON t.id = e.ticket_id
+               JOIN projects p ON p.id = t.project_id
+               WHERE e.level = ?1 AND e.actual_minutes IS NOT NULL AND e.updated_at >= ?2
+                 AND p.key = ?3
+               ORDER BY e.updated_at DESC
+               LIMIT ?4"#,
+            level,
+            since,
+            project,
+            limit,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        Ok(rows)
+    }
+
+    async fn recent(
+        &self,
+        project: &str,
+        since: Timestamp,
+        limit: i64,
+    ) -> Result<Vec<PastTicket>, AppError> {
+        let since = since.as_millis();
+        let rows = sqlx::query!(
+            r#"SELECT p.key AS "project!: String", t.number AS "number!: i64",
+                      t.title AS "title!: String", e.level AS "level!: String",
+                      e.actual_minutes AS "minutes!: i64"
+               FROM ticket_estimates e
+               JOIN tickets t ON t.id = e.ticket_id
+               JOIN projects p ON p.id = t.project_id
+               WHERE e.level IS NOT NULL AND e.actual_minutes IS NOT NULL
+                 AND e.updated_at >= ?1 AND p.key = ?2
+               ORDER BY e.updated_at DESC
+               LIMIT ?3"#,
+            since,
+            project,
+            limit,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        let corrupt =
+            |what: &str| AppError::from(StoreError::Corrupt(format!("invalid estimate {what}")));
+        rows.into_iter()
+            .map(|row| {
+                let project = ProjectKey::parse(&row.project).map_err(|_| corrupt("project"))?;
+                let number = u32::try_from(row.number).map_err(|_| corrupt("ticket"))?;
+                Ok(PastTicket {
+                    key: TicketKey::new(project, number).to_string(),
+                    title: row.title,
+                    level: parsed(&row.level, "level")?,
+                    minutes: row.minutes,
+                })
+            })
+            .collect()
     }
 
     async fn start(&self, start: &EstimateStart) -> Result<Option<Change>, AppError> {

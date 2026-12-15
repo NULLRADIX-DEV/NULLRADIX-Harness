@@ -31,6 +31,8 @@ pub enum PassPhase {
     MergeCatchUp,
     /// Process the merge jobs of every branch.
     MergeAll,
+    /// Settle estimate runs, mark old ones stale and start new ones.
+    StartEstimates,
     /// Start ready tickets up to the limit.
     StartReady,
     /// Start research on open questions: autopilot ones first, then the automation.
@@ -42,13 +44,14 @@ pub enum PassPhase {
 }
 
 impl PassPhase {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Evaluate,
         Self::ResearchOrphans,
         Self::PlanOrphans,
         Self::ReleaseStale,
         Self::MergeCatchUp,
         Self::MergeAll,
+        Self::StartEstimates,
         Self::StartReady,
         Self::StartResearch,
         Self::StartPlanning,
@@ -64,6 +67,7 @@ impl PassPhase {
             Self::ReleaseStale => "release-stale",
             Self::MergeCatchUp => "merge-catch-up",
             Self::MergeAll => "merge-all",
+            Self::StartEstimates => "start-estimates",
             Self::StartReady => "start-ready",
             Self::StartResearch => "start-research",
             Self::StartPlanning => "start-planning",
@@ -409,7 +413,8 @@ mod tests {
         sorted.sort();
         assert_eq!(sorted, PassPhase::ALL);
         assert_eq!(PassPhase::ReleaseStale.name(), "release-stale");
-        assert_eq!(PassPhase::StartReady.slot(), 6);
+        assert_eq!(PassPhase::StartReady.slot(), 7);
+        assert!(PassPhase::StartEstimates < PassPhase::StartReady);
         assert!(PassPhase::StartResearch < PassPhase::StartPlanning);
         assert!(PassPhase::StartPlanning < PassPhase::RecorderFlush);
     }

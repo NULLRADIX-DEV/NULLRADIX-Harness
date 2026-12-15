@@ -3282,6 +3282,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tickets/{ticketKey}/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_estimate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tickets/{ticketKey}/estimate-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_estimate_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tickets/{ticketKey}/merge": {
         parameters: {
             query?: never;
@@ -5498,6 +5530,101 @@ export interface components {
         };
         /** @enum {string} */
         EntityDto: "project" | "board" | "ticket" | "run" | "runner" | "repository" | "worktree" | "comment" | "note" | "question" | "session" | "inbox-order" | "favorite" | "account" | "theme" | "setting" | "customization" | "snippet" | "memory" | "memory-source" | "dispatcher-config" | "dispatcher-state" | "budget" | "doc";
+        /** @description The estimate of a ticket for its current plan. */
+        EstimateDto: {
+            /**
+             * Format: int64
+             * @description Real minutes of the build runs since the confirmation.
+             */
+            actualMinutes?: number | null;
+            /**
+             * Format: int64
+             * @description The minutes after which a build run is called over budget.
+             */
+            budgetMinutes?: number | null;
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            confirmedAt?: number | null;
+            confirmedBy?: string | null;
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            createdAt: number;
+            /** @description Why the estimate failed, as `code: message`. */
+            failure?: string | null;
+            level?: components["schemas"]["EstimateLevelDto"] | null;
+            /**
+             * Format: int64
+             * @description Agent working minutes the model expects, 1 to 480.
+             */
+            minutes?: number | null;
+            mode?: components["schemas"]["EstimateModeDto"] | null;
+            /**
+             * Format: int64
+             * @description Unix milliseconds the build passed its budget.
+             */
+            overBudgetAt?: number | null;
+            /** @description Which plan, acceptance and title the estimate belongs to. */
+            planHash: string;
+            proposedLevel?: components["schemas"]["EstimateLevelDto"] | null;
+            proposedMode?: components["schemas"]["EstimateModeDto"] | null;
+            reason?: string | null;
+            /**
+             * Format: uuid
+             * @description The estimate run; none once the run is deleted.
+             */
+            runId?: string | null;
+            /**
+             * Format: int64
+             * @description Finished tickets of the project at the same level that were considered.
+             */
+            similarCount?: number | null;
+            /**
+             * Format: int64
+             * @description The median real minutes of those tickets.
+             */
+            similarMinutes?: number | null;
+            source?: components["schemas"]["EstimateSourceDto"] | null;
+            /** @description Two to eight parts when one agent run cannot finish the ticket; empty otherwise. */
+            split: components["schemas"]["EstimateSplitDto"][];
+            state: components["schemas"]["EstimateStateDto"];
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            updatedAt: number;
+            /** Format: int64 */
+            version: number;
+        };
+        /**
+         * @description How much work a ticket is.
+         * @enum {string}
+         */
+        EstimateLevelDto: "light" | "medium" | "strong";
+        /**
+         * @description One agent or a team of agents.
+         * @enum {string}
+         */
+        EstimateModeDto: "single" | "team";
+        /**
+         * @description Who or what fixed the level.
+         * @enum {string}
+         */
+        EstimateSourceDto: "model" | "label" | "person" | "fallback";
+        /** @description One part of a suggested split. */
+        EstimateSplitDto: {
+            acceptance: string;
+            description: string;
+            title: string;
+        };
+        /**
+         * @description Where an estimate stands.
+         * @enum {string}
+         */
+        EstimateStateDto: "running" | "proposed" | "confirmed" | "failed" | "stale";
         /** @description The cheap model run that estimates a planned ticket. */
         EstimatorSettingsDto: {
             agent: components["schemas"]["AgentKindDto"];
@@ -23386,6 +23513,121 @@ export interface operations {
                 };
             };
             /** @description The runner is not connected */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_estimate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ticket key such as `ARC-0007`; case and padding do not matter. */
+                ticketKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The estimate of the ticket */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstimateDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-not-found` or `estimate-not-found`: the ticket has none yet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    start_estimate_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ticket key such as `ARC-0007`; case and padding do not matter. */
+                ticketKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The estimate run started; the estimate is running until it settles */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstimateDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `estimate-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `estimate-running`, `estimate-not-possible` (the estimator is off, the ticket is not planned or has no plan), `budget-reached` (a budget of all runs or of the project is reached), `dispatch-no-account` (no Claude account is free) or `codex-unavailable` (the estimator agent is Codex, which cannot run yet) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `estimate-prompt-invalid`: the ticket texts make no prompt; `dispatch-profile-unknown`: the planning profile the run follows is gone */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The runner could not start it */
             503: {
                 headers: {
                     [name: string]: unknown;

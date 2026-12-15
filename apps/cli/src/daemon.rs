@@ -869,6 +869,7 @@ fn start_dispatcher(
         notifier: parts.notifier,
         interval: Some(PASS_INTERVAL),
         projects: Arc::new(store.clone()),
+        estimates: Arc::new(store.clone()),
         drafts_dir: parts.drafts_dir,
     });
     let scheduler = spawn_scheduler(

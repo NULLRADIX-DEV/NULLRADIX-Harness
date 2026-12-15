@@ -18533,6 +18533,145 @@
         }
       }
     },
+    "/api/v1/tickets/{ticketKey}/estimate": {
+      "get": {
+        "tags": [
+          "tickets"
+        ],
+        "operationId": "get_estimate",
+        "parameters": [
+          {
+            "name": "ticketKey",
+            "in": "path",
+            "description": "Ticket key such as `ARC-0007`; case and padding do not matter.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The estimate of the ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstimateDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`ticket-not-found` or `estimate-not-found`: the ticket has none yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tickets/{ticketKey}/estimate-runs": {
+      "post": {
+        "tags": [
+          "tickets"
+        ],
+        "operationId": "start_estimate_run",
+        "parameters": [
+          {
+            "name": "ticketKey",
+            "in": "path",
+            "description": "Ticket key such as `ARC-0007`; case and padding do not matter.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The estimate run started; the estimate is running until it settles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstimateDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`estimate-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`estimate-running`, `estimate-not-possible` (the estimator is off, the ticket is not planned or has no plan), `budget-reached` (a budget of all runs or of the project is reached), `dispatch-no-account` (no Claude account is free) or `codex-unavailable` (the estimator agent is Codex, which cannot run yet)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`estimate-prompt-invalid`: the ticket texts make no prompt; `dispatch-profile-unknown`: the planning profile the run follows is gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The runner could not start it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tickets/{ticketKey}/merge": {
       "post": {
         "tags": [
@@ -25972,6 +26111,241 @@
           "dispatcher-state",
           "budget",
           "doc"
+        ]
+      },
+      "EstimateDto": {
+        "type": "object",
+        "description": "The estimate of a ticket for its current plan.",
+        "required": [
+          "state",
+          "planHash",
+          "split",
+          "createdAt",
+          "updatedAt",
+          "version"
+        ],
+        "properties": {
+          "actualMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Real minutes of the build runs since the confirmation."
+          },
+          "budgetMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The minutes after which a build run is called over budget."
+          },
+          "confirmedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix milliseconds."
+          },
+          "confirmedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix milliseconds."
+          },
+          "failure": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the estimate failed, as `code: message`."
+          },
+          "level": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EstimateLevelDto",
+                "description": "The level the build uses; set once confirmed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Agent working minutes the model expects, 1 to 480."
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EstimateModeDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "overBudgetAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix milliseconds the build passed its budget."
+          },
+          "planHash": {
+            "type": "string",
+            "description": "Which plan, acceptance and title the estimate belongs to."
+          },
+          "proposedLevel": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EstimateLevelDto",
+                "description": "The level the model chose."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proposedMode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EstimateModeDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The estimate run; none once the run is deleted."
+          },
+          "similarCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Finished tickets of the project at the same level that were considered."
+          },
+          "similarMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The median real minutes of those tickets."
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EstimateSourceDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "split": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EstimateSplitDto"
+            },
+            "description": "Two to eight parts when one agent run cannot finish the ticket; empty otherwise."
+          },
+          "state": {
+            "$ref": "#/components/schemas/EstimateStateDto"
+          },
+          "updatedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix milliseconds."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "EstimateLevelDto": {
+        "type": "string",
+        "description": "How much work a ticket is.",
+        "enum": [
+          "light",
+          "medium",
+          "strong"
+        ]
+      },
+      "EstimateModeDto": {
+        "type": "string",
+        "description": "One agent or a team of agents.",
+        "enum": [
+          "single",
+          "team"
+        ]
+      },
+      "EstimateSourceDto": {
+        "type": "string",
+        "description": "Who or what fixed the level.",
+        "enum": [
+          "model",
+          "label",
+          "person",
+          "fallback"
+        ]
+      },
+      "EstimateSplitDto": {
+        "type": "object",
+        "description": "One part of a suggested split.",
+        "required": [
+          "title",
+          "description",
+          "acceptance"
+        ],
+        "properties": {
+          "acceptance": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "EstimateStateDto": {
+        "type": "string",
+        "description": "Where an estimate stands.",
+        "enum": [
+          "running",
+          "proposed",
+          "confirmed",
+          "failed",
+          "stale"
         ]
       },
       "EstimatorSettingsDto": {
