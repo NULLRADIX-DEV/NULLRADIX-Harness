@@ -1,9 +1,12 @@
 use std::fmt;
 
 use crate::dispatcher_config::{opt_in_missing, opted_out};
-use crate::{AccountSlug, AgentKind, DispatcherConfig, Priority, TicketKey, TicketStatus};
+use crate::{
+    AccountSlug, AgentKind, DispatcherConfig, EstimateState, Priority, TicketKey, TicketStatus,
+};
 
 use super::account_choice::{ACCOUNT_LABEL_PREFIX, account_label};
+use super::escalation::label_level;
 use super::profile_choice::{PROFILE_LABEL_PREFIX, choose_profile};
 
 /// Where the board's repository stands on the machine the run would start on.
@@ -16,6 +19,15 @@ pub enum RepositoryFact {
     /// The checkout folder is gone.
     FolderGone(String),
     Present,
+}
+
+/// What readiness knows of the estimate of a ticket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EstimateFacts {
+    /// The stored state; none while the ticket has no estimate.
+    pub state: Option<EstimateState>,
+    /// The project of the ticket asks a person to confirm estimates.
+    pub project_confirm: bool,
 }
 
 /// What readiness looks at of a ticket and its surroundings.
@@ -35,6 +47,7 @@ pub struct ReadinessFacts<'a> {
     pub open_questions: &'a [String],
     pub board_dispatch: bool,
     pub repository: RepositoryFact,
+    pub estimate: EstimateFacts,
 }
 
 /// The first thing keeping the dispatcher from taking a ticket.
@@ -66,6 +79,12 @@ pub enum NotReady {
     FolderGone(String),
     /// A budget of the ticket's project is reached; the text says which.
     BudgetReached(String),
+    /// The estimate is missing or belongs to an older plan.
+    EstimateMissing,
+    /// An estimate run of the ticket is still going; the pass waits for its answer.
+    EstimateRunning,
+    /// The estimate is made and a person has to confirm it.
+    EstimateAwaitsPerson,
 }
 
 impl NotReady {
@@ -76,6 +95,15 @@ impl NotReady {
             Self::WaitsFor(keys) | Self::WaitsForMerge(keys) => keys,
             _ => &[],
         }
+    }
+
+    /// Waits only for an estimate, which the pass may start or settle.
+    #[must_use]
+    pub fn is_estimate_wait(&self) -> bool {
+        matches!(
+            self,
+            Self::EstimateMissing | Self::EstimateRunning | Self::EstimateAwaitsPerson
+        )
     }
 }
 
@@ -115,6 +143,9 @@ impl fmt::Display for NotReady {
             Self::NoCheckout => f.write_str("the repository has no checkout on this machine"),
             Self::FolderGone(path) => write!(f, "the repository folder {path} does not exist"),
             Self::BudgetReached(text) => f.write_str(text),
+            Self::EstimateMissing => f.write_str("no estimate yet"),
+            Self::EstimateRunning => f.write_str("estimate running"),
+            Self::EstimateAwaitsPerson => f.write_str("estimate waits for confirmation"),
         }
     }
 }
@@ -193,10 +224,50 @@ pub fn not_ready(
         return Some(NotReady::BoardOff);
     }
     match &facts.repository {
-        RepositoryFact::Missing => Some(NotReady::NoRepository),
-        RepositoryFact::NoCheckout => Some(NotReady::NoCheckout),
-        RepositoryFact::FolderGone(path) => Some(NotReady::FolderGone(path.clone())),
-        RepositoryFact::Present => None,
+        RepositoryFact::Missing => return Some(NotReady::NoRepository),
+        RepositoryFact::NoCheckout => return Some(NotReady::NoCheckout),
+        RepositoryFact::FolderGone(path) => return Some(NotReady::FolderGone(path.clone())),
+        RepositoryFact::Present => {}
+    }
+    // a person starting by hand needs no estimate
+    if !dispatcher {
+        return None;
+    }
+    estimate_wait(config, facts)
+}
+
+/// Whether estimates are made at all: the estimator is on and its agent can run.
+#[must_use]
+pub fn estimator_runs(config: &DispatcherConfig) -> bool {
+    // Codex estimate runs are not available yet, so a Codex estimator gates nothing
+    config.estimator.enabled && config.estimator.agent != AgentKind::Codex
+}
+
+/// A level or `profile:` label fixes the level, so nobody has to confirm the estimate.
+#[must_use]
+pub fn level_fixed(labels: &[String]) -> bool {
+    label_level(labels).is_some() || profile_label(labels).is_some()
+}
+
+/// Whether a person confirms the estimate: autopilot, a label or the project switch may skip it.
+fn estimate_gate(config: &DispatcherConfig, facts: &ReadinessFacts<'_>) -> bool {
+    facts.estimate.project_confirm
+        && !config.autopilot_applies(facts.labels)
+        && !level_fixed(facts.labels)
+}
+
+/// What the estimate keeps from the build; a proposal nobody has to confirm is taken by the pass.
+fn estimate_wait(config: &DispatcherConfig, facts: &ReadinessFacts<'_>) -> Option<NotReady> {
+    if !estimator_runs(config) {
+        return None;
+    }
+    match facts.estimate.state {
+        None | Some(EstimateState::Stale) => Some(NotReady::EstimateMissing),
+        Some(EstimateState::Running) => Some(NotReady::EstimateRunning),
+        Some(EstimateState::Proposed | EstimateState::Failed) if estimate_gate(config, facts) => {
+            Some(NotReady::EstimateAwaitsPerson)
+        }
+        Some(_) => None,
     }
 }
 
@@ -281,6 +352,10 @@ mod tests {
             open_questions: &parts.questions,
             board_dispatch: true,
             repository: RepositoryFact::Present,
+            estimate: EstimateFacts {
+                state: Some(EstimateState::Confirmed),
+                project_confirm: true,
+            },
         }
     }
 
@@ -552,5 +627,133 @@ mod tests {
             not_ready(&config(), &ticket, ReadinessMode::Person),
             Some(NotReady::NoPlan)
         );
+    }
+
+    fn at(state: Option<EstimateState>, project_confirm: bool) -> EstimateFacts {
+        EstimateFacts {
+            state,
+            project_confirm,
+        }
+    }
+
+    fn waits(
+        parts: &Parts,
+        config: &DispatcherConfig,
+        estimate: EstimateFacts,
+    ) -> Option<NotReady> {
+        let mut ticket = facts(parts);
+        ticket.estimate = estimate;
+        not_ready(config, &ticket, ReadinessMode::Dispatcher)
+    }
+
+    #[test]
+    fn the_estimate_is_checked_after_the_repository_and_names_its_state() {
+        let parts = parts();
+        let config = config();
+        let wait = |state| waits(&parts, &config, at(state, true));
+        assert_eq!(wait(None), Some(NotReady::EstimateMissing));
+        assert_eq!(
+            wait(Some(EstimateState::Stale)),
+            Some(NotReady::EstimateMissing)
+        );
+        assert_eq!(
+            wait(Some(EstimateState::Running)),
+            Some(NotReady::EstimateRunning)
+        );
+        for state in [EstimateState::Proposed, EstimateState::Failed] {
+            let reason = wait(Some(state)).unwrap();
+            assert_eq!(reason, NotReady::EstimateAwaitsPerson);
+            assert_eq!(reason.to_string(), "estimate waits for confirmation");
+        }
+        assert_eq!(wait(Some(EstimateState::Confirmed)), None);
+        assert_eq!(NotReady::EstimateMissing.to_string(), "no estimate yet");
+        assert_eq!(NotReady::EstimateRunning.to_string(), "estimate running");
+        // the repository is named first
+        let mut ticket = facts(&parts);
+        ticket.estimate = at(None, true);
+        ticket.repository = RepositoryFact::Missing;
+        assert_eq!(
+            not_ready(&config, &ticket, ReadinessMode::Dispatcher),
+            Some(NotReady::NoRepository)
+        );
+    }
+
+    #[test]
+    fn the_project_switch_autopilot_and_level_labels_skip_the_confirmation_only() {
+        let mut parts = parts();
+        let mut config = config();
+        let proposed = |parts: &Parts, config: &DispatcherConfig, confirm| {
+            waits(parts, config, at(Some(EstimateState::Proposed), confirm))
+        };
+        assert_eq!(
+            proposed(&parts, &config, true),
+            Some(NotReady::EstimateAwaitsPerson)
+        );
+        assert_eq!(proposed(&parts, &config, false), None);
+        // the estimate itself is still awaited
+        assert_eq!(
+            waits(&parts, &config, at(None, false)),
+            Some(NotReady::EstimateMissing)
+        );
+        config.autopilot.enabled = true;
+        assert_eq!(proposed(&parts, &config, true), None);
+        config.autopilot.enabled = false;
+        for label in ["effort:light", "effort:strong", "profile:large"] {
+            parts.labels = vec![String::from("auto"), String::from(label)];
+            assert_eq!(proposed(&parts, &config, true), None, "{label}");
+        }
+        // a Claude effort is no level
+        parts.labels = vec![String::from("auto"), String::from("effort:high")];
+        assert_eq!(
+            proposed(&parts, &config, true),
+            Some(NotReady::EstimateAwaitsPerson)
+        );
+        assert!(level_fixed(&[String::from("effort:medium")]));
+        assert!(!level_fixed(&[String::from("effort:max")]));
+    }
+
+    #[test]
+    fn a_person_and_a_switched_off_estimator_need_no_estimate() {
+        let parts = parts();
+        let mut ticket = facts(&parts);
+        ticket.estimate = at(None, true);
+        assert_eq!(not_ready(&config(), &ticket, ReadinessMode::Person), None);
+        let mut off = config();
+        off.estimator.enabled = false;
+        assert_eq!(not_ready(&off, &ticket, ReadinessMode::Dispatcher), None);
+        assert!(NotReady::EstimateRunning.is_estimate_wait());
+        assert!(!NotReady::NoPlan.is_estimate_wait());
+    }
+
+    #[test]
+    fn a_codex_estimator_gates_nothing() {
+        let parts = parts();
+        let mut config = config();
+        assert!(estimator_runs(&config));
+        config.estimator.agent = AgentKind::Codex;
+        assert!(!estimator_runs(&config));
+        assert_eq!(waits(&parts, &config, at(None, true)), None);
+        config.estimator.agent = AgentKind::Claude;
+        config.estimator.enabled = false;
+        assert!(!estimator_runs(&config));
+    }
+
+    #[test]
+    fn a_failed_estimate_waits_for_a_person_only_where_the_gate_holds() {
+        let mut parts = parts();
+        let mut config = config();
+        let failed = |parts: &Parts, config: &DispatcherConfig, confirm| {
+            waits(parts, config, at(Some(EstimateState::Failed), confirm))
+        };
+        assert_eq!(
+            failed(&parts, &config, true),
+            Some(NotReady::EstimateAwaitsPerson)
+        );
+        assert_eq!(failed(&parts, &config, false), None);
+        parts.labels = vec![String::from("auto"), String::from("effort:light")];
+        assert_eq!(failed(&parts, &config, true), None);
+        parts.labels = vec![String::from("auto")];
+        config.autopilot.enabled = true;
+        assert_eq!(failed(&parts, &config, true), None);
     }
 }

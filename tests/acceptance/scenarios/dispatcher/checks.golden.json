@@ -12,6 +12,7 @@
     "response": {
       "json": {
         "createdAt": "<TIME>",
+        "estimateConfirm": true,
         "id": "<ID-1>",
         "key": "ARC",
         "name": "Arches",
@@ -1003,6 +1004,24 @@
     }
   },
   {
+    "file": "<WORK>/no-estimates.json",
+    "lines": 1,
+    "name": "no estimates, so the tickets start at once"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "config",
+      "set",
+      "--file",
+      "<WORK>/no-estimates.json"
+    ],
+    "exitCode": 0,
+    "name": "save the estimator off",
+    "stderr": "",
+    "stdout": "saved dispatcher configuration, version 3 (4f51637963e5baeb)\n"
+  },
+  {
     "cli": [
       "dispatcher",
       "enable"
@@ -1399,7 +1418,7 @@
           "worktreeSetup": [],
           "worktreeSetupTimeoutMinutes": 15
         },
-        "version": 2
+        "version": 3
       },
       "method": "PUT",
       "path": "/api/v1/dispatcher/config"
@@ -1504,6 +1523,16 @@
           "defaultProfile": "medium",
           "enabled": false,
           "escalate": true,
+          "estimator": {
+            "agent": "claude",
+            "bufferPercent": 150,
+            "effort": null,
+            "enabled": false,
+            "model": "haiku",
+            "similarMin": 5,
+            "timeoutMinutes": 3,
+            "wip": 2
+          },
           "joinWorktrees": "none",
           "ladder": [
             "small",
@@ -1625,7 +1654,7 @@
           "worktreeSetup": [],
           "worktreeSetupTimeoutMinutes": 15
         },
-        "version": 2
+        "version": 3
       },
       "method": "PUT",
       "path": "/api/v1/dispatcher/config"
@@ -1654,7 +1683,7 @@
             }
           ]
         },
-        "version": 3
+        "version": 4
       },
       "status": 200
     }

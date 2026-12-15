@@ -17,15 +17,15 @@ use nullradix_api::{
     NoteList, PassReportDto, PauseDispatcher, PreviewPrompt, Problem, ProjectDto, ProjectList,
     PromoteNote, PromotedNote, PromptDetail, PromptKindDto, PromptListDto, PromptPreviewDto,
     QuestionCommentDto, QuestionDetailDto, QuestionList, RUN_HEADER, RebaseCustomization,
-    ReleaseBudget, ReleaseTicket, RenameBoard, RenameProject, RepositoryList, ResolveDocComment,
-    RestoreBackup, RestoreStarted, RetryMerge, ReturnReview, RunDto, RunList, RunOutput,
-    RunnerList, SESSION_HEADER, SaveThemeSettings, SecretsHealth, SeenNote, SessionChangesDto,
+    ReleaseBudget, ReleaseTicket, RenameBoard, RepositoryList, ResolveDocComment, RestoreBackup,
+    RestoreStarted, RetryMerge, ReturnReview, RunDto, RunList, RunOutput, RunnerList,
+    SESSION_HEADER, SaveThemeSettings, SecretsHealth, SeenNote, SessionChangesDto,
     SessionDetailDto, SessionDto, SessionList, SetBoardRepository, SetPrompt,
     SetQuestionDependencies, SetQuestionTickets, SetRunToken, StartLogin, StartRun, StartTicket,
     StartedTicket, StepUpCode, SubmitResearch, ThemeDto, ThemeListDto, ThemeSettingsDto,
     TicketDetailDto, TicketDto, TicketList, TranscriptPageDto, TurnOffCode, UpdateAccount,
-    UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig, UpdateTicket, WritePlan,
-    cwd_header_value,
+    UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig, UpdateProject, UpdateTicket,
+    WritePlan, cwd_header_value,
 };
 use nullradix_app::auth::Secret;
 use serde::de::DeserializeOwned;
@@ -307,10 +307,10 @@ impl Client {
         decode(&mut response, 201)
     }
 
-    pub fn rename_project(
+    pub fn update_project(
         &self,
         id: Uuid,
-        input: &RenameProject,
+        input: &UpdateProject,
     ) -> Result<ProjectDto, ClientError> {
         let mut response = self
             .agent

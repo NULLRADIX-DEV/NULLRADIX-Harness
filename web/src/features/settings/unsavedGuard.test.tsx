@@ -45,6 +45,7 @@ const project: Project = {
   createdAt: 1,
   updatedAt: 1,
   version: 1,
+  estimateConfirm: true,
 };
 
 const account: Account = {

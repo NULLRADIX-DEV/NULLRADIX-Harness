@@ -2,7 +2,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, bail};
 use clap::Subcommand;
-use nullradix_api::{CreateProject, ProjectDto, RenameProject};
+use nullradix_api::{CreateProject, ProjectDto, UpdateProject};
 use nullradix_client::Client;
 use nullradix_domain::ProjectKey;
 
@@ -47,10 +47,11 @@ pub(crate) fn run(command: ProjectCommand, client: &Client) -> anyhow::Result<Ex
         }
         ProjectCommand::Rename { key, name } => {
             let project = find(client, &key)?;
-            let renamed = client.rename_project(
+            let renamed = client.update_project(
                 project.id,
-                &RenameProject {
-                    name,
+                &UpdateProject {
+                    name: Some(name),
+                    estimate_confirm: None,
                     version: project.version,
                 },
             )?;

@@ -149,6 +149,22 @@ impl Project {
         })
     }
 
+    /// The project with the new name and switch, one version up; `None` when nothing changes.
+    #[must_use]
+    pub fn changed(
+        &self,
+        name: Option<ProjectName>,
+        estimate_confirm: Option<bool>,
+        now: Timestamp,
+    ) -> Option<Self> {
+        let renamed = name.and_then(|name| self.renamed(name, now));
+        let base = renamed.as_ref().unwrap_or(self);
+        let switched = estimate_confirm.and_then(|flag| base.estimate_confirm_set(flag, now));
+        let mut next = switched.or(renamed)?;
+        next.version = self.version.next();
+        Some(next)
+    }
+
     #[must_use]
     pub const fn id(&self) -> Id<Self> {
         self.id
@@ -260,6 +276,22 @@ mod tests {
         assert!(!off.estimate_confirm());
         assert_eq!(off.version(), original.version().next());
         assert_eq!(off.updated_at(), Timestamp::from_millis(9));
+    }
+
+    #[test]
+    fn a_name_and_the_switch_change_together_in_one_version() {
+        let original = project(Timestamp::from_millis(5));
+        let at = Timestamp::from_millis(9);
+        let name = || Some(ProjectName::parse("Arches 2").unwrap());
+        assert_eq!(original.changed(None, None, at), None);
+        assert_eq!(original.changed(None, Some(true), at), None);
+        let both = original.changed(name(), Some(false), at).unwrap();
+        assert_eq!(both.name().as_str(), "Arches 2");
+        assert!(!both.estimate_confirm());
+        assert_eq!(both.version(), original.version().next());
+        let only_switch = original.changed(None, Some(false), at).unwrap();
+        assert_eq!(only_switch.name(), original.name());
+        assert_eq!(only_switch.version(), original.version().next());
     }
 
     #[test]

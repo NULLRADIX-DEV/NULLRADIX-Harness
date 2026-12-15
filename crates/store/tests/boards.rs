@@ -401,7 +401,7 @@ async fn pointing_a_board_at_a_checkout_gives_the_project_its_git_remote_once() 
     assert_eq!(after.remote_url(), Some("github.com/acme/renamed"));
     // a rename with the old version still works
     fx.projects
-        .rename(arc.id(), "Arches", arc.version())
+        .update(arc.id(), Some("Arches"), None, arc.version())
         .await
         .unwrap();
 }

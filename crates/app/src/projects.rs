@@ -104,24 +104,28 @@ impl ProjectService {
         self.repository.get(id).await?.ok_or_else(|| not_found(id))
     }
 
-    /// Renames the project; the same name returns it unchanged.
-    pub async fn rename(
+    /// Renames the project and switches the estimate confirmation; no change returns it as it is.
+    pub async fn update(
         &self,
         id: Id<Project>,
-        name: &str,
+        name: Option<&str>,
+        estimate_confirm: Option<bool>,
         expected: Version,
     ) -> Result<Project, AppError> {
-        let name = ProjectName::parse(name).map_err(|error| invalid(&error))?;
+        let name = name
+            .map(ProjectName::parse)
+            .transpose()
+            .map_err(|error| invalid(&error))?;
         let current = self.get(id).await?;
         if current.version() != expected {
             return Err(AppError::version_conflict("project", id));
         }
-        let Some(renamed) = current.renamed(name, self.clock.now()) else {
+        let Some(changed) = current.changed(name, estimate_confirm, self.clock.now()) else {
             return Ok(current);
         };
-        let change = self.repository.update(&renamed, expected).await?;
+        let change = self.repository.update(&changed, expected).await?;
         self.signal.notify(&change);
-        Ok(renamed)
+        Ok(changed)
     }
 
     /// Keeps the git remote of the project's checkout; a gone project is left alone.

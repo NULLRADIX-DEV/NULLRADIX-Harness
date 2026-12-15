@@ -794,6 +794,17 @@
       }
     },
     {
+      "name": "no estimates, so the tickets start at once",
+      "file": {
+        "path": "{{WORK}}/no-estimates.json",
+        "lines": [{ "estimator": { "enabled": false } }]
+      }
+    },
+    {
+      "name": "save the estimator off",
+      "cli": { "args": ["dispatcher", "config", "set", "--file", "{{WORK}}/no-estimates.json"] }
+    },
+    {
       "name": "switch on",
       "cli": {
         "args": ["dispatcher", "enable"]
@@ -928,7 +939,7 @@
         "method": "PUT",
         "path": "/api/v1/dispatcher/config",
         "body": {
-          "version": 2,
+          "version": 3,
           "config": {
             "accountLimitPercent": 90,
             "accountReserveFiveHour": 10,
@@ -1124,8 +1135,18 @@
         "method": "PUT",
         "path": "/api/v1/dispatcher/config",
         "body": {
-          "version": 2,
+          "version": 3,
           "config": {
+            "estimator": {
+              "agent": "claude",
+              "bufferPercent": 150,
+              "effort": null,
+              "enabled": false,
+              "model": "haiku",
+              "similarMin": 5,
+              "timeoutMinutes": 3,
+              "wip": 2
+            },
             "accountLimitPercent": 90,
             "accountReserveFiveHour": 10,
             "accountReserveWeek": 2,

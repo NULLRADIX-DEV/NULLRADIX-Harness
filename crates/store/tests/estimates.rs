@@ -916,7 +916,11 @@ async fn planned_tickets_show_their_estimate_state_and_finished_ones_their_texts
     );
     fx.plan().await;
     let states = EstimateRepository::planned_states(store).await.unwrap();
-    assert_eq!(states, vec![(fx.ticket, EstimateState::Running)]);
+    assert_eq!(states.len(), 1);
+    assert_eq!(
+        (states[0].0, states[0].1),
+        (fx.ticket, EstimateState::Running)
+    );
     // a running estimate is not finished
     assert!(
         EstimateRepository::finished_of_planned(store)

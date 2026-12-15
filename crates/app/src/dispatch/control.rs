@@ -15,7 +15,7 @@ use super::accounts::{
 };
 use super::candidates::{Candidate, Candidates};
 use super::checks::CheckingTicket;
-use super::estimates::EstimateService;
+use super::estimates::{ConfirmInput, EstimateService, SplitInput};
 use super::local_time::LocalTime;
 use super::merge_jobs::MergeJobRepository;
 use super::pass::{DispatchPass, PassReport, counts_for_wip, idle_message};
@@ -317,6 +317,28 @@ impl DispatcherService {
         self.estimates.read(ticket).await
     }
 
+    /// A person confirms the estimate of a ticket; the version it was read at guards the write.
+    pub async fn confirm_estimate(
+        &self,
+        ticket: &str,
+        input: ConfirmInput,
+        by: &str,
+    ) -> Result<TicketEstimate, AppError> {
+        self.estimates.confirm(ticket, input, by).await
+    }
+
+    /// A person splits a ticket into the parts they give; the original is not needed after.
+    pub async fn split_estimate(
+        &self,
+        ticket: &str,
+        input: SplitInput,
+        actor: &Actor,
+    ) -> Result<Vec<TicketView>, AppError> {
+        self.pass
+            .exclusive(|| self.estimates.split(ticket, input, actor))
+            .await
+    }
+
     /// Starts the work of a planned ticket by hand; a pause, a busy folder or no account stop it.
     pub async fn start_work(&self, ticket: &str) -> Result<WorkStart, AppError> {
         self.pass.exclusive(|| self.start_work_locked(ticket)).await
@@ -334,7 +356,11 @@ impl DispatcherService {
             return Err(budget_reached(reason));
         }
         match self.starter.start_by_hand(ticket, &config).await? {
-            StartOutcome::Started(id) => Ok(WorkStart::Started(Box::new(self.runs.get(id).await?))),
+            StartOutcome::Started(id) => {
+                // the person took the proposal as it is by starting the build
+                self.estimates.confirm_by_start(ticket).await?;
+                Ok(WorkStart::Started(Box::new(self.runs.get(id).await?)))
+            }
             StartOutcome::SettingUp => Ok(WorkStart::SettingUp),
             StartOutcome::NotReady(reason) | StartOutcome::Skipped(reason) => {
                 Err(AppError::invalid("work-not-ready", reason))

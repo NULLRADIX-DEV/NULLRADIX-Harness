@@ -150,14 +150,15 @@ pub use dispatch_overview::{PlanStep, PlannedTicket, plan_steps, unlocks};
 pub use dispatch_pass::{
     ABORT_PREFIX, ACCOUNT_LABEL_PREFIX, AGENT_LABEL_PREFIX, AccountChoice, AccountChoiceInput,
     AccountReserve, AccountState, AllowedAccounts, DispatcherPhase, DispatcherState,
-    DispatcherStateRecord, EstimatedReserve, FallbackProfile, FallbackUsed, IdleReason,
-    LabelOverrides, MAX_SAMPLES, MIN_SAMPLES, NotReady, PROFILE_LABEL_PREFIX, Placement,
-    ProfileChoice, ProfileReason, ReadinessFacts, ReadinessMode, RepositoryFact, ReserveFor,
-    RunAgent, RunningWork, UsageSample, UsageSnapshot, account_label, allowed_accounts,
+    DispatcherStateRecord, EstimateFacts, EstimatedReserve, FallbackProfile, FallbackUsed,
+    IdleReason, LabelOverrides, MAX_SAMPLES, MIN_SAMPLES, NotReady, PROFILE_LABEL_PREFIX,
+    Placement, ProfileChoice, ProfileReason, ReadinessFacts, ReadinessMode, RepositoryFact,
+    ReserveFor, RunAgent, RunningWork, UsageSample, UsageSnapshot, account_label, allowed_accounts,
     choose_account, choose_profile, choose_with_fallback, clock_text, codex_hold, escalate,
-    estimate_reserve, failed_attempts, fallback_for, idle_reason, is_abort, is_abort_of,
-    known_tools, label_agent, label_keywords, label_level, label_overrides, label_problem,
-    minutes_of_day, not_ready, pending_reserve, phase, plan_estimate, plan_file_count, run_agent,
+    estimate_reserve, estimator_runs, failed_attempts, fallback_for, idle_reason, is_abort,
+    is_abort_of, known_tools, label_agent, label_keywords, label_level, label_overrides,
+    label_problem, level_fixed, minutes_of_day, not_ready, pending_reserve, phase, plan_estimate,
+    plan_file_count, run_agent,
 };
 pub use dispatch_run::{
     Abort, AbortCategory, DeniedTool, DispatchOutcome, DispatchRun, ModelUsage, RunKind,
@@ -352,7 +353,9 @@ pub use ticket::{
     check_agent_write, check_target_lock, planning_candidate, planning_claim_alive, same_label,
     strip_fence, waits_for_a_person,
 };
-pub use ticket_estimate::{EstimateSource, EstimateState, EstimateValues, TicketEstimate};
+pub use ticket_estimate::{
+    CardEstimate, EstimateSource, EstimateState, EstimateValues, TicketEstimate,
+};
 pub use ticket_template::{
     TEMPLATE_ACCEPTANCE_MAX, TEMPLATE_DESCRIPTION_MAX, TEMPLATE_LABELS_MAX, TEMPLATE_NAME_MAX,
     TEMPLATES_MAX, TicketTemplate, TicketTemplateDraft, TicketTemplates,

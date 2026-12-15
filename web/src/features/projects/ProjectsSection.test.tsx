@@ -17,6 +17,7 @@ function project(overrides: Partial<Project> = {}): Project {
     createdAt: 1,
     updatedAt: 1,
     version: 1,
+    estimateConfirm: true,
     ...overrides,
   };
 }

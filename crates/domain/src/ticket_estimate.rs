@@ -75,6 +75,19 @@ pub struct TicketEstimate {
     pub version: Version,
 }
 
+/// What a board card shows of the estimate of its ticket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardEstimate {
+    pub state: EstimateState,
+    pub minutes: Option<i64>,
+    /// The confirmed level, else the proposed one.
+    pub level: Option<Level>,
+    pub mode: Option<EstimateMode>,
+    pub budget_minutes: Option<i64>,
+    pub actual_minutes: Option<i64>,
+    pub over_budget: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

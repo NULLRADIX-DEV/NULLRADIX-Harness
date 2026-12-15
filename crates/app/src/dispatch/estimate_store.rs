@@ -38,6 +38,9 @@ pub struct PlannedEstimate {
     pub title: String,
 }
 
+/// A planned ticket, the state of its estimate and the plan hash the estimate was made for.
+pub type PlannedState = (Id<Ticket>, EstimateState, String);
+
 #[async_trait]
 pub trait EstimateRepository: Send + Sync {
     async fn get(&self, ticket: Id<Ticket>) -> Result<Option<TicketEstimate>, AppError>;
@@ -45,8 +48,8 @@ pub trait EstimateRepository: Send + Sync {
     /// Every estimate whose run has not been settled yet.
     async fn running(&self) -> Result<Vec<RunningEstimate>, AppError>;
 
-    /// The state of the estimate of every planned ticket that has one.
-    async fn planned_states(&self) -> Result<Vec<(Id<Ticket>, EstimateState)>, AppError>;
+    /// The state and plan hash of the estimate of every planned ticket that has one.
+    async fn planned_states(&self) -> Result<Vec<PlannedState>, AppError>;
 
     /// Planned tickets whose estimate is proposed, confirmed or failed, for the stale check.
     async fn finished_of_planned(&self) -> Result<Vec<PlannedEstimate>, AppError>;

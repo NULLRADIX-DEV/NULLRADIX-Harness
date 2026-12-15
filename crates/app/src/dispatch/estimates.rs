@@ -1,18 +1,18 @@
 //! Estimate runs: a cheap model estimates a planned ticket; the pass settles and starts them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_domain::estimate::{
-    self, BudgetInput, EstimateAnswer, EstimateError, EstimateFields, PromptTicket,
+    self, BudgetInput, EstimateAnswer, EstimateBudget, EstimateError, EstimateFields, PromptTicket,
     SIMILAR_ROWS_MAX, SplitFields,
 };
 use nullradix_domain::ticket_draft::TicketDraft;
 use nullradix_domain::{
-    AgentKind, DispatcherConfig, EstimateSource, EstimateState, EstimateValues, Id, Level, Run,
-    RunKind, Ticket, TicketEstimate, TicketKey, TicketRecord, TicketStatus, Timestamp,
+    DispatcherConfig, EstimateSource, EstimateState, EstimateValues, Id, Level, NotReady, Run,
+    RunKind, TicketEstimate, TicketKey, TicketRecord, TicketStatus, Timestamp, estimator_runs,
 };
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 use super::answer_runs::{
     AnswerFailureKind, AnswerModel, AnswerRuns, AnswerState, ERROR_RESULT, new_marker,
 };
-use super::candidates::Candidates;
+use super::candidates::{Candidate, Candidates};
 use super::control::budget_reached;
 use super::estimate_store::{EstimateRepository, EstimateStart, RunningEstimate};
 use super::log::DispatchLog;
@@ -42,6 +42,12 @@ const MARKER_TRIES: usize = 3;
 const CODEX_HOLD: &str = "the estimator agent is Codex - Codex runs are not available yet";
 /// Longest failure text kept.
 const FAILURE_MAX: usize = 500;
+
+mod confirm;
+mod split;
+
+pub use confirm::ConfirmInput;
+pub use split::SplitInput;
 
 fn label_of(key: &TicketKey) -> String {
     format!("{LABEL_PREFIX}{key}")
@@ -65,6 +71,13 @@ fn running(key: &TicketKey) -> AppError {
 
 fn not_possible(message: impl Into<String>) -> AppError {
     AppError::conflict("estimate-not-possible", message)
+}
+
+fn not_ready() -> AppError {
+    AppError::conflict(
+        "estimate-not-ready",
+        "the estimate is running or belongs to an older plan",
+    )
 }
 
 fn not_found(key: &str) -> AppError {
@@ -387,30 +400,43 @@ impl EstimateService {
         Ok(false)
     }
 
-    /// The proposal an answer makes: its budget comes from similar finished tickets.
+    /// The budget of minutes at a level: it comes from similar finished tickets.
+    async fn budget_of(
+        &self,
+        project: &str,
+        minutes: i64,
+        level: Level,
+        config: &DispatcherConfig,
+    ) -> Result<EstimateBudget, AppError> {
+        let similar = self
+            .parts
+            .repository
+            .similar_minutes(
+                project,
+                level,
+                since(self.parts.clock.now()),
+                i64::try_from(SIMILAR_ROWS_MAX).unwrap_or(i64::MAX),
+            )
+            .await?;
+        Ok(estimate::budget(&BudgetInput {
+            minutes,
+            similar: &similar,
+            buffer_percent: config.estimator.buffer_percent,
+            similar_min: config.estimator.similar_min,
+            timeout_minutes: level_timeout(config, level),
+        }))
+    }
+
+    /// The proposal an answer makes.
     async fn proposal(
         &self,
         project: &str,
         answer: &EstimateAnswer,
         config: &DispatcherConfig,
     ) -> Result<(EstimateState, EstimateValues), AppError> {
-        let similar = self
-            .parts
-            .repository
-            .similar_minutes(
-                project,
-                answer.level,
-                since(self.parts.clock.now()),
-                i64::try_from(SIMILAR_ROWS_MAX).unwrap_or(i64::MAX),
-            )
+        let budget = self
+            .budget_of(project, answer.minutes, answer.level, config)
             .await?;
-        let budget = estimate::budget(&BudgetInput {
-            minutes: answer.minutes,
-            similar: &similar,
-            buffer_percent: config.estimator.buffer_percent,
-            similar_min: config.estimator.similar_min,
-            timeout_minutes: level_timeout(config, answer.level),
-        });
         Ok((
             EstimateState::Proposed,
             EstimateValues {
@@ -473,9 +499,11 @@ impl EstimateService {
         context: &PassContext,
         report: &mut PassReport,
         busy: usize,
+        candidates: &[Candidate],
     ) -> Result<(), AppError> {
         let config = &context.config;
-        if config.estimator.agent == AgentKind::Codex {
+        // the caller checked the switch, so only a Codex estimator is left to hold
+        if !estimator_runs(config) {
             self.hold(Some(CODEX_HOLD)).await;
             return Ok(());
         }
@@ -486,15 +514,6 @@ impl EstimateService {
         if free <= 0 {
             return Ok(());
         }
-        // readiness holds back a project whose budget is reached; one of all runs makes it idle
-        let candidates = self.parts.candidates.scan(config, None).await?;
-        let states: HashMap<Id<Ticket>, EstimateState> = self
-            .parts
-            .repository
-            .planned_states()
-            .await?
-            .into_iter()
-            .collect();
         // a ticket being planned must wait: its plan still changes
         let active = self.parts.runs.active().await?;
         let planning: HashSet<&str> = active
@@ -503,22 +522,16 @@ impl EstimateService {
             .filter(|dispatch| dispatch.kind == RunKind::Plan)
             .filter_map(|dispatch| dispatch.subject_key.as_deref())
             .collect();
+        // readiness names a missing estimate last and holds back a project whose budget is reached
         for candidate in candidates
             .iter()
-            .filter(|candidate| candidate.not_ready.is_none())
+            .filter(|candidate| candidate.not_ready == Some(NotReady::EstimateMissing))
         {
             if free <= 0 {
                 break;
             }
             let record = candidate.view.ticket.record();
             if planning.contains(record.key.to_string().as_str()) {
-                continue;
-            }
-            // a plan that changed made its row stale, which starts again
-            if states
-                .get(&record.id)
-                .is_some_and(|state| *state != EstimateState::Stale)
-            {
                 continue;
             }
             match self.begin(record, config).await {
@@ -540,7 +553,6 @@ impl EstimateService {
                     report
                         .errors
                         .push(format!("{}: {}", record.key, error.message()));
-                    break;
                 }
             }
         }
@@ -568,7 +580,7 @@ impl EstimateService {
         }
     }
 
-    /// One step of the pass: settle, then mark stale, then start.
+    /// One step of the pass: settle, mark stale, confirm what nobody has to, then start.
     pub async fn run_pass(
         &self,
         context: &PassContext,
@@ -584,7 +596,11 @@ impl EstimateService {
         if context.idle.is_some() {
             return Ok(());
         }
-        self.start_missing(context, report, busy).await
+        // one scan after the stale mark, so no proposal of an old plan is taken
+        let candidates = self.parts.candidates.scan(&context.config, None).await?;
+        self.confirm_unattended(&candidates, &context.config, report)
+            .await?;
+        self.start_missing(context, report, busy, &candidates).await
     }
 }
 

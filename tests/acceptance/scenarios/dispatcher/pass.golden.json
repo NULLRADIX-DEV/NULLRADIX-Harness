@@ -12,6 +12,7 @@
     "response": {
       "json": {
         "createdAt": "<TIME>",
+        "estimateConfirm": true,
         "id": "<ID-1>",
         "key": "ARC",
         "name": "Arches",
@@ -266,7 +267,25 @@
     "exitCode": 0,
     "name": "the dispatcher is off",
     "stderr": "",
-    "stdout": "off: The dispatcher is off\n0 of 1 places in use, 0 planning\n  ARC-0001 Build the login: ready\n  ARC-0002 Write the docs: label \"auto\" is missing\n"
+    "stdout": "off: The dispatcher is off\n0 of 1 places in use, 0 planning\n  ARC-0001 Build the login: no estimate yet\n  ARC-0002 Write the docs: label \"auto\" is missing\n"
+  },
+  {
+    "file": "<WORK>/no-estimates.json",
+    "lines": 1,
+    "name": "no estimates, so the tickets start at once"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "config",
+      "set",
+      "--file",
+      "<WORK>/no-estimates.json"
+    ],
+    "exitCode": 0,
+    "name": "save the estimator off",
+    "stderr": "",
+    "stdout": "saved dispatcher configuration, version 2 (99addd3c3d25a566)\n"
   },
   {
     "cli": [

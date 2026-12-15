@@ -183,6 +183,8 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         deps.boards.clone(),
         deps.runners.clone(),
         deps.budgets.clone(),
+        deps.estimates.clone(),
+        deps.projects.clone(),
     ));
     let aborts = Arc::new(
         AbortAttempts::new(deps.tickets.clone(), deps.comments.clone(), log.clone())

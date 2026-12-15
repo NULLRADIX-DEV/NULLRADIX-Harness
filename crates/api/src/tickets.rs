@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::auth::{AgentContext, is_person, refuse_agent};
 use crate::comments::CommentDto;
+use crate::estimates::CardEstimateDto;
 use crate::questions::OpenQuestionDto;
 use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
@@ -292,6 +293,8 @@ pub struct CardDto {
     pub spec: Option<String>,
     /// Done, and a work worktree of the ticket is still live.
     pub awaiting_merge: bool,
+    /// The estimate of the ticket; none while it has none.
+    pub estimate: Option<CardEstimateDto>,
 }
 
 impl From<CardView> for CardDto {
@@ -329,6 +332,7 @@ impl From<CardView> for CardDto {
             done_at: card.done_at.map(nullradix_domain::Timestamp::as_millis),
             spec: card.spec,
             awaiting_merge: card.awaiting_merge,
+            estimate: card.estimate.map(CardEstimateDto::from),
         }
     }
 }

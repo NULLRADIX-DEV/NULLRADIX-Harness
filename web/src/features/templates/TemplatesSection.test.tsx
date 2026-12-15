@@ -12,7 +12,7 @@ const BEX_ID = '0190a0b0-0000-7000-8000-000000000002';
 const ROUTE = (id: string) => `/api/v1/projects/${id}/ticket-templates`;
 
 function project(id: string, key: string, name: string): Project {
-  return { id, key, name, createdAt: 1, updatedAt: 1, version: 1 };
+  return { id, key, name, createdAt: 1, updatedAt: 1, version: 1, estimateConfirm: true };
 }
 
 function template(name: string, overrides: Partial<TicketTemplate> = {}): TicketTemplate {
