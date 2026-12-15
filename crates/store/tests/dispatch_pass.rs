@@ -616,6 +616,8 @@ struct FakeLimits {
     fresh: Mutex<Vec<bool>>,
     /// Accounts whose folder has no login.
     logged_out: Mutex<HashSet<Id<Account>>>,
+    /// Every account a reading or a login check was asked for.
+    asked: Mutex<Vec<Id<Account>>>,
 }
 
 impl FakeLimits {
@@ -642,6 +644,10 @@ impl FakeLimits {
 #[async_trait]
 impl AccountLimits for FakeLimits {
     async fn logged_in(&self, accounts: &[Account]) -> HashMap<Id<Account>, bool> {
+        self.asked
+            .lock()
+            .unwrap()
+            .extend(accounts.iter().map(Account::id));
         let out = self.logged_out.lock().unwrap();
         accounts
             .iter()
@@ -651,6 +657,10 @@ impl AccountLimits for FakeLimits {
 
     async fn status(&self, accounts: &[Account], fresh: bool) -> Vec<AccountStatus> {
         self.fresh.lock().unwrap().push(fresh);
+        self.asked
+            .lock()
+            .unwrap()
+            .extend(accounts.iter().map(Account::id));
         let gate = self.hold.lock().unwrap().take();
         if let Some(gate) = gate {
             self.entered.notify_one();
@@ -13096,4 +13106,423 @@ async fn a_person_start_takes_the_level_label_over_the_proposal() {
     assert_eq!(estimate.state, EstimateState::Confirmed);
     assert_eq!(estimate.values.level, Some(Level::Light));
     assert_eq!(estimate.values.source, Some(EstimateSource::Label));
+}
+
+/// Two Codex accounts and two Claude accounts, the first profile on Codex with a Claude fallback.
+async fn codex_with_fallback() -> (Fixture, Vec<Account>, Vec<Account>) {
+    let f = fixture().await;
+    let claude = f.with_accounts(&["Max", "Pro"]).await;
+    let mut codex = Vec::new();
+    for name in ["Codex One", "Codex Two"] {
+        codex.push(
+            f.accounts
+                .create_of_kind(name, None, nullradix_domain::AccountKind::Codex, None)
+                .await
+                .unwrap(),
+        );
+    }
+    f.configure(|config| {
+        let name = config.default_profile.clone();
+        make_codex(config, &name);
+        for profile in &mut config.profiles {
+            if profile.name == name {
+                profile.fallback = Some(String::from("small"));
+            }
+        }
+    })
+    .await;
+    (f, codex, claude)
+}
+
+fn is_among(accounts: &[Account], id: uuid::Uuid) -> bool {
+    accounts.iter().any(|account| account.id().as_uuid() == id)
+}
+
+#[tokio::test]
+async fn a_codex_run_at_its_limit_pauses_only_that_account_and_the_retry_takes_the_other() {
+    let (f, codex, claude) = codex_with_fallback().await;
+    let key = f.ready("Build", &["auto"]).await;
+    assert_eq!(f.dispatcher.pass.run().await.started, [key.clone()]);
+    f.stop_starting().await;
+    let limited = f.account_of(&key).await;
+    assert!(is_among(&codex, limited));
+    let run = f
+        .end_run(&key, RunOutcome::Failed, Some(1), Some(limit_abort()))
+        .await;
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.outcome(run).await, Some(DispatchOutcome::PauseLimit));
+    let pauses = f.dispatcher.pauses.active().await.unwrap();
+    assert_eq!(pauses.len(), 1, "{pauses:?}");
+    assert_eq!(pauses[0].account.as_uuid(), limited);
+    assert_eq!(f.paused_until().await, None);
+    f.dispatcher.service.set_enabled(true).await.unwrap();
+    assert_eq!(f.dispatcher.pass.run().await.started, [key.clone()]);
+    let second = f.account_of(&key).await;
+    assert!(is_among(&codex, second));
+    assert_ne!(second, limited);
+    let profile = f.latest_run(&key).await.dispatch().unwrap().profile.clone();
+    assert_eq!(profile.agent, nullradix_domain::AgentKind::Codex);
+    assert_eq!(profile.fallback_from, None);
+    let untouched = f.dispatcher.pauses.active().await.unwrap();
+    assert!(
+        untouched
+            .iter()
+            .all(|pause| !is_among(&claude, pause.account.as_uuid()))
+    );
+}
+
+#[tokio::test]
+async fn with_every_codex_account_out_the_fallback_profile_starts_and_says_where_from() {
+    let (f, codex, claude) = codex_with_fallback().await;
+    let default = f.config.get().await.unwrap().config.default_profile;
+    for account in &codex {
+        f.pause(account, Timestamp::from_millis(START + 3 * HOUR))
+            .await;
+    }
+    let key = f.ready("Build", &["auto"]).await;
+    assert_eq!(f.dispatcher.pass.run().await.started, [key.clone()]);
+    let run = f.latest_run(&key).await;
+    let dispatch = run.dispatch().unwrap();
+    assert_eq!(dispatch.profile.name, "small");
+    assert_eq!(dispatch.profile.agent, nullradix_domain::AgentKind::Claude);
+    assert_eq!(
+        dispatch.profile.fallback_from.as_deref(),
+        Some(default.as_str())
+    );
+    assert!(is_among(&claude, dispatch.account.unwrap()));
+    let (spec, _) = f.last_call();
+    assert_eq!(spec.agent, Some(nullradix_domain::AgentKind::Claude));
+    assert_eq!(spec.program, "claude");
+    let body = f.marked(&key, SystemMarker::Start).await.remove(0);
+    assert!(body.contains("fallback profile small"), "{body}");
+    assert!(body.contains(&default), "{body}");
+}
+
+#[tokio::test]
+async fn a_label_naming_an_agent_or_an_account_ignores_the_fallback_profile() {
+    let (f, codex, _) = codex_with_fallback().await;
+    for account in &codex {
+        f.pause(account, Timestamp::from_millis(START + 3 * HOUR))
+            .await;
+    }
+    let key = f.ready("Pinned", &["auto", "agent:codex"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.started.is_empty(), "{report:?}");
+    assert!(f.status_row(&key).await.contains("no account free"));
+}
+
+#[tokio::test]
+async fn claude_accounts_are_not_read_while_a_codex_account_is_free() {
+    let (f, codex, claude) = codex_with_fallback().await;
+    let key = f.ready("Build", &["auto"]).await;
+    assert_eq!(f.dispatcher.pass.run().await.started, [key.clone()]);
+    assert!(is_among(&codex, f.account_of(&key).await));
+    let asked = f.limits.asked.lock().unwrap().clone();
+    assert!(!asked.is_empty());
+    assert!(
+        asked.iter().all(|id| !is_among(&claude, id.as_uuid())),
+        "{asked:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_fallback_profile_waits_too_when_its_accounts_are_out_and_the_reason_names_both() {
+    let (f, codex, claude) = codex_with_fallback().await;
+    for account in codex.iter().chain(&claude) {
+        f.pause(account, Timestamp::from_millis(START + 3 * HOUR))
+            .await;
+    }
+    let key = f.ready("Build", &["auto"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.started.is_empty(), "{report:?}");
+    let row = f.status_row(&key).await;
+    assert!(row.contains("fallback profile small"), "{row}");
+    assert_eq!(f.record(&key).await.status, TicketStatus::Planned);
+    assert_eq!(f.record(&key).await.assignee, None);
+}
+
+#[tokio::test]
+async fn a_missing_codex_holds_back_codex_tickets_with_a_note_and_claude_tickets_go_on() {
+    let f = fixture().await;
+    f.enable().await;
+    f.codex_account().await;
+    let codex_key = f.ready("Codex work", &["auto", "agent:codex"]).await;
+    assert_eq!(f.dispatcher.pass.run().await.started, [codex_key.clone()]);
+    let missing = abort_of(
+        AbortCategory::StartFailed,
+        "codex could not be started: not found",
+    );
+    let run = f
+        .end_run(&codex_key, RunOutcome::Failed, Some(127), Some(missing))
+        .await;
+    f.dispatcher.pass.run().await;
+    assert_eq!(
+        f.outcome(run).await,
+        Some(DispatchOutcome::PauseClaudeMissing)
+    );
+    assert_eq!(f.paused_until().await, None, "the dispatcher goes on");
+    assert!(f.dispatcher.pauses.active().await.unwrap().is_empty());
+    assert!(f.abort_bodies(&codex_key).await.is_empty());
+    let body = f.marked(&codex_key, SystemMarker::Pause).await.remove(0);
+    assert!(
+        body.contains("Codex was not found (command \"codex\")"),
+        "{body}"
+    );
+    assert!(body.contains("all other tickets go on"), "{body}");
+    f.configure(|config| config.wip = 3).await;
+    let claude_key = f.ready("Claude work", &["auto"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [claude_key], "{report:?}");
+    let row = f.status_row(&codex_key).await;
+    assert!(row.contains("Codex was not found"), "{row}");
+    let error = f
+        .dispatcher
+        .service
+        .start_work(&codex_key)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "work-not-ready");
+    f.advance(61);
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [codex_key], "the hold ends with its time");
+}
+
+fn codex_missing_text() -> String {
+    String::from("Codex was not found (command \"codex\"), Codex runs wait until 12:00")
+}
+
+fn hold_codex(f: &Fixture) {
+    f.dispatcher.starter.hold_agent(
+        nullradix_domain::AgentKind::Codex,
+        Timestamp::from_millis(START + 3 * HOUR),
+        "codex",
+        codex_missing_text(),
+    );
+}
+
+#[tokio::test]
+async fn a_missing_codex_keeps_planning_on_a_codex_profile_from_starting_again() {
+    let f = fixture().await;
+    f.configure(|config| make_codex(config, "medium")).await;
+    f.codex_account().await;
+    let key = f.unplanned("Plan me", None).await;
+    f.dispatcher.service.start_planning(&key).await.unwrap();
+    let missing = abort_of(
+        AbortCategory::StartFailed,
+        "codex could not be started: not found",
+    );
+    f.end_run(&key, RunOutcome::Failed, Some(127), Some(missing))
+        .await;
+    f.dispatcher.pass.run().await;
+    let started = f.machine.specs.lock().unwrap().len();
+    let error = f.dispatcher.service.start_planning(&key).await.unwrap_err();
+    assert_eq!(error.code(), "dispatch-no-account");
+    assert!(error.message().contains("Codex was not found"), "{error:?}");
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.machine.specs.lock().unwrap().len(), started);
+}
+
+#[tokio::test]
+async fn a_fallback_whose_agent_is_held_is_no_way_out() {
+    let (f, codex, claude) = codex_with_fallback().await;
+    // the Claude profile falls back to the Codex one
+    f.configure(|config| {
+        let name = config.default_profile.clone();
+        for profile in &mut config.profiles {
+            if profile.name == name {
+                profile.agent = nullradix_domain::AgentKind::Claude;
+                profile.fallback = Some(String::from("large"));
+            }
+        }
+        make_codex(config, "large");
+    })
+    .await;
+    for account in &claude {
+        f.pause(account, Timestamp::from_millis(START + 3 * HOUR))
+            .await;
+    }
+    hold_codex(&f);
+    let key = f.ready("Build", &["auto"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.started.is_empty(), "{report:?}");
+    assert!(f.machine.specs.lock().unwrap().is_empty());
+    assert_eq!(f.record(&key).await.assignee, None);
+    f.dispatcher.accounts.holds().clear();
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [key.clone()], "{report:?}");
+    assert!(is_among(&codex, f.account_of(&key).await));
+}
+
+#[tokio::test]
+async fn a_hold_ends_when_the_command_changes_and_when_the_dispatcher_is_resumed() {
+    let f = fixture().await;
+    f.enable().await;
+    f.codex_account().await;
+    hold_codex(&f);
+    let key = f.ready("Codex work", &["auto", "agent:codex"]).await;
+    let row = f.status_row(&key).await;
+    assert!(row.contains("Codex was not found"), "{row}");
+    f.configure(|config| config.codex.command = String::from("codex-next"))
+        .await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [key], "a new command ends the hold");
+    hold_codex(&f);
+    f.dispatcher.service.set_enabled(true).await.unwrap();
+    assert_eq!(
+        f.dispatcher.accounts.holds().active(
+            nullradix_domain::AgentKind::Codex,
+            Timestamp::from_millis(START),
+            "codex"
+        ),
+        None
+    );
+    hold_codex(&f);
+    f.dispatcher.service.resume().await.unwrap();
+    assert_eq!(
+        f.dispatcher.accounts.holds().active(
+            nullradix_domain::AgentKind::Codex,
+            Timestamp::from_millis(START),
+            "codex"
+        ),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_pause_during_the_setup_that_moves_the_run_to_the_fallback_profile_gives_the_claim_back()
+{
+    let (f, codex, _) = codex_with_fallback().await;
+    f.configure(setup_config).await;
+    let gate = Arc::new(Notify::new());
+    *f.setup.release.lock().unwrap() = Some(gate.clone());
+    let key = f.ready("Build", &["auto"]).await;
+    f.dispatcher.pass.run().await;
+    f.setup.entered.notified().await;
+    for account in &codex {
+        f.pause(account, Timestamp::from_millis(START + HOUR)).await;
+    }
+    gate.notify_one();
+    f.dispatcher.starter.wait_idle().await;
+    assert!(f.run_accounts().await.is_empty());
+    assert_eq!(f.record(&key).await.assignee, None);
+    assert_eq!(f.record(&key).await.status, TicketStatus::Planned);
+}
+
+#[tokio::test]
+async fn a_held_codex_keeps_research_and_a_codex_estimate_from_starting() {
+    let f = fixture().await;
+    f.configure(|config| make_codex(config, "medium")).await;
+    f.estimator(|settings| {
+        settings.enabled = true;
+        settings.agent = AgentKind::Codex;
+        settings.model = None;
+        settings.effort = None;
+    })
+    .await;
+    f.codex_account().await;
+    hold_codex(&f);
+    let question = f.open_question("Which database?").await;
+    let error = f
+        .dispatcher
+        .service
+        .start_research(&question)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "dispatch-no-account");
+    assert!(error.message().contains("Codex was not found"), "{error:?}");
+    let key = f.ready("Estimate me", &[]).await;
+    let error = f.dispatcher.service.start_estimate(&key).await.unwrap_err();
+    assert_eq!(error.code(), "dispatch-no-account");
+    assert!(error.message().contains("Codex was not found"), "{error:?}");
+    assert!(f.machine.specs.lock().unwrap().is_empty());
+    assert!(f.estimate_of(&key).await.is_none());
+}
+
+#[tokio::test]
+async fn a_held_codex_keeps_a_merge_session_from_starting() {
+    let f = fixture().await;
+    let key = f.finished_ticket().await;
+    f.configure(|config| make_codex(config, "medium")).await;
+    f.codex_account().await;
+    hold_codex(&f);
+    f.conflict_in(&["a.rs"]);
+    let before = f.machine.specs.lock().unwrap().len();
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.sessions_of(&key).await, 0);
+    assert_eq!(f.machine.specs.lock().unwrap().len(), before);
+}
+
+/// The first profile and the medium one run Codex, with the small Claude one as their fallback.
+async fn codex_levels_with_fallback() -> (Fixture, Vec<Account>) {
+    let (f, codex, _) = codex_with_fallback().await;
+    f.configure(|config| {
+        make_codex(config, "medium");
+        for profile in &mut config.profiles {
+            if profile.name == "medium" {
+                profile.fallback = Some(String::from("small"));
+            }
+        }
+    })
+    .await;
+    f.estimator(|settings| settings.enabled = true).await;
+    f.confirm_off().await;
+    (f, codex)
+}
+
+#[tokio::test]
+async fn the_estimate_runs_before_a_held_agent_and_the_hold_then_keeps_the_build_back() {
+    let (f, _) = codex_levels_with_fallback().await;
+    hold_codex(&f);
+    let key = f.ready("Build", &["auto"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.started.is_empty(), "{report:?}");
+    assert_eq!(
+        f.estimate_of(&key).await.unwrap().state,
+        EstimateState::Running
+    );
+    assert_eq!(f.status_row(&key).await, "estimate running");
+    f.answer_estimate(&key, ANSWER).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.started.is_empty(), "{report:?}");
+    assert_eq!(
+        f.estimate_of(&key).await.unwrap().state,
+        EstimateState::Confirmed
+    );
+    let row = f.status_row(&key).await;
+    assert!(row.contains("Codex was not found"), "{row}");
+    assert_eq!(f.record(&key).await.assignee, None);
+    f.dispatcher.accounts.holds().clear();
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [key.clone()], "{report:?}");
+    let profile = f.latest_run(&key).await.dispatch().unwrap().profile.clone();
+    assert_eq!(profile.name, "medium");
+    assert_eq!(profile.agent, AgentKind::Codex);
+    assert_eq!(profile.fallback_from, None);
+}
+
+#[tokio::test]
+async fn the_fallback_applies_to_the_build_after_the_estimate_has_run_on_its_own_agent() {
+    let (f, codex) = codex_levels_with_fallback().await;
+    for account in &codex {
+        f.pause(account, Timestamp::from_millis(START + 3 * HOUR))
+            .await;
+    }
+    let key = f.ready("Build", &["auto"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.started.is_empty(), "{report:?}");
+    // the estimate is a Claude run: the Codex accounts being out does not touch it
+    let (spec, _) = f.last_call();
+    assert_eq!(spec.agent, Some(AgentKind::Claude));
+    assert_eq!(f.status_row(&key).await, "estimate running");
+    f.answer_estimate(&key, ANSWER).await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [key.clone()], "{report:?}");
+    let run = f.latest_run(&key).await;
+    let dispatch = run.dispatch().unwrap();
+    assert_eq!(dispatch.profile.name, "small");
+    assert_eq!(dispatch.profile.agent, AgentKind::Claude);
+    assert_eq!(dispatch.profile.fallback_from.as_deref(), Some("medium"));
+    let estimate = f.estimate_of(&key).await.unwrap();
+    assert_eq!(estimate.state, EstimateState::Confirmed);
+    assert_eq!(estimate.values.level, Some(Level::Medium));
 }

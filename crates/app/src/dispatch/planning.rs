@@ -371,6 +371,7 @@ impl PlanningRuns {
                         agent: Some(agent.to_owned()),
                         overrides: LabelOverrides::default(),
                         resolved: Some(resolved),
+                        fallback_from: None,
                     })
                     .await
             }

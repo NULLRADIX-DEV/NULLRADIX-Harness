@@ -5,7 +5,7 @@ use nullradix_app::dispatch::accounts::{
     AccountPause, AccountPauseRepository, NewSample, PauseReason, UsageSampleRepository,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
-use nullradix_domain::{Account, Id, Run, Timestamp, UsageSample, UsageSnapshot};
+use nullradix_domain::{Account, AgentKind, Id, Run, Timestamp, UsageSample, UsageSnapshot};
 use uuid::Uuid;
 
 use crate::error::database;
@@ -226,7 +226,8 @@ impl UsageSampleRepository for Store {
     async fn history(&self, limit: u32) -> Result<Vec<UsageSample>, AppError> {
         let limit = i64::from(limit);
         let rows = sqlx::query!(
-            r#"SELECT r.profile_name AS "profile!", r.model AS model, r.effort AS effort,
+            r#"SELECT r.profile_name AS "profile!", r.agent_kind AS "agent_kind!",
+                      r.model AS model, r.effort AS effort,
                       s.at AS started_at, e.at AS ended_at,
                       s.five_hour_pct AS b_five_hour_pct, s.seven_day_pct AS b_seven_day_pct,
                       s.five_hour_resets_at AS b_five_hour_resets_at,
@@ -244,10 +245,14 @@ impl UsageSampleRepository for Store {
         .fetch_all(&self.reader)
         .await
         .map_err(database)?;
-        let mut samples: Vec<UsageSample> = rows
-            .into_iter()
-            .map(|row| UsageSample {
+        let mut samples = Vec::with_capacity(rows.len());
+        for row in rows {
+            samples.push(UsageSample {
                 profile: row.profile,
+                agent: row
+                    .agent_kind
+                    .parse::<AgentKind>()
+                    .map_err(|_| corrupt("sample agent"))?,
                 model: row.model,
                 effort: row.effort,
                 started_at: Timestamp::from_millis(row.started_at),
@@ -264,8 +269,8 @@ impl UsageSampleRepository for Store {
                     row.a_five_hour_resets_at,
                     row.a_seven_day_resets_at,
                 ),
-            })
-            .collect();
+            });
+        }
         samples.reverse();
         Ok(samples)
     }

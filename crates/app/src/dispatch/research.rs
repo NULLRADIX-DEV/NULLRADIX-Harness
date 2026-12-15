@@ -394,6 +394,7 @@ impl ResearchRuns {
                         agent: Some(format!("{RESEARCH_AGENT_PREFIX}{text}")),
                         overrides: LabelOverrides::default(),
                         resolved: Some(resolved),
+                        fallback_from: None,
                     })
                     .await
             }
