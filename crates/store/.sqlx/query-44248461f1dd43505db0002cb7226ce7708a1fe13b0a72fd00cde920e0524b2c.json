@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT e.ticket_id AS \"ticket_id: Uuid\", p.key AS \"project!: String\",\n                      t.number AS \"number!: i64\", e.confirmed_at AS \"confirmed_at!: i64\",\n                      e.budget_minutes AS \"budget_minutes!: i64\"\n               FROM ticket_estimates e\n               JOIN tickets t ON t.id = e.ticket_id\n               JOIN projects p ON p.id = t.project_id\n               WHERE e.state = 'confirmed' AND e.over_budget_at IS NULL\n                 AND e.confirmed_at IS NOT NULL\n                 AND e.budget_minutes IS NOT NULL AND t.status = 'in-progress'\n               ORDER BY e.ticket_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "ticket_id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "ticket_id"
+          }
+        }
+      },
+      {
+        "name": "project!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "number!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "confirmed_at!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "confirmed_at"
+          }
+        }
+      },
+      {
+        "name": "budget_minutes!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "budget_minutes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "44248461f1dd43505db0002cb7226ce7708a1fe13b0a72fd00cde920e0524b2c"
+}

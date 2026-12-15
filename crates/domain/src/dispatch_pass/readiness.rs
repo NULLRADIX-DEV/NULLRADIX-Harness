@@ -2,7 +2,8 @@ use std::fmt;
 
 use crate::dispatcher_config::{opt_in_missing, opted_out};
 use crate::{
-    AccountSlug, AgentKind, DispatcherConfig, EstimateState, Priority, TicketKey, TicketStatus,
+    AccountSlug, AgentKind, DispatcherConfig, EstimateState, Level, Priority, TicketKey,
+    TicketStatus,
 };
 
 use super::account_choice::{ACCOUNT_LABEL_PREFIX, account_label};
@@ -21,6 +22,14 @@ pub enum RepositoryFact {
     Present,
 }
 
+/// What a build takes from the estimate: the level it runs at and the time it is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuildEstimate {
+    pub level: Level,
+    pub minutes: Option<i64>,
+    pub budget_minutes: Option<i64>,
+}
+
 /// What readiness knows of the estimate of a ticket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EstimateFacts {
@@ -28,6 +37,8 @@ pub struct EstimateFacts {
     pub state: Option<EstimateState>,
     /// The project of the ticket asks a person to confirm estimates.
     pub project_confirm: bool,
+    /// The level and budget of a current proposed or confirmed estimate.
+    pub build: Option<BuildEstimate>,
 }
 
 /// What readiness looks at of a ticket and its surroundings.
@@ -211,7 +222,8 @@ pub fn not_ready(
         return Some(NotReady::BadLabel(problem));
     }
     // the base profile only; the start path checks the one the ladder lifts to
-    let base = choose_profile(config, facts.labels, facts.priority, facts.plan);
+    let level = facts.estimate.build.map(|build| build.level);
+    let base = choose_profile(config, facts.labels, facts.priority, facts.plan, level);
     if let Some(reason) = codex_hold(config, &base.profile, facts.labels) {
         return Some(NotReady::CodexUnavailable(reason));
     }
@@ -355,6 +367,7 @@ mod tests {
             estimate: EstimateFacts {
                 state: Some(EstimateState::Confirmed),
                 project_confirm: true,
+                build: None,
             },
         }
     }
@@ -619,6 +632,24 @@ mod tests {
     }
 
     #[test]
+    fn the_estimate_level_names_the_profile_the_codex_hold_checks() {
+        let parts = parts();
+        let mut config = config();
+        config.profiles[2].agent = AgentKind::Codex;
+        let mut ticket = facts(&parts);
+        assert_eq!(not_ready(&config, &ticket, ReadinessMode::Dispatcher), None);
+        ticket.estimate.build = Some(BuildEstimate {
+            level: Level::Strong,
+            minutes: Some(30),
+            budget_minutes: Some(45),
+        });
+        assert!(matches!(
+            not_ready(&config, &ticket, ReadinessMode::Dispatcher),
+            Some(NotReady::CodexUnavailable(_))
+        ));
+    }
+
+    #[test]
     fn a_person_still_needs_a_plan() {
         let parts = parts();
         let mut ticket = facts(&parts);
@@ -633,6 +664,7 @@ mod tests {
         EstimateFacts {
             state,
             project_confirm,
+            build: None,
         }
     }
 

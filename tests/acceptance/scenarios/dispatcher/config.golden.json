@@ -1091,7 +1091,7 @@
     "exitCode": 0,
     "name": "save the estimator, the levels and thinking",
     "stderr": "",
-    "stdout": "saved dispatcher configuration, version 5 (54a3c172b1a0be38)\n"
+    "stdout": "saved dispatcher configuration, version 5 (59b5577e759ccb9d)\n"
   },
   {
     "name": "read the estimator, the levels and thinking",
@@ -1207,7 +1207,7 @@
               "maxTurns": 40,
               "model": "sonnet",
               "name": "small",
-              "thinking": "off",
+              "thinking": "default",
               "timeoutMinutes": 45
             },
             {
@@ -1266,7 +1266,7 @@
           "worktreeSetup": [],
           "worktreeSetupTimeoutMinutes": 15
         },
-        "hash": "54a3c172b1a0be38",
+        "hash": "59b5577e759ccb9d",
         "updatedAt": "<TIME>",
         "version": 5
       },
@@ -1282,7 +1282,7 @@
     "exitCode": 0,
     "name": "show the estimator, the levels and thinking",
     "stderr": "",
-    "stdout": "dispatcher on, version 5 (54a3c172b1a0be38)\nwindow 08:00-18:00, wip 2, attempts 3\nlabels in - out manual, pause 60 min on limit\nmerge merge, review before merge true\nprofiles (default small):\n  small      sonnet   high     40 turns   45 min  accounts any\n  medium     opus     high     80 turns   90 min  accounts max,default\nladder small > medium\nrules: 1\n  1. priority urgent -> medium\n"
+    "stdout": "dispatcher on, version 5 (59b5577e759ccb9d)\nwindow 08:00-18:00, wip 2, attempts 3\nlabels in - out manual, pause 60 min on limit\nmerge merge, review before merge true\nprofiles (default small):\n  small      sonnet   high     40 turns   45 min  accounts any\n  medium     opus     high     80 turns   90 min  accounts max,default\nladder small > medium\nrules: 1\n  1. priority urgent -> medium\n"
   },
   {
     "file": "<WORK>/estimator-range.json",
@@ -1318,6 +1318,24 @@
     "exitCode": 1,
     "name": "refuse a level that does not exist",
     "stderr": "error: the configuration does not fit: unknown field `huge`, expected one of `light`, `medium`, `strong`\n",
+    "stdout": ""
+  },
+  {
+    "file": "<WORK>/thinking.json",
+    "lines": 1,
+    "name": "write thinking off"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "config",
+      "set",
+      "--file",
+      "<WORK>/thinking.json"
+    ],
+    "exitCode": 1,
+    "name": "refuse thinking off, the Claude CLI cannot switch it off",
+    "stderr": "error: the daemon refused the request: the dispatcher configuration has invalid fields: profiles[0].thinking: off is not possible: the installed Claude CLI cannot switch thinking off (dispatcher-config-invalid)\n",
     "stdout": ""
   },
   {
@@ -1434,7 +1452,7 @@
               "maxTurns": 40,
               "model": "sonnet",
               "name": "small",
-              "thinking": "off",
+              "thinking": "default",
               "timeoutMinutes": 45
             },
             {
@@ -1493,7 +1511,7 @@
           "worktreeSetup": [],
           "worktreeSetupTimeoutMinutes": 15
         },
-        "hash": "54a3c172b1a0be38",
+        "hash": "59b5577e759ccb9d",
         "updatedAt": "<TIME>",
         "version": 5
       },

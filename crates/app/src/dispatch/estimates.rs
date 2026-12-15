@@ -43,9 +43,11 @@ const CODEX_HOLD: &str = "the estimator agent is Codex - Codex runs are not avai
 /// Longest failure text kept.
 const FAILURE_MAX: usize = 500;
 
+mod build;
 mod confirm;
 mod split;
 
+pub use build::{BudgetScan, OverBudget, over_budget_comment, over_budget_text};
 pub use confirm::ConfirmInput;
 pub use split::SplitInput;
 

@@ -1,4 +1,5 @@
 use crate::ProfileReason;
+use crate::dispatch_pass::ESTIMATE_WHY;
 
 /// How the dispatcher chose the profile of a run, read back from its start comment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +27,8 @@ pub struct StartText<'a> {
     pub why: &'a str,
     pub account: &'a str,
     pub account_why: &'a str,
+    /// What the confirmed estimate says: the minutes, the level and the budget.
+    pub estimate: Option<&'a str>,
     pub notes: &'a [String],
 }
 
@@ -45,6 +48,10 @@ pub fn start_comment(text: &StartText<'_>) -> String {
         text.account,
         text.account_why,
     );
+    if let Some(estimate) = text.estimate {
+        body.push_str("\nEstimate: ");
+        body.push_str(estimate);
+    }
     if !text.notes.is_empty() {
         body.push_str("\nNote: ");
         body.push_str(&text.notes.join(" "));
@@ -106,6 +113,9 @@ pub fn parse_start_note(body: &str, profile: &str) -> Option<StartNote> {
     } else if let Some(rest) = base.strip_prefix("label effort:") {
         let (_, name) = rest.split_once(" -> ")?;
         (ProfileReason::Level, None, name)
+    } else if let Some(rest) = base.strip_prefix(ESTIMATE_WHY) {
+        let (_, name) = rest.split_once(" -> ")?;
+        (ProfileReason::Estimate, None, name)
     } else if let Some(name) = base.strip_prefix("effort from the plan: ") {
         (ProfileReason::Plan, None, name)
     } else {
@@ -124,7 +134,9 @@ pub fn parse_start_note(body: &str, profile: &str) -> Option<StartNote> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AgentKind, DispatcherConfig, Priority, choose_profile, escalate, label_overrides};
+    use crate::{
+        AgentKind, DispatcherConfig, Level, Priority, choose_profile, escalate, label_overrides,
+    };
 
     fn note(why: &str) -> String {
         start_comment(&StartText {
@@ -138,17 +150,27 @@ mod tests {
             why,
             account: "a",
             account_why: "free",
+            estimate: None,
             notes: &[String::from("Joined a. Worktree x.")],
         })
     }
 
     /// The comment the start writes, from the real choice.
     fn written(labels: &[&str], plan: &str, attempt: usize) -> (String, String) {
+        written_at(labels, plan, attempt, None)
+    }
+
+    fn written_at(
+        labels: &[&str],
+        plan: &str,
+        attempt: usize,
+        level: Option<Level>,
+    ) -> (String, String) {
         let config = DispatcherConfig::default();
         let labels: Vec<String> = labels.iter().map(|label| (*label).to_owned()).collect();
         let mut choice = escalate(
             &config,
-            choose_profile(&config, &labels, Priority::Normal, plan),
+            choose_profile(&config, &labels, Priority::Normal, plan, level),
             attempt,
         );
         choice
@@ -200,6 +222,38 @@ mod tests {
         assert_eq!(read.reason, ProfileReason::Default);
         assert_eq!(read.escalated_from.as_deref(), Some("medium"));
         assert_eq!(read.attempt, 3);
+    }
+
+    #[test]
+    fn the_estimate_reason_reads_back_and_its_line_follows_the_account() {
+        let (body, profile) = written_at(&["docs"], "Effort: small", 1, Some(Level::Strong));
+        assert_eq!(profile, "large");
+        let read = parse_start_note(&body, &profile).unwrap();
+        assert_eq!(
+            (read.reason, read.rule, read.escalated_from, read.attempt),
+            (ProfileReason::Estimate, None, None, 1)
+        );
+        let (body, profile) = written_at(&["docs"], "", 2, Some(Level::Light));
+        let read = parse_start_note(&body, &profile).unwrap();
+        assert_eq!(read.reason, ProfileReason::Estimate);
+        assert_eq!(read.escalated_from.as_deref(), Some("small"));
+        let text = StartText {
+            agent: "w-1",
+            branch: "b",
+            profile: "p",
+            model: None,
+            effort: None,
+            max_turns: 3,
+            timeout_minutes: 4,
+            why: "rule 1 -> small",
+            account: "a",
+            account_why: "free",
+            estimate: Some("25 min, level light, budget 50 min."),
+            notes: &[String::from("Note.")],
+        };
+        assert!(start_comment(&text).ends_with(
+            "Account: a (free).\nEstimate: 25 min, level light, budget 50 min.\nNote: Note."
+        ));
     }
 
     #[test]

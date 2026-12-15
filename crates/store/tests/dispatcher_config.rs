@@ -912,7 +912,6 @@ async fn the_estimator_levels_and_thinking_round_trip_and_move_the_version() {
     draft.levels.light = Some(String::from("medium"));
     draft.levels.medium = None;
     draft.levels.strong = Some(String::from("small"));
-    draft.profiles[0].thinking = Thinking::Off;
     let view = f
         .config
         .update(draft.clone(), Version::INITIAL, None)
@@ -922,9 +921,8 @@ async fn the_estimator_levels_and_thinking_round_trip_and_move_the_version() {
     let read = f.current().await;
     assert_eq!(read.estimator, draft.estimator);
     assert_eq!(read.levels, draft.levels);
-    assert_eq!(read.profiles[0].thinking, Thinking::Off);
     assert!(
-        read.profiles[1..]
+        read.profiles
             .iter()
             .all(|p| p.thinking == Thinking::Default)
     );
@@ -955,6 +953,20 @@ async fn thinking_off_on_a_codex_profile_is_refused() {
     let mut draft = f.current().await;
     draft.profiles[0].agent = AgentKind::Codex;
     draft.profiles[0].model = Some(String::from("default"));
+    draft.profiles[0].thinking = Thinking::Off;
+    let error = f
+        .config
+        .update(draft, Version::INITIAL, None)
+        .await
+        .unwrap_err();
+    assert_eq!(fields(&error), ["profiles[0].thinking"]);
+    assert_eq!(f.current().await.profiles[0].thinking, Thinking::Default);
+}
+
+#[tokio::test]
+async fn thinking_off_on_a_claude_profile_is_refused() {
+    let f = fixture().await;
+    let mut draft = f.current().await;
     draft.profiles[0].thinking = Thinking::Off;
     let error = f
         .config

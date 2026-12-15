@@ -1,7 +1,7 @@
 use strum::{EnumString, IntoStaticStr};
 
 use crate::{
-    AgentKind, DispatcherConfig, Priority, Rule, agent_effort_problem, agent_model_problem,
+    AgentKind, DispatcherConfig, Level, Priority, Rule, agent_effort_problem, agent_model_problem,
 };
 
 use super::escalation::{AGENT_LABEL_PREFIX, EFFORT_LABEL, label_agent, label_level};
@@ -10,6 +10,9 @@ use super::readiness::profile_label;
 /// Label prefix forcing a profile, such as `profile:large`.
 pub const PROFILE_LABEL_PREFIX: &str = "profile:";
 
+/// Start of the reason naming the level of the estimate; the start comment is read back by it.
+pub(crate) const ESTIMATE_WHY: &str = "estimate level ";
+
 /// Why a profile was picked for a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumString)]
 #[strum(serialize_all = "kebab-case")]
@@ -17,6 +20,8 @@ pub enum ProfileReason {
     Default,
     Label,
     Level,
+    /// The level of the ticket's confirmed estimate.
+    Estimate,
     Plan,
     Rule,
 }
@@ -179,13 +184,14 @@ fn matches(rule: &Rule, labels: &[String], priority: Priority, plan: &str) -> bo
             .is_none_or(|min| i64::try_from(plan.chars().count()).is_ok_and(|count| count >= min))
 }
 
-/// The profile of a first attempt: `profile:` label, level label, plan estimate, rule, default.
+/// The profile of a first attempt: labels, estimate level, plan, rule, default.
 #[must_use]
 pub fn choose_profile(
     config: &DispatcherConfig,
     labels: &[String],
     priority: Priority,
     plan: &str,
+    estimate_level: Option<Level>,
 ) -> ProfileChoice {
     if let Some(name) = profile_label(labels).filter(|name| config.profile(name).is_some()) {
         return ProfileChoice {
@@ -207,6 +213,20 @@ pub fn choose_profile(
             reason: ProfileReason::Level,
             rule: None,
             why: format!("label {EFFORT_LABEL}{level} -> {name}"),
+            escalated_from: None,
+        };
+    }
+    let by_estimate = estimate_level.and_then(|level| {
+        let name = config.levels.get(level)?;
+        config.profile(name)?;
+        Some((level, name))
+    });
+    if let Some((level, name)) = by_estimate {
+        return ProfileChoice {
+            profile: name.to_owned(),
+            reason: ProfileReason::Estimate,
+            rule: None,
+            why: format!("{ESTIMATE_WHY}{} -> {name}", level.as_str()),
             escalated_from: None,
         };
     }
@@ -258,7 +278,13 @@ mod tests {
     }
 
     fn choose(names: &[&str], priority: Priority, plan: &str) -> ProfileChoice {
-        choose_profile(&DispatcherConfig::default(), &labels(names), priority, plan)
+        choose_profile(
+            &DispatcherConfig::default(),
+            &labels(names),
+            priority,
+            plan,
+            None,
+        )
     }
 
     #[test]
@@ -389,7 +415,7 @@ mod tests {
     #[test]
     fn a_ladder_may_mix_agents_and_the_label_keeps_one() {
         let config = codex_config();
-        let base = choose_profile(&config, &labels(&["docs"]), Priority::Normal, "");
+        let base = choose_profile(&config, &labels(&["docs"]), Priority::Normal, "", None);
         assert_eq!(base.profile, "small");
         let lifted = super::super::escalation::escalate(&config, base.clone(), 3);
         assert_eq!(lifted.profile, "large");
@@ -427,13 +453,13 @@ mod tests {
         let mut config = DispatcherConfig::default();
         let labels = labels(&["effort:light", "docs"]);
         config.levels.light = None;
-        let none = choose_profile(&config, &labels, Priority::Normal, "");
+        let none = choose_profile(&config, &labels, Priority::Normal, "", None);
         assert_eq!(
             (none.profile.as_str(), none.reason),
             ("small", ProfileReason::Rule)
         );
         config.levels.light = Some(String::from("gone"));
-        let gone = choose_profile(&config, &labels, Priority::Normal, "Effort: large");
+        let gone = choose_profile(&config, &labels, Priority::Normal, "Effort: large", None);
         assert_eq!(
             (gone.profile.as_str(), gone.reason),
             ("large", ProfileReason::Plan)
@@ -441,6 +467,64 @@ mod tests {
         // a Claude effort label is no level
         let effort = choose(&["effort:high"], Priority::Normal, "");
         assert_eq!(effort.reason, ProfileReason::Default);
+    }
+
+    fn choose_at(names: &[&str], plan: &str, level: Option<Level>) -> ProfileChoice {
+        choose_profile(
+            &DispatcherConfig::default(),
+            &labels(names),
+            Priority::Normal,
+            plan,
+            level,
+        )
+    }
+
+    #[test]
+    fn the_estimate_level_beats_the_plan_and_the_rules_but_not_the_labels() {
+        for (level, profile) in [
+            (Level::Light, "small"),
+            (Level::Medium, "medium"),
+            (Level::Strong, "large"),
+        ] {
+            let choice = choose_at(&["docs"], "Effort: large", Some(level));
+            assert_eq!(choice.profile, profile, "{level:?}");
+            assert_eq!(choice.reason, ProfileReason::Estimate);
+            assert_eq!(choice.rule, None);
+            assert_eq!(
+                choice.why,
+                format!("estimate level {} -> {profile}", level.as_str())
+            );
+        }
+        let by_label = choose_at(&["effort:light"], "", Some(Level::Strong));
+        assert_eq!(
+            (by_label.profile.as_str(), by_label.reason),
+            ("small", ProfileReason::Level)
+        );
+        let by_profile = choose_at(&["profile:medium"], "", Some(Level::Strong));
+        assert_eq!(
+            (by_profile.profile.as_str(), by_profile.reason),
+            ("medium", ProfileReason::Label)
+        );
+    }
+
+    #[test]
+    fn an_estimate_level_without_an_existing_profile_falls_through() {
+        let mut config = DispatcherConfig::default();
+        config.levels.strong = Some(String::from("gone"));
+        let gone = choose_profile(
+            &config,
+            &[],
+            Priority::Normal,
+            "Effort: small",
+            Some(Level::Strong),
+        );
+        assert_eq!(
+            (gone.profile.as_str(), gone.reason),
+            ("small", ProfileReason::Plan)
+        );
+        config.levels.strong = None;
+        let none = choose_profile(&config, &[], Priority::Normal, "", Some(Level::Strong));
+        assert_eq!(none.reason, ProfileReason::Default);
     }
 
     #[test]

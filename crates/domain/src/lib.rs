@@ -149,7 +149,7 @@ pub use dispatch_optimizer::{
 pub use dispatch_overview::{PlanStep, PlannedTicket, plan_steps, unlocks};
 pub use dispatch_pass::{
     ABORT_PREFIX, ACCOUNT_LABEL_PREFIX, AGENT_LABEL_PREFIX, AccountChoice, AccountChoiceInput,
-    AccountReserve, AccountState, AllowedAccounts, DispatcherPhase, DispatcherState,
+    AccountReserve, AccountState, AllowedAccounts, BuildEstimate, DispatcherPhase, DispatcherState,
     DispatcherStateRecord, EstimateFacts, EstimatedReserve, FallbackProfile, FallbackUsed,
     IdleReason, LabelOverrides, MAX_SAMPLES, MIN_SAMPLES, NotReady, PROFILE_LABEL_PREFIX,
     Placement, ProfileChoice, ProfileReason, ReadinessFacts, ReadinessMode, RepositoryFact,

@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use nullradix_domain::estimate;
 use nullradix_domain::{
-    Board, DispatcherConfig, EstimateFacts, EstimateState, Id, NotReady, Project, ReadinessFacts,
-    ReadinessMode, RepositoryFact, Ticket, TicketKey, TicketStatus, not_ready,
+    Board, BuildEstimate, DispatcherConfig, EstimateFacts, EstimateState, Id, NotReady, Project,
+    ReadinessFacts, ReadinessMode, RepositoryFact, Ticket, TicketKey, TicketStatus, not_ready,
 };
 
-use super::estimate_store::EstimateRepository;
+use super::estimate_store::{EstimateRepository, PlannedState};
 use crate::AppError;
 use crate::boards::BoardRepository;
 use crate::budgets::BudgetService;
@@ -27,6 +27,8 @@ pub struct Candidate {
     pub not_ready: Option<NotReady>,
     /// The state of the estimate of the ticket; none while it has none.
     pub estimate: Option<EstimateState>,
+    /// The level and budget the build takes from a proposed or confirmed estimate.
+    pub build: Option<BuildEstimate>,
 }
 
 impl Candidate {
@@ -39,6 +41,38 @@ impl Candidate {
     pub fn ticket(&self) -> &Ticket {
         &self.view.ticket
     }
+}
+
+/// The stored state, or stale when the plan changed since the estimate.
+fn current_state(stored: &PlannedState, ticket: &Ticket) -> EstimateState {
+    let record = ticket.record();
+    let now = estimate::plan_hash(&record.plan, &record.acceptance, record.title.as_str());
+    if stored.plan_hash == now {
+        stored.state
+    } else {
+        EstimateState::Stale
+    }
+}
+
+/// The level and budget of a current estimate a build starts from; others give the build nothing.
+fn build_of(
+    (stored, state): (&PlannedState, EstimateState),
+    mode: ReadinessMode,
+) -> Option<BuildEstimate> {
+    let usable = match mode {
+        ReadinessMode::Dispatcher => state == EstimateState::Confirmed,
+        ReadinessMode::Person => {
+            matches!(state, EstimateState::Proposed | EstimateState::Confirmed)
+        }
+    };
+    if !usable {
+        return None;
+    }
+    Some(BuildEstimate {
+        level: stored.level?,
+        minutes: stored.minutes,
+        budget_minutes: stored.budget_minutes,
+    })
 }
 
 pub struct Candidates {
@@ -162,18 +196,9 @@ impl Candidates {
                     .map(|question| question.key.to_string())
                     .collect();
                 // an estimate of an older plan counts as stale before the pass marks it
-                let state = states.get(&record.id).map(|(state, hash)| {
-                    let now = estimate::plan_hash(
-                        &record.plan,
-                        &record.acceptance,
-                        record.title.as_str(),
-                    );
-                    if *hash == now {
-                        *state
-                    } else {
-                        EstimateState::Stale
-                    }
-                });
+                let stored = states.get(&record.id);
+                let state = stored.map(|found| current_state(found, &view.ticket));
+                let build = stored.zip(state).and_then(|pair| build_of(pair, mode));
                 let facts = ReadinessFacts {
                     status: record.status,
                     assignee: record.assignee.as_deref(),
@@ -191,6 +216,7 @@ impl Candidates {
                     estimate: EstimateFacts {
                         state,
                         project_confirm: confirm.get(&record.project).copied().unwrap_or(true),
+                        build,
                     },
                 };
                 let held = || {
@@ -212,6 +238,7 @@ impl Candidates {
                     board: board.id(),
                     root: root.clone(),
                     estimate: facts.estimate.state,
+                    build,
                 });
             }
         }
@@ -224,7 +251,7 @@ impl Candidates {
         config: &DispatcherConfig,
     ) -> Result<
         (
-            HashMap<Id<Ticket>, (EstimateState, String)>,
+            HashMap<Id<Ticket>, PlannedState>,
             HashMap<Id<Project>, bool>,
         ),
         AppError,
@@ -237,7 +264,7 @@ impl Candidates {
             .planned_states()
             .await?
             .into_iter()
-            .map(|(ticket, state, hash)| (ticket, (state, hash)))
+            .map(|found| (found.ticket, found))
             .collect();
         let confirm = self
             .projects
@@ -261,5 +288,52 @@ impl Candidates {
             .await?
             .into_iter()
             .find(|candidate| candidate.key() == key))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nullradix_domain::Level;
+
+    use super::*;
+
+    fn stored(level: Option<Level>) -> PlannedState {
+        PlannedState {
+            ticket: Id::from_uuid(uuid::Uuid::from_u128(1)),
+            state: EstimateState::Confirmed,
+            plan_hash: String::from("0123456789abcdef"),
+            level,
+            minutes: Some(25),
+            budget_minutes: Some(40),
+        }
+    }
+
+    #[test]
+    fn only_a_current_proposal_or_confirmation_with_a_level_gives_a_build_its_level() {
+        let found = stored(Some(Level::Strong));
+        for state in [EstimateState::Proposed, EstimateState::Confirmed] {
+            let build = build_of((&found, state), ReadinessMode::Person).unwrap();
+            assert_eq!(build.level, Level::Strong);
+            assert_eq!((build.minutes, build.budget_minutes), (Some(25), Some(40)));
+        }
+        for mode in [ReadinessMode::Dispatcher, ReadinessMode::Person] {
+            for state in [
+                EstimateState::Running,
+                EstimateState::Failed,
+                EstimateState::Stale,
+            ] {
+                assert_eq!(build_of((&found, state), mode), None, "{state:?}");
+            }
+            let none = build_of((&stored(None), EstimateState::Confirmed), mode);
+            assert_eq!(none, None);
+        }
+        // the dispatcher never builds on a proposal nobody confirmed
+        let proposed = build_of((&found, EstimateState::Proposed), ReadinessMode::Dispatcher);
+        assert_eq!(proposed, None);
+        let confirmed = build_of(
+            (&found, EstimateState::Confirmed),
+            ReadinessMode::Dispatcher,
+        );
+        assert!(confirmed.is_some());
     }
 }

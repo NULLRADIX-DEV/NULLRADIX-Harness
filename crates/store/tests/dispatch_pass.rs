@@ -99,6 +99,10 @@ struct GatedEstimates {
     barrier: Mutex<Option<Arc<tokio::sync::Barrier>>>,
     /// Settles that wrote.
     written: AtomicUsize,
+    /// While set, every over-budget mark waits here before it writes.
+    mark_barrier: Mutex<Option<Arc<tokio::sync::Barrier>>>,
+    /// Makes every read of an estimate fail while set.
+    get_fails: std::sync::atomic::AtomicBool,
 }
 
 #[async_trait]
@@ -107,6 +111,12 @@ impl estimate_store::EstimateRepository for GatedEstimates {
         &self,
         ticket: Id<nullradix_domain::Ticket>,
     ) -> Result<Option<TicketEstimate>, AppError> {
+        if self.get_fails.load(Ordering::SeqCst) {
+            return Err(AppError::unavailable(
+                "estimate-read",
+                "the estimate is gone",
+            ));
+        }
         estimate_store::EstimateRepository::get(self.inner.as_ref(), ticket).await
     }
 
@@ -116,6 +126,10 @@ impl estimate_store::EstimateRepository for GatedEstimates {
 
     async fn planned_states(&self) -> Result<Vec<estimate_store::PlannedState>, AppError> {
         estimate_store::EstimateRepository::planned_states(self.inner.as_ref()).await
+    }
+
+    async fn budget_watch(&self) -> Result<Vec<estimate_store::BudgetWatch>, AppError> {
+        estimate_store::EstimateRepository::budget_watch(self.inner.as_ref()).await
     }
 
     async fn finished_of_planned(&self) -> Result<Vec<estimate_store::PlannedEstimate>, AppError> {
@@ -219,6 +233,10 @@ impl estimate_store::EstimateRepository for GatedEstimates {
         ticket: Id<nullradix_domain::Ticket>,
         at: Timestamp,
     ) -> Result<Option<Change>, AppError> {
+        let barrier = self.mark_barrier.lock().unwrap().clone();
+        if let Some(barrier) = barrier {
+            barrier.wait().await;
+        }
         estimate_store::EstimateRepository::mark_over_budget(self.inner.as_ref(), ticket, at).await
     }
 
@@ -291,6 +309,8 @@ struct Machine {
     commits_error: Mutex<Option<AppError>>,
     /// The commits requests the runner got.
     commits_asked: Mutex<Vec<CommitRequest>>,
+    /// Runs whose process is gone without a report.
+    gone: Mutex<HashSet<Id<Run>>>,
 }
 
 #[async_trait]
@@ -339,7 +359,7 @@ impl RunnerPort for Machine {
             lines,
             more: false,
             report: None,
-            alive: true,
+            alive: !self.gone.lock().unwrap().contains(&run),
         })
     }
 
@@ -1282,6 +1302,8 @@ async fn fixture() -> Fixture {
         inner: store.clone(),
         barrier: Mutex::new(None),
         written: AtomicUsize::new(0),
+        mark_barrier: Mutex::new(None),
+        get_fails: std::sync::atomic::AtomicBool::new(false),
     });
     let dispatcher = assemble(DispatcherDeps {
         config: config.clone(),
@@ -12419,4 +12441,408 @@ async fn a_reached_budget_names_itself_instead_of_the_estimate() {
         let row = status.tickets.iter().find(|row| &row.key == key).unwrap();
         assert!(row.reason.contains("budget"), "{}", row.reason);
     }
+}
+
+const STRONG_ANSWER: &str =
+    r#"{"minutes":80,"level":"strong","mode":"single","reason":"Cross-cutting.","split":[]}"#;
+
+impl Fixture {
+    /// An auto ticket whose estimate the pass confirmed as medium, 25 minutes; its build runs.
+    async fn estimated_build(&self, plan: &str) -> String {
+        self.estimator(|settings| settings.enabled = true).await;
+        self.confirm_off().await;
+        let key = self.ready("Auto", &["auto"]).await;
+        self.change_plan(&key, plan).await;
+        self.enable().await;
+        self.dispatcher.pass.run().await;
+        self.answer_estimate(&key, ANSWER).await;
+        let report = self.dispatcher.pass.run().await;
+        assert_eq!(report.started.len(), 1, "{report:?}");
+        key
+    }
+
+    /// The budget of the confirmed estimate of the ticket.
+    async fn budget_of(&self, key: &str) -> i64 {
+        let estimate = self.estimate_of(key).await.unwrap();
+        estimate.values.budget_minutes.unwrap()
+    }
+
+    /// The comments the estimate wrote on the ticket.
+    async fn estimate_notes(&self, key: &str) -> Vec<String> {
+        let lines = self.comments.list(key).await.unwrap();
+        lines
+            .iter()
+            .map(|line| line.comment.body().to_owned())
+            .filter(|body| body.starts_with("[dispatch] estimate:"))
+            .collect()
+    }
+
+    async fn over_budget_warnings(&self) -> usize {
+        let lines = self.warnings().await;
+        lines
+            .iter()
+            .filter(|line| line.contains("over the budget"))
+            .count()
+    }
+}
+
+#[tokio::test]
+async fn the_confirmed_level_picks_its_profile_over_the_plans_effort_line() {
+    let f = fixture().await;
+    let key = f.estimated_build("Effort: small\nDo it.").await;
+    let estimate = f.estimate_of(&key).await.unwrap();
+    assert_eq!(estimate.state, EstimateState::Confirmed);
+    let run = f.latest_run(&key).await;
+    let profile = run.dispatch().unwrap().profile.clone();
+    assert_eq!(profile.name, "medium");
+    let start = f.marked(&key, SystemMarker::Start).await.remove(0);
+    assert!(
+        start.contains("Reason: estimate level medium -> medium."),
+        "{start}"
+    );
+}
+
+#[tokio::test]
+async fn the_run_timeout_stays_the_profiles_and_the_start_comment_names_the_budget() {
+    let f = fixture().await;
+    let key = f.estimated_build("Do it.").await;
+    let budget = f
+        .estimate_of(&key)
+        .await
+        .unwrap()
+        .values
+        .budget_minutes
+        .unwrap();
+    let profile = f.latest_run(&key).await.dispatch().unwrap().profile.clone();
+    assert!(budget < i64::from(profile.timeout_minutes));
+    let timeout = f.machine.specs.lock().unwrap().last().unwrap().timeout;
+    let minutes = u64::from(profile.timeout_minutes);
+    assert_eq!(timeout, Some(std::time::Duration::from_secs(minutes * 60)));
+    let start = f.marked(&key, SystemMarker::Start).await.remove(0);
+    let line = format!("\nEstimate: 25 min estimated, level medium, budget {budget} min.");
+    assert!(start.contains(&line), "{start}");
+}
+
+#[tokio::test]
+async fn a_level_a_person_confirmed_builds_on_its_profile() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let (key, proposed) = f.proposed("Estimate me", &["auto"]).await;
+    let change = ConfirmInput {
+        level: Some(Level::Strong),
+        minutes: Some(60),
+        ..confirm_input(proposed.version)
+    };
+    f.dispatcher
+        .service
+        .confirm_estimate(&key, change, "Tester")
+        .await
+        .unwrap();
+    f.enable().await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started.len(), 1, "{report:?}");
+    let profile = f.latest_run(&key).await.dispatch().unwrap().profile.clone();
+    assert_eq!(profile.name, "large");
+}
+
+#[tokio::test]
+async fn a_manual_start_builds_on_the_proposed_level_and_confirms_it() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let key = f.ready("Manual", &[]).await;
+    f.dispatcher.service.start_estimate(&key).await.unwrap();
+    f.answer_estimate(&key, STRONG_ANSWER).await;
+    f.dispatcher.pass.run().await;
+    assert_eq!(
+        f.estimate_of(&key).await.unwrap().state,
+        EstimateState::Proposed
+    );
+    f.dispatcher.service.start_work(&key).await.unwrap();
+    let profile = f.latest_run(&key).await.dispatch().unwrap().profile.clone();
+    assert_eq!(profile.name, "large");
+    let estimate = f.estimate_of(&key).await.unwrap();
+    assert_eq!(estimate.state, EstimateState::Confirmed);
+    assert_eq!(estimate.values.level, Some(Level::Strong));
+}
+
+#[tokio::test]
+async fn a_build_over_its_budget_is_noted_once_and_keeps_running() {
+    let f = fixture().await;
+    let key = f.estimated_build("Do it.").await;
+    let budget = f
+        .estimate_of(&key)
+        .await
+        .unwrap()
+        .values
+        .budget_minutes
+        .unwrap();
+    // at the budget it is not over yet
+    f.advance(budget);
+    f.dispatcher.pass.run().await;
+    assert!(f.estimate_notes(&key).await.is_empty());
+    assert_eq!(f.estimate_of(&key).await.unwrap().over_budget_at, None);
+    f.advance(2);
+    for _ in 0..3 {
+        let report = f.dispatcher.pass.run().await;
+        assert!(report.errors.is_empty(), "{report:?}");
+    }
+    let notes = f.estimate_notes(&key).await;
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains(&format!("over the budget of {budget} min")));
+    assert!(f.estimate_of(&key).await.unwrap().over_budget_at.is_some());
+    assert_eq!(f.over_budget_warnings().await, 1);
+    // the run is not stopped
+    assert_eq!(f.active_runs().await.len(), 1);
+}
+
+#[tokio::test]
+async fn the_real_minutes_are_written_when_the_build_settles_and_a_repeat_changes_nothing() {
+    let f = fixture().await;
+    let key = f.estimated_build("Do it.").await;
+    f.advance(20);
+    f.agent_changes(&key, "done", None).await;
+    let run = f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    f.dispatcher.pass.run().await;
+    let estimate = f.estimate_of(&key).await.unwrap();
+    assert_eq!(estimate.actual_minutes, Some(20));
+    assert_eq!(estimate.over_budget_at, None);
+    let again = f.dispatcher.estimates.record_actual(&key, run, true).await;
+    assert_eq!(again.unwrap(), None);
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.estimate_of(&key).await.unwrap(), estimate);
+}
+
+#[tokio::test]
+async fn a_build_that_ends_without_a_result_writes_no_minutes() {
+    let f = fixture().await;
+    let key = f.estimated_build("Do it.").await;
+    f.advance(20);
+    f.time_out(&key).await;
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.estimate_of(&key).await.unwrap().actual_minutes, None);
+}
+
+#[tokio::test]
+async fn a_build_that_passed_its_budget_between_two_passes_is_noted_when_it_settles() {
+    let f = fixture().await;
+    let key = f.estimated_build("Do it.").await;
+    let budget = f
+        .estimate_of(&key)
+        .await
+        .unwrap()
+        .values
+        .budget_minutes
+        .unwrap();
+    f.advance(budget + 5);
+    f.agent_changes(&key, "done", None).await;
+    f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    f.dispatcher.pass.run().await;
+    f.dispatcher.pass.run().await;
+    let estimate = f.estimate_of(&key).await.unwrap();
+    assert_eq!(estimate.actual_minutes, Some(budget + 5));
+    assert!(estimate.over_budget_at.is_some());
+    assert_eq!(f.estimate_notes(&key).await.len(), 1);
+    assert_eq!(f.over_budget_warnings().await, 1);
+}
+
+#[tokio::test]
+async fn two_writers_of_the_over_budget_note_leave_one_note() {
+    let f = fixture().await;
+    let key = f.estimated_build("Do it.").await;
+    let budget = f.budget_of(&key).await;
+    f.advance(budget + 3);
+    let active = f.active_runs().await;
+    let estimates = &f.dispatcher.estimates;
+    // both read the open budget before either marks it
+    *f.estimates.mark_barrier.lock().unwrap() = Some(Arc::new(tokio::sync::Barrier::new(2)));
+    let (first, second) = tokio::join!(
+        estimates.over_budget(&active),
+        estimates.over_budget(&active)
+    );
+    *f.estimates.mark_barrier.lock().unwrap() = None;
+    let notes = first.unwrap().notices.len() + second.unwrap().notices.len();
+    assert_eq!(notes, 1);
+    assert!(f.estimate_of(&key).await.unwrap().over_budget_at.is_some());
+}
+
+#[tokio::test]
+async fn a_pass_and_a_settle_noting_the_same_build_leave_one_note() {
+    let f = fixture().await;
+    let key = f.estimated_build("Do it.").await;
+    let budget = f.budget_of(&key).await;
+    f.advance(budget + 3);
+    let active = f.active_runs().await;
+    let run = active[0].id();
+    let estimates = &f.dispatcher.estimates;
+    *f.estimates.mark_barrier.lock().unwrap() = Some(Arc::new(tokio::sync::Barrier::new(2)));
+    let (scan, settled) = tokio::join!(
+        estimates.over_budget(&active),
+        estimates.record_actual(&key, run, true)
+    );
+    *f.estimates.mark_barrier.lock().unwrap() = None;
+    let notes = scan.unwrap().notices.len() + usize::from(settled.unwrap().is_some());
+    assert_eq!(notes, 1);
+    assert_eq!(
+        f.estimate_of(&key).await.unwrap().actual_minutes,
+        Some(budget + 3)
+    );
+}
+
+#[tokio::test]
+async fn two_settles_of_a_build_over_its_budget_leave_one_note() {
+    let f = fixture().await;
+    let key = f.estimated_build("Do it.").await;
+    let budget = f.budget_of(&key).await;
+    f.advance(budget + 3);
+    f.agent_changes(&key, "done", None).await;
+    let run = f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    let estimates = &f.dispatcher.estimates;
+    *f.estimates.mark_barrier.lock().unwrap() = Some(Arc::new(tokio::sync::Barrier::new(2)));
+    let (first, second) = tokio::join!(
+        estimates.record_actual(&key, run, true),
+        estimates.record_actual(&key, run, true)
+    );
+    *f.estimates.mark_barrier.lock().unwrap() = None;
+    let notes = [first.unwrap(), second.unwrap()];
+    assert_eq!(notes.iter().flatten().count(), 1, "{notes:?}");
+}
+
+#[tokio::test]
+async fn a_run_gone_while_the_daemon_was_down_is_no_over_budget_build() {
+    let f = fixture().await;
+    let key = f.estimated_build("Do it.").await;
+    let budget = f.budget_of(&key).await;
+    f.advance(budget + 5);
+    let active = f.active_runs().await;
+    let run = active[0].id();
+    let estimates = &f.dispatcher.estimates;
+    // the process ended unseen: nothing says how long it really ran
+    f.machine.gone.lock().unwrap().insert(run);
+    assert!(
+        estimates
+            .over_budget(&active)
+            .await
+            .unwrap()
+            .notices
+            .is_empty()
+    );
+    assert_eq!(f.estimate_of(&key).await.unwrap().over_budget_at, None);
+    // a run that is alive does count
+    f.machine.gone.lock().unwrap().remove(&run);
+    assert_eq!(
+        estimates.over_budget(&active).await.unwrap().notices.len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_build_over_its_budget_is_noted_when_it_settles_with_review_and_keeps_its_minutes() {
+    let f = fixture().await;
+    let key = f.estimated_build("Do it.").await;
+    f.review_on().await;
+    let budget = f.budget_of(&key).await;
+    let id = f.run_id(&key).await;
+    f.print(
+        id,
+        &[
+            tool_use("t1", "npx vitest run"),
+            tool_result("t1", "7 passed", false),
+        ],
+    );
+    f.git_says(vec![changed("src/a.ts", "M", 3, 1)]);
+    f.advance(budget + 4);
+    f.agent_changes(&key, "done", None).await;
+    let run = f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert_eq!(f.outcome(run).await, Some(DispatchOutcome::Review));
+    let estimate = f.estimate_of(&key).await.unwrap();
+    assert_eq!(estimate.actual_minutes, Some(budget + 4));
+    assert!(estimate.over_budget_at.is_some());
+    assert_eq!(f.estimate_notes(&key).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_build_over_its_budget_that_ends_without_a_result_is_noted_but_writes_no_minutes() {
+    let f = fixture().await;
+    let key = f.estimated_build("Do it.").await;
+    let budget = f.budget_of(&key).await;
+    f.advance(budget + 4);
+    f.time_out(&key).await;
+    f.dispatcher.pass.run().await;
+    let estimate = f.estimate_of(&key).await.unwrap();
+    assert_eq!(estimate.actual_minutes, None);
+    assert!(estimate.over_budget_at.is_some());
+    assert_eq!(f.estimate_notes(&key).await.len(), 1);
+}
+
+#[tokio::test]
+async fn an_estimate_that_cannot_be_written_does_not_keep_the_run_unsettled() {
+    let f = fixture().await;
+    let key = f.estimated_build("Do it.").await;
+    f.advance(20);
+    f.agent_changes(&key, "done", None).await;
+    let run = f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    f.estimates.get_fails.store(true, Ordering::SeqCst);
+    f.dispatcher.pass.run().await;
+    f.estimates.get_fails.store(false, Ordering::SeqCst);
+    assert_eq!(f.outcome(run).await, Some(DispatchOutcome::Done));
+    assert_eq!(f.estimate_of(&key).await.unwrap().actual_minutes, None);
+}
+
+#[tokio::test]
+async fn a_person_start_with_a_setup_confirms_the_proposal_the_run_builds_on() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    f.configure(|config| {
+        setup_config(config);
+        config.enabled = false;
+    })
+    .await;
+    let gate = Arc::new(Notify::new());
+    *f.setup.release.lock().unwrap() = Some(gate.clone());
+    let key = f.ready("Manual", &["manual"]).await;
+    f.dispatcher.service.start_estimate(&key).await.unwrap();
+    f.answer_estimate(&key, STRONG_ANSWER).await;
+    f.dispatcher.pass.run().await;
+    assert_eq!(
+        f.estimate_of(&key).await.unwrap().state,
+        EstimateState::Proposed
+    );
+    let started = f.dispatcher.service.start_work(&key).await.unwrap();
+    assert_eq!(
+        started,
+        nullradix_app::dispatch::control::WorkStart::SettingUp
+    );
+    // confirmed before the deferred run exists, so its budget and minutes are kept
+    let estimate = f.estimate_of(&key).await.unwrap();
+    assert_eq!(estimate.state, EstimateState::Confirmed);
+    assert_eq!(estimate.values.level, Some(Level::Strong));
+    f.setup.entered.notified().await;
+    gate.notify_one();
+    f.dispatcher.starter.wait_idle().await;
+    let profile = f.latest_run(&key).await.dispatch().unwrap().profile.clone();
+    assert_eq!(profile.name, "large");
+    f.advance(15);
+    f.agent_changes(&key, "done", None).await;
+    f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.estimate_of(&key).await.unwrap().actual_minutes, Some(15));
+}
+
+#[tokio::test]
+async fn a_person_start_takes_the_level_label_over_the_proposal() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let key = f.ready("Labelled", &["manual", "effort:light"]).await;
+    f.dispatcher.service.start_estimate(&key).await.unwrap();
+    f.answer_estimate(&key, STRONG_ANSWER).await;
+    f.dispatcher.pass.run().await;
+    f.dispatcher.service.start_work(&key).await.unwrap();
+    let profile = f.latest_run(&key).await.dispatch().unwrap().profile.clone();
+    assert_ne!(profile.name, "large");
+    let estimate = f.estimate_of(&key).await.unwrap();
+    assert_eq!(estimate.state, EstimateState::Confirmed);
+    assert_eq!(estimate.values.level, Some(Level::Light));
+    assert_eq!(estimate.values.source, Some(EstimateSource::Label));
 }

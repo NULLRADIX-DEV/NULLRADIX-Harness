@@ -200,7 +200,7 @@ mod tests {
     fn choice(labels: &[&str]) -> (DispatcherConfig, ProfileChoice) {
         let config = DispatcherConfig::default();
         let labels: Vec<String> = labels.iter().map(|label| (*label).to_owned()).collect();
-        let choice = choose_profile(&config, &labels, Priority::Normal, "");
+        let choice = choose_profile(&config, &labels, Priority::Normal, "", None);
         (config, choice)
     }
 

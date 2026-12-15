@@ -123,19 +123,21 @@ impl EstimateService {
         if current.state != EstimateState::Proposed || current.plan_hash != hash {
             return Ok(());
         }
+        // the level label wins over the proposal, as it does for the build and the pass
         let keep = ConfirmInput {
             version: current.version,
-            level: None,
+            level: label_level(&record.labels),
             minutes: None,
             mode: None,
         };
+        let source = level_fixed(&record.labels).then_some(EstimateSource::Label);
         let config = self.parts.config.get().await?.config;
         let values = self
             .confirmed(
                 &current,
                 record.key.project().as_str(),
                 &keep,
-                None,
+                source,
                 STARTER_NAME,
                 &config,
             )

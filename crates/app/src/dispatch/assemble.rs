@@ -337,7 +337,8 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         )))
         .with_research(research.clone())
         .with_planning(planning.clone())
-        .with_merge(merge_all.clone()),
+        .with_merge(merge_all.clone())
+        .with_estimates(estimates.clone()),
     );
     evaluate.set_pause_hook(Arc::new(DispatchPauses::new(PauseParts {
         tickets: deps.tickets.clone(),

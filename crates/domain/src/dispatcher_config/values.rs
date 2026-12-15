@@ -248,7 +248,7 @@ pub struct CodexSettings {
     pub extra_args: Vec<String>,
 }
 
-/// Whether the model thinks before it answers; `off` is for Claude profiles only.
+/// Whether the model thinks before it answers; `off` is refused, no CLI can switch it off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, EnumIter, EnumString, IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]
 pub enum Thinking {
