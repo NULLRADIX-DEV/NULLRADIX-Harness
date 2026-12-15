@@ -316,6 +316,7 @@ impl MergeAll {
                 profile: Some(choice.profile.clone()),
                 overrides,
                 resolved: Some(resolved),
+                fallback_from: None,
                 account: Some(chosen.account),
                 extra_tools: Vec::new(),
                 agent: Some(agent),

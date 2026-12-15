@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    Account, DispatchOutcome, DispatcherConfig, Id, Run, RunKind, SystemMarker, TicketRecord,
-    TicketStatus, Timestamp, local_day_of,
+    Account, AgentKind, DispatchOutcome, DispatcherConfig, Id, Run, RunKind, SystemMarker,
+    TicketRecord, TicketStatus, Timestamp, local_day_of,
 };
 
 use super::accounts::{AccountLimits, AccountPauses, MAX_PAUSE_DAYS, PauseReason};
@@ -438,11 +438,42 @@ impl DispatchPauses {
         Ok(Posted { body, toast })
     }
 
-    async fn pause_for_missing(
+    /// A missing Codex holds back the tickets that need it; every other ticket goes on.
+    async fn hold_codex(
         &self,
         config: &DispatcherConfig,
         what: Paused,
     ) -> Result<Posted, AppError> {
+        let until = self.default_until(config);
+        let at = self.when(until).await;
+        let command = &config.codex.command;
+        self.starter.hold_agent(
+            AgentKind::Codex,
+            until,
+            command,
+            format!("Codex was not found (command \"{command}\"), Codex runs wait until {at}"),
+        );
+        let body = format!(
+            "[dispatch] pause: Codex was not found (command \"{command}\"), {}. Codex runs wait until {at}, all other tickets go on. Please install Codex or check the command in the settings. {}",
+            what.back(),
+            what.counting()
+        );
+        let toast = format!("Codex not found - Codex tickets wait until {at}");
+        Ok(Posted { body, toast })
+    }
+
+    async fn pause_for_missing(
+        &self,
+        run: &Run,
+        config: &DispatcherConfig,
+        what: Paused,
+    ) -> Result<Posted, AppError> {
+        let agent = run
+            .dispatch()
+            .map_or(AgentKind::Claude, |dispatch| dispatch.profile.agent);
+        if agent == AgentKind::Codex {
+            return self.hold_codex(config, what).await;
+        }
         let seen = self.state.get().await?.record().paused_until;
         let until = self.default_until(config);
         let applied = self.state.pause_unless_changed(until, seen).await?;
@@ -499,7 +530,9 @@ impl PauseHook for DispatchPauses {
         if !pause_posted(&detail, run) {
             let posted = match kind {
                 PauseKind::UsageLimit => self.pause_for_limit(run, config, Paused::Ticket).await?,
-                PauseKind::ClaudeMissing => self.pause_for_missing(config, Paused::Ticket).await?,
+                PauseKind::ClaudeMissing => {
+                    self.pause_for_missing(run, config, Paused::Ticket).await?
+                }
             };
             self.comments
                 .add_system(
@@ -550,7 +583,10 @@ impl PauseHook for DispatchPauses {
     ) -> Result<Option<String>, AppError> {
         let posted = match kind {
             PauseKind::UsageLimit => self.pause_for_limit(run, config, Paused::Research).await?,
-            PauseKind::ClaudeMissing => self.pause_for_missing(config, Paused::Research).await?,
+            PauseKind::ClaudeMissing => {
+                self.pause_for_missing(run, config, Paused::Research)
+                    .await?
+            }
         };
         self.log.info(&posted.body, None).await;
         self.notify(NoticeSubject::None, title, posted.toast).await;
@@ -571,7 +607,7 @@ impl PauseHook for DispatchPauses {
     ) -> Result<Option<String>, AppError> {
         let posted = match kind {
             PauseKind::UsageLimit => self.pause_for_limit(run, config, Paused::Plan).await?,
-            PauseKind::ClaudeMissing => self.pause_for_missing(config, Paused::Plan).await?,
+            PauseKind::ClaudeMissing => self.pause_for_missing(run, config, Paused::Plan).await?,
         };
         self.log
             .info(&posted.body, Some(&ticket.key.to_string()))

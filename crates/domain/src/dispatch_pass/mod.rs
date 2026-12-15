@@ -15,6 +15,7 @@ pub use account_choice::{
     ACCOUNT_LABEL_PREFIX, AccountChoice, AccountChoiceInput, AccountReserve, AccountState,
     AllowedAccounts, FallbackProfile, FallbackUsed, Placement, UsageSnapshot, account_label,
     allowed_accounts, choose_account, choose_with_fallback, clock_text, fallback_for,
+    place_fallback,
 };
 pub use attempts::{ABORT_PREFIX, failed_attempts, is_abort, is_abort_of};
 pub use escalation::{

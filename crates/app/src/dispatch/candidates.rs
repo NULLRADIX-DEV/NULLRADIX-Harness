@@ -4,15 +4,17 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use nullradix_domain::{
-    Board, DispatcherConfig, Id, NotReady, ReadinessFacts, ReadinessMode, RepositoryFact, Ticket,
-    TicketKey, TicketStatus, not_ready,
+    AgentKind, Board, DispatcherConfig, Id, NotReady, ReadinessFacts, ReadinessMode,
+    RepositoryFact, Ticket, TicketKey, TicketStatus, choose_profile, label_agent, not_ready,
+    run_agent,
 };
 
-use crate::AppError;
+use super::agent_holds::{AgentHolds, agent_command};
 use crate::boards::BoardRepository;
 use crate::budgets::BudgetService;
 use crate::repositories::RunnerService;
 use crate::tickets::{TicketFilter, TicketService, TicketView};
+use crate::{AppError, Clock};
 
 /// A planned ticket and what keeps the dispatcher from taking it.
 #[derive(Debug, Clone)]
@@ -41,12 +43,38 @@ pub struct Candidates {
     boards: Arc<dyn BoardRepository>,
     runners: Arc<RunnerService>,
     budgets: Arc<BudgetService>,
+    clock: Arc<dyn Clock>,
+    holds: Arc<AgentHolds>,
 }
 
 impl std::fmt::Debug for Candidates {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Candidates").finish_non_exhaustive()
     }
+}
+
+/// The reason the agent a ticket would run with is held, if it is.
+fn held_agent<'a>(
+    config: &DispatcherConfig,
+    record: &nullradix_domain::TicketRecord,
+    holds: &'a [(AgentKind, String)],
+) -> Option<&'a str> {
+    if holds.is_empty() {
+        return None;
+    }
+    let choice = choose_profile(config, &record.labels, record.priority, &record.plan);
+    // an escalation may change the agent; the start looks at it then
+    let pinned = label_agent(&record.labels).is_some()
+        || !config.escalate
+        || !config.ladder.contains(&choice.profile);
+    if !pinned {
+        return None;
+    }
+    let agent = run_agent(config, &choice.profile, &record.labels).agent;
+    holds
+        .iter()
+        .find(|(held, _)| *held == agent)
+        .map(|(_, text)| text.as_str())
 }
 
 impl Candidates {
@@ -56,12 +84,16 @@ impl Candidates {
         boards: Arc<dyn BoardRepository>,
         runners: Arc<RunnerService>,
         budgets: Arc<BudgetService>,
+        clock: Arc<dyn Clock>,
+        holds: Arc<AgentHolds>,
     ) -> Self {
         Self {
             tickets,
             boards,
             runners,
             budgets,
+            clock,
+            holds,
         }
     }
 
@@ -105,6 +137,16 @@ impl Candidates {
         mode: ReadinessMode,
     ) -> Result<Vec<Candidate>, AppError> {
         let holds = self.budgets.holds_now().await?;
+        let now = self.clock.now();
+        let agent_holds: Vec<(AgentKind, String)> = AgentKind::ALL
+            .into_iter()
+            .filter_map(|agent| {
+                let text = self
+                    .holds
+                    .active(agent, now, agent_command(config, agent))?;
+                Some((agent, text))
+            })
+            .collect();
         let boards = self.boards.list(None).await?;
         let views = self.tickets.list(&TicketFilter::default()).await?;
         let merged: HashMap<&TicketKey, bool> = views
@@ -161,6 +203,7 @@ impl Candidates {
                     open_questions: &questions,
                     board_dispatch: board.dispatch_enabled(),
                     repository: fact.clone(),
+                    agent_held: held_agent(config, record, &agent_holds),
                 };
                 let held = || {
                     holds

@@ -34,6 +34,8 @@ pub struct ReadinessFacts<'a> {
     pub open_questions: &'a [String],
     pub board_dispatch: bool,
     pub repository: RepositoryFact,
+    /// Why the agent this ticket would run with cannot start now, e.g. its program is missing.
+    pub agent_held: Option<&'a str>,
 }
 
 /// The first thing keeping the dispatcher from taking a ticket.
@@ -57,6 +59,8 @@ pub enum NotReady {
     BadLabel(String),
     /// The text after `account:` is no account id.
     BadAccountLabel(String),
+    /// The agent of the run cannot start; the text says why and until when.
+    AgentHeld(String),
     BoardOff,
     NoRepository,
     NoCheckout,
@@ -111,7 +115,7 @@ impl fmt::Display for NotReady {
             Self::NoRepository => f.write_str("the board has no repository"),
             Self::NoCheckout => f.write_str("the repository has no checkout on this machine"),
             Self::FolderGone(path) => write!(f, "the repository folder {path} does not exist"),
-            Self::BudgetReached(text) => f.write_str(text),
+            Self::AgentHeld(text) | Self::BudgetReached(text) => f.write_str(text),
         }
     }
 }
@@ -180,6 +184,9 @@ pub fn not_ready(
         && AccountSlug::parse(slug).is_err()
     {
         return Some(NotReady::BadAccountLabel(slug.to_owned()));
+    }
+    if let Some(text) = facts.agent_held {
+        return Some(NotReady::AgentHeld(text.to_owned()));
     }
     if dispatcher && !facts.board_dispatch {
         return Some(NotReady::BoardOff);
@@ -256,11 +263,27 @@ mod tests {
             open_questions: &parts.questions,
             board_dispatch: true,
             repository: RepositoryFact::Present,
+            agent_held: None,
         }
     }
 
     fn config() -> DispatcherConfig {
         DispatcherConfig::default()
+    }
+
+    #[test]
+    fn a_held_agent_keeps_the_ticket_back_with_its_reason_and_a_person_too() {
+        let parts = parts();
+        let mut ticket = facts(&parts);
+        ticket.agent_held = Some("the Codex CLI was not found");
+        for mode in [ReadinessMode::Dispatcher, ReadinessMode::Person] {
+            assert_eq!(
+                not_ready(&config(), &ticket, mode).unwrap().to_string(),
+                "the Codex CLI was not found"
+            );
+        }
+        ticket.agent_held = None;
+        assert_eq!(not_ready(&config(), &ticket, ReadinessMode::Person), None);
     }
 
     #[test]

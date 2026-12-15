@@ -745,6 +745,7 @@ pub(crate) async fn start_dispatch_run(
             agent: None,
             overrides: nullradix_domain::LabelOverrides::default(),
             resolved: None,
+            fallback_from: None,
         })
         .await?;
     if let Some(chosen) = &chosen {
