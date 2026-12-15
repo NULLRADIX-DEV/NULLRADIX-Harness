@@ -78,8 +78,8 @@ use nullradix_domain::{Actor, ConfigDir, NetworkShares, Reach, Timestamp};
 use nullradix_os::Paths;
 use nullradix_runner::{
     CurlAssetFetcher, CurlCatalogFetcher, CurlPost, CurlTokenEndpoint, CurlUsageApi,
-    DiscordChannel, LocalAccountFolders, LocalChecks, LocalClaudeLogins, LocalDetached,
-    LocalLoginRenewal, LocalLoginRunner, LocalRunner, LocalSetup, NtfyChannel, Post,
+    DiscordChannel, LocalAccountFolders, LocalChecks, LocalClaudeLogins, LocalCodexAccounts,
+    LocalDetached, LocalLoginRenewal, LocalLoginRunner, LocalRunner, LocalSetup, NtfyChannel, Post,
     SupervisorCommand, TelegramChannel, TranscriptRoots,
 };
 use nullradix_store::Store;
@@ -321,7 +321,8 @@ async fn serve(
         .sync_hash()
         .await
         .context("cannot record the dispatcher configuration")?;
-    let account_services = start_accounts(config, &store, &signal, &shutdown).await?;
+    let account_services =
+        start_accounts(config, &store, &signal, &shutdown, &dispatcher_config).await?;
     let roots =
         start_transcript_roots(config, &account_services.accounts, &signal, &shutdown).await?;
     let (runner, runners) = start_runners(config, &store, &signal, roots).await?;
@@ -1008,6 +1009,7 @@ async fn start_accounts(
     store: &Store,
     signal: &ChangeSignal,
     shutdown: &CancellationToken,
+    dispatcher_config: &Arc<DispatcherConfigService>,
 ) -> anyhow::Result<AccountServices> {
     let secret_store = Arc::new(OsSecretStore::open(config).await?);
     let vault = Arc::new(SecretVault::new(
@@ -1033,20 +1035,26 @@ async fn start_accounts(
         Arc::new(CurlTokenEndpoint::anthropic()),
         Arc::new(SystemClock),
     );
+    let codex = Arc::new(codex_accounts(config));
     let usage = Arc::new(
         UsageService::new(
             files.clone(),
             Arc::new(CurlUsageApi::anthropic()),
             Arc::new(SystemClock),
         )
-        .with_renewal(Arc::new(renewal)),
+        .with_renewal(Arc::new(renewal))
+        .with_codex(codex.clone()),
     );
-    let logins = Arc::new(LoginService::new(
-        Arc::new(login_runner(config)),
-        accounts.clone(),
-        files,
-        Arc::new(SystemClock),
-    ));
+    let logins = Arc::new(
+        LoginService::new(
+            Arc::new(login_runner(config)),
+            accounts.clone(),
+            files,
+            Arc::new(SystemClock),
+        )
+        .with_codex(codex)
+        .with_codex_command(dispatcher_config.clone()),
+    );
     Ok(AccountServices {
         accounts,
         vault,
@@ -1101,6 +1109,16 @@ fn claude_logins(config: &Config) -> LocalClaudeLogins {
         LocalClaudeLogins::from_environment()
     };
     logins.with_network_shares(network_shares(config))
+}
+
+/// Codex's login and session files: the real ones, or none when a home override isolates the run.
+fn codex_accounts(config: &Config) -> LocalCodexAccounts {
+    let accounts = if config.isolated {
+        LocalCodexAccounts::new(Some(config.paths.data.clone()))
+    } else {
+        LocalCodexAccounts::from_environment()
+    };
+    accounts.with_network_shares(network_shares(config))
 }
 
 /// Favorites and session details, both read from what the runners found.

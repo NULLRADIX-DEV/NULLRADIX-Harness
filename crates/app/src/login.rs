@@ -1,4 +1,4 @@
-//! Logs an account in through `claude auth login`; the browser opens by itself.
+//! Logs an account in through `claude auth login` or `codex login`; the browser opens by itself.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -6,13 +6,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use nullradix_domain::{Account, ConfigDir, Id, Timestamp};
+use nullradix_domain::{Account, AccountKind, ConfigDir, Id, Timestamp};
 use parking_lot::Mutex;
 use strum::IntoStaticStr;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::accounts::{AccountPatch, AccountService, RemovalHook};
-use crate::usage::ClaudeLogins;
+use crate::dispatcher_config::DispatcherConfigService;
+use crate::usage::{ClaudeLogins, CodexAccounts};
 use crate::{AppError, Clock};
 
 /// A login taking longer is given up.
@@ -25,12 +26,18 @@ const OUTPUT_GRACE: Duration = Duration::from_millis(500);
 const STOP_GRACE: Duration = Duration::from_secs(3);
 pub const EMAIL_MAX: usize = 254;
 
-/// What to start: the folder Claude Code keeps the login in, none for the server's own login.
+/// What to start: the folder the CLI keeps the login in, none for the server's own login.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginSpec {
     pub config_dir: Option<ConfigDir>,
-    /// Filled into the login page of the browser.
+    /// Filled into the login page of the browser; Claude only.
     pub email: Option<String>,
+    /// Claude or Codex.
+    pub kind: AccountKind,
+    /// Codex logs in with a code typed on another device instead of a local browser callback.
+    pub device: bool,
+    /// The Codex command of the dispatcher settings; none means `codex` of the path.
+    pub command: Option<String>,
 }
 
 /// A running `claude auth login`.
@@ -72,7 +79,9 @@ pub struct LoginStatus {
     pub started_at: Timestamp,
     /// The login page, for when no browser opened.
     pub url: Option<String>,
-    /// The end of what Claude Code printed.
+    /// The one-time code of a Codex device login.
+    pub device_code: Option<String>,
+    /// The end of what the CLI printed.
     pub output: String,
 }
 
@@ -99,6 +108,39 @@ pub fn claude_not_found(program: &str) -> AppError {
         format!("Claude Code was not found as {program}, install it or put it on the path"),
     )
 }
+
+#[must_use]
+pub fn codex_not_found(program: &str) -> AppError {
+    AppError::unavailable(
+        "codex-not-found",
+        format!("Codex was not found as {program}, install it or put it on the path"),
+    )
+}
+
+#[must_use]
+pub fn codex_login_busy() -> AppError {
+    AppError::conflict(
+        "codex-login-busy",
+        "another Codex login is running, finish or cancel it first",
+    )
+}
+
+#[must_use]
+pub fn login_code_not_needed() -> AppError {
+    AppError::invalid(
+        "login-code-not-needed",
+        "a Codex login needs no code; finish it in the browser",
+    )
+}
+
+#[must_use]
+pub fn login_kind_unsupported(kind: AccountKind) -> AppError {
+    AppError::invalid(
+        "login-kind-unsupported",
+        format!("a {} account has no login to run", kind.as_str()),
+    )
+}
+
 #[must_use]
 pub fn code_empty() -> AppError {
     AppError::invalid("input-invalid", "the code is empty")
@@ -137,6 +179,47 @@ fn tail(text: &str) -> String {
         .collect()
 }
 
+/// Drops terminal colour, cursor and link sequences the CLI prints around links and codes.
+fn without_ansi(text: &str) -> String {
+    let mut clean = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(letter) = chars.next() {
+        if letter != '\u{1b}' {
+            clean.push(letter);
+            continue;
+        }
+        if chars.next_if_eq(&'[').is_some() {
+            while chars.next().is_some_and(|end| !end.is_ascii_alphabetic()) {}
+        } else if chars.next_if_eq(&']').is_some() {
+            // an OSC sequence ends with BEL or with ESC and a backslash
+            while let Some(end) = chars.next() {
+                if end == '\u{7}' || (end == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                    break;
+                }
+            }
+        }
+    }
+    clean
+}
+
+/// The one-time code of a device login: two blocks of capitals and digits joined by a dash.
+fn first_device_code(output: &str) -> Option<String> {
+    output
+        .split_whitespace()
+        .find(|word| {
+            word.split_once('-').is_some_and(|(left, right)| {
+                let block = |part: &str| {
+                    (4..=8).contains(&part.len())
+                        && part
+                            .chars()
+                            .all(|letter| letter.is_ascii_uppercase() || letter.is_ascii_digit())
+                };
+                block(left) && block(right)
+            })
+        })
+        .map(str::to_owned)
+}
+
 /// The first `https` address in the output, without trailing punctuation.
 fn first_url(output: &str) -> Option<String> {
     let start = output.find("https://")?;
@@ -149,6 +232,7 @@ fn first_url(output: &str) -> Option<String> {
 }
 
 struct Login {
+    kind: AccountKind,
     status: Arc<Mutex<LoginStatus>>,
     input: Option<mpsc::Sender<String>>,
     kill: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -169,9 +253,13 @@ pub struct LoginService {
     runner: Arc<dyn LoginRunner>,
     accounts: Arc<AccountService>,
     logins: Arc<dyn ClaudeLogins>,
+    codex: Option<Arc<dyn CodexAccounts>>,
+    codex_command: Option<Arc<DispatcherConfigService>>,
     clock: Arc<dyn Clock>,
     timeout: Duration,
     running: Mutex<HashMap<Id<Account>, Login>>,
+    /// Held from the check for a running Codex login until the new one is entered.
+    codex_start: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for LoginService {
@@ -192,10 +280,40 @@ impl LoginService {
             runner,
             accounts,
             logins,
+            codex: None,
+            codex_command: None,
             clock,
             timeout: LOGIN_TIMEOUT,
             running: Mutex::new(HashMap::new()),
+            codex_start: tokio::sync::Mutex::new(()),
         }
+    }
+
+    /// Reads the login of Codex accounts, to check a login ended well and to name the account.
+    #[must_use]
+    pub fn with_codex(mut self, codex: Arc<dyn CodexAccounts>) -> Self {
+        self.codex = Some(codex);
+        self
+    }
+
+    /// Starts logins with the Codex command of the dispatcher settings, read at each start.
+    #[must_use]
+    pub fn with_codex_command(mut self, settings: Arc<DispatcherConfigService>) -> Self {
+        self.codex_command = Some(settings);
+        self
+    }
+
+    async fn stored_codex_command(&self) -> Option<String> {
+        let settings = self.codex_command.as_ref()?;
+        let view = settings.get().await.ok()?;
+        Some(view.config.codex.command).filter(|command| !command.trim().is_empty())
+    }
+
+    /// Whether a Codex login of another account runs; they share one local callback port.
+    fn codex_busy(&self, account: Option<Id<Account>>) -> bool {
+        self.running.lock().iter().any(|(id, login)| {
+            login.kind == AccountKind::Codex && login.running() && Some(*id) != account
+        })
     }
 
     #[must_use]
@@ -209,20 +327,33 @@ impl LoginService {
         self: &Arc<Self>,
         name: &str,
         email: Option<&str>,
+        (kind, device): (AccountKind, bool),
     ) -> Result<(Account, LoginStatus), AppError> {
+        if kind == AccountKind::Openrouter {
+            return Err(login_kind_unsupported(kind));
+        }
         let email = email
             .map(str::trim)
             .filter(|email| !email.is_empty())
             .map(checked_email)
             .transpose()?;
+        let _slot = self.slot(kind).await;
+        if kind == AccountKind::Codex && self.codex_busy(None) {
+            return Err(codex_login_busy());
+        }
         let named = !name.trim().is_empty();
         let shown = if named {
             name
+        } else if kind == AccountKind::Codex {
+            "Codex account"
         } else {
             email.as_deref().unwrap_or("New account")
         };
-        let account = self.accounts.create(shown, None, None).await?;
-        let status = self.start(&account, email, !named).await?;
+        let account = self
+            .accounts
+            .create_of_kind(shown, None, kind, None)
+            .await?;
+        let status = self.start_locked(&account, email, device, !named).await?;
         Ok((account, status))
     }
 
@@ -231,30 +362,70 @@ impl LoginService {
         self: &Arc<Self>,
         account: &Account,
         email: Option<&str>,
+        device: bool,
     ) -> Result<LoginStatus, AppError> {
+        if account.kind() == AccountKind::Openrouter {
+            return Err(login_kind_unsupported(account.kind()));
+        }
         let email = email
             .map(str::trim)
             .filter(|email| !email.is_empty())
             .map(checked_email)
             .transpose()?;
-        self.start(account, email, false).await
+        self.start(account, email, device, false).await
+    }
+
+    /// Codex logins are entered one at a time, from the busy check to the new entry.
+    async fn slot(&self, kind: AccountKind) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        if kind == AccountKind::Codex {
+            Some(self.codex_start.lock().await)
+        } else {
+            None
+        }
     }
 
     async fn start(
         self: &Arc<Self>,
         account: &Account,
         email: Option<String>,
+        device: bool,
         rename_to_email: bool,
     ) -> Result<LoginStatus, AppError> {
+        let _slot = self.slot(account.kind()).await;
+        self.start_locked(account, email, device, rename_to_email)
+            .await
+    }
+
+    /// Like `start`, for a caller holding the Codex slot.
+    async fn start_locked(
+        self: &Arc<Self>,
+        account: &Account,
+        email: Option<String>,
+        device: bool,
+        rename_to_email: bool,
+    ) -> Result<LoginStatus, AppError> {
+        let kind = account.kind();
+        let codex = kind == AccountKind::Codex;
         self.cancel(account.id(), false);
+        if codex && self.codex_busy(Some(account.id())) {
+            return Err(codex_login_busy());
+        }
         let spec = LoginSpec {
             config_dir: account.config_dir().cloned(),
-            email,
+            email: if codex { None } else { email },
+            kind,
+            device: codex && device,
+            command: if codex {
+                self.stored_codex_command().await
+            } else {
+                None
+            },
         };
         let status = Arc::new(Mutex::new(LoginStatus {
             state: LoginState::Running,
             started_at: self.clock.now(),
             url: None,
+            device_code: None,
             output: String::new(),
         }));
         let process = match self.runner.start(&spec).await {
@@ -263,12 +434,13 @@ impl LoginService {
                 {
                     let mut seen = status.lock();
                     seen.state = LoginState::Failed;
-                    seen.output = format!("Claude Code could not be started: {}", error.message());
+                    seen.output = format!("The login could not be started: {}", error.message());
                 }
                 let shown = status.lock().clone();
                 self.running.lock().insert(
                     account.id(),
                     Login {
+                        kind,
                         status,
                         input: None,
                         kill: None,
@@ -298,6 +470,7 @@ impl LoginService {
         self.running.lock().insert(
             account.id(),
             Login {
+                kind,
                 status,
                 input: Some(input),
                 kill: Some(kill),
@@ -320,6 +493,9 @@ impl LoginService {
 
     /// Hands the code of the browser to the running login.
     pub fn code(&self, account: &Account, code: &str) -> Result<(), AppError> {
+        if account.kind() == AccountKind::Codex {
+            return Err(login_code_not_needed());
+        }
         let sender = {
             let running = self.running.lock();
             running
@@ -388,9 +564,18 @@ impl LoginService {
         }
     }
 
+    /// The email of the person logged in to the account.
+    async fn email_of(&self, account: &Account) -> Option<String> {
+        if account.kind() == AccountKind::Codex {
+            let codex = self.codex.as_ref()?;
+            return codex.login(account.config_dir()).await?.email;
+        }
+        self.logins.email(account.config_dir()).await
+    }
+
     /// Names the account after the email its login belongs to.
     async fn rename_to_email(&self, account: &Account) {
-        let Some(email) = self.logins.email(account.config_dir()).await else {
+        let Some(email) = self.email_of(account).await else {
             return;
         };
         let patch = AccountPatch {
@@ -429,13 +614,29 @@ struct Watch {
 }
 
 impl Watch {
-    /// Adds what Claude Code printed, and keeps the first login page it names.
+    /// Adds what the CLI printed, and keeps the first login page and device code it names.
     fn push(&self, chunk: &str) {
         let mut seen = self.status.lock();
-        seen.output = tail(&format!("{}{chunk}", seen.output));
+        seen.output = tail(&format!("{}{}", seen.output, without_ansi(chunk)));
         if seen.url.is_none() {
             seen.url = first_url(&seen.output);
         }
+        if seen.device_code.is_none() && self.account.kind() == AccountKind::Codex {
+            seen.device_code = first_device_code(&seen.output);
+        }
+    }
+
+    /// A finished Codex login must have left a login in the home of the account.
+    async fn left_a_login(&self) -> bool {
+        let Some(codex) = &self.service.codex else {
+            return true;
+        };
+        let started = self.status.lock().started_at;
+        // an `auth.json` older than this login is the one of an earlier login
+        codex
+            .login(self.account.config_dir())
+            .await
+            .is_some_and(|login| login.updated_at.is_none_or(|at| at >= started))
     }
 
     async fn run(self, output: mpsc::Receiver<String>, exit: oneshot::Receiver<Option<i32>>) {
@@ -481,6 +682,12 @@ impl Watch {
         if code != Some(0) {
             self.status.lock().state = LoginState::Failed;
             (self.kill)();
+            return;
+        }
+        if self.account.kind() == AccountKind::Codex && !self.left_a_login().await {
+            let mut seen = self.status.lock();
+            seen.output = tail(&format!("{}\nCodex ended without a login.", seen.output));
+            seen.state = LoginState::Failed;
             return;
         }
         if self.rename_to_email {
@@ -547,6 +754,16 @@ mod tests {
             Some(String::from("https://claude.ai/login"))
         );
         assert_eq!(first_url("https://"), None);
+    }
+
+    #[test]
+    fn terminal_sequences_are_dropped_from_the_output() {
+        assert_eq!(without_ansi("\u{1b}[94mcode\u{1b}[0m"), "code");
+        assert_eq!(
+            without_ansi("\u{1b}]8;;https://a.example/x\u{7}link\u{1b}]8;;\u{1b}\\ end"),
+            "link end"
+        );
+        assert_eq!(without_ansi("plain"), "plain");
     }
 
     #[test]

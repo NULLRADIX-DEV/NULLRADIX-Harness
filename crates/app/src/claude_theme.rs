@@ -338,6 +338,10 @@ impl ClaudeThemeService {
     async fn targets(&self) -> Result<Vec<String>, AppError> {
         let mut dirs: Vec<String> = self.slots.default_dir().into_iter().collect();
         for account in self.accounts.list().await? {
+            // a Codex home is no Claude folder
+            if account.kind() != nullradix_domain::AccountKind::Claude {
+                continue;
+            }
             if let Some(dir) = account.config_dir() {
                 dirs.push(dir.as_str().to_owned());
             }

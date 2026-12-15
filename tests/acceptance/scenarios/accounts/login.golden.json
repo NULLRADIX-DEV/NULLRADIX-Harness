@@ -98,6 +98,7 @@
     },
     "response": {
       "json": {
+        "deviceCode": null,
         "output": "",
         "startedAt": "<TIME>",
         "state": "running",
@@ -140,6 +141,7 @@
     },
     "response": {
       "json": {
+        "deviceCode": null,
         "output": "",
         "startedAt": "<TIME>",
         "state": "running",
@@ -181,6 +183,7 @@
     },
     "response": {
       "json": {
+        "deviceCode": null,
         "output": "Opening browser to sign in...\nIf the browser did not open, visit: https://claude.ai/oauth/authorize?client=fake-claude\nPaste code here if prompted > \nLogin successful.\n",
         "startedAt": "<TIME>",
         "state": "done",
@@ -250,6 +253,7 @@
             "folder": "<HOME>/data/accounts/max",
             "loggedIn": true,
             "login": {
+              "deviceCode": null,
               "output": "Opening browser to sign in...\nIf the browser did not open, visit: https://claude.ai/oauth/authorize?client=fake-claude\nPaste code here if prompted > \nLogin successful.\n",
               "startedAt": "<TIME>",
               "state": "done",
@@ -299,6 +303,7 @@
           "version": 1
         },
         "login": {
+          "deviceCode": null,
           "output": "",
           "startedAt": "<TIME>",
           "state": "running",

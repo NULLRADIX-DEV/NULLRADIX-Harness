@@ -25,7 +25,8 @@ function passing(usage: Usage): boolean {
   return (
     usage.reason === 'request-failed' ||
     usage.reason === 'token-expired' ||
-    usage.reason === 'rate-limited'
+    usage.reason === 'rate-limited' ||
+    usage.reason === 'no-data'
   );
 }
 

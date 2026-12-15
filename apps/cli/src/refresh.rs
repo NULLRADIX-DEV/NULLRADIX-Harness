@@ -745,6 +745,13 @@ mod tests {
         .unwrap()
     }
 
+    fn codex_account(name: &str, dir: &str) -> AccountDto {
+        AccountDto {
+            kind: nullradix_api::AccountKindDto::Codex,
+            ..account(name, dir)
+        }
+    }
+
     fn job(machine: &Machine, accounts: Vec<AccountDto>) -> Job {
         Job {
             profile: Profile::Release,
@@ -769,6 +776,38 @@ mod tests {
 
         assert_eq!(text.matches("Odd").count(), 1, "{text}");
         assert!(text.contains("not an absolute path"), "{text}");
+    }
+
+    #[test]
+    fn a_codex_home_never_gets_a_claude_plugin_call() {
+        let machine = Machine::new();
+        let first = machine.staged_by(Some("0.0.1"));
+        fs::write(&machine.binary, b"binary two").unwrap();
+        let work = machine.temp.path().join("work");
+        let home = machine.temp.path().join("codex-home");
+        mark_installed(&work, &first.version);
+        mark_installed(&home, &first.version);
+        let accounts = vec![
+            account("Work", work.to_str().unwrap()),
+            codex_account("Gpt", home.to_str().unwrap()),
+        ];
+        let claude = FakeClaude::default();
+
+        job(&machine, accounts)
+            .run(&claude, &machine.binary)
+            .unwrap();
+
+        let calls = claude.calls();
+        let work_dir = work.display().to_string();
+        let home_dir = home.display().to_string();
+        assert!(
+            calls.iter().any(|call| call.starts_with(&work_dir)),
+            "{calls:?}"
+        );
+        assert!(
+            calls.iter().all(|call| !call.contains(&home_dir)),
+            "{calls:?}"
+        );
     }
 
     #[test]
