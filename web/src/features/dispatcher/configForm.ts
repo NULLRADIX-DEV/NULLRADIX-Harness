@@ -19,7 +19,33 @@ export function withAgent(
     // the model names of one agent mean nothing to the other
     model: '',
     effort: effortLevels(agent).includes(fields.effort) ? fields.effort : '',
-    accounts: fields.accounts.filter((slug) => kinds.get(slug) === agent),
+    accounts: onlyOf(fields.accounts, agent, kinds),
+  };
+}
+
+// The accounts of the agent; one the list does not know cannot be shown to fit.
+export function onlyOf(
+  slugs: readonly string[],
+  agent: Agent,
+  kinds: ReadonlyMap<string, string>,
+): string[] {
+  return slugs.filter((slug) => kinds.get(slug) === agent);
+}
+
+// A changed agent leaves the rules of the profile without the accounts of the other kind.
+export function dropForeignAccounts(
+  form: DispatcherForm,
+  profile: string,
+  agent: Agent,
+  kinds: ReadonlyMap<string, string>,
+): DispatcherForm {
+  return {
+    ...form,
+    rules: form.rules.map((rule) =>
+      rule.profile.trim() === profile
+        ? { ...rule, accounts: onlyOf(rule.accounts, agent, kinds) }
+        : rule,
+    ),
   };
 }
 
@@ -146,6 +172,7 @@ export const ESTIMATOR_DEFAULTS = {
 // What the daemon uses when a config has no codex block.
 const CODEX_DEFAULTS: NonNullable<DispatcherConfig['codex']> = {
   command: 'codex',
+  model: 'default',
   extraArgs: [],
 };
 

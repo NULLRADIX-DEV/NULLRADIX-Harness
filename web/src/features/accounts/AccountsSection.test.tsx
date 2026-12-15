@@ -1151,7 +1151,7 @@ describe('AccountsSection codex', () => {
     await waitFor(() => {
       expect(api.requests(`POST ${CODEX_LOGIN}`)).toHaveLength(1);
     });
-    await userEvent.click(gpt.getByRole('checkbox', { name: 'Log in with a device code' }));
+    await userEvent.click(gpt.getByRole('checkbox', { name: 'Log in GPT with a device code' }));
     await userEvent.click(gpt.getByRole('button', { name: 'Log in GPT with ChatGPT' }));
     await waitFor(() => {
       expect(api.requests(`POST ${CODEX_LOGIN}`)).toHaveLength(2);
@@ -1160,6 +1160,24 @@ describe('AccountsSection codex', () => {
       api.requests(`POST ${CODEX_LOGIN}`).map((request) => request.clone().json()),
     );
     expect(bodies).toEqual([{}, { device: true }]);
+  });
+
+  it('offers no login for an OpenRouter account', async () => {
+    accountsServer([
+      defaultAccount(),
+      codexAccount({ slug: 'router', name: 'Router', kind: 'openrouter' }),
+    ]);
+    renderApp('/settings#accounts');
+    const router = await row('Router');
+    expect(router.queryByRole('button', { name: /^Log in Router/ })).not.toBeInTheDocument();
+    expect(router.queryByRole('checkbox', { name: /device code/ })).not.toBeInTheDocument();
+  });
+
+  it('leaves the device code switch off for a paused Codex account', async () => {
+    accountsServer([defaultAccount(), codexAccount({ enabled: false })]);
+    renderApp('/settings#accounts');
+    const gpt = await row('GPT');
+    expect(gpt.getByRole('checkbox', { name: 'Log in GPT with a device code' })).toBeDisabled();
   });
 
   it('says another Codex login runs, on the add form and on the login button', async () => {

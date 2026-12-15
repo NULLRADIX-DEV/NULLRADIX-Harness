@@ -39,7 +39,7 @@ pub struct LocalLoginRunner {
     prefix: Vec<String>,
     codex_program: String,
     codex_prefix: Vec<String>,
-    /// Takes the place of a plain `codex` command, as `NULLRADIX_CODEX` names it.
+    /// `NULLRADIX_CODEX` replaces only a plain `codex` command; for tests and operators.
     codex_override: Option<(String, Vec<String>)>,
     /// What `~` stands for in an account folder.
     home: Option<PathBuf>,

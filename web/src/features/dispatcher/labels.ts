@@ -115,7 +115,7 @@ export const LABEL = {
     codexCommand: 'Codex command',
     codexModel: 'Codex model',
     codexEffort: 'Codex effort',
-    extraArgumentsOnePerLine: 'Extra arguments (one per line)',
+    extraArgumentsOnePerLine: 'Codex extra arguments (one per line)',
   },
   confirmation: {
     stepUp: STEP_UP_LABEL,

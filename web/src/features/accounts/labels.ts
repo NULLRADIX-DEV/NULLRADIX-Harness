@@ -13,7 +13,7 @@ export const ACCOUNT_LABEL = {
   fallback: 'Only as fallback',
 } as const;
 
-// The provider of an account, as the badge and the type field name it.
+// The provider of an account, as its badge names it.
 export const KIND_LABEL = {
   claude: 'Claude',
   codex: 'Codex',

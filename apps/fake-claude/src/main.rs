@@ -1,4 +1,5 @@
-//! Stands in for Claude Code, and for Codex when called as `codex exec`, in tests. Never shipped.
+//! Stands in for Claude Code, and for Codex when called as `codex exec` or `codex login`, in tests.
+//! Never shipped.
 
 use std::env;
 use std::io::{self, Read, Write};
@@ -16,7 +17,7 @@ fn main() -> ExitCode {
     if args.starts_with(&[String::from("auth"), String::from("login")]) {
         return auth_login(&args);
     }
-    if args.iter().any(|arg| arg == "login") {
+    if is_codex_login(&args) {
         return codex_login(&args);
     }
     let mut prompt = String::new();
@@ -546,6 +547,18 @@ fn auth_login(args: &[String]) -> ExitCode {
 
 /// An id token whose claims name `fake-codex@example.com` and the plan `plus`.
 const CODEX_ID_TOKEN: &str = "eyJhbGciOiJub25lIn0.eyJlbWFpbCI6ImZha2UtY29kZXhAZXhhbXBsZS5jb20iLCJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9wbGFuX3R5cGUiOiJwbHVzIn19.sig";
+
+/// `codex login` is the first word once the `-c key=value` pairs are skipped.
+fn is_codex_login(args: &[String]) -> bool {
+    let mut rest = args;
+    while let [flag, _, tail @ ..] = rest {
+        if flag != "-c" {
+            break;
+        }
+        rest = tail;
+    }
+    rest.first().is_some_and(|word| word == "login")
+}
 
 /// `codex login`: shows the login page, or a page and a code with `--device-auth`, then logs in.
 fn codex_login(args: &[String]) -> ExitCode {

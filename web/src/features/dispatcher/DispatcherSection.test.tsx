@@ -1132,6 +1132,84 @@ describe('DispatcherSection agents', () => {
     expect(await optionList()).toEqual(['None', 'small', 'large']);
   });
 
+  it('leaves out the profiles that have a fallback of their own', async () => {
+    const config = defaultConfig();
+    const [small] = config.profiles;
+    if (!small) throw new Error('the fixture has profiles');
+    small.fallback = 'large';
+    dispatcherServer(configView(config), { accounts: ACCOUNTS });
+    const { dialog } = await profileDialog('Edit profile 2');
+    await userEvent.click(dialog.getByLabelText('Fallback profile'));
+    expect(await optionList()).toEqual(['None', 'large']);
+  });
+
+  it('marks the codex arguments for a refused argument of the list', async () => {
+    const server = dispatcherServer();
+    const form = await open('claude');
+    await userEvent.type(textbox(form, 'Codex extra arguments (one per line)'), '--a{Enter}--b');
+    server.refuseNext(() =>
+      invalid({
+        type: 'about:blank',
+        title: 'Unprocessable Entity',
+        status: 422,
+        code: 'dispatcher-config-invalid',
+        detail: 'the dispatcher configuration has invalid fields',
+        errors: [{ field: 'codex.extraArgs[1]', message: 'is longer than 512 characters' }],
+      }),
+    );
+    await save(form);
+    const args = textbox(form, 'Codex extra arguments (one per line)');
+    expect(await within(form).findByText('is longer than 512 characters')).toBeInTheDocument();
+    expect(args).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  describe('the accounts of a rule follow the agent of its profile', () => {
+    function ruleOnSmall() {
+      const config = defaultConfig();
+      const rule = config.rules[0];
+      if (!rule) throw new Error('the fixture has rules');
+      rule.accounts = ['default'];
+      return dispatcherServer(configView(config), { accounts: ACCOUNTS });
+    }
+
+    it('drops the accounts of the other kind when the agent of the profile changes', async () => {
+      const server = ruleOnSmall();
+      const { form, dialog } = await profileDialog('Edit profile 1');
+      await choose(dialog.getByLabelText('Agent'), 'Codex');
+      await userEvent.click(dialog.getByRole('button', { name: 'Apply' }));
+      await save(form);
+      await waitFor(() => {
+        expect(server.saves).toHaveLength(1);
+      });
+      expect(server.saves[0]?.config.rules[0]).toMatchObject({ profile: 'small', accounts: [] });
+      expect(server.saves[0]?.config.rules[1]?.accounts).toEqual([]);
+    });
+
+    it('drops the accounts of the other kind when the rule takes another profile', async () => {
+      const config = defaultConfig();
+      const [, medium] = config.profiles;
+      if (!medium) throw new Error('the fixture has profiles');
+      medium.agent = 'codex';
+      const rule = config.rules[0];
+      if (!rule) throw new Error('the fixture has rules');
+      rule.accounts = ['default'];
+      const server = dispatcherServer(configView(config), { accounts: ACCOUNTS });
+      const form = await open('profiles');
+      await within(form).findByRole('listitem', { name: 'rule 1' });
+      await userEvent.click(within(form).getByRole('button', { name: 'Edit rule 1' }));
+      const dialog = within(screen.getByRole('dialog'));
+      expect(dialog.getByRole('group', { name: 'Accounts' })).toHaveTextContent('Default');
+      await choose(dialog.getByLabelText('Profile'), 'medium');
+      expect(dialog.getByRole('group', { name: 'Accounts' })).toHaveTextContent('as profile');
+      await userEvent.click(dialog.getByRole('button', { name: 'Apply' }));
+      await save(form);
+      await waitFor(() => {
+        expect(server.saves).toHaveLength(1);
+      });
+      expect(server.saves[0]?.config.rules[0]).toMatchObject({ profile: 'medium', accounts: [] });
+    });
+  });
+
   it('shows the profile that is missing as it is', async () => {
     const config = defaultConfig();
     const last = config.profiles[2];
@@ -1190,14 +1268,14 @@ describe('DispatcherSection agents', () => {
       expect(textbox(form, 'Claude command')).toBeInTheDocument();
       expect(textbox(form, 'Codex command')).toHaveValue('codex');
       expect(textbox(form, 'Codex model')).toHaveValue('default');
-      expect(textbox(form, 'Extra arguments (one per line)')).toHaveValue('');
+      expect(textbox(form, 'Codex extra arguments (one per line)')).toHaveValue('');
 
       await userEvent.clear(textbox(form, 'Codex command'));
       await userEvent.type(textbox(form, 'Codex command'), '/opt/codex');
       await userEvent.clear(textbox(form, 'Codex model'));
       await userEvent.type(textbox(form, 'Codex model'), 'gpt-5.5');
       await userEvent.type(
-        textbox(form, 'Extra arguments (one per line)'),
+        textbox(form, 'Codex extra arguments (one per line)'),
         '--search{Enter}-c x=1{Enter}',
       );
       await choose(within(form).getByLabelText('Codex effort'), 'xhigh');
@@ -1215,7 +1293,7 @@ describe('DispatcherSection agents', () => {
       await waitFor(() => {
         expect(textbox(form, 'Codex command')).toHaveValue('/opt/codex');
       });
-      expect(textbox(form, 'Extra arguments (one per line)')).toHaveValue('--search\n-c x=1');
+      expect(textbox(form, 'Codex extra arguments (one per line)')).toHaveValue('--search\n-c x=1');
     });
 
     it('offers no max effort for Codex', async () => {
@@ -1231,14 +1309,14 @@ describe('DispatcherSection agents', () => {
       const command = textbox(form, 'Codex command');
       await userEvent.clear(command);
       await userEvent.type(command, '/opt/codex');
-      await userEvent.type(textbox(form, 'Extra arguments (one per line)'), '--search');
+      await userEvent.type(textbox(form, 'Codex extra arguments (one per line)'), '--search');
       server.refuseNext(stepUp);
       await save(form);
 
       expect(await within(form).findAllByText(/nullradix confirm/)).toHaveLength(2 + 1);
       expect(command).toHaveAttribute('aria-invalid', 'true');
       expect(command.closest('.setting-row')).toHaveTextContent('confirm with `nullradix confirm`');
-      const args = textbox(form, 'Extra arguments (one per line)');
+      const args = textbox(form, 'Codex extra arguments (one per line)');
       expect(args.closest('.setting-row')).toHaveTextContent('confirm with `nullradix confirm`');
       expect(
         within(form).getByText(/The fields that run commands are marked\./),

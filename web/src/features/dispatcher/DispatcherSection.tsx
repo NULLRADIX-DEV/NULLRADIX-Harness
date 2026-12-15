@@ -65,7 +65,10 @@ const MESSAGES = {
 function serverErrors(error: unknown): FieldErrors {
   if (!(error instanceof ApiProblemError)) return {};
   const found: Record<string, string> = {};
-  for (const issue of error.fields) found[issue.field] ??= issue.message;
+  // one field holds all the arguments; the daemon names the one that is wrong
+  for (const issue of error.fields) {
+    found[issue.field.replace(/^((?:claude|codex)\.extraArgs)\[\d+\]$/, '$1')] ??= issue.message;
+  }
   return found;
 }
 

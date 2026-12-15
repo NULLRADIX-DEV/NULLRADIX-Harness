@@ -68,7 +68,7 @@
     ],
     "exitCode": 0,
     "name": "log in again with a device code",
-    "stderr": "If no browser opened, visit https://auth.openai.com/codex/device\nEnter the code FAKE-1234 on that page.\n",
+    "stderr": "Open https://auth.openai.com/codex/device\nEnter the code FAKE-1234 on that page.\n",
     "stdout": "login started for gpt\ngpt is logged in\n"
   },
   {

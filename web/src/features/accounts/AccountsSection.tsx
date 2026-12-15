@@ -212,7 +212,9 @@ function LoginBox({
     <label className="check">
       <input
         type="checkbox"
+        aria-label={`Log in ${account.name} with a device code`}
         checked={device}
+        disabled={!account.enabled}
         onChange={(event) => {
           setDevice(event.target.checked);
         }}
@@ -450,7 +452,7 @@ function AddAccountDialog({ onClose }: { onClose: () => void }) {
       submitLabel={adopting ? ACCOUNT_LABEL.add : `Add and log in with ${provider}`}
       ready={adopting ? name.trim() !== '' : true}
       pending={busy}
-      dirty={name !== '' || email !== '' || dir !== ''}
+      dirty={name !== '' || email !== '' || dir !== '' || kind !== 'claude' || device}
       onSubmit={adopting ? add : addAndLogIn}
       onClose={onClose}
       {...(adopting ? {} : { secondary: plainAdd })}
@@ -1008,7 +1010,9 @@ function AccountRow({
         )}
       </div>
       <div className="account-tools">
-        <LoginBox account={account} login={status?.login} loggedIn={status?.loggedIn ?? null} />
+        {account.kind !== 'openrouter' && (
+          <LoginBox account={account} login={status?.login} loggedIn={status?.loggedIn ?? null} />
+        )}
         <div className="account-actions">
           {paused && (
             <Button

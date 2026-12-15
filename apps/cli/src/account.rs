@@ -365,7 +365,11 @@ fn follow_login(client: &Client, account: &AccountDto, first: LoginDto) -> anyho
     let mut login = first;
     loop {
         if let Some(url) = login.url.as_deref().filter(|_| !shown_url) {
-            eprintln!("If no browser opened, visit {url}");
+            if login.device_code.is_some() {
+                eprintln!("Open {url}");
+            } else {
+                eprintln!("If no browser opened, visit {url}");
+            }
             shown_url = true;
         }
         if let Some(code) = login.device_code.as_deref().filter(|_| !shown_code) {
@@ -408,7 +412,11 @@ fn usage(client: &Client, fresh: bool, json: bool) -> anyhow::Result<()> {
         println!("{}", serde_json::to_string_pretty(&items)?);
         return Ok(());
     }
-    let accounts = client.list_accounts()?.items;
+    let accounts = if items.is_empty() {
+        Vec::new()
+    } else {
+        client.list_accounts()?.items
+    };
     for status in &items {
         let kind = accounts
             .iter()

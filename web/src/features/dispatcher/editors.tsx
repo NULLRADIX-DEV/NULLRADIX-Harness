@@ -1,6 +1,8 @@
 import { useId, useState, type ReactNode } from 'react';
 import {
+  dropForeignAccounts,
   effortLevels,
+  onlyOf,
   withAgent,
   addCheckStep,
   addLadderStep,
@@ -189,8 +191,8 @@ function ProfileDialog({
   title: string;
   initial: ProfileFields;
   accounts: readonly AccountChoice[];
-  // names of the other profiles, which a fallback can point to
-  others: readonly string[];
+  // the other profiles, which a fallback can point to
+  others: readonly { name: string; fallback: string }[];
   onApply: (fields: ProfileFields) => void;
   onClose: () => void;
 }) {
@@ -203,11 +205,22 @@ function ProfileDialog({
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   const own = accounts.filter((account) => account.kind === draft.agent);
   const kinds = new Map(accounts.map((account) => [account.slug, account.kind]));
-  const fallbacks = others.filter((name) => name !== draft.name.trim());
+  // one hop only: a target has no fallback of its own; a chosen one stays listed to show it
+  const fallbacks = [
+    ...new Set(
+      others
+        .filter(
+          (other) =>
+            other.name !== draft.name.trim() &&
+            (other.fallback.trim() === '' || other.name === draft.fallback),
+        )
+        .map((other) => other.name),
+    ),
+  ];
   return (
     <FormDialog
       title={title}
-      hint={`Empty fields use the defaults of ${AGENT_LABEL[draft.agent]}. Changes count once the dispatcher settings are saved.`}
+      hint={`Empty fields use the defaults of ${draft.agent === 'codex' ? 'Codex' : 'Claude Code'}. Changes count once the dispatcher settings are saved.`}
       submitLabel="Apply"
       ready={draft.name.trim() !== ''}
       pending={false}
@@ -261,7 +274,7 @@ function ProfileDialog({
             options={models.options}
             problem={models.problem}
             marksNew={false}
-            placeholder={draft.agent === 'codex' ? 'CLI default' : 'sonnet, opus ...'}
+            placeholder={draft.agent === 'codex' ? 'Codex setting' : 'sonnet, opus ...'}
             onChange={(model) => {
               set({ model });
             }}
@@ -302,6 +315,9 @@ function ProfileDialog({
               set({ maxTurns: event.target.value });
             }}
           />
+          {draft.agent === 'codex' && (
+            <small className="field-hint muted">Codex has no turn limit, so this is ignored.</small>
+          )}
         </label>
         <label className="field">
           <span>{PROFILE_FIELD.minutes}</span>
@@ -442,13 +458,18 @@ export function ProfilesEditor({
           title={open.key === null ? 'New profile' : `Edit profile ${shown.name || ''}`.trim()}
           initial={profileFields(shown)}
           accounts={accounts}
-          others={profileNames({
-            ...form,
-            profiles: form.profiles.filter((profile) => profile.key !== open.key),
-          })}
+          others={form.profiles
+            .filter((profile) => profile.key !== open.key && profile.name.trim() !== '')
+            .map((profile) => ({ name: profile.name.trim(), fallback: profile.fallback }))}
           onApply={(fields) => {
             edit((current) => {
-              if (open.key !== null) return changeProfile(current, open.key, fields);
+              if (open.key !== null) {
+                const before = current.profiles.find((profile) => profile.key === open.key);
+                const changed = changeProfile(current, open.key, fields);
+                if (before === undefined || before.agent === fields.agent) return changed;
+                const kinds = new Map(accounts.map((account) => [account.slug, account.kind]));
+                return dropForeignAccounts(changed, fields.name.trim(), fields.agent, kinds);
+              }
               const added = addProfile(current, defaults);
               const fresh = added.profiles.at(-1);
               return fresh === undefined ? added : changeProfile(added, fresh.key, fields);
@@ -632,7 +653,12 @@ function RuleDialog({
           value={draft.profile}
           options={profileOptions(names, draft.profile, '-')}
           onChange={(profile) => {
-            set({ profile });
+            const next = agents.get(profile.trim());
+            const kinds = new Map(accounts.map((account) => [account.slug, account.kind]));
+            set({
+              profile,
+              ...(next === undefined ? {} : { accounts: onlyOf(draft.accounts, next, kinds) }),
+            });
           }}
         />
       </label>
