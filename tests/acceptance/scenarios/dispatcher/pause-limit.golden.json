@@ -12,6 +12,7 @@
     "response": {
       "json": {
         "createdAt": "<TIME>",
+        "estimateConfirm": true,
         "id": "<ID-1>",
         "key": "ARC",
         "name": "Arches",
@@ -226,6 +227,24 @@
     "name": "plan the ticket",
     "stderr": "",
     "stdout": "ARC-0001 planned (planned)\n"
+  },
+  {
+    "file": "<WORK>/no-estimates.json",
+    "lines": 1,
+    "name": "no estimates, so the tickets start at once"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "config",
+      "set",
+      "--file",
+      "<WORK>/no-estimates.json"
+    ],
+    "exitCode": 0,
+    "name": "save the estimator off",
+    "stderr": "",
+    "stdout": "saved dispatcher configuration, version 2 (99addd3c3d25a566)\n"
   },
   {
     "cli": [

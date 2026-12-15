@@ -151,6 +151,7 @@
         "items": [
           {
             "createdAt": "<TIME>",
+            "estimateConfirm": true,
             "id": "<ID-1>",
             "key": "BEF",
             "name": "Before",

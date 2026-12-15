@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use async_trait::async_trait;
 use nullradix_app::dispatch::estimate_store::{
-    EstimateRepository, EstimateStart, PlannedEstimate, RunningEstimate,
+    EstimateRepository, EstimateStart, PlannedEstimate, PlannedState, RunningEstimate,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::estimate::PastTicket;
@@ -179,9 +179,10 @@ impl EstimateRepository for Store {
         Ok(found)
     }
 
-    async fn planned_states(&self) -> Result<Vec<(Id<Ticket>, EstimateState)>, AppError> {
+    async fn planned_states(&self) -> Result<Vec<PlannedState>, AppError> {
         let rows = sqlx::query!(
-            r#"SELECT e.ticket_id AS "ticket_id: Uuid", e.state AS "state!: String"
+            r#"SELECT e.ticket_id AS "ticket_id: Uuid", e.state AS "state!: String",
+                      e.plan_hash AS "plan_hash!: String"
                FROM ticket_estimates e JOIN tickets t ON t.id = e.ticket_id
                WHERE t.status = 'planned'"#,
         )
@@ -189,7 +190,13 @@ impl EstimateRepository for Store {
         .await
         .map_err(database)?;
         rows.into_iter()
-            .map(|row| Ok((Id::from_uuid(row.ticket_id), parsed(&row.state, "state")?)))
+            .map(|row| {
+                Ok((
+                    Id::from_uuid(row.ticket_id),
+                    parsed(&row.state, "state")?,
+                    row.plan_hash,
+                ))
+            })
             .collect()
     }
 

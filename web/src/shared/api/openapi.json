@@ -9256,7 +9256,7 @@
         "tags": [
           "projects"
         ],
-        "operationId": "rename_project",
+        "operationId": "update_project",
         "parameters": [
           {
             "name": "projectId",
@@ -9273,7 +9273,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RenameProject"
+                "$ref": "#/components/schemas/UpdateProject"
               }
             }
           },
@@ -9290,6 +9290,16 @@
             }
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`estimate-needs-person` when an agent sets `estimateConfirm`",
             "content": {
               "application/json": {
                 "schema": {
@@ -12047,6 +12057,16 @@
             }
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent and gives a label `effort:` or `profile:`, which fixes the level of the build",
             "content": {
               "application/json": {
                 "schema": {
@@ -18026,7 +18046,7 @@
             }
           },
           "403": {
-            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent and would move a ticket that waits for a person, take off the autopilot except label, or remove a dependency that is still open",
+            "description": "`decision-needs-person`: the request says it comes from a run or session of an agent and would move a ticket that waits for a person, take off the autopilot except label, add or change a label `effort:` or `profile:` (which fixes the level of the build), or remove a dependency that is still open",
             "content": {
               "application/json": {
                 "schema": {
@@ -18661,6 +18681,186 @@
           },
           "503": {
             "description": "The runner could not start it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tickets/{ticketKey}/estimate/confirm": {
+      "post": {
+        "tags": [
+          "tickets"
+        ],
+        "operationId": "confirm_estimate",
+        "parameters": [
+          {
+            "name": "ticketKey",
+            "in": "path",
+            "description": "Ticket key such as `ARC-0007`; case and padding do not matter.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmEstimate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The confirmed estimate",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstimateDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`estimate-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`ticket-not-found` or `estimate-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`version-conflict`: the estimate changed; `estimate-not-ready`: it is running or belongs to an older plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`estimate-invalid`: minutes outside 1 to 480, or no level, mode or minutes to confirm",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tickets/{ticketKey}/estimate/split": {
+      "post": {
+        "tags": [
+          "tickets"
+        ],
+        "operationId": "split_estimate",
+        "parameters": [
+          {
+            "name": "ticketKey",
+            "in": "path",
+            "description": "Ticket key such as `ARC-0007`; case and padding do not matter.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitEstimate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The created tickets in the order of the request; the original is `not-needed` with a comment naming them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`estimate-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`ticket-not-found` or `estimate-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`version-conflict`: the estimate or the ticket changed; `estimate-not-ready`: the estimate is running or belongs to an older plan; `estimate-not-possible`: the ticket is not planned; `ticket-duplicate`: an open ticket or another part has a title, nothing is created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`estimate-invalid`: not 2 to 8 parts; `ticket-draft-invalid` with fields `drafts.<i>.<field>`: a part breaks a ticket rule; `ticket-draft-cycle`: the dependencies run in a circle",
             "content": {
               "application/json": {
                 "schema": {
@@ -21695,6 +21895,17 @@
             "format": "int64",
             "description": "When the ticket last entered done, in Unix milliseconds; null while it is not done."
           },
+          "estimate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CardEstimateDto",
+                "description": "The estimate of the ticket; none while it has none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "key": {
             "type": "string",
             "description": "Human key such as `ARC-0007`."
@@ -21762,6 +21973,68 @@
           "waiting": {
             "type": "boolean",
             "description": "Ahead of the work with an open dependency."
+          }
+        }
+      },
+      "CardEstimateDto": {
+        "type": "object",
+        "description": "What a board card shows of the estimate of its ticket.",
+        "required": [
+          "state",
+          "overBudget"
+        ],
+        "properties": {
+          "actualMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Real minutes of the build runs since the confirmation."
+          },
+          "budgetMinutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The minutes after which a build run is called over budget."
+          },
+          "level": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EstimateLevelDto",
+                "description": "The confirmed level, else the one the model proposed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Agent working minutes expected."
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EstimateModeDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "overBudget": {
+            "type": "boolean",
+            "description": "The build passed its budget."
+          },
+          "state": {
+            "$ref": "#/components/schemas/EstimateStateDto"
           }
         }
       },
@@ -23369,6 +23642,49 @@
           "unavailable",
           "failed"
         ]
+      },
+      "ConfirmEstimate": {
+        "type": "object",
+        "description": "What a person confirms of an estimate; left out, the proposal stands.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "level": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EstimateLevelDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Agent working minutes, 1 to 480; a new value recomputes the budget."
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EstimateModeDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version of the estimate that was read."
+          }
+        },
+        "additionalProperties": false
       },
       "ConfirmationDto": {
         "type": "object",
@@ -31240,12 +31556,17 @@
           "name",
           "createdAt",
           "updatedAt",
-          "version"
+          "version",
+          "estimateConfirm"
         ],
         "properties": {
           "createdAt": {
             "type": "integer",
             "format": "int64"
+          },
+          "estimateConfirm": {
+            "type": "boolean",
+            "description": "Whether a person confirms the estimate of a ticket before its build starts."
           },
           "id": {
             "type": "string",
@@ -32171,24 +32492,6 @@
             "type": "integer",
             "format": "int64",
             "description": "Version the rename is based on."
-          }
-        },
-        "additionalProperties": false
-      },
-      "RenameProject": {
-        "type": "object",
-        "required": [
-          "name",
-          "version"
-        ],
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "version": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Version the change is based on; a newer stored version fails with `version-conflict`."
           }
         },
         "additionalProperties": false
@@ -34543,6 +34846,29 @@
             "description": "By spec."
           }
         }
+      },
+      "SplitEstimate": {
+        "type": "object",
+        "description": "The parts a person makes of a ticket.",
+        "required": [
+          "version",
+          "drafts"
+        ],
+        "properties": {
+          "drafts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketDraftInput"
+            },
+            "description": "Two to eight tickets; the original is not needed after the split."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version of the estimate that was read."
+          }
+        },
+        "additionalProperties": false
       },
       "StartDispatchRunBody": {
         "type": "object",
@@ -37155,6 +37481,34 @@
               "null"
             ],
             "description": "Empty or 1 to 64 letters, digits, `-` or `_`; needs the person in the app."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateProject": {
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "estimateConfirm": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether a person confirms estimates before the build; left out it stays."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The new name; left out it stays."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Version the change is based on; a newer stored version fails with `version-conflict`."
           }
         },
         "additionalProperties": false

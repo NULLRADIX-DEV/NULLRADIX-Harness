@@ -12,6 +12,7 @@
     "response": {
       "json": {
         "createdAt": "<TIME>",
+        "estimateConfirm": true,
         "id": "<ID-1>",
         "key": "ARC",
         "name": "Arches",
@@ -93,6 +94,7 @@
     "response": {
       "json": {
         "createdAt": "<TIME>",
+        "estimateConfirm": true,
         "id": "<ID-5>",
         "key": "BRG",
         "name": "Bridges",

@@ -3,14 +3,17 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use nullradix_domain::estimate;
 use nullradix_domain::{
-    Board, DispatcherConfig, Id, NotReady, ReadinessFacts, ReadinessMode, RepositoryFact, Ticket,
-    TicketKey, TicketStatus, not_ready,
+    Board, DispatcherConfig, EstimateFacts, EstimateState, Id, NotReady, Project, ReadinessFacts,
+    ReadinessMode, RepositoryFact, Ticket, TicketKey, TicketStatus, not_ready,
 };
 
+use super::estimate_store::EstimateRepository;
 use crate::AppError;
 use crate::boards::BoardRepository;
 use crate::budgets::BudgetService;
+use crate::projects::ProjectRepository;
 use crate::repositories::RunnerService;
 use crate::tickets::{TicketFilter, TicketService, TicketView};
 
@@ -22,6 +25,8 @@ pub struct Candidate {
     /// Main checkout of the board's repository on the local runner.
     pub root: Option<String>,
     pub not_ready: Option<NotReady>,
+    /// The state of the estimate of the ticket; none while it has none.
+    pub estimate: Option<EstimateState>,
 }
 
 impl Candidate {
@@ -41,6 +46,8 @@ pub struct Candidates {
     boards: Arc<dyn BoardRepository>,
     runners: Arc<RunnerService>,
     budgets: Arc<BudgetService>,
+    estimates: Arc<dyn EstimateRepository>,
+    projects: Arc<dyn ProjectRepository>,
 }
 
 impl std::fmt::Debug for Candidates {
@@ -56,12 +63,16 @@ impl Candidates {
         boards: Arc<dyn BoardRepository>,
         runners: Arc<RunnerService>,
         budgets: Arc<BudgetService>,
+        estimates: Arc<dyn EstimateRepository>,
+        projects: Arc<dyn ProjectRepository>,
     ) -> Self {
         Self {
             tickets,
             boards,
             runners,
             budgets,
+            estimates,
+            projects,
         }
     }
 
@@ -105,6 +116,8 @@ impl Candidates {
         mode: ReadinessMode,
     ) -> Result<Vec<Candidate>, AppError> {
         let holds = self.budgets.holds_now().await?;
+        // one read of every estimate and one of the projects, whatever the number of tickets
+        let (states, confirm) = self.estimate_facts(config).await?;
         let boards = self.boards.list(None).await?;
         let views = self.tickets.list(&TicketFilter::default()).await?;
         let merged: HashMap<&TicketKey, bool> = views
@@ -148,6 +161,19 @@ impl Candidates {
                     .iter()
                     .map(|question| question.key.to_string())
                     .collect();
+                // an estimate of an older plan counts as stale before the pass marks it
+                let state = states.get(&record.id).map(|(state, hash)| {
+                    let now = estimate::plan_hash(
+                        &record.plan,
+                        &record.acceptance,
+                        record.title.as_str(),
+                    );
+                    if *hash == now {
+                        *state
+                    } else {
+                        EstimateState::Stale
+                    }
+                });
                 let facts = ReadinessFacts {
                     status: record.status,
                     assignee: record.assignee.as_deref(),
@@ -162,6 +188,10 @@ impl Candidates {
                     open_questions: &questions,
                     board_dispatch: board.dispatch_enabled(),
                     repository: fact.clone(),
+                    estimate: EstimateFacts {
+                        state,
+                        project_confirm: confirm.get(&record.project).copied().unwrap_or(true),
+                    },
                 };
                 let held = || {
                     holds
@@ -169,15 +199,54 @@ impl Candidates {
                         .get(record.key.project().as_str())
                         .map(|text| NotReady::BudgetReached(text.clone()))
                 };
+                // a reached budget stops the estimate too, which the pass would start otherwise
+                let reason = not_ready(config, &facts, mode);
+                let reason = if reason.as_ref().is_none_or(NotReady::is_estimate_wait) {
+                    held().or(reason)
+                } else {
+                    reason
+                };
                 found.push(Candidate {
-                    not_ready: not_ready(config, &facts, mode).or_else(held),
+                    not_ready: reason,
                     view: view.clone(),
                     board: board.id(),
                     root: root.clone(),
+                    estimate: facts.estimate.state,
                 });
             }
         }
         Ok(found)
+    }
+
+    /// The estimate state of every planned ticket and the confirm switch of every project.
+    async fn estimate_facts(
+        &self,
+        config: &DispatcherConfig,
+    ) -> Result<
+        (
+            HashMap<Id<Ticket>, (EstimateState, String)>,
+            HashMap<Id<Project>, bool>,
+        ),
+        AppError,
+    > {
+        if !config.estimator.enabled {
+            return Ok((HashMap::new(), HashMap::new()));
+        }
+        let states = self
+            .estimates
+            .planned_states()
+            .await?
+            .into_iter()
+            .map(|(ticket, state, hash)| (ticket, (state, hash)))
+            .collect();
+        let confirm = self
+            .projects
+            .list()
+            .await?
+            .into_iter()
+            .map(|project| (project.id(), project.estimate_confirm()))
+            .collect();
+        Ok((states, confirm))
     }
 
     /// The ticket as it is now, with its readiness; none when it is no longer planned.

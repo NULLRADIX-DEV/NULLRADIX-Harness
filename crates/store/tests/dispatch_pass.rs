@@ -30,6 +30,7 @@ use nullradix_app::dispatch::detached::{
     DetachedWorktreePort, detached_path, detached_subject,
 };
 use nullradix_app::dispatch::estimate_store::{self as estimate_store, EstimateStart};
+use nullradix_app::dispatch::estimates::{ConfirmInput, SplitInput};
 use nullradix_app::dispatch::local_time::LocalTime;
 use nullradix_app::dispatch::merge_git::{
     BranchDeletion, DeleteBranch, MergeGit, MergeOutcome, MergeRequest, MergedEarlier,
@@ -67,11 +68,12 @@ use nullradix_app::worktrees::{
     WorktreeRemoval, WorktreeService,
 };
 use nullradix_app::{AppError, Change, ChangeSignal, Clock, UuidV7Generator};
+use nullradix_domain::ticket_draft::TicketDraft;
 use nullradix_domain::{
     Abort, AbortCategory, Account, Actor, ActorKind, AgentKind, Board, CheckReport, CheckResult,
-    CheckStatus, CheckStep, ConfigDir, DispatchOutcome, EstimateSource, EstimateState,
-    EstimateValues, Id, Level, Run, RunEnd, RunKind, RunOutcome, RunResult, Runner, SetupState,
-    SystemMarker, TicketEstimate, TicketStatus, Timestamp, Version, WorktreeSetupStep,
+    CheckStatus, CheckStep, ConfigDir, DispatchOutcome, EstimateMode, EstimateSource,
+    EstimateState, EstimateValues, Id, Level, Run, RunEnd, RunKind, RunOutcome, RunResult, Runner,
+    SetupState, SystemMarker, TicketEstimate, TicketStatus, Timestamp, Version, WorktreeSetupStep,
 };
 use nullradix_store::Store;
 use tokio::sync::Notify;
@@ -112,9 +114,7 @@ impl estimate_store::EstimateRepository for GatedEstimates {
         estimate_store::EstimateRepository::running(self.inner.as_ref()).await
     }
 
-    async fn planned_states(
-        &self,
-    ) -> Result<Vec<(Id<nullradix_domain::Ticket>, EstimateState)>, AppError> {
+    async fn planned_states(&self) -> Result<Vec<estimate_store::PlannedState>, AppError> {
         estimate_store::EstimateRepository::planned_states(self.inner.as_ref()).await
     }
 
@@ -11809,20 +11809,23 @@ async fn estimates_never_hold_back_a_build_and_do_not_count_for_the_work_limit()
     })
     .await;
     f.configure(|config| config.wip = 1).await;
-    let keys = [
-        f.ready("One", &["auto"]).await,
-        f.ready("Two", &["auto"]).await,
-    ];
+    f.confirm_off().await;
+    let first = f.ready("One", &["auto"]).await;
+    f.dispatcher.service.start_estimate(&first).await.unwrap();
+    f.answer_estimate(&first, ANSWER).await;
+    let second = f.ready("Two", &["auto"]).await;
     f.enable().await;
     let report = f.dispatcher.pass.run().await;
     assert!(report.errors.is_empty(), "{report:?}");
-    // both are estimated and one work run still takes the only place
-    for key in &keys {
-        assert_eq!(
-            f.estimate_of(key).await.unwrap().state,
-            EstimateState::Running
-        );
-    }
+    // the first is confirmed by the pass and takes the only place while the second is estimated
+    assert_eq!(
+        f.estimate_of(&first).await.unwrap().state,
+        EstimateState::Confirmed
+    );
+    assert_eq!(
+        f.estimate_of(&second).await.unwrap().state,
+        EstimateState::Running
+    );
     assert_eq!(report.started.len(), 1, "{report:?}");
 }
 
@@ -11883,4 +11886,534 @@ async fn a_reached_project_budget_holds_its_estimates() {
         .await
         .unwrap_err();
     assert_eq!(error.code(), "budget-reached");
+}
+
+fn confirm_input(version: Version) -> ConfirmInput {
+    ConfirmInput {
+        version,
+        level: None,
+        minutes: None,
+        mode: None,
+    }
+}
+
+fn part(title: &str, depends_on: &[usize]) -> TicketDraft {
+    TicketDraft {
+        title: title.to_owned(),
+        description: Some(format!("{title} text")),
+        acceptance: Some(String::from("It works")),
+        steps: Vec::new(),
+        labels: Vec::new(),
+        depends_on: depends_on.to_vec(),
+        source: None,
+    }
+}
+
+impl Fixture {
+    /// The project of the board stops asking a person to confirm estimates.
+    async fn confirm_off(&self) {
+        let id = self.board.project();
+        let project = nullradix_app::projects::ProjectRepository::get(self.store.as_ref(), id)
+            .await
+            .unwrap()
+            .unwrap();
+        let off = project
+            .estimate_confirm_set(false, Timestamp::from_millis(START))
+            .unwrap();
+        nullradix_app::projects::ProjectRepository::update(
+            self.store.as_ref(),
+            &off,
+            project.version(),
+        )
+        .await
+        .unwrap();
+    }
+
+    /// A planned ticket whose estimate the model proposed; the dispatcher stays off.
+    async fn proposed(&self, title: &str, labels: &[&str]) -> (String, TicketEstimate) {
+        let key = self.ready(title, labels).await;
+        self.dispatcher.service.start_estimate(&key).await.unwrap();
+        self.answer_estimate(&key, ANSWER).await;
+        self.dispatcher.pass.run().await;
+        let estimate = self.estimate_of(&key).await.unwrap();
+        assert_eq!(estimate.state, EstimateState::Proposed);
+        (key, estimate)
+    }
+}
+
+#[tokio::test]
+async fn an_auto_ticket_waits_for_its_estimate_and_for_a_person_to_confirm_it() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let key = f.ready("Auto", &["auto"]).await;
+    f.enable().await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.started.is_empty(), "{report:?}");
+    assert_eq!(
+        f.estimate_of(&key).await.unwrap().state,
+        EstimateState::Running
+    );
+    f.answer_estimate(&key, ANSWER).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.started.is_empty(), "{report:?}");
+    let proposed = f.estimate_of(&key).await.unwrap();
+    assert_eq!(proposed.state, EstimateState::Proposed);
+    // a pass never confirms what a person has to
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.estimate_of(&key).await.unwrap(), proposed);
+    f.dispatcher
+        .service
+        .confirm_estimate(&key, confirm_input(proposed.version), "Tester")
+        .await
+        .unwrap();
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started.len(), 1, "{report:?}");
+}
+
+#[tokio::test]
+async fn with_the_project_switch_off_the_pass_confirms_and_starts_after_the_estimate() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    f.confirm_off().await;
+    let key = f.ready("Auto", &["auto"]).await;
+    f.enable().await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.started.is_empty(), "{report:?}");
+    f.answer_estimate(&key, ANSWER).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    let estimate = f.estimate_of(&key).await.unwrap();
+    assert_eq!(estimate.state, EstimateState::Confirmed);
+    assert_eq!(estimate.values.confirmed_by.as_deref(), Some("dispatcher"));
+    assert_eq!(estimate.values.source, Some(EstimateSource::Model));
+    assert_eq!(estimate.values.level, Some(Level::Medium));
+    assert!(estimate.confirmed_at.is_some());
+    assert_eq!(report.started.len(), 1, "{report:?}");
+}
+
+#[tokio::test]
+async fn a_level_label_skips_the_confirmation_and_fixes_the_level() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let key = f.ready("Labelled", &["auto", "effort:light"]).await;
+    f.enable().await;
+    f.dispatcher.pass.run().await;
+    f.answer_estimate(&key, ANSWER).await;
+    let report = f.dispatcher.pass.run().await;
+    let estimate = f.estimate_of(&key).await.unwrap();
+    assert_eq!(estimate.state, EstimateState::Confirmed);
+    assert_eq!(estimate.values.level, Some(Level::Light));
+    assert_eq!(estimate.values.proposed_level, Some(Level::Medium));
+    assert_eq!(estimate.values.source, Some(EstimateSource::Label));
+    assert_eq!(report.started.len(), 1, "{report:?}");
+}
+
+#[tokio::test]
+async fn a_person_starting_by_hand_skips_the_estimate_gate() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let key = f.ready("Auto", &["auto"]).await;
+    let started = f.dispatcher.service.start_work(&key).await.unwrap();
+    assert!(matches!(
+        started,
+        nullradix_app::dispatch::control::WorkStart::Started(_)
+    ));
+    assert!(f.estimate_of(&key).await.is_none());
+}
+
+#[tokio::test]
+async fn a_proposal_of_an_old_plan_is_never_confirmed_in_the_same_pass() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    f.confirm_off().await;
+    let key = f.ready("Auto", &["auto"]).await;
+    f.dispatcher.service.start_estimate(&key).await.unwrap();
+    f.answer_estimate(&key, ANSWER).await;
+    // the plan changes before the pass settles the finished run
+    f.change_plan(&key, "Another plan.").await;
+    f.enable().await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert!(report.started.is_empty(), "{report:?}");
+    let estimate = f.estimate_of(&key).await.unwrap();
+    // the old proposal went stale and a new estimate runs for the new plan
+    assert_eq!(estimate.state, EstimateState::Running);
+    assert_eq!(estimate.confirmed_at, None);
+    assert_eq!(estimate.values.confirmed_by, None);
+}
+
+#[tokio::test]
+async fn a_person_confirms_the_proposal_or_changes_it() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let (key, proposed) = f.proposed("Estimate me", &["auto"]).await;
+    let change = ConfirmInput {
+        level: Some(Level::Strong),
+        minutes: Some(60),
+        mode: Some(EstimateMode::Team),
+        ..confirm_input(proposed.version)
+    };
+    let confirmed = f
+        .dispatcher
+        .service
+        .confirm_estimate(&key, change, "Tester")
+        .await
+        .unwrap();
+    assert_eq!(confirmed.state, EstimateState::Confirmed);
+    let values = &confirmed.values;
+    assert_eq!(values.minutes, Some(60));
+    assert_eq!(values.level, Some(Level::Strong));
+    assert_eq!(values.mode, Some(EstimateMode::Team));
+    assert_eq!(values.source, Some(EstimateSource::Person));
+    assert_eq!(values.confirmed_by.as_deref(), Some("Tester"));
+    // the proposal stays and the budget follows the new minutes
+    assert_eq!(values.proposed_level, Some(Level::Medium));
+    assert!(values.budget_minutes > proposed.values.budget_minutes);
+    // the version it was read at guards the write
+    let stale = f
+        .dispatcher
+        .service
+        .confirm_estimate(&key, confirm_input(proposed.version), "Tester")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (stale.kind(), stale.code()),
+        (nullradix_app::ErrorKind::Conflict, "version-conflict")
+    );
+    for minutes in [0, 481] {
+        let input = ConfirmInput {
+            minutes: Some(minutes),
+            ..confirm_input(confirmed.version)
+        };
+        let error = f
+            .dispatcher
+            .service
+            .confirm_estimate(&key, input, "Tester")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.kind(), error.code()),
+            (nullradix_app::ErrorKind::Invalid, "estimate-invalid")
+        );
+    }
+    // the same values again keep the person as the source
+    let again = f
+        .dispatcher
+        .service
+        .confirm_estimate(&key, confirm_input(confirmed.version), "Tester")
+        .await
+        .unwrap();
+    assert_eq!(again.values.source, Some(EstimateSource::Person));
+    assert_eq!(again.values.budget_minutes, confirmed.values.budget_minutes);
+}
+
+#[tokio::test]
+async fn a_proposal_confirmed_unchanged_keeps_the_model_as_source() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let (key, proposed) = f.proposed("Estimate me", &["auto"]).await;
+    let confirmed = f
+        .dispatcher
+        .service
+        .confirm_estimate(&key, confirm_input(proposed.version), "Tester")
+        .await
+        .unwrap();
+    assert_eq!(confirmed.values.source, Some(EstimateSource::Model));
+    assert_eq!(confirmed.values.level, Some(Level::Medium));
+    assert_eq!(
+        confirmed.values.budget_minutes,
+        proposed.values.budget_minutes
+    );
+}
+
+#[tokio::test]
+async fn a_stale_estimate_cannot_be_confirmed() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let (key, _) = f.proposed("Estimate me", &["auto"]).await;
+    f.change_plan(&key, "Another plan.").await;
+    f.dispatcher.pass.run().await;
+    let stale = f.estimate_of(&key).await.unwrap();
+    assert_eq!(stale.state, EstimateState::Stale);
+    let error = f
+        .dispatcher
+        .service
+        .confirm_estimate(&key, confirm_input(stale.version), "Tester")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.kind(), error.code()),
+        (nullradix_app::ErrorKind::Conflict, "estimate-not-ready")
+    );
+    let split = SplitInput {
+        version: stale.version,
+        drafts: vec![part("One", &[]), part("Two", &[])],
+    };
+    let error = f
+        .dispatcher
+        .service
+        .split_estimate(&key, split, &f.person)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "estimate-not-ready");
+}
+
+#[tokio::test]
+async fn a_split_creates_the_parts_in_dependency_order_and_sets_the_original_aside() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let (key, proposed) = f.proposed("Big", &["auto", "backend"]).await;
+    // the first part needs the second one, which is created first
+    let input = SplitInput {
+        version: proposed.version,
+        drafts: vec![part("Backend", &[1]), part("Frontend", &[])],
+    };
+    let created = f
+        .dispatcher
+        .service
+        .split_estimate(&key, input, &f.person)
+        .await
+        .unwrap();
+    let keys: Vec<String> = created
+        .iter()
+        .map(|view| view.ticket.key().to_string())
+        .collect();
+    assert_eq!(keys, ["ARC-0003", "ARC-0002"]);
+    let backend = f.record(&keys[0]).await;
+    let frontend = f.record(&keys[1]).await;
+    assert_eq!(backend.depends_on, [frontend.key.clone()]);
+    for part in [&backend, &frontend] {
+        assert!(part.needs_planning);
+        assert_eq!(part.status, TicketStatus::Backlog);
+        assert!(part.labels.iter().any(|label| label == "auto"));
+        assert!(part.labels.iter().any(|label| label == "backend"));
+    }
+    let original = f.record(&key).await;
+    assert_eq!(original.status, TicketStatus::NotNeeded);
+    let comments = f.comments.list(&key).await.unwrap();
+    let text = comments.last().unwrap().comment.record().body.as_str();
+    assert!(
+        text.contains("ARC-0003") && text.contains("ARC-0002"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn a_duplicate_title_creates_nothing_and_a_stale_version_is_refused() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let (key, proposed) = f.proposed("Big", &["auto"]).await;
+    let before = f.record(&key).await;
+    let split = |version, drafts| SplitInput { version, drafts };
+    let service = &f.dispatcher.service;
+    // a part with the title of an open ticket, and two parts with one title
+    for drafts in [
+        vec![part("Big", &[]), part("Other", &[])],
+        vec![part("Same", &[]), part("same", &[])],
+    ] {
+        let error = service
+            .split_estimate(&key, split(proposed.version, drafts), &f.person)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.kind(), error.code()),
+            (nullradix_app::ErrorKind::Conflict, "ticket-duplicate")
+        );
+    }
+    let stale = service
+        .split_estimate(
+            &key,
+            split(
+                Version::from_stored(proposed.version.value() + 5),
+                vec![part("One", &[]), part("Two", &[])],
+            ),
+            &f.person,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (stale.kind(), stale.code()),
+        (nullradix_app::ErrorKind::Conflict, "version-conflict")
+    );
+    // too few parts and a circle
+    let one = service
+        .split_estimate(
+            &key,
+            split(proposed.version, vec![part("One", &[])]),
+            &f.person,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (one.kind(), one.code()),
+        (nullradix_app::ErrorKind::Invalid, "estimate-invalid")
+    );
+    let circle = service
+        .split_estimate(
+            &key,
+            split(proposed.version, vec![part("One", &[1]), part("Two", &[0])]),
+            &f.person,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(circle.code(), "ticket-draft-cycle");
+    // nothing was created and the original is as it was
+    assert_eq!(f.record(&key).await, before);
+    assert_eq!(
+        f.tickets.get("ARC-0002").await.unwrap_err().code(),
+        "ticket-not-found"
+    );
+}
+
+#[tokio::test]
+async fn a_split_points_the_open_dependents_at_all_the_parts() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let (key, proposed) = f.proposed("Big", &["auto"]).await;
+    let waiting = f.ready_after("Waiting", &[&key]).await;
+    let other = f.ready("Other", &["auto"]).await;
+    let both = f.ready_after("Both", &[&other, &key]).await;
+    let input = SplitInput {
+        version: proposed.version,
+        drafts: vec![part("One", &[]), part("Two", &[])],
+    };
+    let created = f
+        .dispatcher
+        .service
+        .split_estimate(&key, input, &f.person)
+        .await
+        .unwrap();
+    let parts: Vec<String> = created
+        .iter()
+        .map(|view| view.ticket.key().to_string())
+        .collect();
+    let depends = |record: nullradix_domain::TicketRecord| -> Vec<String> {
+        record.depends_on.iter().map(ToString::to_string).collect()
+    };
+    assert_eq!(depends(f.record(&waiting).await), parts);
+    let mut expected = vec![other.clone()];
+    expected.extend(parts.clone());
+    assert_eq!(depends(f.record(&both).await), expected);
+    // the dependent waits for every part, not for the set-aside original
+    let open: Vec<String> = f
+        .tickets
+        .get(&waiting)
+        .await
+        .unwrap()
+        .view
+        .depends_open
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(open, parts);
+}
+
+#[tokio::test]
+async fn a_split_that_fails_after_the_parts_were_written_leaves_nothing() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let (key, proposed) = f.proposed("Big", &["auto"]).await;
+    // a person renames the ticket after the split read it, so retiring it meets a newer version
+    *f.hook.rename_on_get.lock().unwrap() = Some((key.clone(), 1));
+    let input = SplitInput {
+        version: proposed.version,
+        drafts: vec![part("One", &[]), part("Two", &[])],
+    };
+    let error = f
+        .dispatcher
+        .service
+        .split_estimate(&key, input, &f.person)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "version-conflict");
+    assert_eq!(
+        f.tickets.get("ARC-0002").await.unwrap_err().code(),
+        "ticket-not-found"
+    );
+    assert_eq!(f.record(&key).await.status, TicketStatus::Planned);
+}
+
+#[tokio::test]
+async fn a_changed_plan_cannot_be_confirmed_before_the_pass_marks_it() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let (key, proposed) = f.proposed("Estimate me", &["auto"]).await;
+    f.change_plan(&key, "Another plan.").await;
+    let error = f
+        .dispatcher
+        .service
+        .confirm_estimate(&key, confirm_input(proposed.version), "Tester")
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "estimate-not-ready");
+    // readiness already calls the estimate missing
+    f.enable().await;
+    let status = f.dispatcher.service.status(None).await.unwrap();
+    let row = status.tickets.iter().find(|row| row.key == key).unwrap();
+    assert_eq!(row.reason, "no estimate yet");
+}
+
+#[tokio::test]
+async fn an_estimate_of_a_ticket_that_is_no_longer_planned_is_not_confirmed() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let (key, proposed) = f.proposed("Estimate me", &["auto"]).await;
+    let version = f.record(&key).await.version;
+    let patch = TicketPatch {
+        status: Some(String::from("backlog")),
+        ..TicketPatch::default()
+    };
+    f.tickets
+        .update(&key, &patch, &f.person, version, FORCE)
+        .await
+        .unwrap();
+    let error = f
+        .dispatcher
+        .service
+        .confirm_estimate(&key, confirm_input(proposed.version), "Tester")
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "estimate-not-possible");
+}
+
+#[tokio::test]
+async fn starting_by_hand_confirms_the_proposed_estimate_as_it_is() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let (key, proposed) = f.proposed("Estimate me", &["auto"]).await;
+    f.dispatcher.service.start_work(&key).await.unwrap();
+    let estimate = f.estimate_of(&key).await.unwrap();
+    assert_eq!(estimate.state, EstimateState::Confirmed);
+    assert_eq!(estimate.values.confirmed_by.as_deref(), Some("person"));
+    assert_eq!(estimate.values.source, Some(EstimateSource::Model));
+    assert_eq!(estimate.values.minutes, proposed.values.minutes);
+}
+
+#[tokio::test]
+async fn a_reached_budget_names_itself_instead_of_the_estimate() {
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let (waiting, _) = f.proposed("Waits for a person", &["auto"]).await;
+    // the proposed ticket comes last, so the spending one takes the only place
+    let version = f.record(&waiting).await.version;
+    let patch = TicketPatch {
+        priority: Some(String::from("low")),
+        ..TicketPatch::default()
+    };
+    f.tickets
+        .update(&waiting, &patch, &f.person, version, FORCE)
+        .await
+        .unwrap();
+    f.estimator(|settings| settings.enabled = false).await;
+    f.enable().await;
+    f.budget("project", (Some(f.board.project()), None), "month", 0.40)
+        .await;
+    f.spend("First", 0.4321).await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let missing = f.ready("Without estimate", &["auto"]).await;
+    let status = f.dispatcher.service.status(None).await.unwrap();
+    for key in [&waiting, &missing] {
+        let row = status.tickets.iter().find(|row| &row.key == key).unwrap();
+        assert!(row.reason.contains("budget"), "{}", row.reason);
+    }
 }

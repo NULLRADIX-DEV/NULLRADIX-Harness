@@ -1,12 +1,14 @@
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use nullradix_app::AppError;
+use nullradix_app::dispatch::estimates::needs_person;
 use nullradix_domain::{Id, Project};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use crate::auth::{AgentContext, refuse_agent};
 use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
 /// A project as the API shows it; timestamps are Unix milliseconds.
@@ -22,6 +24,8 @@ pub struct ProjectDto {
     /// Normalized git remote of the project's checkout, such as `github.com/acme/arches`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_url: Option<String>,
+    /// Whether a person confirms the estimate of a ticket before its build starts.
+    pub estimate_confirm: bool,
 }
 
 impl From<Project> for ProjectDto {
@@ -34,6 +38,7 @@ impl From<Project> for ProjectDto {
             updated_at: project.updated_at().as_millis(),
             version: project.version().value(),
             remote_url: project.remote_url().map(str::to_owned),
+            estimate_confirm: project.estimate_confirm(),
         }
     }
 }
@@ -52,8 +57,13 @@ pub struct CreateProject {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RenameProject {
-    pub name: String,
+pub struct UpdateProject {
+    /// The new name; left out it stays.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Whether a person confirms estimates before the build; left out it stays.
+    #[serde(default)]
+    pub estimate_confirm: Option<bool>,
     /// Version the change is based on; a newer stored version fails with `version-conflict`.
     pub version: i64,
 }
@@ -143,25 +153,32 @@ pub(crate) async fn get_project(
     path = "/projects/{projectId}",
     tag = "projects",
     params(ProjectPath),
-    request_body = RenameProject,
+    request_body = UpdateProject,
     responses(
         (status = 200, body = ProjectDto),
         (status = 401, body = Problem),
         (status = 404, body = Problem),
+        (status = 403, description = "`estimate-needs-person` when an agent sets `estimateConfirm`", body = Problem),
         (status = 409, description = "Stale version", body = Problem),
         (status = 422, body = Problem),
     )
 )]
-pub(crate) async fn rename_project(
+pub(crate) async fn update_project(
     State(state): State<ApiState>,
+    Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<ProjectPath>,
-    ApiJson(input): ApiJson<RenameProject>,
+    ApiJson(input): ApiJson<UpdateProject>,
 ) -> Result<Json<ProjectDto>, ApiError> {
+    // the switch decides who confirms estimates, so only a person sets it
+    if input.estimate_confirm.is_some() {
+        refuse_agent(context, needs_person)?;
+    }
     let project = state
         .projects
-        .rename(
+        .update(
             Id::from_uuid(path.project_id),
-            &input.name,
+            input.name.as_deref(),
+            input.estimate_confirm,
             AppError::client_version(input.version)?,
         )
         .await?;

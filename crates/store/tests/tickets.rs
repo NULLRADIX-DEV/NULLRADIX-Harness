@@ -3403,3 +3403,47 @@ async fn cards_show_what_the_list_shows_and_flag_texts_blank_as_rust_trims() {
     let carded = fx.tickets.cards(elsewhere).await.unwrap_err();
     assert_eq!(carded.code(), listed.code());
 }
+
+#[tokio::test]
+async fn an_agent_cannot_create_or_add_a_label_that_fixes_the_level() {
+    let fx = fixture().await;
+    let (_, board) = fx.board("ARC").await;
+    let labelled = |title: &str, labels: &[&str]| NewTicket {
+        labels: labels.iter().map(|label| (*label).to_owned()).collect(),
+        ..titled(title)
+    };
+    for label in ["effort:light", "profile:big"] {
+        let refused = fx
+            .create(&board, labelled("Agent", &["ui", label]), FROM_AGENT)
+            .await;
+        assert_eq!(
+            refused,
+            Err(String::from("decision-needs-person")),
+            "{label}"
+        );
+    }
+    // a person, or a write that does not come from an agent, may
+    fx.create(&board, labelled("Person", &["effort:light"]), PERSON)
+        .await
+        .unwrap();
+    fx.create(&board, labelled("Plain", &["effort:high"]), AGENT)
+        .await
+        .unwrap();
+    let patch = |labels: &[&str]| TicketPatch {
+        labels: Some(labels.iter().map(|label| (*label).to_owned()).collect()),
+        ..TicketPatch::default()
+    };
+    // ARC-1 has the label already, ARC-2 does not
+    let added = fx
+        .update("ARC-2", patch(&["profile:big"]), 1, FROM_AGENT)
+        .await;
+    assert_eq!(added.unwrap_err(), "decision-needs-person");
+    let kept = fx
+        .update("ARC-1", patch(&["effort:light", "docs"]), 1, FROM_AGENT)
+        .await;
+    assert!(kept.is_ok());
+    let removed = fx.update("ARC-1", patch(&["docs"]), 2, FROM_AGENT).await;
+    assert!(removed.is_ok());
+    let by_person = fx.update("ARC-2", patch(&["profile:big"]), 1, PERSON).await;
+    assert!(by_person.is_ok());
+}

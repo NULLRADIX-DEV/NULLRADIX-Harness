@@ -12,6 +12,7 @@
     "response": {
       "json": {
         "createdAt": "<TIME>",
+        "estimateConfirm": true,
         "id": "<ID-1>",
         "key": "ARC",
         "name": "Arches",
@@ -233,6 +234,24 @@
     "name": "write three attempts"
   },
   {
+    "file": "<WORK>/no-estimates.json",
+    "lines": 1,
+    "name": "no estimates, so the tickets start at once"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "config",
+      "set",
+      "--file",
+      "<WORK>/no-estimates.json"
+    ],
+    "exitCode": 0,
+    "name": "save the estimator off",
+    "stderr": "",
+    "stdout": "saved dispatcher configuration, version 2 (99addd3c3d25a566)\n"
+  },
+  {
     "cli": [
       "dispatcher",
       "config",
@@ -243,7 +262,7 @@
     "exitCode": 0,
     "name": "allow three attempts",
     "stderr": "",
-    "stdout": "saved dispatcher configuration, version 2 (b0c2ab5e3fb4c2da)\n"
+    "stdout": "saved dispatcher configuration, version 3 (b0c2ab5e3fb4c2da)\n"
   },
   {
     "cli": [
