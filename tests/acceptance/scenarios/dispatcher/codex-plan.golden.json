@@ -1,0 +1,512 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "estimateConfirm": true,
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "init a repository",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "-b",
+          "main",
+          "arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "git init",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-4>",
+        "label": "git init",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "initialized",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-4>"
+  },
+  {
+    "name": "first commit",
+    "request": {
+      "body": {
+        "args": [
+          "-c",
+          "user.name=t",
+          "-c",
+          "user.email=t@example.com",
+          "commit",
+          "-q",
+          "--allow-empty",
+          "-m",
+          "init"
+        ],
+        "cwd": "<WORK>/arches",
+        "label": "git commit",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-5>",
+        "label": "git commit",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "committed",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-5>"
+  },
+  {
+    "name": "long paths on already, so every platform prints the same",
+    "request": {
+      "body": {
+        "args": [
+          "config",
+          "core.longpaths",
+          "true"
+        ],
+        "cwd": "<WORK>/arches",
+        "label": "git config",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-6>",
+        "label": "git config",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-6>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "configured",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-6>"
+  },
+  {
+    "cli": [
+      "board",
+      "repo",
+      "<ID-2>",
+      "<WORK>/arches"
+    ],
+    "exitCode": 0,
+    "name": "bind the board",
+    "stderr": "",
+    "stdout": "board <ID-2> works in arches at <WORK>/arches\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "create",
+      "Add the discount",
+      "--board",
+      "<ID-2>",
+      "--acceptance",
+      "The price drops by the discount"
+    ],
+    "exitCode": 0,
+    "name": "a ticket that needs planning",
+    "stderr": "",
+    "stdout": "ARC-0001 created: Add the discount\n"
+  },
+  {
+    "file": "<WORK>/codex-profile.json",
+    "lines": 1,
+    "name": "planning runs on Codex"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "config",
+      "set",
+      "--file",
+      "<WORK>/codex-profile.json"
+    ],
+    "exitCode": 0,
+    "name": "save the profile",
+    "stderr": "",
+    "stdout": "saved dispatcher configuration, version 2 (49a661c1c1dcd951)\n"
+  },
+  {
+    "name": "no Codex account is free, so the planning is refused",
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/tickets/ARC-1/plan-runs"
+    },
+    "response": {
+      "json": {
+        "code": "dispatch-no-account",
+        "detail": "no account free (no codex account)",
+        "status": 409,
+        "title": "Conflict",
+        "type": "urn:nullradix:problem:dispatch-no-account"
+      },
+      "status": 409
+    }
+  },
+  {
+    "name": "add a Codex account",
+    "request": {
+      "body": {
+        "kind": "codex",
+        "name": "Codex One"
+      },
+      "method": "POST",
+      "path": "/api/v1/accounts"
+    },
+    "response": {
+      "json": {
+        "configDir": "<HOME>/data/accounts/codex-one",
+        "createdAt": "<TIME>",
+        "enabled": true,
+        "fallback": false,
+        "hasRunToken": false,
+        "id": "<ID-7>",
+        "kind": "codex",
+        "limitFiveHour": null,
+        "limitWeek": null,
+        "name": "Codex One",
+        "pauseReason": null,
+        "pausedUntil": null,
+        "slug": "codex-one",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/accounts/<ID-7>",
+      "status": 201
+    }
+  },
+  {
+    "file": "<HOME>/data/accounts/codex-one/auth.json",
+    "lines": 1,
+    "name": "the account holds a login"
+  },
+  {
+    "cli": [
+      "plan",
+      "start",
+      "arc-1"
+    ],
+    "exitCode": 0,
+    "name": "start the planning by hand",
+    "stderr": "",
+    "stdout": "Planning started: run <ID-8>.\n"
+  },
+  {
+    "field": "items.0.status",
+    "name": "the run ended",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs?ticketKey=ARC-1&kind=plan"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "run"
+    ],
+    "exitCode": 0,
+    "name": "a pass settles the run",
+    "stderr": "",
+    "stdout": "idle: The dispatcher is off\n"
+  },
+  {
+    "name": "the run is a Codex plan run that ended planned",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/runs?ticketKey=ARC-1&kind=plan"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "createdAt": "<TIME>",
+            "dispatch": {
+              "accountId": "<ID-7>",
+              "configHash": "49a661c1c1dcd951",
+              "kind": "plan",
+              "profile": {
+                "agent": "codex",
+                "effort": null,
+                "fallbackFrom": null,
+                "id": "<ID-9>",
+                "maxTurns": 80,
+                "model": null,
+                "name": "medium",
+                "timeoutMinutes": 90
+              },
+              "subjectKey": "ARC-0001",
+              "trigger": "manual"
+            },
+            "error": null,
+            "exitCode": 0,
+            "finishedAt": "<TIME>",
+            "id": "<ID-8>",
+            "label": "plan ARC-0001",
+            "result": {
+              "abort": null,
+              "claudeSessionId": "<ID-10>",
+              "deniedCount": 0,
+              "outcome": "planned",
+              "usage": {
+                "cacheReadTokens": 600,
+                "cacheWriteTokens": 0,
+                "costUsd": null,
+                "inputTokens": 400,
+                "model": null,
+                "models": [],
+                "numTurns": 1,
+                "outputTokens": 50
+              }
+            },
+            "startedAt": "<TIME>",
+            "status": "succeeded",
+            "version": 4
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the ticket holds the plan of the final message",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tickets/ARC-1"
+    },
+    "response": {
+      "json": {
+        "comments": [],
+        "history": [
+          {
+            "actorId": "<ID-3>",
+            "actorName": "tester",
+            "at": "<TIME>",
+            "field": "status",
+            "from": null,
+            "note": "created",
+            "to": "backlog"
+          },
+          {
+            "actorId": "<ID-11>",
+            "actorName": "dispatcher",
+            "at": "<TIME>",
+            "field": "planningClaimBy",
+            "from": null,
+            "note": null,
+            "to": "planner-ARC-0001"
+          },
+          {
+            "actorId": "<ID-12>",
+            "actorName": "planner-ARC-0001",
+            "at": "<TIME>",
+            "field": "status",
+            "from": "backlog",
+            "note": "planned",
+            "to": "planned"
+          },
+          {
+            "actorId": "<ID-12>",
+            "actorName": "planner-ARC-0001",
+            "at": "<TIME>",
+            "field": "needsPlanning",
+            "from": "true",
+            "note": "planned",
+            "to": "false"
+          },
+          {
+            "actorId": "<ID-12>",
+            "actorName": "planner-ARC-0001",
+            "at": "<TIME>",
+            "field": "plannedBy",
+            "from": null,
+            "note": "planned",
+            "to": "planner-ARC-0001"
+          },
+          {
+            "actorId": "<ID-12>",
+            "actorName": "planner-ARC-0001",
+            "at": "<TIME>",
+            "field": "planningClaimBy",
+            "from": "planner-ARC-0001",
+            "note": "planned",
+            "to": null
+          },
+          {
+            "actorId": "<ID-12>",
+            "actorName": "planner-ARC-0001",
+            "at": "<TIME>",
+            "field": "plan",
+            "from": "0 characters",
+            "note": "planned",
+            "to": "73 characters"
+          },
+          {
+            "actorId": "<ID-12>",
+            "actorName": "planner-ARC-0001",
+            "at": "<TIME>",
+            "field": "handbook",
+            "from": "0 characters",
+            "note": "planned",
+            "to": "10 characters"
+          },
+          {
+            "actorId": "<ID-12>",
+            "actorName": "planner-ARC-0001",
+            "at": "<TIME>",
+            "field": "diagram",
+            "from": "0 characters",
+            "note": "planned",
+            "to": "16 characters"
+          }
+        ],
+        "steps": [],
+        "ticket": {
+          "acceptance": "The price drops by the discount",
+          "assignee": null,
+          "blockedReason": null,
+          "boardId": "<ID-2>",
+          "branch": null,
+          "column": "planned",
+          "consumes": [],
+          "createdAt": "<TIME>",
+          "createdById": "<ID-3>",
+          "createdByName": "tester",
+          "dependents": [],
+          "dependsOn": [],
+          "dependsOpen": [],
+          "description": "",
+          "diagram": "graph TD\n  A-->B",
+          "handbook": "cargo test",
+          "id": "<ID-13>",
+          "key": "ARC-0001",
+          "labels": [],
+          "needsPlanning": false,
+          "number": 1,
+          "openQuestions": [],
+          "plan": "Apply the discount in the price function.\n\n## Effort\nsmall - one function",
+          "plannedAt": "<TIME>",
+          "plannedBy": "planner-ARC-0001",
+          "planningClaimAt": null,
+          "planningClaimBy": null,
+          "priority": "normal",
+          "produces": [],
+          "projectId": "<ID-1>",
+          "spec": null,
+          "specTask": null,
+          "status": "planned",
+          "stepsDone": 0,
+          "stepsTotal": 0,
+          "targetBranch": null,
+          "title": "Add the discount",
+          "touches": [],
+          "unlocks": [],
+          "updatedAt": "<TIME>",
+          "version": 3,
+          "waiting": false,
+          "worktree": null
+        }
+      },
+      "status": 200
+    }
+  }
+]

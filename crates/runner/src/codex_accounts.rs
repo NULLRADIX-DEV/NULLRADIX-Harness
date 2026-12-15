@@ -8,7 +8,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use nullradix_app::usage::{CodexAccounts, CodexLogin, CodexUsage, UsageWindow};
+use nullradix_app::usage::{CodexAccounts, CodexLogin, CodexLoginRead, CodexUsage, UsageWindow};
 use nullradix_app::{Clock, SystemClock};
 use nullradix_domain::{ConfigDir, NetworkShares, Timestamp};
 use serde_json::Value;
@@ -118,9 +118,16 @@ fn parse_login(document: &Value, updated_at: Option<Timestamp>) -> Option<CodexL
     })
 }
 
-fn read_login(home: &Path) -> Option<CodexLogin> {
+/// Only a file that is not there is a missing login; one that cannot be read now is unknown.
+fn read_login(home: &Path) -> CodexLoginRead {
     let mut text = String::new();
-    let file = File::open(home.join("auth.json")).ok()?;
+    let file = match File::open(home.join("auth.json")) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return CodexLoginRead::Missing;
+        }
+        Err(_) => return CodexLoginRead::Unknown,
+    };
     let updated_at = file
         .metadata()
         .ok()
@@ -128,8 +135,14 @@ fn read_login(home: &Path) -> Option<CodexLogin> {
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .and_then(|age| i64::try_from(age.as_millis()).ok())
         .map(Timestamp::from_millis);
-    file.take(AUTH_MAX_BYTES).read_to_string(&mut text).ok()?;
-    parse_login(&serde_json::from_str(&text).ok()?, updated_at)
+    if file.take(AUTH_MAX_BYTES).read_to_string(&mut text).is_err() {
+        return CodexLoginRead::Unknown;
+    }
+    // an empty or half written file is a refresh under way, not a logout
+    let Ok(document) = serde_json::from_str::<Value>(&text) else {
+        return CodexLoginRead::Unknown;
+    };
+    parse_login(&document, updated_at).map_or(CodexLoginRead::Missing, CodexLoginRead::Found)
 }
 
 /// Subfolders of `dir` named by digits only, newest name first; the session folders are dates.
@@ -311,15 +324,16 @@ fn read_limits(home: &Path, now: Timestamp) -> Option<CodexUsage> {
 
 #[async_trait]
 impl CodexAccounts for LocalCodexAccounts {
-    async fn login(&self, dir: Option<&ConfigDir>) -> Option<CodexLogin> {
+    async fn login(&self, dir: Option<&ConfigDir>) -> CodexLoginRead {
         if self.refused(dir) {
-            return None;
+            return CodexLoginRead::Missing;
         }
-        let home = self.home_of(dir)?;
+        let Some(home) = self.home_of(dir) else {
+            return CodexLoginRead::Missing;
+        };
         tokio::task::spawn_blocking(move || read_login(&home))
             .await
-            .ok()
-            .flatten()
+            .unwrap_or(CodexLoginRead::Unknown)
     }
 
     async fn limits(&self, dir: Option<&ConfigDir>) -> Option<CodexUsage> {
@@ -338,6 +352,36 @@ impl CodexAccounts for LocalCodexAccounts {
         self.home_of(dir)
             .map_or_else(String::new, |home| home.to_string_lossy().into_owned())
     }
+
+    async fn ensure_rules(&self, dir: Option<&ConfigDir>, content: &str) -> Result<(), String> {
+        if self.refused(dir) {
+            return Err(String::from("the folder of the account is not allowed"));
+        }
+        // never the own Codex home of the person: an account without a folder has no rules
+        let home = self
+            .home_of(dir)
+            .ok_or_else(|| String::from("the account has no folder"))?;
+        let content = content.to_owned();
+        tokio::task::spawn_blocking(move || write_rules(&home, &content))
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// Writes `rules/nullradix.rules` unless it holds the content, through a temp file and a rename.
+fn write_rules(home: &Path, content: &str) -> std::io::Result<()> {
+    let folder = home.join("rules");
+    let file = folder.join("nullradix.rules");
+    if fs::read_to_string(&file).is_ok_and(|found| found == content) {
+        return Ok(());
+    }
+    fs::create_dir_all(&folder)?;
+    let temp = folder.join(format!("nullradix.rules.{}.tmp", std::process::id()));
+    fs::write(&temp, content)?;
+    fs::rename(&temp, &file).inspect_err(|_| {
+        let _ = fs::remove_file(&temp);
+    })
 }
 
 #[cfg(test)]
@@ -630,7 +674,7 @@ mod tests {
     async fn an_account_without_a_folder_has_no_login_and_no_limits() {
         let temp = nullradix_testkit::tempdir();
         let reader = accounts(temp.path());
-        assert_eq!(reader.login(None).await, None);
+        assert_eq!(reader.login(None).await, CodexLoginRead::Missing);
         assert_eq!(reader.limits(None).await, None);
     }
 
@@ -675,24 +719,28 @@ mod tests {
         let login = accounts(temp.path())
             .login(Some(&dir(temp.path())))
             .await
+            .found()
             .unwrap();
         assert_eq!(login.email.as_deref(), Some("me@example.com"));
         assert_eq!(login.plan.as_deref(), Some("plus"));
     }
 
     #[tokio::test]
-    async fn a_missing_empty_or_broken_auth_file_is_no_login() {
+    async fn a_missing_or_empty_auth_file_is_no_login_and_a_broken_one_is_unknown() {
         let temp = nullradix_testkit::tempdir();
         let reader = accounts(temp.path());
         let dir = dir(temp.path());
-        assert_eq!(reader.login(Some(&dir)).await, None);
+        assert_eq!(reader.login(Some(&dir)).await, CodexLoginRead::Missing);
         write_auth(
             temp.path(),
             &json!({ "OPENAI_API_KEY": null, "tokens": null }),
         );
-        assert_eq!(reader.login(Some(&dir)).await, None);
+        assert_eq!(reader.login(Some(&dir)).await, CodexLoginRead::Missing);
+        // a file half written during a refresh must not look like a logout
         fs::write(temp.path().join("gpt/auth.json"), "{ half a file").unwrap();
-        assert_eq!(reader.login(Some(&dir)).await, None);
+        assert_eq!(reader.login(Some(&dir)).await, CodexLoginRead::Unknown);
+        fs::write(temp.path().join("gpt/auth.json"), "").unwrap();
+        assert_eq!(reader.login(Some(&dir)).await, CodexLoginRead::Unknown);
     }
 
     #[tokio::test]
@@ -705,9 +753,27 @@ mod tests {
         let login = accounts(temp.path())
             .login(Some(&dir(temp.path())))
             .await
+            .found()
             .unwrap();
         assert_eq!((login.email, login.plan), (None, None));
         assert!(login.updated_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn the_rules_are_replaced_whole_and_an_account_without_a_folder_gets_none() {
+        let temp = nullradix_testkit::tempdir();
+        let reader = accounts(temp.path());
+        let dir = dir(temp.path());
+        reader.ensure_rules(Some(&dir), "one\n").await.unwrap();
+        reader.ensure_rules(Some(&dir), "two\n").await.unwrap();
+        let rules = temp.path().join("gpt/rules");
+        assert_eq!(
+            fs::read_to_string(rules.join("nullradix.rules")).unwrap(),
+            "two\n"
+        );
+        assert_eq!(fs::read_dir(&rules).unwrap().count(), 1);
+        assert!(reader.ensure_rules(None, "x").await.is_err());
+        assert!(!temp.path().join(".codex").exists());
     }
 
     #[test]

@@ -948,7 +948,7 @@ async fn the_output_is_read_page_after_page_and_bounded() {
     let read = fx.drafts.read(view.run).await.unwrap();
     assert_eq!(read.state, DraftState::Ready);
 
-    // eight MiB of output in all is too much
+    // a lot of output in all does not matter while the result is whole
     let view = fx
         .drafts
         .start(fx.project, fx.other.id(), "text")
@@ -960,8 +960,21 @@ async fn the_output_is_read_page_after_page_and_bounded() {
     fx.finish(view.run, lines, Some(RunOutcome::Succeeded))
         .await;
     let read = fx.drafts.read(view.run).await.unwrap();
-    assert_eq!(read.state, DraftState::Failed);
-    assert_eq!(read.failure.unwrap().code, "ticket-draft-answer-invalid");
+    assert_eq!(read.state, DraftState::Ready);
+
+    // a line over one MiB before a whole result does not fail the run
+    let view = fx.start("text").await.unwrap();
+    let huge = "y".repeat(1024 * 1024 + 1);
+    let (head, tail) = huge.split_at(huge.len() / 2);
+    let pieces = vec![
+        line(1, OutputStream::Stdout, head, true),
+        line(2, OutputStream::Stdout, tail, false),
+        stdout(3, &success(&three_drafts())),
+    ];
+    fx.finish(view.run, pieces, Some(RunOutcome::Succeeded))
+        .await;
+    let read = fx.drafts.read(view.run).await.unwrap();
+    assert_eq!(read.state, DraftState::Ready);
 
     // a result line over one MiB is dropped and says so
     let view = fx.start("text").await.unwrap();

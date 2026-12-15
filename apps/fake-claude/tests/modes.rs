@@ -148,3 +148,78 @@ fn edit_changes_a_file_in_the_working_folder() {
     let text = std::fs::read_to_string(dir.path().join("edited.txt")).unwrap();
     assert_eq!(text, "edited for ARC-0007\n");
 }
+
+fn fake_codex(mode: &str, prompt: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nullradix-fake-claude"))
+        .args(["--no-daemon", "exec", "--json", "--", "-"])
+        .env("FAKE_CODEX_MODE", mode)
+        .env("FAKE_CODEX_REPLY", "as told")
+        .env("NULLRADIX_TICKET", "ARC-0007")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(prompt.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn kinds(events: &[serde_json::Value]) -> Vec<&str> {
+    events
+        .iter()
+        .map(|event| event["type"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_codex_call_streams_one_turn_with_tokens_and_a_last_message() {
+    let output = fake_codex("ok", "go");
+    assert!(output.status.success());
+    let events = json_lines(&output);
+    assert_eq!(
+        kinds(&events),
+        [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "item.completed",
+            "turn.completed"
+        ]
+    );
+    assert_eq!(
+        events[2]["item"]["command"],
+        "nullradix ticket show ARC-0007"
+    );
+    assert_eq!(events[3]["item"]["text"], "done");
+    assert_eq!(events[4]["usage"]["output_tokens"], 50);
+}
+
+#[test]
+fn a_codex_call_replies_echoes_and_fails_as_told() {
+    let events = json_lines(&fake_codex("reply", ""));
+    assert_eq!(events[3]["item"]["text"], "as told");
+    let events = json_lines(&fake_codex("echo", "the prompt"));
+    let text = events[3]["item"]["text"].as_str().unwrap();
+    assert!(text.contains("prompt=the prompt") && text.contains("ticket=ARC-0007"));
+    let output = fake_codex("fail", "");
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        kinds(&json_lines(&output)),
+        ["thread.started", "turn.started", "turn.failed"]
+    );
+    let limit = json_lines(&fake_codex("usage-limit", "")).pop().unwrap();
+    assert!(
+        limit["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("usage limit")
+    );
+    // the marker of the prompt beats the environment, as for Claude
+    let marked = fake_codex("ok", "[fake-claude:fail]");
+    assert_eq!(marked.status.code(), Some(1));
+}

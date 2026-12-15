@@ -2,13 +2,12 @@ use std::fmt;
 
 use crate::dispatcher_config::{opt_in_missing, opted_out};
 use crate::{
-    AccountSlug, AgentKind, DispatcherConfig, EstimateState, Level, Priority, TicketKey,
-    TicketStatus,
+    AccountSlug, AgentKind, DispatcherConfig, EstimateState, Level, TicketKey, TicketStatus,
 };
 
 use super::account_choice::{ACCOUNT_LABEL_PREFIX, account_label};
 use super::escalation::label_level;
-use super::profile_choice::{PROFILE_LABEL_PREFIX, choose_profile};
+use super::profile_choice::PROFILE_LABEL_PREFIX;
 
 /// Where the board's repository stands on the machine the run would start on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,7 +47,6 @@ pub struct ReadinessFacts<'a> {
     pub assignee: Option<&'a str>,
     pub needs_planning: bool,
     pub labels: &'a [String],
-    pub priority: Priority,
     pub plan: &'a str,
     pub handbook: &'a str,
     pub acceptance: &'a str,
@@ -80,8 +78,6 @@ pub enum NotReady {
         known: Vec<String>,
     },
     BadLabel(String),
-    /// The run would use Codex, which cannot start yet; the text says why.
-    CodexUnavailable(String),
     /// The text after `account:` is no account id.
     BadAccountLabel(String),
     BoardOff,
@@ -144,7 +140,7 @@ impl fmt::Display for NotReady {
                 "label {PROFILE_LABEL_PREFIX}{name} - there is no such profile ({})",
                 known.join(", ")
             ),
-            Self::BadLabel(problem) | Self::CodexUnavailable(problem) => f.write_str(problem),
+            Self::BadLabel(problem) => f.write_str(problem),
             Self::BadAccountLabel(slug) => write!(
                 f,
                 "label {ACCOUNT_LABEL_PREFIX}{slug} - not a valid account id"
@@ -221,12 +217,6 @@ pub fn not_ready(
     if let Some(problem) = super::escalation::label_problem(config, facts.labels) {
         return Some(NotReady::BadLabel(problem));
     }
-    // the base profile only; the start path checks the one the ladder lifts to
-    let level = facts.estimate.build.map(|build| build.level);
-    let base = choose_profile(config, facts.labels, facts.priority, facts.plan, level);
-    if let Some(reason) = codex_hold(config, &base.profile, facts.labels) {
-        return Some(NotReady::CodexUnavailable(reason));
-    }
     if let Some(slug) = account_label(facts.labels)
         && AccountSlug::parse(slug).is_err()
     {
@@ -281,22 +271,6 @@ fn estimate_wait(config: &DispatcherConfig, facts: &ReadinessFacts<'_>) -> Optio
         }
         Some(_) => None,
     }
-}
-
-/// Why a Codex profile cannot start yet; its agent beats any `agent:claude` label until A1 S6.
-#[must_use]
-pub fn codex_hold(config: &DispatcherConfig, profile: &str, labels: &[String]) -> Option<String> {
-    let source = if config
-        .profile(profile)
-        .is_some_and(|found| found.agent == AgentKind::Codex)
-    {
-        format!("profile {profile} runs Codex")
-    } else if super::escalation::label_agent(labels) == Some(AgentKind::Codex) {
-        String::from("label agent:codex")
-    } else {
-        return None;
-    };
-    Some(format!("{source} - Codex runs are not available yet"))
 }
 
 /// The profile named by the first `profile:` label.
@@ -355,7 +329,6 @@ mod tests {
             assignee: None,
             needs_planning: false,
             labels: &parts.labels,
-            priority: Priority::Normal,
             plan: "Plan",
             handbook: "Handbook",
             acceptance: "Works",
@@ -494,50 +467,6 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_codex_label_waits_until_codex_runs_start() {
-        let mut parts = parts();
-        parts.labels = vec![String::from("auto"), String::from("agent:codex")];
-        let reason = not_ready(&config(), &facts(&parts), ReadinessMode::Dispatcher).unwrap();
-        assert_eq!(
-            reason.to_string(),
-            "label agent:codex - Codex runs are not available yet"
-        );
-        parts.labels = vec![String::from("auto"), String::from("agent:claude")];
-        assert_eq!(
-            not_ready(&config(), &facts(&parts), ReadinessMode::Dispatcher),
-            None
-        );
-    }
-
-    #[test]
-    fn a_ticket_waits_while_its_profile_runs_codex() {
-        let mut parts = parts();
-        let mut config = config();
-        // the default profile is "medium"
-        config.profiles[1].agent = AgentKind::Codex;
-        let reason = not_ready(&config, &facts(&parts), ReadinessMode::Dispatcher).unwrap();
-        assert!(matches!(reason, NotReady::CodexUnavailable(_)));
-        assert_eq!(
-            reason.to_string(),
-            "profile medium runs Codex - Codex runs are not available yet"
-        );
-        // a person starting by hand waits as well
-        assert!(not_ready(&config, &facts(&parts), ReadinessMode::Person).is_some());
-        // another profile by label lifts the hold, an agent:claude label does not
-        parts.labels = vec![String::from("auto"), String::from("profile:small")];
-        assert_eq!(
-            not_ready(&config, &facts(&parts), ReadinessMode::Dispatcher),
-            None
-        );
-        parts.labels = vec![String::from("auto"), String::from("agent:claude")];
-        assert!(matches!(
-            not_ready(&config, &facts(&parts), ReadinessMode::Dispatcher),
-            Some(NotReady::CodexUnavailable(_))
-        ));
-        assert_eq!(codex_hold(&config, "small", &[]), None);
-    }
-
-    #[test]
     fn a_model_or_effort_label_must_be_valid() {
         let mut parts = parts();
         parts.labels = vec![String::from("auto"), String::from("model:gpt")];
@@ -632,7 +561,7 @@ mod tests {
     }
 
     #[test]
-    fn the_estimate_level_names_the_profile_the_codex_hold_checks() {
+    fn an_estimate_level_on_a_codex_profile_holds_nothing() {
         let parts = parts();
         let mut config = config();
         config.profiles[2].agent = AgentKind::Codex;
@@ -643,10 +572,7 @@ mod tests {
             minutes: Some(30),
             budget_minutes: Some(45),
         });
-        assert!(matches!(
-            not_ready(&config, &ticket, ReadinessMode::Dispatcher),
-            Some(NotReady::CodexUnavailable(_))
-        ));
+        assert_eq!(not_ready(&config, &ticket, ReadinessMode::Dispatcher), None);
     }
 
     #[test]
