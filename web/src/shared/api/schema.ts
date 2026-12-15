@@ -4748,7 +4748,10 @@ export interface components {
             name: string;
         };
         CreateAccountLogin: {
+            /** @description Codex only: log in with a code typed on the login page instead of a local callback. */
+            device?: boolean;
             email?: string | null;
+            kind?: components["schemas"]["AccountKindDto"] | null;
             /** @description Without a name the account is named after its email once it is logged in. */
             name?: string | null;
         };
@@ -5966,9 +5969,11 @@ export interface components {
             /** Format: password */
             code: string;
         };
-        /** @description How a `claude auth login` of an account stands. */
+        /** @description How the login of an account stands. */
         LoginDto: {
-            /** @description The end of what Claude Code printed; the reason when the login failed. */
+            /** @description The one-time code of a Codex device login, to type on the login page. */
+            deviceCode?: string | null;
+            /** @description The end of what the login program printed; the reason when the login failed. */
             output: string;
             /** Format: int64 */
             startedAt: number;
@@ -8279,6 +8284,8 @@ export interface components {
             startLine: number;
         };
         StartLogin: {
+            /** @description Codex only: log in with a code typed on the login page instead of a local callback. */
+            device?: boolean;
             /** @description Filled into the login page of the browser. */
             email?: string | null;
         };
@@ -9139,7 +9146,7 @@ export interface components {
             sevenDay?: components["schemas"]["UsageWindowDto"] | null;
         };
         /** @enum {string} */
-        UsageReasonDto: "off" | "disabled" | "no-login" | "token-expired" | "request-failed" | "rate-limited";
+        UsageReasonDto: "off" | "disabled" | "no-login" | "token-expired" | "request-failed" | "rate-limited" | "no-data";
         /** @description How much of a limit window is used. */
         UsageWindowDto: {
             /** Format: int64 */
@@ -9337,6 +9344,15 @@ export interface operations {
                 };
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Another Codex login runs (`codex-login-busy`) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9609,6 +9625,15 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Another Codex login runs (`codex-login-busy`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -9712,6 +9737,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A Codex login takes no code (`login-code-not-needed`) */
             422: {
                 headers: {
                     [name: string]: unknown;

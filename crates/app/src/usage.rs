@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use nullradix_domain::{Account, ConfigDir, Id, Timestamp};
+use nullradix_domain::{Account, AccountKind, ConfigDir, Id, Timestamp};
 use parking_lot::Mutex;
 use strum::IntoStaticStr;
 
@@ -32,6 +32,8 @@ pub enum UsageReason {
     TokenExpired,
     RequestFailed,
     RateLimited,
+    /// The login is fine, but Codex has written no limits yet.
+    NoData,
 }
 
 impl UsageReason {
@@ -100,6 +102,38 @@ pub trait ClaudeLogins: Send + Sync {
     /// The email of the logged in person.
     async fn email(&self, dir: Option<&ConfigDir>) -> Option<String>;
     /// The folder Claude Code uses for the account, with `~` and the server's own default resolved.
+    fn folder(&self, dir: Option<&ConfigDir>) -> String;
+}
+
+/// The login Codex keeps in `auth.json` of an account's home.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CodexLogin {
+    pub email: Option<String>,
+    pub plan: Option<String>,
+    /// When `auth.json` was last written, if known.
+    pub updated_at: Option<Timestamp>,
+}
+
+/// The limits Codex last wrote into its session files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodexUsage {
+    pub plan: Option<String>,
+    pub five_hour: Option<UsageWindow>,
+    pub seven_day: Option<UsageWindow>,
+}
+
+/// A Codex login read a moment ago, so one status poll reads the file once.
+#[derive(Clone)]
+struct CodexRead(Option<CodexLogin>);
+
+/// Codex's own files of an account; Codex renews its tokens itself.
+#[async_trait]
+pub trait CodexAccounts: Send + Sync {
+    /// The login in the home, none when there is none.
+    async fn login(&self, dir: Option<&ConfigDir>) -> Option<CodexLogin>;
+    /// The limits of the newest session files, none when they hold none.
+    async fn limits(&self, dir: Option<&ConfigDir>) -> Option<CodexUsage>;
+    /// The `CODEX_HOME` of the account, with `~` resolved.
     fn folder(&self, dir: Option<&ConfigDir>) -> String;
 }
 
@@ -178,6 +212,7 @@ pub struct UsageService {
     api: Arc<dyn UsageApi>,
     clock: Arc<dyn Clock>,
     renewal: Option<Arc<dyn LoginRenewal>>,
+    codex: Option<Arc<dyn CodexAccounts>>,
     memory: Mutex<HashMap<Id<Account>, Arc<Memory>>>,
 }
 
@@ -213,6 +248,7 @@ impl UsageService {
             api,
             clock,
             renewal: None,
+            codex: None,
             memory: Mutex::new(HashMap::new()),
         }
     }
@@ -222,6 +258,22 @@ impl UsageService {
     pub fn with_renewal(mut self, renewal: Arc<dyn LoginRenewal>) -> Self {
         self.renewal = Some(renewal);
         self
+    }
+
+    /// Reads the login and limits of Codex accounts from Codex's own files.
+    #[must_use]
+    pub fn with_codex(mut self, codex: Arc<dyn CodexAccounts>) -> Self {
+        self.codex = Some(codex);
+        self
+    }
+
+    /// The folder of the account for its kind.
+    fn folder_of(&self, account: &Account) -> String {
+        let dir = account.config_dir();
+        match (&self.codex, account.kind()) {
+            (Some(codex), AccountKind::Codex) => codex.folder(dir),
+            _ => self.logins.folder(dir),
+        }
     }
 
     /// Login and limits of every account; disabled accounts show no numbers and ask nothing.
@@ -243,7 +295,7 @@ impl UsageService {
                 account: account.id(),
                 logged_in: false,
                 email: None,
-                folder: self.logins.folder(account.config_dir()),
+                folder: self.folder_of(account),
                 usage: AccountUsage::unavailable(UsageReason::Off, None),
             })
             .collect()
@@ -253,8 +305,12 @@ impl UsageService {
     pub async fn logged_in(&self, accounts: &[Account]) -> HashMap<Id<Account>, bool> {
         let reads = accounts.iter().map(|account| async move {
             let dir = account.config_dir();
-            let found = self.logins.email(dir).await.is_some()
-                || !matches!(self.logins.read(dir).await, LoginRead::Missing);
+            let found = if account.kind() == AccountKind::Codex {
+                self.codex_login(dir).await.is_some()
+            } else {
+                self.logins.email(dir).await.is_some()
+                    || !matches!(self.logins.read(dir).await, LoginRead::Missing)
+            };
             (account.id(), found)
         });
         futures_util::future::join_all(reads)
@@ -263,28 +319,54 @@ impl UsageService {
             .collect()
     }
 
+    async fn codex_login(&self, dir: Option<&ConfigDir>) -> Option<CodexLogin> {
+        self.codex.as_ref()?.login(dir).await
+    }
+
     async fn account_status(&self, account: &Account, fresh: bool) -> AccountStatus {
         let dir = account.config_dir();
-        let email = self.logins.email(dir).await;
+        let codex = if account.kind() == AccountKind::Codex {
+            Some(CodexRead(self.codex_login(dir).await))
+        } else {
+            None
+        };
+        let email = match &codex {
+            Some(CodexRead(login)) => login.as_ref().and_then(|login| login.email.clone()),
+            None => self.logins.email(dir).await,
+        };
         let usage = if account.enabled() {
-            self.usage(account, fresh).await
+            self.usage_with(account, fresh, codex.clone()).await
         } else {
             AccountUsage::unavailable(UsageReason::Disabled, None)
         };
         // a disabled account is not asked; only its email says it is logged in
-        let logged_in =
-            email.is_some() || (account.enabled() && usage.reason != Some(UsageReason::NoLogin));
+        let logged_in = match &codex {
+            Some(CodexRead(login)) => login.is_some(),
+            None => {
+                email.is_some() || (account.enabled() && usage.reason != Some(UsageReason::NoLogin))
+            }
+        };
         AccountStatus {
             account: account.id(),
             logged_in,
             email,
-            folder: self.logins.folder(dir),
+            folder: self.folder_of(account),
             usage,
         }
     }
 
     /// The limits of one account; `fresh` skips the cache unless a 429 locks the endpoint.
     pub async fn usage(&self, account: &Account, fresh: bool) -> AccountUsage {
+        self.usage_with(account, fresh, None).await
+    }
+
+    /// `codex` is a login read a moment ago for a Codex account, so the file is read once.
+    async fn usage_with(
+        &self,
+        account: &Account,
+        fresh: bool,
+        codex: Option<CodexRead>,
+    ) -> AccountUsage {
         let memory = self.memory_of(account);
         if let Some(value) = self.current(&memory, fresh) {
             return value;
@@ -293,7 +375,7 @@ impl UsageService {
         if let Some(value) = self.current(&memory, fresh) {
             return value;
         }
-        let loaded = self.load(account).await;
+        let loaded = self.load(account, codex).await;
         let ttl = Self::backoff(&memory, &loaded);
         *memory.cached.lock() = Some(Cached {
             at: self.clock.now(),
@@ -304,7 +386,7 @@ impl UsageService {
     }
 
     fn memory_of(&self, account: &Account) -> Arc<Memory> {
-        let folder = self.logins.folder(account.config_dir());
+        let folder = self.folder_of(account);
         let mut all = self.memory.lock();
         if let Some(known) = all.get(&account.id())
             && known.folder == folder
@@ -348,7 +430,39 @@ impl UsageService {
         ttl
     }
 
-    async fn load(&self, account: &Account) -> Loaded {
+    /// Codex limits come from its session files; Anthropic is never asked.
+    async fn load_codex(&self, account: &Account, read: Option<CodexRead>) -> Loaded {
+        let dir = account.config_dir();
+        let Some(codex) = &self.codex else {
+            return failed(UsageReason::NoData, None, FAILURE_TTL, false);
+        };
+        let login = match read {
+            Some(CodexRead(login)) => login,
+            None => codex.login(dir).await,
+        };
+        let Some(login) = login else {
+            return failed(UsageReason::NoLogin, None, FAILURE_TTL, false);
+        };
+        let Some(found) = codex.limits(dir).await else {
+            return failed(UsageReason::NoData, login.plan, SUCCESS_TTL, false);
+        };
+        Loaded {
+            value: AccountUsage {
+                reason: None,
+                plan: found.plan.or(login.plan),
+                five_hour: found.five_hour,
+                seven_day: found.seven_day,
+                fetched_at: Some(self.clock.now()),
+            },
+            ttl: SUCCESS_TTL,
+            backoff: false,
+        }
+    }
+
+    async fn load(&self, account: &Account, codex: Option<CodexRead>) -> Loaded {
+        if account.kind() == AccountKind::Codex {
+            return self.load_codex(account, codex).await;
+        }
         let mut login = match self.logins.read(account.config_dir()).await {
             LoginRead::Found(login) => login,
             LoginRead::Missing => return failed(UsageReason::NoLogin, None, FAILURE_TTL, false),
@@ -827,6 +941,7 @@ mod tests {
             UsageReason::TokenExpired,
             UsageReason::RequestFailed,
             UsageReason::RateLimited,
+            UsageReason::NoData,
         ]
         .map(UsageReason::as_str)
         .to_vec();
@@ -837,7 +952,8 @@ mod tests {
                 "no-login",
                 "token-expired",
                 "request-failed",
-                "rate-limited"
+                "rate-limited",
+                "no-data"
             ]
         );
     }
@@ -922,5 +1038,145 @@ mod tests {
         let usage = rig.service.usage(&with_token(&account(true)), false).await;
         assert!(usage.available());
         assert_eq!(*renewer.calls.lock(), 0);
+    }
+
+    /// Codex's files of the one account of the tests.
+    struct Codex {
+        login: Option<CodexLogin>,
+        usage: Option<CodexUsage>,
+        reads: Mutex<u32>,
+        logins: Mutex<u32>,
+    }
+
+    #[async_trait]
+    impl CodexAccounts for Codex {
+        async fn login(&self, _dir: Option<&ConfigDir>) -> Option<CodexLogin> {
+            *self.logins.lock() += 1;
+            self.login.clone()
+        }
+
+        async fn limits(&self, _dir: Option<&ConfigDir>) -> Option<CodexUsage> {
+            *self.reads.lock() += 1;
+            self.usage.clone()
+        }
+
+        fn folder(&self, _dir: Option<&ConfigDir>) -> String {
+            String::from("/codex/home")
+        }
+    }
+
+    fn codex_account() -> Account {
+        account(true).of_kind(AccountKind::Codex)
+    }
+
+    fn found_usage() -> CodexUsage {
+        CodexUsage {
+            plan: None,
+            five_hour: Some(UsageWindow {
+                percent: 12,
+                resets_at: None,
+            }),
+            seven_day: Some(UsageWindow {
+                percent: 34,
+                resets_at: None,
+            }),
+        }
+    }
+
+    /// A service whose Claude side must never be asked.
+    fn codex_rig(login: Option<CodexLogin>, usage: Option<CodexUsage>) -> (Rig, Arc<Codex>) {
+        let mut rig = rig(vec![login_read_for_codex()], vec![]);
+        let codex = Arc::new(Codex {
+            login,
+            usage,
+            reads: Mutex::new(0),
+            logins: Mutex::new(0),
+        });
+        rig.service = rig.service.with_codex(codex.clone());
+        (rig, codex)
+    }
+
+    /// A Claude login that would be found if anything read it for a Codex account.
+    fn login_read_for_codex() -> LoginRead {
+        login("must-not-be-used", None)
+    }
+
+    fn plus() -> CodexLogin {
+        CodexLogin {
+            email: Some(String::from("gpt@example.com")),
+            plan: Some(String::from("plus")),
+            updated_at: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn codex_limits_come_from_its_files_and_anthropic_is_never_asked() {
+        let (rig, _) = codex_rig(Some(plus()), Some(found_usage()));
+        let account = codex_account();
+        let usage = rig.service.usage(&account, false).await;
+        assert!(usage.available());
+        assert_eq!(usage.plan.as_deref(), Some("plus"));
+        assert_eq!(usage.five_hour.map(|window| window.percent), Some(12));
+        assert_eq!(usage.seven_day.map(|window| window.percent), Some(34));
+        let statuses = rig
+            .service
+            .status(std::slice::from_ref(&account), true)
+            .await;
+        assert!(statuses[0].logged_in);
+        assert_eq!(statuses[0].email.as_deref(), Some("gpt@example.com"));
+        assert_eq!(statuses[0].folder, "/codex/home");
+        let off = rig.service.switched_off(std::slice::from_ref(&account));
+        assert_eq!(off[0].folder, "/codex/home");
+        let found = rig.service.logged_in(std::slice::from_ref(&account)).await;
+        assert_eq!(found.get(&account.id()), Some(&true));
+        assert!(rig.api.tokens.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_status_reads_the_codex_login_once() {
+        let (rig, codex) = codex_rig(Some(plus()), Some(found_usage()));
+        rig.service
+            .status(std::slice::from_ref(&codex_account()), true)
+            .await;
+        assert_eq!(*codex.logins.lock(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_codex_account_without_session_data_has_no_data() {
+        let (rig, _) = codex_rig(Some(plus()), None);
+        let usage = rig.service.usage(&codex_account(), false).await;
+        assert_eq!(reason(&usage), Some("no-data"));
+        assert_eq!(usage.plan.as_deref(), Some("plus"));
+        assert!(rig.api.tokens.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_codex_account_without_a_login_is_not_logged_in() {
+        let (rig, codex) = codex_rig(None, Some(found_usage()));
+        let account = codex_account();
+        let usage = rig.service.usage(&account, false).await;
+        assert_eq!(reason(&usage), Some("no-login"));
+        assert_eq!(*codex.reads.lock(), 0);
+        let statuses = rig
+            .service
+            .status(std::slice::from_ref(&account), false)
+            .await;
+        assert!(!statuses[0].logged_in);
+        let found = rig.service.logged_in(std::slice::from_ref(&account)).await;
+        assert_eq!(found.get(&account.id()), Some(&false));
+        assert!(rig.api.tokens.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn codex_limits_are_cached_for_the_usual_time() {
+        let (rig, codex) = codex_rig(Some(plus()), Some(found_usage()));
+        let account = codex_account();
+        rig.service.usage(&account, false).await;
+        rig.clock.advance(Duration::from_secs(59));
+        rig.service.usage(&account, false).await;
+        assert_eq!(*codex.reads.lock(), 1);
+        rig.clock.advance(Duration::from_secs(2));
+        rig.service.usage(&account, false).await;
+        assert_eq!(*codex.reads.lock(), 2);
     }
 }

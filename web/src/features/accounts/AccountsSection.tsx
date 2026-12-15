@@ -93,6 +93,7 @@ export const REASONS = {
   'token-expired': 'The login expired. Log in again with Claude Code.',
   'request-failed': 'Anthropic did not answer. Trying again soon.',
   'rate-limited': 'Anthropic asked to wait. Trying again later.',
+  'no-data': 'No limits yet. Codex records them after a run.',
 } as const;
 
 function UsageRing({

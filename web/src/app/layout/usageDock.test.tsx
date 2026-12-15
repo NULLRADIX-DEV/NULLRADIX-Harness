@@ -188,6 +188,13 @@ describe('the usage dock', () => {
     expect(within(dock).getAllByRole('link')).toHaveLength(1);
   });
 
+  it('keeps a Codex account without limits yet as an empty ring', async () => {
+    renderSidebar({ claudeUsage: true }, items(status('gpt', nothing('no-data'))));
+    const dock = await screen.findByRole('region', { name: 'Claude usage' });
+    const ring = within(dock).getByRole('link', { name: 'gpt: usage unavailable' });
+    expect(ring.querySelector('.usage-ring')).toHaveClass('empty');
+  });
+
   it('shows no dock when no account has anything to show', async () => {
     const { queryClient } = renderSidebar(
       { claudeUsage: true },

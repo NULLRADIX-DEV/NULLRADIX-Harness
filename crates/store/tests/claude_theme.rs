@@ -255,6 +255,33 @@ async fn the_switch_puts_the_theme_into_the_default_folder_and_every_account() {
 }
 
 #[tokio::test]
+async fn a_codex_home_never_gets_the_claude_theme() {
+    let f = fixture().await;
+    add_account(&f.store, "work", "/accounts/work", 1).await;
+    let codex = Account::new(
+        Id::from_uuid(Uuid::now_v7()),
+        AccountSlug::parse("gpt").unwrap(),
+        AccountName::parse("gpt").unwrap(),
+        ConfigDir::parse("/accounts/gpt").unwrap(),
+        3,
+        Timestamp::from_millis(1),
+    )
+    .of_kind(nullradix_domain::AccountKind::Codex);
+    AccountRepository::insert(&*f.store, &codex).await.unwrap();
+    f.themes
+        .install(package("night-blue", true), true, true)
+        .await
+        .unwrap();
+    f.themes.select("night-blue", true).await.unwrap();
+
+    let status = f.service.set_enabled(true).await.unwrap();
+
+    let paths: Vec<&str> = status.targets.iter().map(|t| t.path.as_str()).collect();
+    assert_eq!(paths, ["/home/.claude", "/accounts/work"]);
+    assert!(f.slots.holds("/accounts/gpt").is_none());
+}
+
+#[tokio::test]
 async fn a_second_reconcile_writes_nothing() {
     let f = fixture().await;
     f.themes

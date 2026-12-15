@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
 use clap::Args;
-use nullradix_api::AccountDto;
+use nullradix_api::{AccountDto, AccountKindDto};
 use nullradix_client::Client;
 use nullradix_os::Paths;
 use serde::Serialize;
@@ -50,7 +50,7 @@ pub(crate) struct Targets {
     pub(crate) rejected: Vec<TargetReport>,
 }
 
-/// The folder of every account with `~` expanded, each once; no folder means the default one.
+/// The folder of every Claude account with `~` expanded, each once; none means the default one.
 pub(crate) fn targets(
     accounts: &[AccountDto],
     default_dir: Option<&Path>,
@@ -62,6 +62,10 @@ pub(crate) fn targets(
         rejected: Vec::new(),
     };
     for account in accounts {
+        // a Codex home holds no Claude plugins, and `claude plugin` must not touch it
+        if account.kind != AccountKindDto::Claude {
+            continue;
+        }
         let dir = match (&account.config_dir, default_dir) {
             (Some(typed), _) => nullradix_runner::expand_home(home, typed),
             (None, Some(default)) => default.to_path_buf(),

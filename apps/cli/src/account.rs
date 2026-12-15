@@ -164,7 +164,13 @@ pub(crate) fn run(command: AccountCommand, client: &Client) -> anyhow::Result<Ex
             no_wait,
         } => {
             let found = find(client, &account)?;
-            let started = client.start_login(found.id, &StartLogin { email })?;
+            let started = client.start_login(
+                found.id,
+                &StartLogin {
+                    email,
+                    device: false,
+                },
+            )?;
             println!("login started for {account}");
             if !no_wait {
                 follow_login(client, &found, started)?;
@@ -293,6 +299,8 @@ fn add(
     let started = client.create_account_login(&CreateAccountLogin {
         name: Some(name),
         email,
+        kind: None,
+        device: false,
     })?;
     println!("added {} ({})", started.account.slug, started.account.name);
     follow_login(client, &started.account, started.login)
@@ -300,7 +308,9 @@ fn add(
 
 /// Waits for a login, shows its page and forwards the code a person pastes.
 fn follow_login(client: &Client, account: &AccountDto, first: LoginDto) -> anyhow::Result<()> {
-    let typed = std::io::stdin().is_terminal().then(|| {
+    // a Codex login takes no code, so nothing is read from the terminal for it
+    let codex = account.kind == nullradix_api::AccountKindDto::Codex;
+    let typed = (!codex && std::io::stdin().is_terminal()).then(|| {
         let (sender, receiver) = std::sync::mpsc::channel::<String>();
         std::thread::spawn(move || {
             for line in io::stdin().lock().lines().map_while(Result::ok) {
@@ -315,11 +325,16 @@ fn follow_login(client: &Client, account: &AccountDto, first: LoginDto) -> anyho
         eprintln!("If Claude asks for a code, paste it here and press Enter.");
     }
     let mut shown_url = false;
+    let mut shown_code = false;
     let mut login = first;
     loop {
         if let Some(url) = login.url.as_deref().filter(|_| !shown_url) {
             eprintln!("If no browser opened, visit {url}");
             shown_url = true;
+        }
+        if let Some(code) = login.device_code.as_deref().filter(|_| !shown_code) {
+            eprintln!("Enter the code {code} on that page.");
+            shown_code = true;
         }
         match login.state {
             LoginStateDto::Running => {}
@@ -385,6 +400,7 @@ const fn reason_text(reason: UsageReasonDto) -> &'static str {
         UsageReasonDto::TokenExpired => "the login expired, log in again with Claude Code",
         UsageReasonDto::RequestFailed => "Anthropic did not answer",
         UsageReasonDto::RateLimited => "Anthropic asked to wait before the next request",
+        UsageReasonDto::NoData => "Codex has not written any limits for the account yet",
     }
 }
 

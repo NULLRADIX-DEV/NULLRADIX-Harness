@@ -3272,6 +3272,8 @@ mod tests {
             .create_account_login(&CreateAccountLogin {
                 name: Some(String::from("Max")),
                 email: Some(String::from("max@example.com")),
+                kind: None,
+                device: false,
             })
             .unwrap();
         assert_eq!(started.account.slug, "max");

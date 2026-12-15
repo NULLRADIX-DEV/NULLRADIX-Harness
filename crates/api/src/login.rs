@@ -4,11 +4,11 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use nullradix_app::login::{LoginState, LoginStatus, login_not_found};
-use nullradix_domain::Id;
+use nullradix_domain::{AccountKind, Id};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::accounts::{AccountDto, AccountPath};
+use crate::accounts::{AccountDto, AccountKindDto, AccountPath};
 use crate::{ApiError, ApiJson, ApiPath, ApiState, Problem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -31,7 +31,7 @@ impl From<LoginState> for LoginStateDto {
     }
 }
 
-/// How a `claude auth login` of an account stands.
+/// How the login of an account stands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginDto {
@@ -39,7 +39,9 @@ pub struct LoginDto {
     pub started_at: i64,
     /// The login page, for when no browser opened.
     pub url: Option<String>,
-    /// The end of what Claude Code printed; the reason when the login failed.
+    /// The one-time code of a Codex device login, to type on the login page.
+    pub device_code: Option<String>,
+    /// The end of what the login program printed; the reason when the login failed.
     pub output: String,
 }
 
@@ -49,6 +51,7 @@ impl From<LoginStatus> for LoginDto {
             state: status.state.into(),
             started_at: status.started_at.as_millis(),
             url: status.url,
+            device_code: status.device_code,
             output: status.output,
         }
     }
@@ -68,6 +71,9 @@ pub struct StartLogin {
     /// Filled into the login page of the browser.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
+    /// Codex only: log in with a code typed on the login page instead of a local callback.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub device: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -78,6 +84,12 @@ pub struct CreateAccountLogin {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
+    /// `claude` when missing; `codex` logs in to a `ChatGPT` account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<AccountKindDto>,
+    /// Codex only: log in with a code typed on the login page instead of a local callback.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub device: bool,
 }
 
 /// The code the browser shows after logging in.
@@ -102,6 +114,7 @@ impl fmt::Debug for LoginCode {
     responses(
         (status = 202, description = "The account is added and its login runs", body = AccountLoginDto),
         (status = 401, body = Problem),
+        (status = 409, description = "Another Codex login runs (`codex-login-busy`)", body = Problem),
         (status = 422, body = Problem),
     )
 )]
@@ -109,14 +122,19 @@ pub(crate) async fn create_account_login(
     State(state): State<ApiState>,
     ApiJson(input): ApiJson<CreateAccountLogin>,
 ) -> Result<(StatusCode, Json<AccountLoginDto>), ApiError> {
+    // the daemon only listens on loopback, so the local callback works and `device` stays optional
+    let kind = input.kind.map_or(AccountKind::Claude, AccountKind::from);
     let (account, login) = state
         .logins
         .create_and_login(
             input.name.as_deref().unwrap_or_default(),
             input.email.as_deref(),
+            (kind, input.device),
         )
         .await?;
-    crate::claude_theme::resync(&state).await;
+    if kind == AccountKind::Claude {
+        crate::claude_theme::resync(&state).await;
+    }
     let body = AccountLoginDto {
         account: account.into(),
         login: login.into(),
@@ -134,6 +152,7 @@ pub(crate) async fn create_account_login(
         (status = 202, description = "The login runs; a running one is ended first", body = LoginDto),
         (status = 401, body = Problem),
         (status = 404, body = Problem),
+        (status = 409, description = "Another Codex login runs (`codex-login-busy`)", body = Problem),
         (status = 422, body = Problem),
     )
 )]
@@ -143,7 +162,10 @@ pub(crate) async fn start_login(
     ApiJson(input): ApiJson<StartLogin>,
 ) -> Result<(StatusCode, Json<LoginDto>), ApiError> {
     let account = state.accounts.get(Id::from_uuid(path.account_id)).await?;
-    let login = state.logins.login(&account, input.email.as_deref()).await?;
+    let login = state
+        .logins
+        .login(&account, input.email.as_deref(), input.device)
+        .await?;
     Ok((StatusCode::ACCEPTED, Json(login.into())))
 }
 
@@ -203,7 +225,7 @@ pub(crate) async fn cancel_login(
         (status = 401, body = Problem),
         (status = 404, body = Problem),
         (status = 409, description = "No login runs for the account", body = Problem),
-        (status = 422, body = Problem),
+        (status = 422, description = "A Codex login takes no code (`login-code-not-needed`)", body = Problem),
     )
 )]
 pub(crate) async fn send_login_code(
@@ -325,6 +347,69 @@ mod tests {
         );
         let (_, list) = call(&api, Request::get("/api/v1/accounts"), None).await;
         assert_eq!(list["items"].as_array().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_codex_login_runs_alone_and_takes_no_code() {
+        let api = test_api().await;
+        let (status, first) = call(
+            &api,
+            Request::post("/api/v1/accounts/login"),
+            Some(json!({ "kind": "codex", "device": true })),
+        )
+        .await;
+        assert_eq!(status, 202);
+        assert_eq!(first["account"]["kind"], "codex");
+        assert_eq!(first["login"]["state"], "running");
+        let id = first["account"]["id"].as_str().unwrap().to_owned();
+
+        let (status, busy) = call(
+            &api,
+            Request::post("/api/v1/accounts/login"),
+            Some(json!({ "kind": "codex" })),
+        )
+        .await;
+        assert_eq!(
+            (status.as_u16(), busy["code"].as_str()),
+            (409, Some("codex-login-busy"))
+        );
+        let (_, list) = call(&api, Request::get("/api/v1/accounts"), None).await;
+        assert_eq!(list["items"].as_array().unwrap().len(), 2);
+
+        let (status, code) = call(
+            &api,
+            Request::post(format!("/api/v1/accounts/{id}/login/code")),
+            Some(json!({ "code": "abc" })),
+        )
+        .await;
+        assert_eq!(
+            (status.as_u16(), code["code"].as_str()),
+            (422, Some("login-code-not-needed"))
+        );
+
+        // a Claude login is not held back by it
+        let (status, _) = call(
+            &api,
+            Request::post("/api/v1/accounts/login"),
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(status, 202);
+    }
+
+    #[tokio::test]
+    async fn an_openrouter_account_has_no_login() {
+        let api = test_api().await;
+        let (status, body) = call(
+            &api,
+            Request::post("/api/v1/accounts/login"),
+            Some(json!({ "kind": "openrouter" })),
+        )
+        .await;
+        assert_eq!(
+            (status.as_u16(), body["code"].as_str()),
+            (422, Some("login-kind-unsupported"))
+        );
     }
 
     #[tokio::test]

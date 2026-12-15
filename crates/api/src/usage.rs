@@ -19,6 +19,8 @@ pub enum UsageReasonDto {
     TokenExpired,
     RequestFailed,
     RateLimited,
+    /// Codex has written no limits for the account yet.
+    NoData,
 }
 
 impl From<UsageReason> for UsageReasonDto {
@@ -30,6 +32,7 @@ impl From<UsageReason> for UsageReasonDto {
             UsageReason::TokenExpired => Self::TokenExpired,
             UsageReason::RequestFailed => Self::RequestFailed,
             UsageReason::RateLimited => Self::RateLimited,
+            UsageReason::NoData => Self::NoData,
         }
     }
 }
