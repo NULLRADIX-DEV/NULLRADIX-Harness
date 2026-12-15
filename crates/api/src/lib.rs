@@ -23,6 +23,7 @@ mod dispatcher_prompts;
 mod doc_comments;
 mod doc_revisions;
 mod docs;
+mod estimates;
 mod events;
 mod extract;
 mod favorites;
@@ -877,6 +878,8 @@ fn dispatcher_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(questions::submit_research))
         .routes(routes!(dispatch_runs::start_research_run))
         .routes(routes!(dispatch_runs::start_plan_run))
+        .routes(routes!(estimates::get_estimate))
+        .routes(routes!(estimates::start_estimate_run))
         .routes(routes!(dispatch_runs::start_work_run))
 }
 
@@ -1828,6 +1831,7 @@ pub(crate) mod tests {
                 notifier: Arc::new(nullradix_app::notifier::NoNotifier),
                 interval: None,
                 projects: store.clone(),
+                estimates: store.clone(),
                 drafts_dir: runs_dir.path().join("drafts"),
             },
         );

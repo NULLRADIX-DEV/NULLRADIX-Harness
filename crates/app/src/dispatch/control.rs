@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use nullradix_domain::{
     Account, Actor, Board, DispatcherConfig, DispatcherPhase, Id, MergeJob, MergePhase, PlanStep,
-    PlannedTicket, Run, TicketRecord, TicketStatus, Timestamp, Version, choose_profile,
-    idle_reason, phase, plan_steps, unlocks,
+    PlannedTicket, Run, TicketEstimate, TicketRecord, TicketStatus, Timestamp, Version,
+    choose_profile, idle_reason, phase, plan_steps, unlocks,
 };
 
 use super::accounts::{
@@ -15,6 +15,7 @@ use super::accounts::{
 };
 use super::candidates::{Candidate, Candidates};
 use super::checks::CheckingTicket;
+use super::estimates::EstimateService;
 use super::local_time::LocalTime;
 use super::merge_jobs::MergeJobRepository;
 use super::pass::{DispatchPass, PassReport, counts_for_wip, idle_message};
@@ -206,6 +207,7 @@ pub struct DispatcherService {
     tickets: Arc<TicketService>,
     research: Arc<ResearchRuns>,
     planning: Arc<PlanningRuns>,
+    estimates: Arc<EstimateService>,
     config: Arc<DispatcherConfigService>,
     state: Arc<DispatcherStateService>,
     pass: Arc<DispatchPass>,
@@ -236,6 +238,7 @@ pub struct ControlParts {
     pub tickets: Arc<TicketService>,
     pub research: Arc<ResearchRuns>,
     pub planning: Arc<PlanningRuns>,
+    pub estimates: Arc<EstimateService>,
     pub config: Arc<DispatcherConfigService>,
     pub state: Arc<DispatcherStateService>,
     pub pass: Arc<DispatchPass>,
@@ -261,6 +264,7 @@ impl DispatcherService {
             tickets: parts.tickets,
             research: parts.research,
             planning: parts.planning,
+            estimates: parts.estimates,
             config: parts.config,
             state: parts.state,
             pass: parts.pass,
@@ -299,6 +303,18 @@ impl DispatcherService {
     /// [`Self::start_planning`] for a caller holding `pass.exclusive`; it takes no lock.
     async fn start_planning_locked(&self, ticket: &str) -> Result<Run, AppError> {
         self.planning.start_manual_locked(ticket).await
+    }
+
+    /// Starts an estimate of a planned ticket by hand, whatever the pass would do.
+    pub async fn start_estimate(&self, ticket: &str) -> Result<TicketEstimate, AppError> {
+        self.pass
+            .exclusive(|| self.estimates.start_manual(ticket))
+            .await
+    }
+
+    /// The estimate of a ticket; never writes.
+    pub async fn estimate(&self, ticket: &str) -> Result<TicketEstimate, AppError> {
+        self.estimates.read(ticket).await
     }
 
     /// Starts the work of a planned ticket by hand; a pause, a busy folder or no account stop it.

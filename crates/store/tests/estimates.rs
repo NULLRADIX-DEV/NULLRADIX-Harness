@@ -1,4 +1,8 @@
-#![allow(clippy::unwrap_used, reason = "integration tests fail loudly")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::assert_is_empty,
+    reason = "integration tests fail loudly"
+)]
 
 mod common;
 
@@ -8,13 +12,13 @@ use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::dispatch::estimate_store::{EstimateRepository, EstimateStart};
 use nullradix_app::projects::{ProjectRepository, ProjectService};
 use nullradix_app::runs::RunRepository;
-use nullradix_app::tickets::{NewTicket, TicketService, WriteOptions};
+use nullradix_app::tickets::{NewTicket, TicketPatch, TicketService, WriteOptions};
 use nullradix_app::{
     ChangeFeed, ChangeOp, ChangeSignal, Entity, ErrorKind, SystemClock, UuidV7Generator,
 };
 use nullradix_domain::{
-    EstimateMode, EstimateSource, EstimateState, EstimateValues, Id, Level, Project, Run, RunLabel,
-    Ticket, Timestamp, Version,
+    Actor, Board, EstimateMode, EstimateSource, EstimateState, EstimateValues, Id, Level, Project,
+    Run, RunLabel, Ticket, Timestamp, Version,
 };
 use nullradix_store::Store;
 use uuid::Uuid;
@@ -27,6 +31,11 @@ struct Fixture {
     store: Arc<Store>,
     project: Project,
     ticket: Id<Ticket>,
+    tickets: TicketService,
+    boards: BoardService,
+    projects: ProjectService,
+    person: Actor,
+    board: Id<Board>,
 }
 
 async fn fixture() -> Fixture {
@@ -79,6 +88,11 @@ async fn fixture() -> Fixture {
         store,
         project,
         ticket: view.ticket.id(),
+        tickets,
+        boards,
+        projects,
+        person,
+        board: board.id(),
     }
 }
 
@@ -113,6 +127,83 @@ impl Fixture {
             .await
             .unwrap()
             .unwrap()
+    }
+
+    /// A ticket of the board whose build ended: confirmed at the level, with its real minutes.
+    async fn finished(
+        &self,
+        (project, board): (Id<Project>, Id<Board>),
+        n: u128,
+        title: &str,
+        level: Level,
+        minutes: i64,
+        at: i64,
+    ) {
+        let options = WriteOptions {
+            by_person: true,
+            force: false,
+            allow_duplicate: true,
+            from_agent: false,
+        };
+        let input = NewTicket {
+            title: title.to_owned(),
+            ..NewTicket::default()
+        };
+        let ticket = self
+            .tickets
+            .create(project, board, &input, &self.person, options)
+            .await
+            .unwrap()
+            .ticket
+            .id();
+        let run = Run::new(
+            Id::from_uuid(Uuid::from_u128(n)),
+            RunLabel::parse("estimate ARC-1").unwrap(),
+            Timestamp::from_millis(10),
+        );
+        RunRepository::insert(self.store.as_ref(), &run)
+            .await
+            .unwrap();
+        let start = EstimateStart {
+            ticket,
+            run: run.id(),
+            plan_hash: PLAN.to_owned(),
+            at: Timestamp::from_millis(at),
+        };
+        self.store.start(&start).await.unwrap().unwrap();
+        self.store
+            .settle(
+                ticket,
+                run.id(),
+                EstimateState::Proposed,
+                &proposal(),
+                Timestamp::from_millis(at),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let version = EstimateRepository::get(self.store.as_ref(), ticket)
+            .await
+            .unwrap()
+            .unwrap()
+            .version;
+        let confirmed = EstimateValues {
+            level: Some(level),
+            mode: Some(EstimateMode::Single),
+            minutes: Some(minutes),
+            source: Some(EstimateSource::Person),
+            confirmed_by: Some(String::from("anna")),
+            ..EstimateValues::default()
+        };
+        self.store
+            .confirm(ticket, version, &confirmed, Timestamp::from_millis(at))
+            .await
+            .unwrap();
+        self.store
+            .set_actual_minutes(ticket, minutes, Timestamp::from_millis(at))
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     async fn ticket_changes(&self) -> usize {
@@ -655,5 +746,246 @@ async fn the_project_switch_round_trips_with_its_version_guard() {
             .unwrap()
             .unwrap()
             .estimate_confirm()
+    );
+}
+
+#[tokio::test]
+async fn running_rows_come_oldest_first_and_only_while_they_run() {
+    let fx = fixture().await;
+    assert!(
+        EstimateRepository::running(fx.store.as_ref())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let run = fx.run(1).await;
+    assert!(fx.start(run, PLAN, 100).await);
+    let rows = EstimateRepository::running(fx.store.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].estimate.run, Some(run));
+    assert_eq!(
+        (rows[0].key.as_str(), rows[0].project.as_str()),
+        ("ARC-0001", "ARC")
+    );
+    fx.store
+        .settle(
+            fx.ticket,
+            run,
+            EstimateState::Proposed,
+            &proposal(),
+            Timestamp::from_millis(200),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        EstimateRepository::running(fx.store.as_ref())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn similar_minutes_are_the_newest_finished_tickets_of_that_project_and_level() {
+    let fx = fixture().await;
+    let here = (fx.project.id(), fx.board);
+    fx.finished(here, 10, "Old", Level::Light, 5, 100).await;
+    fx.finished(here, 11, "One", Level::Light, 10, 1_000).await;
+    fx.finished(here, 12, "Two", Level::Light, 20, 2_000).await;
+    fx.finished(here, 13, "Three", Level::Light, 30, 3_000)
+        .await;
+    fx.finished(here, 14, "Heavy", Level::Strong, 90, 4_000)
+        .await;
+    // another project never counts
+    let other = fx.projects.create("OTH", "Other").await.unwrap();
+    let board = fx
+        .boards
+        .create(other.id(), "Main", &fx.person)
+        .await
+        .unwrap()
+        .board;
+    fx.finished(
+        (other.id(), board.id()),
+        15,
+        "Away",
+        Level::Light,
+        99,
+        5_000,
+    )
+    .await;
+
+    let store = fx.store.as_ref();
+    let since = Timestamp::from_millis(500);
+    let light = EstimateRepository::similar_minutes(store, "ARC", Level::Light, since, 10)
+        .await
+        .unwrap();
+    assert_eq!(light, vec![30, 20, 10]);
+    let limited = EstimateRepository::similar_minutes(store, "ARC", Level::Light, since, 2)
+        .await
+        .unwrap();
+    assert_eq!(limited, vec![30, 20]);
+    let strong = EstimateRepository::similar_minutes(store, "ARC", Level::Strong, since, 10)
+        .await
+        .unwrap();
+    assert_eq!(strong, vec![90]);
+    let medium = EstimateRepository::similar_minutes(store, "ARC", Level::Medium, since, 10)
+        .await
+        .unwrap();
+    assert!(medium.is_empty());
+}
+
+#[tokio::test]
+async fn recent_tickets_name_key_title_level_and_real_minutes() {
+    let fx = fixture().await;
+    let here = (fx.project.id(), fx.board);
+    fx.finished(here, 10, "First", Level::Light, 12, 1_000)
+        .await;
+    fx.finished(here, 11, "Second", Level::Strong, 80, 2_000)
+        .await;
+    let store = fx.store.as_ref();
+    let past = EstimateRepository::recent(store, "ARC", Timestamp::from_millis(0), 10)
+        .await
+        .unwrap();
+    let seen: Vec<_> = past
+        .iter()
+        .map(|ticket| (ticket.title.as_str(), ticket.level, ticket.minutes))
+        .collect();
+    assert_eq!(
+        seen,
+        vec![("Second", Level::Strong, 80), ("First", Level::Light, 12)]
+    );
+    assert!(past[0].key.starts_with("ARC-"));
+    let one = EstimateRepository::recent(store, "ARC", Timestamp::from_millis(0), 1)
+        .await
+        .unwrap();
+    assert_eq!(one.len(), 1);
+    let none = EstimateRepository::recent(store, "ARC", Timestamp::from_millis(5_000), 10)
+        .await
+        .unwrap();
+    assert!(none.is_empty());
+}
+
+impl Fixture {
+    /// The fixture ticket becomes a planned one with a plan.
+    async fn plan(&self) {
+        let key = "ARC-0001";
+        let version = self
+            .tickets
+            .get(key)
+            .await
+            .unwrap()
+            .view
+            .ticket
+            .record()
+            .version;
+        let patch = TicketPatch {
+            plan: Some(String::from("Do it.")),
+            handbook: Some(String::from("cargo test")),
+            status: Some(String::from("planned")),
+            needs_planning: Some(false),
+            ..TicketPatch::default()
+        };
+        let options = WriteOptions {
+            by_person: false,
+            force: true,
+            allow_duplicate: true,
+            from_agent: false,
+        };
+        self.tickets
+            .update(key, &patch, &self.person, version, options)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn planned_tickets_show_their_estimate_state_and_finished_ones_their_texts() {
+    let fx = fixture().await;
+    let store = fx.store.as_ref();
+    let run = fx.run(1).await;
+    assert!(fx.start(run, PLAN, 100).await);
+    // the ticket is no planned one yet
+    assert!(
+        EstimateRepository::planned_states(store)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    fx.plan().await;
+    let states = EstimateRepository::planned_states(store).await.unwrap();
+    assert_eq!(states, vec![(fx.ticket, EstimateState::Running)]);
+    // a running estimate is not finished
+    assert!(
+        EstimateRepository::finished_of_planned(store)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    fx.store
+        .settle(
+            fx.ticket,
+            run,
+            EstimateState::Proposed,
+            &proposal(),
+            Timestamp::from_millis(200),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let finished = EstimateRepository::finished_of_planned(store)
+        .await
+        .unwrap();
+    assert_eq!(finished.len(), 1);
+    assert_eq!(finished[0].ticket, fx.ticket);
+    assert_eq!(finished[0].plan_hash, PLAN);
+    assert_eq!(finished[0].plan, "Do it.");
+    assert_eq!(finished[0].title, "Estimate me");
+}
+
+#[tokio::test]
+async fn a_running_estimate_without_a_run_is_failed_once() {
+    let fx = fixture().await;
+    let store = fx.store.as_ref();
+    let run = fx.run(1).await;
+    assert!(fx.start(run, PLAN, 100).await);
+    let failure = EstimateValues {
+        failure: Some(String::from("estimate-run-failed: the run is gone")),
+        source: Some(EstimateSource::Fallback),
+        ..EstimateValues::default()
+    };
+    let at = Timestamp::from_millis(300);
+    // a row that still has its run is left alone
+    assert!(
+        EstimateRepository::fail_runless(store, &failure, at)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(fx.dir.path().join("nullradix.db"))
+        .foreign_keys(true);
+    let pool = sqlx::SqlitePool::connect_with(options).await.unwrap();
+    sqlx::query("DELETE FROM runs WHERE id = ?")
+        .bind(run.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let changes = EstimateRepository::fail_runless(store, &failure, at)
+        .await
+        .unwrap();
+    assert_eq!(changes.len(), 1);
+    let read = fx.read().await;
+    assert_eq!(read.state, EstimateState::Failed);
+    assert_eq!(read.values.failure, failure.failure);
+    assert_eq!(read.values.source, Some(EstimateSource::Fallback));
+    assert!(
+        EstimateRepository::fail_runless(store, &failure, at)
+            .await
+            .unwrap()
+            .is_empty()
     );
 }

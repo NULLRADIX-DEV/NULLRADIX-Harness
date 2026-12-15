@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT e.ticket_id AS \"ticket_id: Uuid\", p.key AS \"project!: String\",\n                      t.number AS \"number!: i64\"\n               FROM ticket_estimates e\n               JOIN tickets t ON t.id = e.ticket_id\n               JOIN projects p ON p.id = t.project_id\n               WHERE e.state = 'running'",
+  "describe": {
+    "columns": [
+      {
+        "name": "ticket_id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "ticket_id"
+          }
+        }
+      },
+      {
+        "name": "project!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "number!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d1379c0f55de5d7d34e4b8063583df6a225f2c687fff5f7793bae74b2f163cf7"
+}
