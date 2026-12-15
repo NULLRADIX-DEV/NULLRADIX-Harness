@@ -114,6 +114,17 @@
         "args": ["plan", "write", "ARC-1", "--plan", "Build it", "--handbook", "cargo test"]
       }
     },
+    {
+      "name": "no estimates, so the tickets start at once",
+      "file": {
+        "path": "{{WORK}}/no-estimates.json",
+        "lines": [{ "estimator": { "enabled": false } }]
+      }
+    },
+    {
+      "name": "save the estimator off",
+      "cli": { "args": ["dispatcher", "config", "set", "--file", "{{WORK}}/no-estimates.json"] }
+    },
     { "name": "switch on", "cli": { "args": ["dispatcher", "enable"] } },
     { "name": "a pass starts the run", "cli": { "args": ["dispatcher", "run"] } },
     {

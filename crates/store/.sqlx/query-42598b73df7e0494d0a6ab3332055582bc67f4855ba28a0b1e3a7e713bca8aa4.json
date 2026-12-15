@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT e.ticket_id AS \"ticket_id: Uuid\", e.state AS \"state!: String\"\n               FROM ticket_estimates e JOIN tickets t ON t.id = e.ticket_id\n               WHERE t.status = 'planned'",
+  "query": "SELECT e.ticket_id AS \"ticket_id: Uuid\", e.state AS \"state!: String\",\n                      e.plan_hash AS \"plan_hash!: String\"\n               FROM ticket_estimates e JOIN tickets t ON t.id = e.ticket_id\n               WHERE t.status = 'planned'",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,17 @@
             "name": "state"
           }
         }
+      },
+      {
+        "name": "plan_hash!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "plan_hash"
+          }
+        }
       }
     ],
     "parameters": {
@@ -31,8 +42,9 @@
     },
     "nullable": [
       false,
+      false,
       false
     ]
   },
-  "hash": "80df95eb7dc8da943cc065781b3f6147fb361d9dccc7e9a0845b70c5043f0f96"
+  "hash": "42598b73df7e0494d0a6ab3332055582bc67f4855ba28a0b1e3a7e713bca8aa4"
 }

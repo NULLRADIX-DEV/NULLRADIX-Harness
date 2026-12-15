@@ -1849,7 +1849,7 @@ export interface paths {
         delete: operations["delete_project"];
         options?: never;
         head?: never;
-        patch: operations["rename_project"];
+        patch: operations["update_project"];
         trace?: never;
     };
     "/api/v1/projects/{projectId}/boards": {
@@ -3314,6 +3314,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tickets/{ticketKey}/estimate/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["confirm_estimate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tickets/{ticketKey}/estimate/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["split_estimate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tickets/{ticketKey}/merge": {
         parameters: {
             query?: never;
@@ -4078,6 +4110,7 @@ export interface components {
              * @description When the ticket last entered done, in Unix milliseconds; null while it is not done.
              */
             doneAt?: number | null;
+            estimate?: components["schemas"]["CardEstimateDto"] | null;
             /** @description Human key such as `ARC-0007`. */
             key: string;
             labels: string[];
@@ -4107,6 +4140,29 @@ export interface components {
             version: number;
             /** @description Ahead of the work with an open dependency. */
             waiting: boolean;
+        };
+        /** @description What a board card shows of the estimate of its ticket. */
+        CardEstimateDto: {
+            /**
+             * Format: int64
+             * @description Real minutes of the build runs since the confirmation.
+             */
+            actualMinutes?: number | null;
+            /**
+             * Format: int64
+             * @description The minutes after which a build run is called over budget.
+             */
+            budgetMinutes?: number | null;
+            level?: components["schemas"]["EstimateLevelDto"] | null;
+            /**
+             * Format: int64
+             * @description Agent working minutes expected.
+             */
+            minutes?: number | null;
+            mode?: components["schemas"]["EstimateModeDto"] | null;
+            /** @description The build passed its budget. */
+            overBudget: boolean;
+            state: components["schemas"]["EstimateStateDto"];
         };
         CardList: {
             items: components["schemas"]["CardDto"][];
@@ -4621,6 +4677,21 @@ export interface components {
         };
         /** @enum {string} */
         CommitsStatusDto: "ok" | "unavailable" | "failed";
+        /** @description What a person confirms of an estimate; left out, the proposal stands. */
+        ConfirmEstimate: {
+            level?: components["schemas"]["EstimateLevelDto"] | null;
+            /**
+             * Format: int64
+             * @description Agent working minutes, 1 to 480; a new value recomputes the budget.
+             */
+            minutes?: number | null;
+            mode?: components["schemas"]["EstimateModeDto"] | null;
+            /**
+             * Format: int64
+             * @description The version of the estimate that was read.
+             */
+            version: number;
+        };
         /** @description Code, domains and Claude part of a theme package to confirm, and what an update adds. */
         ConfirmationDto: {
             /** @description What the package adds to the installed version; everything risky for a new install. */
@@ -7281,6 +7352,8 @@ export interface components {
         ProjectDto: {
             /** Format: int64 */
             createdAt: number;
+            /** @description Whether a person confirms the estimate of a ticket before its build starts. */
+            estimateConfirm: boolean;
             /** Format: uuid */
             id: string;
             key: string;
@@ -7567,14 +7640,6 @@ export interface components {
             /**
              * Format: int64
              * @description Version the rename is based on.
-             */
-            version: number;
-        };
-        RenameProject: {
-            name: string;
-            /**
-             * Format: int64
-             * @description Version the change is based on; a newer stored version fails with `version-conflict`.
              */
             version: number;
         };
@@ -8375,6 +8440,16 @@ export interface components {
             /** @description By spec. */
             items: components["schemas"]["SpecProgressDto"][];
         };
+        /** @description The parts a person makes of a ticket. */
+        SplitEstimate: {
+            /** @description Two to eight tickets; the original is not needed after the split. */
+            drafts: components["schemas"]["TicketDraftInput"][];
+            /**
+             * Format: int64
+             * @description The version of the estimate that was read.
+             */
+            version: number;
+        };
         /** @description A Claude run to start from the dispatcher configuration; the scheduler uses the same use case. */
         StartDispatchRunBody: {
             /** @description Absolute working directory on the daemon's machine. */
@@ -9156,6 +9231,17 @@ export interface components {
             server?: string | null;
             /** @description Empty or 1 to 64 letters, digits, `-` or `_`; needs the person in the app. */
             topic?: string | null;
+        };
+        UpdateProject: {
+            /** @description Whether a person confirms estimates before the build; left out it stays. */
+            estimateConfirm?: boolean | null;
+            /** @description The new name; left out it stays. */
+            name?: string | null;
+            /**
+             * Format: int64
+             * @description Version the change is based on; a newer stored version fails with `version-conflict`.
+             */
+            version: number;
         };
         /** @description A change of fields; left out fields stay, `null` clears the occasion. */
         UpdateQuestion: {
@@ -16634,7 +16720,7 @@ export interface operations {
             };
         };
     };
-    rename_project: {
+    update_project: {
         parameters: {
             query?: never;
             header?: never;
@@ -16646,7 +16732,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RenameProject"];
+                "application/json": components["schemas"]["UpdateProject"];
             };
         };
         responses: {
@@ -16659,6 +16745,15 @@ export interface operations {
                 };
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `estimate-needs-person` when an agent sets `estimateConfirm` */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18558,6 +18653,15 @@ export interface operations {
                 };
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent and gives a label `effort:` or `profile:`, which fixes the level of the build */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -23090,7 +23194,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent and would move a ticket that waits for a person, take off the autopilot except label, or remove a dependency that is still open */
+            /** @description `decision-needs-person`: the request says it comes from a run or session of an agent and would move a ticket that waits for a person, take off the autopilot except label, add or change a label `effort:` or `profile:` (which fixes the level of the build), or remove a dependency that is still open */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -23603,6 +23707,148 @@ export interface operations {
             };
             /** @description The runner could not start it */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirm_estimate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ticket key such as `ARC-0007`; case and padding do not matter. */
+                ticketKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmEstimate"];
+            };
+        };
+        responses: {
+            /** @description The confirmed estimate */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstimateDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `estimate-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-not-found` or `estimate-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version-conflict`: the estimate changed; `estimate-not-ready`: it is running or belongs to an older plan */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `estimate-invalid`: minutes outside 1 to 480, or no level, mode or minutes to confirm */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    split_estimate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ticket key such as `ARC-0007`; case and padding do not matter. */
+                ticketKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SplitEstimate"];
+            };
+        };
+        responses: {
+            /** @description The created tickets in the order of the request; the original is `not-needed` with a comment naming them */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `estimate-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-not-found` or `estimate-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version-conflict`: the estimate or the ticket changed; `estimate-not-ready`: the estimate is running or belongs to an older plan; `estimate-not-possible`: the ticket is not planned; `ticket-duplicate`: an open ticket or another part has a title, nothing is created */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `estimate-invalid`: not 2 to 8 parts; `ticket-draft-invalid` with fields `drafts.<i>.<field>`: a part breaks a ticket rule; `ticket-draft-cycle`: the dependencies run in a circle */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

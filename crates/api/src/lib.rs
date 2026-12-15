@@ -223,6 +223,10 @@ pub use docs::{
     DocDto, DocFileDto, DocGroupDto, DocHitDto, DocListDto, DocSearchDto, DocSectionDto,
     DocSourceDto, DocSourceStateDto, DocTicketDto, DocTicketsDto, WriteSection,
 };
+pub use estimates::{
+    CardEstimateDto, ConfirmEstimate, EstimateLevelDto, EstimateModeDto, EstimateStateDto,
+    SplitEstimate,
+};
 pub use events::{
     ChangeDto, ChangeOpDto, EntityDto, NoticeEventDto, NoticeKindDto, StreamPosition,
 };
@@ -306,7 +310,7 @@ pub use plugin::{
     PluginOutcomeDto,
 };
 pub use problem::{AddedDto, ApiError, ConfirmationDto, FieldProblemDto, Problem, SimilarNoteDto};
-pub use projects::{CreateProject, ProjectDto, ProjectList, RenameProject};
+pub use projects::{CreateProject, ProjectDto, ProjectList, UpdateProject};
 pub use question_drafts::{
     DroppedQuestionDto, QuestionDraftDto, QuestionDraftFailureDto, QuestionDraftItemDto,
     QuestionDraftStateDto, QuestionSourceDto, StartQuestionDrafts,
@@ -756,7 +760,7 @@ fn project_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(projects::list_projects, projects::create_project))
         .routes(routes!(
             projects::get_project,
-            projects::rename_project,
+            projects::update_project,
             projects::delete_project
         ))
         .routes(routes!(
@@ -880,6 +884,8 @@ fn dispatcher_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(dispatch_runs::start_plan_run))
         .routes(routes!(estimates::get_estimate))
         .routes(routes!(estimates::start_estimate_run))
+        .routes(routes!(estimates::confirm_estimate))
+        .routes(routes!(estimates::split_estimate))
         .routes(routes!(dispatch_runs::start_work_run))
 }
 

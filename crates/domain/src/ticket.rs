@@ -481,6 +481,25 @@ pub enum AgentWriteRefusal {
     DropsLabel(String),
     #[error("removing the dependency {0}, which is still open")]
     DropsDependency(String),
+    #[error("setting the label {0}, which fixes the level of the build")]
+    SetsLevelLabel(String),
+}
+
+/// A label that fixes the level of the build, so the estimate needs no confirmation.
+#[must_use]
+pub fn is_level_label(label: &str) -> bool {
+    let label = label.trim().to_lowercase();
+    label.starts_with("effort:") || label.starts_with("profile:")
+}
+
+/// Refuses an agent labels that fix the level; only a person decides that.
+pub fn check_agent_labels<'a>(
+    labels: impl IntoIterator<Item = &'a String>,
+) -> Result<(), AgentWriteRefusal> {
+    match labels.into_iter().find(|label| is_level_label(label)) {
+        Some(label) => Err(AgentWriteRefusal::SetsLevelLabel(label.clone())),
+        None => Ok(()),
+    }
 }
 
 /// The one rule for every write an agent makes; `keep_label` is the label keeping a person in.
@@ -492,6 +511,13 @@ pub fn check_agent_write(
     if before.awaits_a_person() && !after.awaits_a_person() {
         return Err(AgentWriteRefusal::EndsWait);
     }
+    // adding or changing such a label would skip the confirmation of the estimate
+    check_agent_labels(
+        after
+            .labels
+            .iter()
+            .filter(|label| !before.labels.iter().any(|own| same_label(own, label))),
+    )?;
     let has =
         |record: &TicketRecord, label: &str| record.labels.iter().any(|own| same_label(own, label));
     match keep_label {
@@ -944,6 +970,36 @@ mod tests {
             check_agent_write(&dropped, &dropped, Some("interactive")),
             Ok(())
         );
+    }
+
+    #[test]
+    fn an_agent_may_not_add_or_change_a_label_that_fixes_the_level() {
+        let open = sample().record().clone();
+        let with = |labels: &[&str]| {
+            let mut record = open.clone();
+            record.labels = labels.iter().map(|label| (*label).to_owned()).collect();
+            record
+        };
+        let plain = with(&["ui"]);
+        let light = with(&["ui", "effort:light"]);
+        let strong = with(&["ui", "effort:strong"]);
+        let profile = with(&["Profile:big"]);
+        for after in [&light, &profile] {
+            assert!(matches!(
+                check_agent_write(&plain, after, None),
+                Err(AgentWriteRefusal::SetsLevelLabel(_))
+            ));
+        }
+        assert!(check_agent_write(&light, &strong, None).is_err());
+        // keeping or taking one off is fine, and so is any other label
+        assert_eq!(check_agent_write(&light, &light, None), Ok(()));
+        assert_eq!(check_agent_write(&light, &plain, None), Ok(()));
+        assert_eq!(
+            check_agent_write(&plain, &with(&["ui", "docs"]), None),
+            Ok(())
+        );
+        assert!(check_agent_labels(&[String::from("effort:high")]).is_err());
+        assert_eq!(check_agent_labels(&[String::from("auto")]), Ok(()));
     }
 
     #[test]

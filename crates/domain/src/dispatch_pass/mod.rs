@@ -28,7 +28,8 @@ pub use profile_choice::{
     plan_file_count, run_agent,
 };
 pub use readiness::{
-    NotReady, ReadinessFacts, ReadinessMode, RepositoryFact, codex_hold, not_ready,
+    EstimateFacts, NotReady, ReadinessFacts, ReadinessMode, RepositoryFact, codex_hold,
+    estimator_runs, level_fixed, not_ready,
 };
 pub use state::{
     DispatcherPhase, DispatcherState, DispatcherStateRecord, IdleReason, idle_reason, phase,

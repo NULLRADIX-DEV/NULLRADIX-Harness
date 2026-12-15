@@ -6,7 +6,8 @@ use std::sync::Arc;
 use nullradix_domain::doc::{DocSource, line_count, source_line};
 use nullradix_domain::ticket_draft::{self, DraftError, DroppedDraft, TicketDraft};
 use nullradix_domain::{
-    Actor, Board, DOC_BYTES_MAX, DOC_PATH_MAX, Id, Project, Run, SPEC_MAX, TicketKey, Timestamp,
+    Actor, Board, DOC_BYTES_MAX, DOC_PATH_MAX, Id, Project, ProjectKey, Run, SPEC_MAX, TicketKey,
+    Timestamp,
 };
 use uuid::Uuid;
 
@@ -20,7 +21,8 @@ use crate::docs::DocsService;
 use crate::projects::ProjectRepository;
 use crate::runs::{DRAFT_LABEL_PREFIX, RunService};
 use crate::tickets::{
-    Kind, NewTicket, Placement, Reach, TicketService, TicketView, WriteOptions, refuse_open_title,
+    Kind, NewTicket, Placement, Reach, TicketService, TicketView, TicketWrite, WriteOptions,
+    refuse_open_title,
 };
 use crate::{AppError, Change, ChangeSignal, ErrorKind, FieldProblem};
 
@@ -229,8 +231,114 @@ fn answer_invalid(message: impl Into<String>) -> DraftFailure {
     }
 }
 
+/// Checks drafts as a batch and gives the order that creates every ticket after its dependencies.
+pub(super) fn checked(drafts: &[TicketDraft]) -> Result<Vec<usize>, AppError> {
+    let problems = ticket_draft::check_drafts(drafts);
+    if !problems.is_empty() {
+        return Err(drafts_invalid(problems));
+    }
+    let order = ticket_draft::creation_order(drafts).map_err(|error| drafts_cycle(&error))?;
+    if let Some((first, again)) = ticket_draft::repeated_title(drafts) {
+        return Err(repeated(again, first));
+    }
+    Ok(order)
+}
+
+/// Where a batch of drafts goes and what each of its tickets takes on top of its draft.
+pub(super) struct Batch<'a> {
+    pub board: &'a Board,
+    pub project_key: &'a ProjectKey,
+    pub actor: &'a Actor,
+    /// Labels added to every ticket.
+    pub labels: &'a [String],
+    /// Keys every ticket depends on besides those of its draft.
+    pub depends_on: &'a [String],
+    /// The priority of every ticket; normal when left out.
+    pub priority: Option<&'a str>,
+}
+
+/// The tickets a batch wrote, in the order of its drafts, and the newest change.
+pub(super) struct Written {
+    pub tickets: Vec<TicketView>,
+    pub newest: Option<Change>,
+}
+
+/// Writes the drafts as tickets in an open write, each after its dependencies; commits nothing.
+pub(super) async fn write_drafts(
+    tickets: &TicketService,
+    write: &mut dyn TicketWrite,
+    batch: &Batch<'_>,
+    drafts: &[TicketDraft],
+    order: &[usize],
+    link: Option<&DocumentLink>,
+) -> Result<Written, AppError> {
+    for (index, draft) in drafts.iter().enumerate() {
+        refuse_open_title(&mut *write, batch.board.id(), &draft.title)
+            .await
+            .map_err(|error| {
+                if error.code() != "ticket-duplicate" {
+                    return error;
+                }
+                let message = format!("draft {} has the title of an open ticket", index + 1);
+                error.with_fields(title_field(index, message))
+            })?;
+    }
+    let mut created: Vec<Option<(TicketKey, TicketView)>> = vec![None; drafts.len()];
+    let mut newest: Option<Change> = None;
+    for &index in order {
+        let draft = &drafts[index];
+        let mut depends_on = created_keys(&draft.depends_on, &created)?;
+        depends_on.extend(batch.depends_on.iter().cloned());
+        let mut labels = draft.labels.clone();
+        labels.extend(batch.labels.iter().cloned());
+        let input = NewTicket {
+            title: draft.title.clone(),
+            description: described(draft, link),
+            spec: link.map(|link| link.path.clone()),
+            acceptance: draft.acceptance.clone(),
+            labels,
+            depends_on,
+            needs_planning: Some(true),
+            steps: draft.steps.clone(),
+            priority: batch.priority.map(str::to_owned),
+            ..NewTicket::default()
+        };
+        let placement = Placement {
+            board: batch.board,
+            project_key: batch.project_key.clone(),
+            kind: Kind::of(&input)?,
+        };
+        let (ticket, change) = tickets
+            .insert_new(
+                &mut *write,
+                placement,
+                &input,
+                batch.actor,
+                WriteOptions::default(),
+            )
+            .await?;
+        newest = Some(change);
+        created[index] = Some((ticket.ticket.key().clone(), ticket));
+    }
+    // the first tickets were built before their dependents existed
+    let keys: Vec<TicketKey> = created
+        .iter()
+        .flatten()
+        .map(|(key, _)| key.clone())
+        .collect();
+    let index = write.dependency_index(&keys, Reach::Direct).await?;
+    Ok(Written {
+        tickets: created
+            .into_iter()
+            .flatten()
+            .map(|(_, ticket)| ticket.reindexed(&index))
+            .collect(),
+        newest,
+    })
+}
+
 /// The document accepted drafts belong to, as it is when they are accepted.
-struct DocumentLink {
+pub(super) struct DocumentLink {
     path: String,
     lines: usize,
 }
@@ -488,14 +596,7 @@ impl TicketDrafts {
         if view.state != DraftState::Ready {
             return Err(not_ready(view.state));
         }
-        let problems = ticket_draft::check_drafts(drafts);
-        if !problems.is_empty() {
-            return Err(drafts_invalid(problems));
-        }
-        let order = ticket_draft::creation_order(drafts).map_err(|error| drafts_cycle(&error))?;
-        if let Some((first, again)) = ticket_draft::repeated_title(drafts) {
-            return Err(repeated(again, first));
-        }
+        let order = checked(drafts)?;
         let link = match document {
             Some((docs, path)) => Some(document_link(docs, project, board, path).await?),
             None => None,
@@ -510,65 +611,28 @@ impl TicketDrafts {
         let Some((found, project_key)) = found else {
             return Err(not_found(run));
         };
-        for (index, draft) in drafts.iter().enumerate() {
-            refuse_open_title(write.as_mut(), board, &draft.title)
-                .await
-                .map_err(|error| {
-                    if error.code() != "ticket-duplicate" {
-                        return error;
-                    }
-                    let message = format!("draft {} has the title of an open ticket", index + 1);
-                    error.with_fields(title_field(index, message))
-                })?;
-        }
-        let mut created: Vec<Option<(TicketKey, TicketView)>> = vec![None; drafts.len()];
-        let mut newest: Option<Change> = None;
-        for index in order {
-            let draft = &drafts[index];
-            let input = NewTicket {
-                title: draft.title.clone(),
-                description: described(draft, link.as_ref()),
-                spec: link.as_ref().map(|link| link.path.clone()),
-                acceptance: draft.acceptance.clone(),
-                labels: draft.labels.clone(),
-                depends_on: created_keys(&draft.depends_on, &created)?,
-                needs_planning: Some(true),
-                steps: draft.steps.clone(),
-                ..NewTicket::default()
-            };
-            let placement = Placement {
-                board: &found,
-                project_key: project_key.clone(),
-                kind: Kind::of(&input)?,
-            };
-            let (ticket, change) = tickets
-                .insert_new(
-                    write.as_mut(),
-                    placement,
-                    &input,
-                    actor,
-                    WriteOptions::default(),
-                )
-                .await?;
-            newest = Some(change);
-            created[index] = Some((ticket.ticket.key().clone(), ticket));
-        }
-        // the first tickets were built before their dependents existed
-        let keys: Vec<TicketKey> = created
-            .iter()
-            .flatten()
-            .map(|(key, _)| key.clone())
-            .collect();
-        let index = write.dependency_index(&keys, Reach::Direct).await?;
+        let batch = Batch {
+            board: &found,
+            project_key: &project_key,
+            actor,
+            labels: &[],
+            depends_on: &[],
+            priority: None,
+        };
+        let written = write_drafts(
+            tickets,
+            write.as_mut(),
+            &batch,
+            drafts,
+            &order,
+            link.as_ref(),
+        )
+        .await?;
         write.commit().await?;
-        if let Some(change) = &newest {
+        if let Some(change) = &written.newest {
             self.parts.signal.notify(change);
         }
-        Ok(created
-            .into_iter()
-            .flatten()
-            .map(|(_, ticket)| ticket.reindexed(&index))
-            .collect())
+        Ok(written.tickets)
     }
 
     /// The draft run with this id; any other run, or none, is not found.

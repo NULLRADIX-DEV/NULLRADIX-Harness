@@ -12,6 +12,7 @@
     "response": {
       "json": {
         "createdAt": "<TIME>",
+        "estimateConfirm": true,
         "id": "<ID-1>",
         "key": "ARC",
         "name": "Arches",
@@ -375,6 +376,7 @@
               "ARC-0001"
             ],
             "doneAt": null,
+            "estimate": null,
             "key": "ARC-0002",
             "labels": [],
             "needsPlanning": true,
@@ -395,6 +397,7 @@
             "column": "planned",
             "dependsOpen": [],
             "doneAt": null,
+            "estimate": null,
             "key": "ARC-0001",
             "labels": [
               "ui"
@@ -419,6 +422,7 @@
             "column": "done",
             "dependsOpen": [],
             "doneAt": "<TIME>",
+            "estimate": null,
             "key": "ARC-0003",
             "labels": [],
             "needsPlanning": true,

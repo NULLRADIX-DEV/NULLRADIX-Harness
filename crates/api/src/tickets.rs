@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::auth::{AgentContext, is_person, refuse_agent};
 use crate::comments::CommentDto;
+use crate::estimates::CardEstimateDto;
 use crate::questions::OpenQuestionDto;
 use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
@@ -292,6 +293,8 @@ pub struct CardDto {
     pub spec: Option<String>,
     /// Done, and a work worktree of the ticket is still live.
     pub awaiting_merge: bool,
+    /// The estimate of the ticket; none while it has none.
+    pub estimate: Option<CardEstimateDto>,
 }
 
 impl From<CardView> for CardDto {
@@ -329,6 +332,7 @@ impl From<CardView> for CardDto {
             done_at: card.done_at.map(nullradix_domain::Timestamp::as_millis),
             spec: card.spec,
             awaiting_merge: card.awaiting_merge,
+            estimate: card.estimate.map(CardEstimateDto::from),
         }
     }
 }
@@ -956,6 +960,7 @@ pub(crate) async fn list_cards(
         (status = 201, body = TicketDto,
             headers(("Location" = String, description = "URL of the new ticket"))),
         (status = 401, body = Problem),
+        (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent and gives a label `effort:` or `profile:`, which fixes the level of the build", body = Problem),
         (status = 404, body = Problem),
         (status = 409, description = "An open ticket has the same title", body = Problem),
         (status = 422, body = Problem),
@@ -1139,7 +1144,7 @@ fn version(value: Option<i64>) -> Result<Option<Version>, AppError> {
     responses(
         (status = 200, body = TicketDetailDto),
         (status = 401, body = Problem),
-        (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent and would move a ticket that waits for a person, take off the autopilot except label, or remove a dependency that is still open", body = Problem),
+        (status = 403, description = "`decision-needs-person`: the request says it comes from a run or session of an agent and would move a ticket that waits for a person, take off the autopilot except label, add or change a label `effort:` or `profile:` (which fixes the level of the build), or remove a dependency that is still open", body = Problem),
         (status = 404, body = Problem),
         (status = 409, description = "Stale version", body = Problem),
         (status = 422, description = "A field is refused; a board move also fails with `ticket-already-on-board`, `board-other-project` or `ticket-worktree-other-repository` (a started ticket stays in its repository)", body = Problem),
@@ -2636,6 +2641,46 @@ mod tests {
         assert_eq!(status, 200, "{problem}");
         let body = json!({ "labels": ["docs"], "version": 4 });
         let (status, problem) = token_call(&api, Some(in_session), "PATCH", uri, body).await;
+        assert_eq!(status, 200, "{problem}");
+    }
+
+    #[tokio::test]
+    async fn an_agent_cannot_add_or_change_a_label_that_fixes_the_level() {
+        let api = test_api().await;
+        let board = board_path(&api).await;
+        let created = json!({ "title": "Mine", "acceptance": "works", "labels": ["ui"] });
+        assert_eq!(token_call(&api, None, "POST", &board, created).await.0, 201);
+        // an agent creates no ticket with such a label either
+        for label in ["effort:light", "profile:big"] {
+            for mark in [in_run, in_session] {
+                let body = json!({ "title": label, "acceptance": "works", "labels": [label] });
+                let (status, problem) = token_call(&api, Some(mark), "POST", &board, body).await;
+                assert_eq!(status, 403, "{label} {problem}");
+                assert_eq!(problem["code"], "decision-needs-person");
+                assert!(problem["detail"].as_str().unwrap().contains(label));
+            }
+        }
+        let uri = "/api/v1/tickets/ARC-1";
+        for labels in [json!(["ui", "effort:strong"]), json!(["profile:big"])] {
+            for mark in [in_run, in_session] {
+                let body = json!({ "labels": labels, "version": 1 });
+                let (status, problem) = token_call(&api, Some(mark), "PATCH", uri, body).await;
+                assert_eq!(status, 403, "{labels} {problem}");
+                assert_eq!(problem["code"], "decision-needs-person");
+            }
+        }
+        // a person adds one, and an agent may keep it, take it off or touch the others
+        let add = json!({ "labels": ["ui", "effort:light"], "version": 1 });
+        let (status, problem) = token_call(&api, None, "PATCH", uri, add).await;
+        assert_eq!(status, 200, "{problem}");
+        let change = json!({ "labels": ["effort:strong"], "version": 2 });
+        let (status, _) = token_call(&api, Some(in_run), "PATCH", uri, change).await;
+        assert_eq!(status, 403);
+        let keep = json!({ "labels": ["ui", "effort:light", "docs"], "version": 2 });
+        let (status, problem) = token_call(&api, Some(in_run), "PATCH", uri, keep).await;
+        assert_eq!(status, 200, "{problem}");
+        let remove = json!({ "labels": ["docs"], "version": 3 });
+        let (status, problem) = token_call(&api, Some(in_session), "PATCH", uri, remove).await;
         assert_eq!(status, 200, "{problem}");
     }
 

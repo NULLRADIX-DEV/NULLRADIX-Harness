@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT t.id AS \"id: Uuid\", p.key AS project_key, t.number, t.title, t.status,\n                  t.priority, t.assignee, t.needs_planning, t.blocked_reason,\n                  trim(t.plan, ?2) <> '' AS \"has_plan!: bool\",\n                  trim(t.handbook, ?2) <> '' AS \"has_handbook!: bool\",\n                  trim(t.diagram, ?2) <> '' AS \"has_diagram!: bool\",\n                  t.done_at, t.spec,\n                  (t.status = 'done' AND EXISTS (\n                     SELECT 1 FROM worktree_tickets l JOIN worktrees w ON w.id = l.worktree_id\n                     WHERE l.ticket_id = t.id AND l.released_at IS NULL AND w.purpose = 'work'\n                       AND w.desired_state = 'present' AND w.actual_state <> 'removed'\n                  )) AS \"awaiting_merge!: bool\",\n                  t.version\n           FROM tickets t\n           JOIN projects p ON p.id = t.project_id\n           WHERE t.rid IN (SELECT value FROM json_each(?1))",
+  "query": "SELECT t.id AS \"id: Uuid\", p.key AS project_key, t.number, t.title, t.status,\n                  t.priority, t.assignee, t.needs_planning, t.blocked_reason,\n                  trim(t.plan, ?2) <> '' AS \"has_plan!: bool\",\n                  trim(t.handbook, ?2) <> '' AS \"has_handbook!: bool\",\n                  trim(t.diagram, ?2) <> '' AS \"has_diagram!: bool\",\n                  t.done_at, t.spec,\n                  (t.status = 'done' AND EXISTS (\n                     SELECT 1 FROM worktree_tickets l JOIN worktrees w ON w.id = l.worktree_id\n                     WHERE l.ticket_id = t.id AND l.released_at IS NULL AND w.purpose = 'work'\n                       AND w.desired_state = 'present' AND w.actual_state <> 'removed'\n                  )) AS \"awaiting_merge!: bool\",\n                  e.state AS \"estimate_state?\", e.minutes AS \"estimate_minutes?\",\n                  COALESCE(e.level, e.proposed_level) AS \"estimate_level?\",\n                  COALESCE(e.mode, e.proposed_mode) AS \"estimate_mode?\",\n                  e.budget_minutes AS \"estimate_budget?\", e.actual_minutes AS \"estimate_actual?\",\n                  (e.over_budget_at IS NOT NULL) AS \"estimate_over!: bool\",\n                  t.version\n           FROM tickets t\n           JOIN projects p ON p.id = t.project_id\n           LEFT JOIN ticket_estimates e ON e.ticket_id = t.id\n           WHERE t.rid IN (SELECT value FROM json_each(?1))",
   "describe": {
     "columns": [
       {
@@ -149,8 +149,70 @@
         "origin": "Expression"
       },
       {
-        "name": "version",
+        "name": "estimate_state?",
         "ordinal": 15,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "estimate_minutes?",
+        "ordinal": 16,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "minutes"
+          }
+        }
+      },
+      {
+        "name": "estimate_level?",
+        "ordinal": 17,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "estimate_mode?",
+        "ordinal": 18,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "estimate_budget?",
+        "ordinal": 19,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "budget_minutes"
+          }
+        }
+      },
+      {
+        "name": "estimate_actual?",
+        "ordinal": 20,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "actual_minutes"
+          }
+        }
+      },
+      {
+        "name": "estimate_over!: bool",
+        "ordinal": 21,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "version",
+        "ordinal": 22,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -179,8 +241,15 @@
       true,
       true,
       false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
       false
     ]
   },
-  "hash": "04a7d9508842c37ae0ef757ad9d5abdf7bb888d2e9712e3658904fe2bec1c8a9"
+  "hash": "efe609d5c1b2a756fe3e1db7d0a9aa8c2040603436842ce7e9c09641028a59ed"
 }

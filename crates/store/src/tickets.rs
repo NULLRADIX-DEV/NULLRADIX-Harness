@@ -9,9 +9,9 @@ use nullradix_app::tickets::{
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity, boards, projects, tickets};
 use nullradix_domain::{
-    Board, BoardName, BoardRecord, DependencyIndex, HistoryEntry, Id, Priority, Project,
-    ProjectKey, Step, TargetBranch, Ticket, TicketKey, TicketRecord, TicketStatus, TicketTitle,
-    Timestamp, Tombstone, Version,
+    Board, BoardName, BoardRecord, CardEstimate, DependencyIndex, HistoryEntry, Id, Priority,
+    Project, ProjectKey, Step, TargetBranch, Ticket, TicketKey, TicketRecord, TicketStatus,
+    TicketTitle, Timestamp, Tombstone, Version,
 };
 use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
 use uuid::Uuid;
@@ -431,11 +431,46 @@ struct CardColumns {
     done_at: Option<i64>,
     spec: Option<String>,
     awaiting_merge: bool,
+    estimate_state: Option<String>,
+    estimate_minutes: Option<i64>,
+    estimate_level: Option<String>,
+    estimate_mode: Option<String>,
+    estimate_budget: Option<i64>,
+    estimate_actual: Option<i64>,
+    estimate_over: bool,
     version: i64,
 }
 
 impl CardColumns {
+    /// The estimate the card shows; none while the ticket has no row.
+    fn estimate(&self) -> Result<Option<CardEstimate>, StoreError> {
+        let Some(state) = &self.estimate_state else {
+            return Ok(None);
+        };
+        let bad = |what: &str| corrupt(what);
+        Ok(Some(CardEstimate {
+            state: state.parse().map_err(|_| bad("estimate state"))?,
+            minutes: self.estimate_minutes,
+            level: self
+                .estimate_level
+                .as_deref()
+                .map(str::parse)
+                .transpose()
+                .map_err(|_| bad("estimate level"))?,
+            mode: self
+                .estimate_mode
+                .as_deref()
+                .map(str::parse)
+                .transpose()
+                .map_err(|_| bad("estimate mode"))?,
+            budget_minutes: self.estimate_budget,
+            actual_minutes: self.estimate_actual,
+            over_budget: self.estimate_over,
+        }))
+    }
+
     fn into_card(self, lists: &mut Lists) -> Result<CardRow, StoreError> {
+        let estimate = self.estimate()?;
         Ok(CardRow {
             key: ticket_key(&self.project_key, self.number)?,
             title: TicketTitle::parse(&self.title).map_err(|_| corrupt("ticket title"))?,
@@ -456,6 +491,7 @@ impl CardColumns {
             done_at: self.done_at.map(Timestamp::from_millis),
             spec: self.spec,
             awaiting_merge: self.awaiting_merge,
+            estimate,
             version: Version::from_stored(self.version),
         })
     }
@@ -480,9 +516,15 @@ async fn card_columns(
                      WHERE l.ticket_id = t.id AND l.released_at IS NULL AND w.purpose = 'work'
                        AND w.desired_state = 'present' AND w.actual_state <> 'removed'
                   )) AS "awaiting_merge!: bool",
+                  e.state AS "estimate_state?", e.minutes AS "estimate_minutes?",
+                  COALESCE(e.level, e.proposed_level) AS "estimate_level?",
+                  COALESCE(e.mode, e.proposed_mode) AS "estimate_mode?",
+                  e.budget_minutes AS "estimate_budget?", e.actual_minutes AS "estimate_actual?",
+                  (e.over_budget_at IS NOT NULL) AS "estimate_over!: bool",
                   t.version
            FROM tickets t
            JOIN projects p ON p.id = t.project_id
+           LEFT JOIN ticket_estimates e ON e.ticket_id = t.id
            WHERE t.rid IN (SELECT value FROM json_each(?1))"#,
         rids,
         whitespace,

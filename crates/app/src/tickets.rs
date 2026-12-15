@@ -6,14 +6,14 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    ASSIGNEE_MAX, Actor, AgentWriteRefusal, Board, BoardMoveError, ClaimError, Column,
-    DependencyIndex, HistoryEntry, Id, PlanChange, Priority, Project, ProjectKey, RuleError,
-    SPEC_MAX, SPEC_TASK_MAX, StatusFacts, StatusLock, StatusRequest, Step, StepEdit, StepError,
-    TargetBranch, TextError, Ticket, TicketDraft, TicketError, TicketKey, TicketRecord,
-    TicketStatus, TicketTitle, Timestamp, Tombstone, Version, changed_dependencies, changes,
-    check_agent_write, check_status_change, check_target_lock, display_order, normalize_areas,
-    normalize_dependencies, normalize_labels, optional_text, planning_candidate, step,
-    validate_dependencies,
+    ASSIGNEE_MAX, Actor, AgentWriteRefusal, Board, BoardMoveError, CardEstimate, ClaimError,
+    Column, Comment, CommentBody, CommentOn, DependencyIndex, HistoryEntry, Id, PlanChange,
+    Priority, Project, ProjectKey, RuleError, SPEC_MAX, SPEC_TASK_MAX, StatusFacts, StatusLock,
+    StatusRequest, Step, StepEdit, StepError, TargetBranch, TextError, Ticket, TicketDraft,
+    TicketError, TicketKey, TicketRecord, TicketStatus, TicketTitle, Timestamp, Tombstone, Version,
+    changed_dependencies, changes, check_agent_labels, check_agent_write, check_status_change,
+    check_target_lock, display_order, normalize_areas, normalize_dependencies, normalize_labels,
+    optional_text, planning_candidate, step, validate_dependencies,
 };
 
 use crate::comments::{CommentLine, CommentWrite};
@@ -271,6 +271,8 @@ pub struct CardRow {
     pub spec: Option<String>,
     /// Done, and a work worktree of the ticket is still live.
     pub awaiting_merge: bool,
+    /// The estimate of the ticket; none while it has none.
+    pub estimate: Option<CardEstimate>,
     pub version: Version,
 }
 
@@ -772,6 +774,10 @@ impl TicketService {
                 .map_err(|error| broken_rule(&error))?;
         }
         let labels = normalize_labels(&input.labels).map_err(|error| broken_rule(&error))?;
+        if options.from_agent {
+            check_agent_labels(&labels)
+                .map_err(|refusal| crate::auth::decision_needs_person(&refusal.to_string()))?;
+        }
         let target_branch = match input.target_branch.as_deref() {
             Some(text) => TargetBranch::parse(text).map_err(|error| invalid(&error))?,
             None => None,
@@ -1471,6 +1477,77 @@ impl TicketService {
         write.commit().await?;
         self.signal.notify(&change);
         self.get(&key.to_string()).await
+    }
+
+    /// Moves a ticket to not-needed for a person inside an open write, with a comment; no commit.
+    pub(crate) async fn retire(
+        &self,
+        write: &mut dyn TicketWrite,
+        key: &TicketKey,
+        expected: Version,
+        actor: &Actor,
+        (note, comment): (&str, &str),
+    ) -> Result<Change, AppError> {
+        let before = load(write, key, Some(expected)).await?;
+        let after = before.moved(TicketStatus::NotNeeded, None);
+        let mut index = WriteIndex::around(before.record(), &after);
+        let options = WriteOptions {
+            by_person: true,
+            ..WriteOptions::default()
+        };
+        check_change(write, &before, &after, &mut index, options).await?;
+        let now = self.clock.now();
+        let revised = before.revised(after, now);
+        let history = self.history(&before, &revised, actor, now, Some(note));
+        write.update(&revised, expected, &history).await?;
+        let body = CommentBody::parse(comment).map_err(|error| crate::comments::invalid(&error))?;
+        let line = Comment::new(
+            self.ids.next(),
+            CommentOn::Ticket(before.id()),
+            actor.id(),
+            body,
+            false,
+            now,
+        );
+        write.insert_comment(&line).await
+    }
+
+    /// Points the open dependents of a ticket at all its parts instead; no commit.
+    pub(crate) async fn repoint_dependents(
+        &self,
+        write: &mut dyn TicketWrite,
+        original: &Ticket,
+        parts: &[TicketKey],
+        actor: &Actor,
+    ) -> Result<Vec<Change>, AppError> {
+        let now = self.clock.now();
+        let mut done = Vec::new();
+        for dependent in write.dependents(original.id()).await? {
+            let status = dependent.record().status;
+            if matches!(status, TicketStatus::Done | TicketStatus::NotNeeded) {
+                continue;
+            }
+            let mut after = dependent.record().clone();
+            let mut keys: Vec<TicketKey> = Vec::new();
+            for key in &dependent.record().depends_on {
+                let next = if key == original.key() {
+                    parts.to_vec()
+                } else {
+                    vec![key.clone()]
+                };
+                for key in next {
+                    if !keys.contains(&key) {
+                        keys.push(key);
+                    }
+                }
+            }
+            after.depends_on = keys;
+            let revised = dependent.revised(after, now);
+            let history = self.history(&dependent, &revised, actor, now, Some("split"));
+            let expected = dependent.record().version;
+            done.push(write.update(&revised, expected, &history).await?);
+        }
+        Ok(done)
     }
 
     pub(crate) fn history(

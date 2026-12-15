@@ -1,3 +1,5 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../support/fixtures';
 import { list, record } from '../support/json';
@@ -13,6 +15,10 @@ async function dispatcherMenu(page: Page, item: string): Promise<void> {
 
 test('a ticket is created, dispatched, reviewed and merged', async ({ page, daemon }) => {
   const seed = await seedProject(daemon, { repository: true });
+  // no estimate to wait for: the ticket starts at once
+  const estimator = join(daemon.work, 'no-estimates.json');
+  await writeFile(estimator, JSON.stringify({ estimator: { enabled: false } }));
+  await daemon.cli(['dispatcher', 'config', 'set', '--file', estimator]);
   await page.goto('/board');
 
   await page.getByRole('button', { name: 'New ticket' }).click();

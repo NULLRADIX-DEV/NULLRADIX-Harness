@@ -115,7 +115,7 @@ async fn renames_with_optimistic_concurrency() {
     fx.signalled();
     let renamed = fx
         .projects
-        .rename(project.id(), "Arches 2", project.version())
+        .update(project.id(), Some("Arches 2"), None, project.version())
         .await
         .unwrap();
     assert_eq!(renamed.name().as_str(), "Arches 2");
@@ -125,14 +125,14 @@ async fn renames_with_optimistic_concurrency() {
 
     let stale = fx
         .projects
-        .rename(project.id(), "Arches 3", project.version())
+        .update(project.id(), Some("Arches 3"), None, project.version())
         .await
         .unwrap_err();
     assert_eq!(stale.code(), "version-conflict");
 
     let missing = fx
         .projects
-        .rename(unknown(), "Nope", Version::INITIAL)
+        .update(unknown(), Some("Nope"), None, Version::INITIAL)
         .await
         .unwrap_err();
     assert_eq!(missing.code(), "project-not-found");
@@ -147,12 +147,44 @@ async fn renaming_to_the_same_name_changes_nothing() {
     fx.signalled();
     let same = fx
         .projects
-        .rename(project.id(), " Arches ", project.version())
+        .update(project.id(), Some(" Arches "), None, project.version())
         .await
         .unwrap();
     assert_eq!(same, project);
     assert_eq!(fx.ops().await, vec![ChangeOp::Insert]);
     assert_eq!(fx.signalled(), None);
+}
+
+#[tokio::test]
+async fn the_estimate_switch_changes_with_the_name_in_one_version() {
+    let mut fx = fixture().await;
+    let project = fx.projects.create("ARC", "Arches").await.unwrap();
+    assert!(project.estimate_confirm());
+    fx.signalled();
+    let off = fx
+        .projects
+        .update(project.id(), None, Some(false), project.version())
+        .await
+        .unwrap();
+    assert!(!off.estimate_confirm());
+    assert_eq!(off.version(), Version::from_stored(2));
+    assert_eq!(fx.signalled(), Some(2));
+    let both = fx
+        .projects
+        .update(project.id(), Some("Arches 2"), Some(true), off.version())
+        .await
+        .unwrap();
+    assert!(both.estimate_confirm());
+    assert_eq!(both.name().as_str(), "Arches 2");
+    assert_eq!(both.version(), Version::from_stored(3));
+    assert_eq!(fx.projects.get(project.id()).await.unwrap(), both);
+    // the same switch changes nothing
+    let same = fx
+        .projects
+        .update(project.id(), None, Some(true), both.version())
+        .await
+        .unwrap();
+    assert_eq!(same, both);
 }
 
 #[tokio::test]
@@ -185,7 +217,7 @@ async fn deletes_with_optimistic_concurrency() {
     );
     let after_delete = fx
         .projects
-        .rename(project.id(), "Ghost", project.version())
+        .update(project.id(), Some("Ghost"), None, project.version())
         .await
         .unwrap_err();
     assert_eq!(after_delete.code(), "project-not-found");
