@@ -9,6 +9,7 @@ export type Account = components['schemas']['AccountDto'];
 export type AccountList = components['schemas']['AccountList'];
 export type CreateAccountInput = components['schemas']['CreateAccount'];
 export type UpdateAccountInput = components['schemas']['UpdateAccount'];
+export type AccountKind = components['schemas']['AccountKindDto'];
 
 export const accountKeys = {
   all: ['accounts'] as const,
@@ -159,11 +160,11 @@ export type LoginStatus = components['schemas']['LoginDto'];
 export function useStartLogin() {
   const invalidate = useInvalidate(accountKeys.all);
   return useMutation({
-    mutationFn: async ({ id, email }: { id: string; email?: string }) =>
+    mutationFn: async ({ id, email, device }: { id: string; email?: string; device?: boolean }) =>
       unwrap(
         await api.POST('/api/v1/accounts/{accountId}/login', {
           params: { path: { accountId: id } },
-          body: email ? { email } : {},
+          body: { ...(email ? { email } : {}), ...(device ? { device: true } : {}) },
         }),
       ),
     onSettled: invalidate,

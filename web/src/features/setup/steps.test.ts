@@ -47,7 +47,7 @@ describe('setupSteps', () => {
       'theme',
     ]);
     expect(steps.map((each) => each.title)).toEqual([
-      'Connect a Claude account',
+      'Connect an account',
       'Install the Claude plugin',
       'Create a project and a board',
       'Link a repository',
@@ -69,8 +69,22 @@ describe('setupSteps', () => {
         step('account', { accounts: withAccounts(claudeAccount({ enabled: false })) }).state,
       ).toBe('open');
       expect(
-        step('account', { accounts: withAccounts(claudeAccount({ kind: 'codex' })) }).state,
+        step('account', { accounts: withAccounts(claudeAccount({ kind: 'openrouter' })) }).state,
       ).toBe('open');
+    });
+
+    it('counts an enabled Codex account and waits for its login like a Claude one', () => {
+      const accounts = withAccounts(claudeAccount({ kind: 'codex' }));
+      const off = loaded({ enabled: false, items: [] });
+      expect(step('account', { accounts, usage: off }).state).toBe('done');
+      const out = loaded({ enabled: true, items: [loginOf(false)] });
+      const info = step('account', { accounts, usage: out });
+      expect(info.state).toBe('open');
+      expect(info.detail).toBe('No account is logged in yet.');
+      expect(
+        step('account', { accounts, usage: loaded({ enabled: true, items: [loginOf(true)] }) })
+          .state,
+      ).toBe('done');
     });
 
     it('is done with an enabled Claude account while the usage is off', () => {

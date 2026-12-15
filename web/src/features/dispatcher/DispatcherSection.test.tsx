@@ -16,7 +16,7 @@ interface Saved {
   config: DispatcherConfig;
 }
 
-const account = (slug: string, name: string, enabled = true) => ({
+const account = (slug: string, name: string, enabled = true, kind = 'claude') => ({
   id: `0190a0b0-0000-7000-8000-00000000000${slug.length.toString()}`,
   slug,
   name,
@@ -25,7 +25,7 @@ const account = (slug: string, name: string, enabled = true) => ({
   fallback: false,
   limitFiveHour: null,
   limitWeek: null,
-  kind: 'claude',
+  kind,
   hasRunToken: false,
   createdAt: 1,
   updatedAt: 1,
@@ -1035,5 +1035,335 @@ describe('DispatcherSection', () => {
     fakeApi({ 'GET /api/v1/dispatcher/config': () => problem(500, 'internal', 'boom') });
     renderApp('/settings#dispatcher');
     expect(await screen.findByText('Could not load the dispatcher settings.')).toBeInTheDocument();
+  });
+});
+
+describe('DispatcherSection agents', () => {
+  const ACCOUNTS = [account('default', 'Default'), account('gpt', 'GPT', true, 'codex')];
+
+  // the names of the options a select or list offers right now
+  async function optionList(): Promise<string[]> {
+    const options = await screen.findAllByRole('option');
+    return options.map((option) => option.textContent);
+  }
+
+  async function profileDialog(opener = 'Edit profile 1') {
+    const form = await open('profiles');
+    await within(form).findByRole('listitem', { name: 'profile 1' });
+    await userEvent.click(within(form).getByRole('button', { name: opener }));
+    return { form, dialog: within(screen.getByRole('dialog')) };
+  }
+
+  it('offers the models and efforts of the agent of the profile', async () => {
+    const { api } = dispatcherServer(configView(), { accounts: ACCOUNTS });
+    for (const [route, handler] of Object.entries(knownValueRoutes())) api.set(route, handler);
+    const { dialog } = await profileDialog('Edit profile 3');
+    expect(await offered(screen.getByRole('dialog'), 'Model')).toEqual(EVERYWHERE.models);
+    await userEvent.click(dialog.getByLabelText('Effort'));
+    expect(await optionList()).toEqual(['Default', 'low', 'medium', 'high', 'xhigh', 'max']);
+    await userEvent.keyboard('{Escape}');
+
+    await choose(dialog.getByLabelText('Agent'), 'Codex');
+    // the Claude model and the level Codex lacks are dropped with the agent
+    expect(combobox(screen.getByRole('dialog'), 'Model').value).toBe('');
+    await userEvent.click(combobox(screen.getByRole('dialog'), 'Model'));
+    expect(screen.queryByRole('option', { name: 'sonnet' })).not.toBeInTheDocument();
+    await userEvent.click(dialog.getByLabelText('Effort'));
+    expect(await optionList()).toEqual(['Default', 'low', 'medium', 'high', 'xhigh']);
+    expect(dialog.getByLabelText('Effort')).toHaveTextContent('Default');
+  });
+
+  it('sends the agent, the typed Codex model and the fallback', async () => {
+    const server = dispatcherServer(configView(), { accounts: ACCOUNTS });
+    const { form, dialog } = await profileDialog('Edit profile 3');
+    await choose(dialog.getByLabelText('Agent'), 'Codex');
+    await userEvent.type(combobox(screen.getByRole('dialog'), 'Model'), 'gpt-5.5');
+    await choose(dialog.getByLabelText('Fallback profile'), 'small');
+    await userEvent.click(dialog.getByRole('button', { name: 'Apply' }));
+    await save(form);
+    await waitFor(() => {
+      expect(server.saves).toHaveLength(1);
+    });
+    expect(server.saves[0]?.config.profiles[2]).toMatchObject({
+      name: 'large',
+      agent: 'codex',
+      model: 'gpt-5.5',
+      fallback: 'small',
+    });
+  });
+
+  it('lists the accounts of the agent only and drops the ticked ones of the other', async () => {
+    dispatcherServer(configView(), { accounts: ACCOUNTS });
+    const { dialog } = await profileDialog();
+    const picker = dialog.getByRole('group', { name: 'Accounts' });
+    await userEvent.click(within(picker).getByText('any'));
+    expect(within(picker).getByLabelText('Accounts: Default')).toBeInTheDocument();
+    expect(within(picker).queryByLabelText('Accounts: GPT')).not.toBeInTheDocument();
+    await userEvent.click(within(picker).getByLabelText('Accounts: Default'));
+    expect(picker.querySelector('summary')).toHaveTextContent('Default');
+
+    await choose(dialog.getByLabelText('Agent'), 'Codex');
+    const codexPicker = dialog.getByRole('group', { name: 'Accounts' });
+    expect(within(codexPicker).getByText('any')).toBeInTheDocument();
+    await userEvent.click(within(codexPicker).getByText('any'));
+    expect(within(codexPicker).getByLabelText('Accounts: GPT')).toBeInTheDocument();
+    expect(within(codexPicker).queryByLabelText('Accounts: Default')).not.toBeInTheDocument();
+  });
+
+  it('lists the accounts of the agent of the profile in a rule', async () => {
+    const config = defaultConfig();
+    const first = config.profiles[0];
+    if (!first) throw new Error('the fixture has profiles');
+    first.agent = 'codex';
+    dispatcherServer(configView(config), { accounts: ACCOUNTS });
+    const form = await open('profiles');
+    await within(form).findByRole('listitem', { name: 'rule 1' });
+    await userEvent.click(within(form).getByRole('button', { name: 'Edit rule 1' }));
+    const picker = within(screen.getByRole('dialog')).getByRole('group', { name: 'Accounts' });
+    await userEvent.click(within(picker).getByText('as profile'));
+    expect(within(picker).getByLabelText('Accounts: GPT')).toBeInTheDocument();
+    expect(within(picker).queryByLabelText('Accounts: Default')).not.toBeInTheDocument();
+  });
+
+  it('leaves the profile itself out of its fallback choices', async () => {
+    dispatcherServer(configView(), { accounts: ACCOUNTS });
+    const { dialog } = await profileDialog('Edit profile 2');
+    await userEvent.click(dialog.getByLabelText('Fallback profile'));
+    expect(await optionList()).toEqual(['None', 'small', 'large']);
+  });
+
+  it('leaves out the profiles that have a fallback of their own', async () => {
+    const config = defaultConfig();
+    const [small] = config.profiles;
+    if (!small) throw new Error('the fixture has profiles');
+    small.fallback = 'large';
+    dispatcherServer(configView(config), { accounts: ACCOUNTS });
+    const { dialog } = await profileDialog('Edit profile 2');
+    await userEvent.click(dialog.getByLabelText('Fallback profile'));
+    expect(await optionList()).toEqual(['None', 'large']);
+  });
+
+  it('marks the codex arguments for a refused argument of the list', async () => {
+    const server = dispatcherServer();
+    const form = await open('claude');
+    await userEvent.type(textbox(form, 'Codex extra arguments (one per line)'), '--a{Enter}--b');
+    server.refuseNext(() =>
+      invalid({
+        type: 'about:blank',
+        title: 'Unprocessable Entity',
+        status: 422,
+        code: 'dispatcher-config-invalid',
+        detail: 'the dispatcher configuration has invalid fields',
+        errors: [{ field: 'codex.extraArgs[1]', message: 'is longer than 512 characters' }],
+      }),
+    );
+    await save(form);
+    const args = textbox(form, 'Codex extra arguments (one per line)');
+    expect(await within(form).findByText('is longer than 512 characters')).toBeInTheDocument();
+    expect(args).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  describe('the accounts of a rule follow the agent of its profile', () => {
+    function ruleOnSmall() {
+      const config = defaultConfig();
+      const rule = config.rules[0];
+      if (!rule) throw new Error('the fixture has rules');
+      rule.accounts = ['default'];
+      return dispatcherServer(configView(config), { accounts: ACCOUNTS });
+    }
+
+    it('drops the accounts of the other kind when the agent of the profile changes', async () => {
+      const server = ruleOnSmall();
+      const { form, dialog } = await profileDialog('Edit profile 1');
+      await choose(dialog.getByLabelText('Agent'), 'Codex');
+      await userEvent.click(dialog.getByRole('button', { name: 'Apply' }));
+      await save(form);
+      await waitFor(() => {
+        expect(server.saves).toHaveLength(1);
+      });
+      expect(server.saves[0]?.config.rules[0]).toMatchObject({ profile: 'small', accounts: [] });
+      expect(server.saves[0]?.config.rules[1]?.accounts).toEqual([]);
+    });
+
+    it('drops the accounts of the other kind when the rule takes another profile', async () => {
+      const config = defaultConfig();
+      const [, medium] = config.profiles;
+      if (!medium) throw new Error('the fixture has profiles');
+      medium.agent = 'codex';
+      const rule = config.rules[0];
+      if (!rule) throw new Error('the fixture has rules');
+      rule.accounts = ['default'];
+      const server = dispatcherServer(configView(config), { accounts: ACCOUNTS });
+      const form = await open('profiles');
+      await within(form).findByRole('listitem', { name: 'rule 1' });
+      await userEvent.click(within(form).getByRole('button', { name: 'Edit rule 1' }));
+      const dialog = within(screen.getByRole('dialog'));
+      expect(dialog.getByRole('group', { name: 'Accounts' })).toHaveTextContent('Default');
+      await choose(dialog.getByLabelText('Profile'), 'medium');
+      expect(dialog.getByRole('group', { name: 'Accounts' })).toHaveTextContent('as profile');
+      await userEvent.click(dialog.getByRole('button', { name: 'Apply' }));
+      await save(form);
+      await waitFor(() => {
+        expect(server.saves).toHaveLength(1);
+      });
+      expect(server.saves[0]?.config.rules[0]).toMatchObject({ profile: 'medium', accounts: [] });
+    });
+  });
+
+  it('shows the profile that is missing as it is', async () => {
+    const config = defaultConfig();
+    const last = config.profiles[2];
+    if (!last) throw new Error('the fixture has profiles');
+    last.fallback = 'gone';
+    dispatcherServer(configView(config), { accounts: ACCOUNTS });
+    const { dialog } = await profileDialog('Edit profile 3');
+    expect(dialog.getByLabelText('Fallback profile')).toHaveTextContent('(missing: gone)');
+  });
+
+  it('maps a refused agent or fallback to the row of its profile', async () => {
+    const server = dispatcherServer(configView(), { accounts: ACCOUNTS });
+    const form = await open('profiles');
+    await editRow(form, 'Edit profile 2', { Turns: '55' });
+    server.refuseNext(() =>
+      invalid({
+        type: 'about:blank',
+        title: 'Unprocessable Entity',
+        status: 422,
+        code: 'dispatcher-config-invalid',
+        detail: 'the dispatcher configuration has invalid fields',
+        errors: [
+          { field: 'profiles[1].agent', message: 'no Codex account is set up' },
+          { field: 'profiles[2].fallback', message: 'cannot be the profile itself' },
+        ],
+      }),
+    );
+    await save(form);
+    const second = within(await within(form).findByRole('listitem', { name: 'profile 2' }));
+    expect(await second.findByText('agent: no Codex account is set up')).toBeInTheDocument();
+    const third = within(within(form).getByRole('listitem', { name: 'profile 3' }));
+    expect(third.getByText('fallback: cannot be the profile itself')).toBeInTheDocument();
+    expect(second.queryByText(/cannot be the profile itself/)).not.toBeInTheDocument();
+  });
+
+  describe('the Codex settings', () => {
+    const stepUp = () =>
+      new Response(
+        JSON.stringify({
+          type: 'about:blank',
+          title: 'Forbidden',
+          status: 403,
+          code: 'step-up-required',
+          detail: 'needs a confirmation',
+          errors: [
+            { field: 'codex.command', message: 'confirm with `nullradix confirm`' },
+            { field: 'codex.extraArgs', message: 'confirm with `nullradix confirm`' },
+          ],
+        }),
+        { status: 403, headers: { 'content-type': 'application/problem+json' } },
+      );
+
+    it('shows the block next to the Claude call and keeps its values through a save', async () => {
+      const server = dispatcherServer();
+      const form = await open('claude');
+      expect(textbox(form, 'Claude command')).toBeInTheDocument();
+      expect(textbox(form, 'Codex command')).toHaveValue('codex');
+      expect(textbox(form, 'Codex model')).toHaveValue('default');
+      expect(textbox(form, 'Codex extra arguments (one per line)')).toHaveValue('');
+
+      await userEvent.clear(textbox(form, 'Codex command'));
+      await userEvent.type(textbox(form, 'Codex command'), '/opt/codex');
+      await userEvent.clear(textbox(form, 'Codex model'));
+      await userEvent.type(textbox(form, 'Codex model'), 'gpt-5.5');
+      await userEvent.type(
+        textbox(form, 'Codex extra arguments (one per line)'),
+        '--search{Enter}-c x=1{Enter}',
+      );
+      await choose(within(form).getByLabelText('Codex effort'), 'xhigh');
+      await save(form);
+      await waitFor(() => {
+        expect(server.saves).toHaveLength(1);
+      });
+      expect(server.saves[0]?.config.codex).toEqual({
+        command: '/opt/codex',
+        model: 'gpt-5.5',
+        effort: 'xhigh',
+        extraArgs: ['--search', '-c x=1'],
+      });
+      // what the daemon stored comes back into the fields
+      await waitFor(() => {
+        expect(textbox(form, 'Codex command')).toHaveValue('/opt/codex');
+      });
+      expect(textbox(form, 'Codex extra arguments (one per line)')).toHaveValue('--search\n-c x=1');
+    });
+
+    it('offers no max effort for Codex', async () => {
+      dispatcherServer();
+      const form = await open('claude');
+      await userEvent.click(within(form).getByLabelText('Codex effort'));
+      expect(await optionList()).toEqual(['Default', 'low', 'medium', 'high', 'xhigh']);
+    });
+
+    it('asks for the confirmation of the command like the Claude command', async () => {
+      const server = dispatcherServer();
+      const form = await open('claude');
+      const command = textbox(form, 'Codex command');
+      await userEvent.clear(command);
+      await userEvent.type(command, '/opt/codex');
+      await userEvent.type(textbox(form, 'Codex extra arguments (one per line)'), '--search');
+      server.refuseNext(stepUp);
+      await save(form);
+
+      expect(await within(form).findAllByText(/nullradix confirm/)).toHaveLength(2 + 1);
+      expect(command).toHaveAttribute('aria-invalid', 'true');
+      expect(command.closest('.setting-row')).toHaveTextContent('confirm with `nullradix confirm`');
+      const args = textbox(form, 'Codex extra arguments (one per line)');
+      expect(args.closest('.setting-row')).toHaveTextContent('confirm with `nullradix confirm`');
+      expect(
+        within(form).getByText(/The fields that run commands are marked\./),
+      ).toBeInTheDocument();
+      expect(command).toHaveValue('/opt/codex');
+    });
+
+    it('shows a refused Codex command on its own field', async () => {
+      const server = dispatcherServer();
+      const form = await open('claude');
+      await userEvent.type(textbox(form, 'Codex command'), 'x');
+      server.refuseNext(() =>
+        invalid({
+          type: 'about:blank',
+          title: 'Unprocessable Entity',
+          status: 422,
+          code: 'dispatcher-config-invalid',
+          detail: 'the dispatcher configuration has invalid fields',
+          errors: [{ field: 'codex.command', message: 'must not be empty or contain a newline' }],
+        }),
+      );
+      await save(form);
+      const command = textbox(form, 'Codex command');
+      expect(
+        await within(form).findByText('must not be empty or contain a newline'),
+      ).toBeInTheDocument();
+      expect(command).toHaveAttribute('aria-invalid', 'true');
+      expect(command.closest('.setting-row')).toHaveTextContent('must not be empty');
+      expect(textbox(form, 'Claude command')).not.toHaveAttribute('aria-invalid', 'true');
+    });
+  });
+
+  it('shows the agent and the fallback of a profile in its row', async () => {
+    const config = defaultConfig();
+    const [small, medium] = config.profiles;
+    if (!small || !medium) throw new Error('the fixture has profiles');
+    medium.agent = 'codex';
+    medium.fallback = 'small';
+    dispatcherServer(configView(config), { accounts: ACCOUNTS });
+    const form = await open('profiles');
+    const first = within(await within(form).findByRole('listitem', { name: 'profile 1' }));
+    expect(first.getByText('Claude')).toBeInTheDocument();
+    expect(first.queryByText(/^fallback:/)).not.toBeInTheDocument();
+    const second = within(within(form).getByRole('listitem', { name: 'profile 2' }));
+    expect(second.getByText('Codex')).toBeInTheDocument();
+    expect(second.getByText('fallback: small')).toBeInTheDocument();
+    // the cells of the table keep their order and text
+    expect(cells(form, 'profile 2')[0]).toBe('medium');
   });
 });

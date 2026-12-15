@@ -8,6 +8,7 @@ import {
   addSetupStep,
   changeProfile,
   checkForm,
+  effortLevels,
   folderProblem,
   moveCheckStep,
   moveLadderStep,
@@ -17,6 +18,7 @@ import {
   removeProfile,
   toConfig,
   toForm,
+  withAgent,
   type DispatcherForm,
 } from './configForm';
 
@@ -449,6 +451,28 @@ describe('project checks', () => {
       'checks[0].cwd': 'The folder must not leave the worktree.',
       'checks[0].timeoutMinutes': 'Enter a whole number from 1 to 240.',
       'checks[1].timeoutMinutes': 'Enter a whole number from 1 to 240.',
+    });
+  });
+});
+
+describe('the agent of a profile', () => {
+  it('gives Codex every level but max', () => {
+    expect(effortLevels('claude')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(effortLevels('codex')).toEqual(['low', 'medium', 'high', 'xhigh']);
+  });
+
+  it('drops the model, a level and the accounts the new agent cannot use', () => {
+    const kinds = new Map([
+      ['max', 'claude'],
+      ['gpt', 'codex'],
+    ]);
+    const fields = { model: 'opus', effort: 'max', accounts: ['max', 'gpt', 'gone'] };
+    expect(withAgent(fields, 'codex', kinds)).toEqual({ model: '', effort: '', accounts: ['gpt'] });
+    expect(withAgent({ ...fields, effort: 'high' }, 'codex', kinds).effort).toBe('high');
+    expect(withAgent(fields, 'claude', kinds)).toEqual({
+      model: '',
+      effort: 'max',
+      accounts: ['max'],
     });
   });
 });

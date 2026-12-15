@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { FakeEventSource } from '../../test/eventSource';
 import { fakeApi, json, problem, type Handler } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
+import { choose } from '../../test/select';
 import {
+  CODEX_LOGIN_BUSY_MESSAGE,
   CONFLICT_MESSAGE,
   LIMIT_MESSAGE,
   LOCKED_CAUSE,
@@ -1013,5 +1015,228 @@ describe('AccountsSection login', () => {
         'Only the person in the app can reset the secrets.',
       );
     });
+  });
+});
+
+const CODEX_ID = '0190a0b0-0000-7000-8000-000000000003';
+
+function codexAccount(overrides: Partial<Account> = {}): Account {
+  return account({
+    id: CODEX_ID,
+    slug: 'gpt',
+    name: 'GPT',
+    kind: 'codex',
+    configDir: `${ACCOUNTS_DIR}/gpt`,
+    ...overrides,
+  });
+}
+
+function codexStatus(overrides: Partial<AccountStatus> = {}): AccountStatus {
+  return status({
+    accountId: CODEX_ID,
+    slug: 'gpt',
+    email: 'gpt@example.com',
+    ...overrides,
+  });
+}
+
+const CODEX_LOGIN = `/api/v1/accounts/${CODEX_ID}/login`;
+
+describe('AccountsSection codex', () => {
+  it('sends the kind when it adds a Codex account', async () => {
+    const { api } = accountsServer([defaultAccount()]);
+    renderApp('/settings#accounts');
+    await row('Default');
+    const form = await newAccount();
+    await choose(form.getByRole('combobox', { name: 'Account type' }), 'ChatGPT (Codex)');
+    expect(form.queryByRole('textbox', { name: 'Email' })).not.toBeInTheDocument();
+    expect(form.getByRole('button', { name: 'Add and log in with ChatGPT' })).toBeInTheDocument();
+    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'Work');
+    await userEvent.click(form.getByRole('button', { name: 'Add account' }));
+    await waitFor(() => {
+      expect(api.requests('POST /api/v1/accounts')).toHaveLength(1);
+    });
+    const [request] = api.requests('POST /api/v1/accounts');
+    expect(await request?.clone().json()).toEqual({ name: 'Work', kind: 'codex' });
+  });
+
+  it('adds a Codex account and logs it in, with a device code on request', async () => {
+    const { api } = accountsServer([defaultAccount()]);
+    api.set('POST /api/v1/accounts/login', () =>
+      json(202, {
+        account: codexAccount(),
+        login: { state: 'running', startedAt: 1, url: null, output: '' },
+      }),
+    );
+    renderApp('/settings#accounts');
+    await row('Default');
+    const form = await newAccount();
+    await choose(form.getByRole('combobox', { name: 'Account type' }), 'ChatGPT (Codex)');
+    await userEvent.click(form.getByRole('checkbox', { name: 'Log in with a device code' }));
+    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'GPT');
+    await userEvent.click(form.getByRole('button', { name: 'Add and log in with ChatGPT' }));
+    await waitFor(() => {
+      expect(api.requests('POST /api/v1/accounts/login')).toHaveLength(1);
+    });
+    const [request] = api.requests('POST /api/v1/accounts/login');
+    expect(await request?.clone().json()).toEqual({ kind: 'codex', name: 'GPT', device: true });
+    expect(screen.queryByRole('dialog', { name: 'New account' })).not.toBeInTheDocument();
+  });
+
+  it('shows the device code and the login page, and asks for no code', async () => {
+    const { api } = accountsServer([defaultAccount(), codexAccount()]);
+    api.set('GET /api/v1/accounts/usage', () =>
+      json(200, {
+        enabled: true,
+        items: [
+          codexStatus({
+            loggedIn: false,
+            login: {
+              state: 'running',
+              startedAt: 1,
+              url: 'https://auth.openai.com/codex/device',
+              deviceCode: 'ABCD-1234',
+              output: '',
+            },
+          }),
+        ],
+      }),
+    );
+    renderApp('/settings#accounts');
+    const gpt = await row('GPT');
+    const box = within(await gpt.findByRole('group', { name: 'Login of GPT' }));
+    expect(box.getByText('ABCD-1234')).toBeInTheDocument();
+    expect(box.getByRole('link', { name: 'Open the login page' })).toHaveAttribute(
+      'href',
+      'https://auth.openai.com/codex/device',
+    );
+    expect(box.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(box.queryByRole('button', { name: 'Send code' })).not.toBeInTheDocument();
+    expect(box.getByRole('button', { name: 'Cancel login' })).toBeInTheDocument();
+  });
+
+  it('shows the login page of a browser login without a code', async () => {
+    const { api } = accountsServer([defaultAccount(), codexAccount()]);
+    api.set('GET /api/v1/accounts/usage', () =>
+      json(200, {
+        enabled: true,
+        items: [
+          codexStatus({
+            loggedIn: false,
+            login: {
+              state: 'running',
+              startedAt: 1,
+              url: 'https://auth.openai.com/oauth/authorize?x=1',
+              output: '',
+            },
+          }),
+        ],
+      }),
+    );
+    renderApp('/settings#accounts');
+    const box = within(await (await row('GPT')).findByRole('group', { name: 'Login of GPT' }));
+    expect(box.getByText(/The login ends by itself/)).toBeInTheDocument();
+    expect(box.getByRole('link', { name: 'Open the login page' })).toBeInTheDocument();
+    expect(box.queryByRole('textbox')).not.toBeInTheDocument();
+  });
+
+  it('starts a Codex login with a device code only when asked', async () => {
+    const { api } = accountsServer([defaultAccount(), codexAccount()]);
+    api.set(`POST ${CODEX_LOGIN}`, () =>
+      json(202, { state: 'running', startedAt: 1, url: null, output: '' }),
+    );
+    renderApp('/settings#accounts');
+    const gpt = await row('GPT');
+    await userEvent.click(await gpt.findByRole('button', { name: 'Log in GPT with ChatGPT' }));
+    await waitFor(() => {
+      expect(api.requests(`POST ${CODEX_LOGIN}`)).toHaveLength(1);
+    });
+    await userEvent.click(gpt.getByRole('checkbox', { name: 'Log in GPT with a device code' }));
+    await userEvent.click(gpt.getByRole('button', { name: 'Log in GPT with ChatGPT' }));
+    await waitFor(() => {
+      expect(api.requests(`POST ${CODEX_LOGIN}`)).toHaveLength(2);
+    });
+    const bodies = await Promise.all(
+      api.requests(`POST ${CODEX_LOGIN}`).map((request) => request.clone().json()),
+    );
+    expect(bodies).toEqual([{}, { device: true }]);
+  });
+
+  it('offers no login for an OpenRouter account', async () => {
+    accountsServer([
+      defaultAccount(),
+      codexAccount({ slug: 'router', name: 'Router', kind: 'openrouter' }),
+    ]);
+    renderApp('/settings#accounts');
+    const router = await row('Router');
+    expect(router.queryByRole('button', { name: /^Log in Router/ })).not.toBeInTheDocument();
+    expect(router.queryByRole('checkbox', { name: /device code/ })).not.toBeInTheDocument();
+  });
+
+  it('leaves the device code switch off for a paused Codex account', async () => {
+    accountsServer([defaultAccount(), codexAccount({ enabled: false })]);
+    renderApp('/settings#accounts');
+    const gpt = await row('GPT');
+    expect(gpt.getByRole('checkbox', { name: 'Log in GPT with a device code' })).toBeDisabled();
+  });
+
+  it('says another Codex login runs, on the add form and on the login button', async () => {
+    const { api } = accountsServer([defaultAccount(), codexAccount()]);
+    api.set('POST /api/v1/accounts/login', () =>
+      problem(409, 'codex-login-busy', 'another Codex login is running'),
+    );
+    api.set(`POST ${CODEX_LOGIN}`, () =>
+      problem(409, 'codex-login-busy', 'another Codex login is running'),
+    );
+    renderApp('/settings#accounts');
+    const gpt = await row('GPT');
+    await userEvent.click(await gpt.findByRole('button', { name: 'Log in GPT with ChatGPT' }));
+    expect(await gpt.findByRole('alert')).toHaveTextContent(CODEX_LOGIN_BUSY_MESSAGE);
+
+    const form = await newAccount();
+    await choose(form.getByRole('combobox', { name: 'Account type' }), 'ChatGPT (Codex)');
+    await userEvent.click(form.getByRole('button', { name: 'Add and log in with ChatGPT' }));
+    expect(await form.findByRole('alert')).toHaveTextContent(CODEX_LOGIN_BUSY_MESSAGE);
+    expect(screen.getByRole('dialog', { name: 'New account' })).toBeInTheDocument();
+  });
+
+  it('says there is no data yet for an account without limits, and shows its kind', async () => {
+    const { api } = accountsServer([defaultAccount(), codexAccount()]);
+    api.set('GET /api/v1/accounts/usage', () =>
+      json(200, {
+        enabled: true,
+        items: [
+          noNumbers('no-data', {
+            accountId: CODEX_ID,
+            slug: 'gpt',
+            email: 'gpt@example.com',
+          }),
+        ],
+      }),
+    );
+    renderApp('/settings#accounts');
+    const gpt = await row('GPT');
+    expect(await gpt.findByText(REASONS['no-data'])).toBeInTheDocument();
+    expect(REASONS['no-data']).toMatch(/^No data yet/);
+    expect(gpt.getByText('Codex')).toBeInTheDocument();
+    expect(gpt.getByText('logged in')).toBeInTheDocument();
+    // Codex keeps its own login: no run token to set
+    expect(gpt.queryByText('Run token')).not.toBeInTheDocument();
+    const claude = await row('Default');
+    expect(claude.getByText('Claude')).toBeInTheDocument();
+  });
+
+  it('says to log in with ChatGPT when a Codex account has no login', async () => {
+    const { api } = accountsServer([defaultAccount(), codexAccount()]);
+    api.set('GET /api/v1/accounts/usage', () =>
+      json(200, {
+        enabled: true,
+        items: [noNumbers('no-login', { accountId: CODEX_ID, slug: 'gpt', loggedIn: false })],
+      }),
+    );
+    renderApp('/settings#accounts');
+    const gpt = await row('GPT');
+    expect(await gpt.findByText('Log in with ChatGPT to see usage.')).toBeInTheDocument();
+    expect(gpt.getByText('not logged in')).toBeInTheDocument();
   });
 });

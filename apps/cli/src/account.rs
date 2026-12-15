@@ -4,11 +4,11 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 use nullradix_api::{
-    AccountDto, AccountStatusDto, CreateAccount, CreateAccountLogin, LoginCode, LoginDto,
-    LoginStateDto, SecretsCauseDto, SecretsHealth, StartLogin, UpdateAccount, UsageReasonDto,
-    UsageWindowDto,
+    AccountDto, AccountKindDto, AccountStatusDto, CreateAccount, CreateAccountLogin, LoginCode,
+    LoginDto, LoginStateDto, SecretsCauseDto, SecretsHealth, StartLogin, UpdateAccount,
+    UsageReasonDto, UsageWindowDto,
 };
 use nullradix_client::{Client, ClientError};
 
@@ -17,7 +17,7 @@ const LOGIN_POLL: Duration = Duration::from_secs(1);
 
 #[derive(Subcommand)]
 pub(crate) enum AccountCommand {
-    /// List the Claude accounts runs are spread over
+    /// List the accounts runs are spread over
     List {
         /// Print JSON instead of a table
         #[arg(long)]
@@ -32,27 +32,18 @@ pub(crate) enum AccountCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Add an account with its own Claude folder, or take over an existing one
-    Add {
-        /// Display name; the account id is made from it
-        name: String,
-        /// Existing Claude folder to take over, such as ~/.mcacc/work
-        #[arg(long)]
-        dir: Option<String>,
-        /// Log the account in with Claude right away
-        #[arg(long, conflicts_with = "dir")]
-        login: bool,
-        /// Email the login page of the browser starts with
-        #[arg(long, requires = "login")]
-        email: Option<String>,
-    },
-    /// Log an account in with `claude auth login`; it opens the browser
+    /// Add an account with its own folder, or take over an existing one
+    Add(AddArgs),
+    /// Log an account in with `claude auth login` or `codex login`; it opens the browser
     Login {
         /// Account id, as `nullradix account list` shows it
         account: String,
-        /// Email the login page of the browser starts with
+        /// Email the login page of the browser starts with; Claude only
         #[arg(long)]
         email: Option<String>,
+        /// Log in with a code typed on the login page instead of a local callback; Codex only
+        #[arg(long)]
+        device: bool,
         /// Start the login and return, without following it
         #[arg(long)]
         no_wait: bool,
@@ -99,6 +90,43 @@ pub(crate) enum TokenCommand {
         /// Account id, as `nullradix account list` shows it
         account: String,
     },
+}
+
+/// The providers an account is added for; `OpenRouter` accounts have no folder to log in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum KindArg {
+    Claude,
+    Codex,
+}
+
+impl KindArg {
+    const fn dto(self) -> AccountKindDto {
+        match self {
+            Self::Claude => AccountKindDto::Claude,
+            Self::Codex => AccountKindDto::Codex,
+        }
+    }
+}
+
+#[derive(Args)]
+pub(crate) struct AddArgs {
+    /// Display name; the account id is made from it
+    name: String,
+    /// Which CLI the account logs in to
+    #[arg(long, value_enum, default_value = "claude")]
+    kind: KindArg,
+    /// Existing folder to take over, such as ~/.mcacc/work or ~/.codex
+    #[arg(long)]
+    dir: Option<String>,
+    /// Log the account in right away
+    #[arg(long, conflicts_with = "dir")]
+    login: bool,
+    /// Email the login page of the browser starts with; Claude only
+    #[arg(long, requires = "login")]
+    email: Option<String>,
+    /// Log in with a code typed on the login page instead of a local callback; Codex only
+    #[arg(long, requires = "login")]
+    device: bool,
 }
 
 #[derive(Args)]
@@ -152,25 +180,16 @@ impl LimitArg {
 pub(crate) fn run(command: AccountCommand, client: &Client) -> anyhow::Result<ExitCode> {
     match command {
         AccountCommand::List { json } => list(client, json)?,
-        AccountCommand::Add {
-            name,
-            dir,
-            login,
-            email,
-        } => add(client, name, dir, login, email)?,
+        AccountCommand::Add(args) => add(client, args)?,
         AccountCommand::Login {
             account,
             email,
+            device,
             no_wait,
         } => {
             let found = find(client, &account)?;
-            let started = client.start_login(
-                found.id,
-                &StartLogin {
-                    email,
-                    device: false,
-                },
-            )?;
+            let request = login_request(found.kind, email, device)?;
+            let started = client.start_login(found.id, &request)?;
             println!("login started for {account}");
             if !no_wait {
                 follow_login(client, &found, started)?;
@@ -280,27 +299,44 @@ fn change(client: &Client, account: &AccountDto, update: &UpdateAccount) -> anyh
     Ok(())
 }
 
-fn add(
-    client: &Client,
-    name: String,
-    dir: Option<String>,
-    login: bool,
+/// What a login asks of the daemon; an email is for Claude and a device code for Codex.
+fn login_request(
+    kind: AccountKindDto,
     email: Option<String>,
-) -> anyhow::Result<()> {
-    if !login {
+    device: bool,
+) -> anyhow::Result<StartLogin> {
+    let codex = kind == AccountKindDto::Codex;
+    if codex && email.is_some() {
+        bail!("--email is for Claude accounts; the login page of Codex asks for the email itself");
+    }
+    if !codex && device {
+        bail!("--device is for Codex accounts; Claude shows a code on its login page instead");
+    }
+    Ok(StartLogin { email, device })
+}
+
+/// The kind a request names; a Claude account is the default and leaves it out.
+fn kind_of(kind: KindArg) -> Option<AccountKindDto> {
+    (kind != KindArg::Claude).then(|| kind.dto())
+}
+
+fn add(client: &Client, args: AddArgs) -> anyhow::Result<()> {
+    let kind = kind_of(args.kind);
+    if !args.login {
         let account = client.create_account(&CreateAccount {
-            name,
-            config_dir: dir,
-            kind: None,
+            name: args.name,
+            config_dir: args.dir,
+            kind,
         })?;
         println!("added {} ({})", account.slug, account.name);
         return Ok(());
     }
+    let request = login_request(args.kind.dto(), args.email, args.device)?;
     let started = client.create_account_login(&CreateAccountLogin {
-        name: Some(name),
-        email,
-        kind: None,
-        device: false,
+        name: Some(args.name),
+        email: request.email,
+        kind,
+        device: request.device,
     })?;
     println!("added {} ({})", started.account.slug, started.account.name);
     follow_login(client, &started.account, started.login)
@@ -329,7 +365,11 @@ fn follow_login(client: &Client, account: &AccountDto, first: LoginDto) -> anyho
     let mut login = first;
     loop {
         if let Some(url) = login.url.as_deref().filter(|_| !shown_url) {
-            eprintln!("If no browser opened, visit {url}");
+            if login.device_code.is_some() {
+                eprintln!("Open {url}");
+            } else {
+                eprintln!("If no browser opened, visit {url}");
+            }
             shown_url = true;
         }
         if let Some(code) = login.device_code.as_deref().filter(|_| !shown_code) {
@@ -372,8 +412,17 @@ fn usage(client: &Client, fresh: bool, json: bool) -> anyhow::Result<()> {
         println!("{}", serde_json::to_string_pretty(&items)?);
         return Ok(());
     }
+    let accounts = if items.is_empty() {
+        Vec::new()
+    } else {
+        client.list_accounts()?.items
+    };
     for status in &items {
-        println!("{}", describe_usage(status));
+        let kind = accounts
+            .iter()
+            .find(|account| account.id == status.account_id)
+            .map_or(AccountKindDto::Claude, |account| account.kind);
+        println!("{}", describe_usage(status, kind));
     }
     Ok(())
 }
@@ -392,10 +441,13 @@ fn window(name: &str, window: Option<UsageWindowDto>) -> String {
     }
 }
 
-const fn reason_text(reason: UsageReasonDto) -> &'static str {
+const fn reason_text(reason: UsageReasonDto, kind: AccountKindDto) -> &'static str {
+    let codex = matches!(kind, AccountKindDto::Codex);
     match reason {
+        UsageReasonDto::Off if codex => "the usage is switched off in the interface settings",
         UsageReasonDto::Off => "the Claude usage is switched off in the interface settings",
         UsageReasonDto::Disabled => "the account is disabled",
+        UsageReasonDto::NoLogin if codex => "no Codex login found in the account's folder",
         UsageReasonDto::NoLogin => "no Claude login found in the account's folder",
         UsageReasonDto::TokenExpired => "the login expired, log in again with Claude Code",
         UsageReasonDto::RequestFailed => "Anthropic did not answer",
@@ -405,7 +457,7 @@ const fn reason_text(reason: UsageReasonDto) -> &'static str {
 }
 
 /// One line per account: id, login, plan and the two limit windows, or why there are none.
-fn describe_usage(status: &AccountStatusDto) -> String {
+fn describe_usage(status: &AccountStatusDto, kind: AccountKindDto) -> String {
     let login = match (&status.email, status.logged_in) {
         (Some(email), _) => email.clone(),
         (None, Some(true)) => String::from("logged in"),
@@ -413,7 +465,7 @@ fn describe_usage(status: &AccountStatusDto) -> String {
         (None, None) => String::from("login not checked"),
     };
     let numbers = match status.usage.reason {
-        Some(reason) => format!("no limits: {}", reason_text(reason)),
+        Some(reason) => format!("no limits: {}", reason_text(reason, kind)),
         None => format!(
             "{}  {}",
             window("5h", status.usage.five_hour),
@@ -448,8 +500,14 @@ fn describe(account: &AccountDto) -> String {
             account.pause_reason.as_deref().unwrap_or("-")
         )
     });
+    // a Claude account is the usual one and needs no mark
+    let kind = match account.kind {
+        AccountKindDto::Claude => "",
+        AccountKindDto::Codex => "  codex",
+        AccountKindDto::Openrouter => "  openrouter",
+    };
     format!(
-        "{:<16} {:<20} {:<8} 5h {:<5} week {:<5} token {:<4} {}{pause}",
+        "{:<16} {:<20} {:<8} 5h {:<5} week {:<5} token {:<4} {}{kind}{pause}",
         account.slug,
         account.name,
         state,
@@ -666,13 +724,16 @@ mod tests {
 
     #[test]
     fn describes_usage_with_windows_or_the_reason_for_none() {
-        let line = describe_usage(&status(None));
+        let line = describe_usage(&status(None), AccountKindDto::Claude);
         assert!(line.starts_with("max "));
         assert!(line.contains("max@example.com"));
         assert!(line.contains("plan max"));
         assert!(line.contains("5h 42% (resets 2023-11-14T22:13:20.123Z)"));
         assert!(line.ends_with("week 7%"));
-        let none = describe_usage(&status(Some(UsageReasonDto::NoLogin)));
+        let none = describe_usage(
+            &status(Some(UsageReasonDto::NoLogin)),
+            AccountKindDto::Claude,
+        );
         assert!(none.contains("no limits: no Claude login found"));
         assert!(!none.contains("5h"));
         let mut quiet = status(None);
@@ -680,17 +741,88 @@ mod tests {
         quiet.logged_in = Some(false);
         quiet.usage.five_hour = None;
         quiet.usage.plan = None;
-        let line = describe_usage(&quiet);
+        let line = describe_usage(&quiet, AccountKindDto::Claude);
         assert!(line.contains("not logged in"));
         assert!(line.contains("plan -"));
         assert!(line.contains("5h -"));
         // a login nobody looked at is no missing login
         quiet.logged_in = None;
         quiet.usage.reason = Some(UsageReasonDto::Off);
-        let line = describe_usage(&quiet);
+        let line = describe_usage(&quiet, AccountKindDto::Claude);
         assert!(line.contains("login not checked"));
         assert!(!line.contains("not logged in"));
     }
+    #[test]
+    fn a_codex_account_has_its_own_words_for_no_limits() {
+        let none = describe_usage(
+            &status(Some(UsageReasonDto::NoLogin)),
+            AccountKindDto::Codex,
+        );
+        assert!(none.contains("no Codex login found"), "{none}");
+        assert!(!none.contains("Claude"), "{none}");
+        let off = describe_usage(&status(Some(UsageReasonDto::Off)), AccountKindDto::Codex);
+        assert!(!off.contains("Claude"), "{off}");
+        let nothing = describe_usage(&status(Some(UsageReasonDto::NoData)), AccountKindDto::Codex);
+        assert!(nothing.contains("has not written any limits"), "{nothing}");
+    }
+
+    #[test]
+    fn a_login_takes_an_email_for_claude_and_a_device_code_for_codex() {
+        let claude = login_request(
+            AccountKindDto::Claude,
+            Some(String::from("me@example.com")),
+            false,
+        )
+        .unwrap();
+        assert_eq!(claude.email.as_deref(), Some("me@example.com"));
+        assert!(!claude.device);
+        let codex = login_request(AccountKindDto::Codex, None, true).unwrap();
+        assert!(codex.email.is_none() && codex.device);
+        let email = login_request(
+            AccountKindDto::Codex,
+            Some(String::from("me@example.com")),
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            email.to_string().contains("--email is for Claude"),
+            "{email}"
+        );
+        let device = login_request(AccountKindDto::Claude, None, true).unwrap_err();
+        assert!(
+            device.to_string().contains("--device is for Codex"),
+            "{device}"
+        );
+    }
+
+    #[test]
+    fn the_kind_argument_names_codex_and_leaves_claude_out_of_the_request() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct Cli {
+            #[command(subcommand)]
+            command: AccountCommand,
+        }
+
+        let parsed = Cli::try_parse_from(["x", "add", "GPT", "--kind", "codex", "--login"])
+            .map(|cli| cli.command);
+        let Ok(AccountCommand::Add(args)) = parsed else {
+            panic!("the add command was not parsed");
+        };
+        assert_eq!(args.kind, KindArg::Codex);
+        assert_eq!(kind_of(args.kind), Some(AccountKindDto::Codex));
+        assert_eq!(kind_of(KindArg::Claude), None);
+        // a device code needs a login, and an unknown kind is no account
+        assert!(Cli::try_parse_from(["x", "add", "GPT", "--device"]).is_err());
+        assert!(Cli::try_parse_from(["x", "add", "GPT", "--kind", "gemini"]).is_err());
+        let claude = Cli::try_parse_from(["x", "add", "Max"]).map(|cli| cli.command);
+        let Ok(AccountCommand::Add(args)) = claude else {
+            panic!("the add command was not parsed");
+        };
+        assert_eq!(args.kind, KindArg::Claude);
+    }
+
     #[test]
     fn limits_are_numbers_or_none() {
         assert_eq!("80".parse(), Ok(LimitArg::Percent(80)));
@@ -721,6 +853,10 @@ mod tests {
         off.enabled = true;
         off.fallback = true;
         assert!(describe(&off).contains("fallback"));
+        assert!(!describe(&off).contains("codex"));
+        off.kind = AccountKindDto::Codex;
+        assert!(describe(&off).contains("  codex"));
+        off.kind = AccountKindDto::Claude;
         off.paused_until = Some(1_800_000_000_000);
         off.pause_reason = Some(String::from("usage-limit"));
         assert!(describe(&off).ends_with("  paused until 2027-01-15T08:00:00.000Z (usage-limit)"));

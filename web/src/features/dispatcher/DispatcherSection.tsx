@@ -4,9 +4,10 @@ import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import { accountsQuery } from '../accounts/queries';
-import { useKnownChoices } from '../knownValues/queries';
+import { useKnownChoices, useModelChoices } from '../knownValues/queries';
 import {
   EFFORT_LEVELS,
+  effortLevels,
   checkForm,
   toConfig,
   toForm,
@@ -64,7 +65,10 @@ const MESSAGES = {
 function serverErrors(error: unknown): FieldErrors {
   if (!(error instanceof ApiProblemError)) return {};
   const found: Record<string, string> = {};
-  for (const issue of error.fields) found[issue.field] ??= issue.message;
+  // one field holds all the arguments; the daemon names the one that is wrong
+  for (const issue of error.fields) {
+    found[issue.field.replace(/^((?:claude|codex)\.extraArgs)\[\d+\]$/, '$1')] ??= issue.message;
+  }
   return found;
 }
 
@@ -291,7 +295,7 @@ function Profiles({
     <>
       <Group
         title={GROUP.profiles}
-        hint="Model, effort and limits of a run, from cheap to expensive. Empty fields use the defaults of Claude Code."
+        hint="Model, effort and limits of a run, from cheap to expensive. Empty fields use the defaults of the agent."
       >
         <ProfilesEditor
           form={form}
@@ -418,7 +422,7 @@ function AccountSettings({ form, errors, edit }: FormProps) {
 
 function AutoRuns({ form, errors, edit }: FormProps) {
   const names = profileNames(form);
-  const models = useKnownChoices('models');
+  const models = useModelChoices(form.estimatorAgent);
   const set = <K extends keyof DispatcherForm>(key: K, value: DispatcherForm[K]) => {
     edit((current) => ({ ...current, [key]: value }));
   };
@@ -647,6 +651,58 @@ function ClaudeSettings({ form, errors, edit }: FormProps) {
   );
 }
 
+function CodexSettings({ form, errors, edit }: FormProps) {
+  const set = <K extends keyof DispatcherForm>(key: K, value: DispatcherForm[K]) => {
+    edit((current) => ({ ...current, [key]: value }));
+  };
+  return (
+    <Group title={GROUP.codex} hint="How the dispatcher calls Codex.">
+      <TextSetting
+        label={LABEL.codex.codexCommand}
+        hint="codex or a full path."
+        mono
+        value={form.codexCommand}
+        error={errors['codex.command']}
+        onChange={(value) => {
+          set('codexCommand', value);
+        }}
+      />
+      <TextSetting
+        label={LABEL.codex.codexModel}
+        hint="default, or a model name. Profiles can name their own."
+        mono
+        value={form.codexModel}
+        error={errors['codex.model']}
+        onChange={(value) => {
+          set('codexModel', value);
+        }}
+      />
+      <SelectSetting
+        label={LABEL.codex.codexEffort}
+        value={form.codexEffort}
+        error={errors['codex.effort']}
+        options={[
+          { value: '', label: 'Default' },
+          ...effortLevels('codex').map((level) => ({ value: level, label: level })),
+        ]}
+        onChange={(value) => {
+          set('codexEffort', value);
+        }}
+      />
+      <AreaSetting
+        label={LABEL.codex.extraArgumentsOnePerLine}
+        hint="Added to every codex exec call."
+        rows={3}
+        value={form.codexExtraArgs}
+        error={errors['codex.extraArgs']}
+        onChange={(value) => {
+          set('codexExtraArgs', value);
+        }}
+      />
+    </Group>
+  );
+}
+
 function ConfigEditor({
   view,
   accounts,
@@ -763,6 +819,7 @@ function ConfigEditor({
       <AccountSettings {...props} />
       <AutoRuns {...props} />
       <ClaudeSettings {...props} />
+      <CodexSettings {...props} />
       {page.form && (
         <>
           <FormError
@@ -789,6 +846,7 @@ export function DispatcherSection() {
     slug: account.slug,
     name: account.name,
     enabled: account.enabled,
+    kind: account.kind,
   }));
   return (
     <Panel

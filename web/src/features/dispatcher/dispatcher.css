@@ -81,6 +81,15 @@
   white-space: nowrap;
 }
 
+/* The name of a profile with its agent and fallback badges */
+.dispatcher-profile-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
 .dispatcher-item {
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--line-soft);
