@@ -282,7 +282,6 @@ pub fn fallback_for<'a>(
     config: &'a DispatcherConfig,
     profile: &str,
     labels: &[String],
-    reserve: AccountReserve,
 ) -> Option<FallbackProfile<'a>> {
     if account_label(labels).is_some() || label_agent_text(labels).is_some() {
         return None;
@@ -295,7 +294,7 @@ pub fn fallback_for<'a>(
             slugs: found.accounts.clone(),
             from: (!found.accounts.is_empty()).then(|| format!("profile {}", found.name)),
         },
-        reserve,
+        reserve: AccountReserve::default(),
     })
 }
 
@@ -320,7 +319,16 @@ pub fn choose_with_fallback(
     input: &AccountChoiceInput<'_>,
     fallback: Option<&FallbackProfile<'_>>,
 ) -> Placement {
-    let first = choose_account(input);
+    place_fallback(input, choose_account(input), fallback)
+}
+
+/// Like [`choose_with_fallback`] for a first choice made already.
+#[must_use]
+pub fn place_fallback(
+    input: &AccountChoiceInput<'_>,
+    first: AccountChoice,
+    fallback: Option<&FallbackProfile<'_>>,
+) -> Placement {
     let (Some(next), AccountChoice::Waiting { reason, resume_at }) = (fallback, &first) else {
         return Placement {
             choice: first,
@@ -1231,7 +1239,7 @@ mod tests {
             slugs: config.profiles[0].accounts.clone(),
             from: Some(String::from("profile small")),
         };
-        let fallback = fallback_for(config, "small", &labels, AccountReserve::default());
+        let fallback = fallback_for(config, "small", &labels);
         choose_with_fallback(
             &AccountChoiceInput {
                 allowed: &first,
@@ -1337,16 +1345,16 @@ mod tests {
     #[test]
     fn a_fallback_goes_one_hop_and_never_where_a_label_pinned_the_run() {
         let config = two_agents();
-        assert!(fallback_for(&config, "small", &[], AccountReserve::default()).is_some());
-        assert!(fallback_for(&config, "medium", &[], AccountReserve::default()).is_none());
+        assert!(fallback_for(&config, "small", &[]).is_some());
+        assert!(fallback_for(&config, "medium", &[]).is_none());
         for label in ["agent:codex", "account:cx"] {
             let labels = vec![label.to_owned()];
-            assert!(fallback_for(&config, "small", &labels, AccountReserve::default()).is_none());
+            assert!(fallback_for(&config, "small", &labels).is_none());
         }
         // the hop stops at "medium" even when "medium" names a fallback of its own
         let mut looped = config.clone();
         looped.profiles[1].fallback = Some(String::from("small"));
-        let hop = fallback_for(&looped, "small", &[], AccountReserve::default()).unwrap();
+        let hop = fallback_for(&looped, "small", &[]).unwrap();
         assert_eq!(hop.name, "medium");
     }
 

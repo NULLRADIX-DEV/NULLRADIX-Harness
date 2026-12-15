@@ -55,6 +55,8 @@ pub struct StartDispatchRun {
     pub overrides: LabelOverrides,
     /// The agent the labels chose with the model and effort that fit it; none takes the profile's.
     pub resolved: Option<RunAgent>,
+    /// The profile this run replaced because every account of its agent was out.
+    pub fallback_from: Option<String>,
 }
 
 /// Bytes of files a run left on its runner.
@@ -181,12 +183,16 @@ fn profile_of<'a>(
     config.profile(name).ok_or_else(|| profile_unknown(name))
 }
 
-fn run_profile(config: &DispatcherConfig, profile: &Profile) -> RunProfile {
+fn run_profile(
+    config: &DispatcherConfig,
+    profile: &Profile,
+    fallback_from: Option<&str>,
+) -> RunProfile {
     RunProfile {
         id: profile.id,
         name: profile.name.clone(),
         agent: profile.agent,
-        fallback_from: None,
+        fallback_from: fallback_from.map(str::to_owned),
         model: agent_model(config, profile),
         effort: agent_effort(config, profile),
         max_turns: u32::try_from(profile.max_turns).unwrap_or(u32::MAX),
@@ -336,7 +342,7 @@ impl DispatchRuns {
             kind: request.kind,
             trigger: request.trigger,
             subject_key: Some(subject.clone()),
-            profile: run_profile(&view.config, profile),
+            profile: run_profile(&view.config, profile, request.fallback_from.as_deref()),
             account: account.as_ref().map(|account| account.id().as_uuid()),
             config_hash: view.hash,
             agent: request.agent.clone(),

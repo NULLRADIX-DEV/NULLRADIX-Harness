@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{Account, Id, Timestamp};
+use crate::{Account, AgentKind, Id, Timestamp};
 
 use super::account_choice::{AccountReserve, AccountState, UsageSnapshot};
 
@@ -13,6 +13,8 @@ pub const MAX_SAMPLES: usize = 20;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsageSample {
     pub profile: String,
+    /// The agent that ran; its use is not the use of another agent's runs.
+    pub agent: AgentKind,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub started_at: Timestamp,
@@ -25,6 +27,7 @@ pub struct UsageSample {
 #[derive(Debug, Clone, Copy)]
 pub struct ReserveFor<'a> {
     pub profile: &'a str,
+    pub agent: AgentKind,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
 }
@@ -47,7 +50,7 @@ pub fn estimate_reserve(
 ) -> EstimatedReserve {
     let same_profile: Vec<&UsageSample> = samples
         .iter()
-        .filter(|s| s.profile == run.profile)
+        .filter(|s| s.profile == run.profile && s.agent == run.agent)
         .collect();
     let same_all: Vec<&UsageSample> = same_profile
         .iter()
@@ -156,6 +159,7 @@ fn percentile_75(values: &[i64]) -> i64 {
 pub struct RunningWork {
     pub account: Id<Account>,
     pub profile: String,
+    pub agent: AgentKind,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub start: UsageSnapshot,
@@ -175,6 +179,7 @@ pub fn pending_reserve<S: std::hash::BuildHasher>(
             samples,
             &ReserveFor {
                 profile: &work.profile,
+                agent: work.agent,
                 model: work.model.as_deref(),
                 effort: work.effort.as_deref(),
             },
@@ -222,6 +227,7 @@ mod tests {
     fn sample(profile: &str, five: i64, week: i64, minutes: i64) -> UsageSample {
         UsageSample {
             profile: profile.to_owned(),
+            agent: AgentKind::Claude,
             model: Some(String::from("sonnet")),
             effort: Some(String::from("high")),
             started_at: at(T0),
@@ -234,6 +240,7 @@ mod tests {
     fn run<'a>(profile: &'a str, model: &'a str) -> ReserveFor<'a> {
         ReserveFor {
             profile,
+            agent: AgentKind::Claude,
             model: Some(model),
             effort: Some("high"),
         }
@@ -347,10 +354,47 @@ mod tests {
         assert_eq!(percentile_75(&[61]), 61);
     }
 
+    #[test]
+    fn the_reserve_of_a_profile_uses_only_the_samples_of_its_agent() {
+        let mut samples: Vec<_> = (0..5).map(|_| sample("small", 40, 9, 10)).collect();
+        let codex = ReserveFor {
+            agent: AgentKind::Codex,
+            ..run("small", "sonnet")
+        };
+        let estimate = estimate_reserve(&samples, &codex, BUFFER);
+        assert_eq!(estimate.reserve, BUFFER);
+        assert_eq!(estimate.source, "buffer");
+        assert_eq!(estimate.minutes, None);
+        samples.extend((0..5).map(|_| UsageSample {
+            agent: AgentKind::Codex,
+            ..sample("small", 3, 1, 10)
+        }));
+        let own = estimate_reserve(&samples, &codex, BUFFER);
+        assert_eq!(own.reserve.five_hour, 3);
+        let claude = estimate_reserve(&samples, &run("small", "sonnet"), BUFFER);
+        assert_eq!(claude.reserve.five_hour, 40);
+    }
+
+    #[test]
+    fn work_under_way_counts_with_the_reserve_of_its_own_agent() {
+        let account = Id::from_uuid(uuid::Uuid::from_u128(1));
+        let samples: Vec<_> = (0..5).map(|_| sample("small", 40, 9, 10)).collect();
+        let states = HashMap::new();
+        let codex = RunningWork {
+            agent: AgentKind::Codex,
+            ..work(1, snapshot(10, 20))
+        };
+        let pending = pending_reserve(&[codex], &samples, BUFFER, &states);
+        assert_eq!(pending[&account], BUFFER);
+        let claude = pending_reserve(&[work(1, snapshot(10, 20))], &samples, BUFFER, &states);
+        assert_eq!(claude[&account].five_hour, 40);
+    }
+
     fn work(n: u128, start: UsageSnapshot) -> RunningWork {
         RunningWork {
             account: Id::from_uuid(uuid::Uuid::from_u128(n)),
             profile: String::from("small"),
+            agent: AgentKind::Claude,
             model: None,
             effort: None,
             start,

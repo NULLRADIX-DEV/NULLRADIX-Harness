@@ -11,7 +11,7 @@ use super::accounts::{
     AccountLimits, AccountPauseRepository, AccountPauses, AccountPicker, PickerParts,
     UsageSampleRepository,
 };
-use super::candidates::Candidates;
+use super::candidates::{Candidates, HeldAgents};
 use super::check_port::CheckPort;
 use super::control::{ControlParts, DispatcherService};
 use super::detached::DetachedWorktreePort;
@@ -185,6 +185,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         deps.budgets.clone(),
         deps.estimates.clone(),
         deps.projects.clone(),
+        HeldAgents::new(deps.clock.clone(), accounts.holds().clone()),
     ));
     let aborts = Arc::new(
         AbortAttempts::new(deps.tickets.clone(), deps.comments.clone(), log.clone())

@@ -7,14 +7,16 @@ use std::time::Duration;
 use async_trait::async_trait;
 use nullradix_domain::{
     Account, AccountChoice, AccountChoiceInput, AccountReserve, AccountState, AgentKind,
-    AllowedAccounts, DispatchRun, DispatcherConfig, EstimatedReserve, Id, ProfileChoice,
-    ReserveFor, Run, RunKind, RunningWork, Timestamp, UsageSample, UsageSnapshot, allowed_accounts,
-    choose_account, estimate_reserve, pending_reserve, run_agent,
+    AllowedAccounts, DispatchRun, DispatcherConfig, EstimatedReserve, FallbackProfile,
+    FallbackUsed, Id, Placement, ProfileChoice, ReserveFor, Run, RunKind, RunningWork, Timestamp,
+    UsageSample, UsageSnapshot, allowed_accounts, choose_account, estimate_reserve, fallback_for,
+    label_overrides, pending_reserve, place_fallback, run_agent,
 };
 use parking_lot::Mutex;
 use strum::{EnumString, IntoStaticStr};
 use uuid::Uuid;
 
+use super::agent_holds::{AgentHolds, agent_command};
 use super::state::DispatcherStateService;
 use crate::accounts::AccountService;
 use crate::budgets::BudgetService;
@@ -236,6 +238,18 @@ pub struct AccountRequest {
     pub profile: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// Where the run goes when every account of its agent is out.
+    pub fallback: Option<FallbackRequest>,
+}
+
+/// The fallback profile of a run: its agent, accounts, model and effort.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FallbackRequest {
+    pub profile: String,
+    pub agent: AgentKind,
+    pub allowed: AllowedAccounts,
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 impl AccountRequest {
@@ -260,7 +274,57 @@ impl AccountRequest {
             effort: profile
                 .as_ref()
                 .and_then(|profile| super::invocation::agent_effort(config, profile)),
+            fallback: None,
         }
+    }
+
+    /// Adds the fallback profile of a ticket run; labels naming an agent or account pin the run.
+    #[must_use]
+    pub fn with_fallback(
+        mut self,
+        config: &DispatcherConfig,
+        profile: &str,
+        labels: &[String],
+    ) -> Self {
+        let Some(next) = fallback_for(config, profile, labels) else {
+            return self;
+        };
+        let name = next.name.to_owned();
+        let Some(found) = config.profile(&name) else {
+            return self;
+        };
+        let resolved = run_agent(config, &name, labels);
+        let run = super::invocation::resolved_profile(found, &resolved);
+        let overrides = label_overrides(config, labels, resolved.agent);
+        self.fallback = Some(FallbackRequest {
+            profile: name,
+            agent: next.agent,
+            allowed: next.allowed,
+            model: overrides
+                .model
+                .or_else(|| super::invocation::agent_model(config, &run)),
+            effort: overrides
+                .effort
+                .or_else(|| super::invocation::agent_effort(config, &run)),
+        });
+        self
+    }
+
+    /// The request of the fallback profile once a run went there; it has no fallback of its own.
+    #[must_use]
+    pub fn switched_to(&self, used: &FallbackUsed) -> Option<Self> {
+        let next = self
+            .fallback
+            .as_ref()
+            .filter(|next| next.profile == used.profile)?;
+        Some(Self {
+            allowed: next.allowed.clone(),
+            agent: next.agent,
+            profile: Some(next.profile.clone()),
+            model: next.model.clone(),
+            effort: next.effort.clone(),
+            fallback: None,
+        })
     }
 
     /// The request of a run without a ticket: the profile's accounts, agent, model and effort.
@@ -280,6 +344,7 @@ impl AccountRequest {
             profile: None,
             model: super::invocation::agent_model(config, &run),
             effort: super::invocation::agent_effort(config, &run),
+            fallback: None,
         }
     }
 }
@@ -292,6 +357,8 @@ pub struct Chosen {
     /// Why this account, for the start comment.
     pub why: String,
     pub snapshot: UsageSnapshot,
+    /// Set when the account belongs to the fallback profile of the request.
+    pub fallback: Option<FallbackUsed>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -321,6 +388,33 @@ pub struct AccountPicker {
     ids: Arc<dyn IdGenerator>,
     /// Picks whose run does not exist yet, by ticket; they count as work under way.
     held: Mutex<HashMap<String, RunningWork>>,
+    /// Agents whose program is missing.
+    holds: Arc<AgentHolds>,
+}
+
+/// What a choice looks at, besides the request and the configuration.
+struct Inputs<'a> {
+    accounts: &'a [Account],
+    states: &'a HashMap<Id<Account>, AccountState>,
+    pending: &'a HashMap<Id<Account>, AccountReserve>,
+    reserve: AccountReserve,
+    now: Timestamp,
+}
+
+/// The fallback profile of a choice with the reserve of its own agent.
+struct Fallback {
+    name: String,
+    agent: AgentKind,
+    allowed: AllowedAccounts,
+    estimate: EstimatedReserve,
+}
+
+/// The fixed buffer a reserve falls back to.
+const fn buffer(config: &DispatcherConfig) -> AccountReserve {
+    AccountReserve {
+        five_hour: config.account_reserve_five_hour,
+        week: config.account_reserve_week,
+    }
 }
 
 /// What one or many choices of a pass read: accounts, readings, history and work under way.
@@ -329,6 +423,8 @@ pub struct PickContext {
     states: HashMap<Id<Account>, AccountState>,
     samples: Vec<UsageSample>,
     running: Vec<RunningWork>,
+    /// Readings of accounts of a fallback agent, read when a first choice waited.
+    fallback_states: Mutex<HashMap<Id<Account>, AccountState>>,
 }
 
 impl std::fmt::Debug for AccountPicker {
@@ -375,7 +471,14 @@ impl AccountPicker {
             clock: parts.clock,
             ids: parts.ids,
             held: Mutex::default(),
+            holds: Arc::default(),
         }
+    }
+
+    /// The agents held back for a missing program.
+    #[must_use]
+    pub const fn holds(&self) -> &Arc<AgentHolds> {
+        &self.holds
     }
 
     /// Counts a pick whose run starts later, as work under way until `release`.
@@ -388,6 +491,7 @@ impl AccountPicker {
             RunningWork {
                 account: chosen.account,
                 profile: profile.clone(),
+                agent: request.agent,
                 model: request.model.clone(),
                 effort: request.effort.clone(),
                 start: chosen.snapshot,
@@ -415,7 +519,7 @@ impl AccountPicker {
         let accounts = self.accounts.list().await?;
         let asked: Vec<Account> = accounts
             .iter()
-            .filter(|account| request.is_none_or(|request| allows(request, account)))
+            .filter(|account| request.is_none_or(|request| allows(&request.allowed, account)))
             .cloned()
             .collect();
         let mut states = self
@@ -448,6 +552,7 @@ impl AccountPicker {
             states,
             samples,
             running,
+            fallback_states: Mutex::default(),
         })
     }
 
@@ -470,27 +575,74 @@ impl AccountPicker {
         config: &DispatcherConfig,
         mode: PickMode,
     ) -> Result<AccountPick, AppError> {
+        if let Some(text) = self.held_reason(request.agent, config) {
+            return Ok(AccountPick::Waiting {
+                reason: text,
+                resume_at: None,
+            });
+        }
         let accounts = &context.accounts;
         let mut states = context.states.clone();
-        let (reserve, estimate, pending) = Self::reserves(request, config, context);
+        let (reserve, estimate, mut pending) = Self::reserves(request, config, context);
+        // a fallback whose program is missing is no way out
+        let wanted = request
+            .fallback
+            .as_ref()
+            .filter(|wanted| self.held_reason(wanted.agent, config).is_none());
+        let mut next: Option<Fallback> = None;
         for _ in 0..CHOICE_ATTEMPTS {
             let pauses = self.pauses.active().await?;
             for pause in &pauses {
                 states.entry(pause.account).or_default().paused_until = Some(pause.until);
             }
-            let choice = choose_account(&AccountChoiceInput {
-                allowed: &request.allowed,
-                agent: request.agent,
-                accounts,
-                states: &states,
-                strategy: config.account_strategy,
-                limit_percent: config.account_limit_percent,
-                now: self.clock.now(),
-                reserve,
-                pending: &pending,
-                reset_grace_minutes: config.account_reset_grace_minutes,
-            });
-            match choice {
+            let first = choose_account(&Self::choice_input(
+                request,
+                config,
+                &Inputs {
+                    accounts,
+                    states: &states,
+                    pending: &pending,
+                    reserve,
+                    now: self.clock.now(),
+                },
+            ));
+            let mut placement = Placement {
+                choice: first.clone(),
+                fallback: None,
+            };
+            if let (AccountChoice::Waiting { .. }, Some(wanted)) = (&first, wanted) {
+                // the accounts of the other agent are only read when they are needed
+                if next.is_none() {
+                    let (opened, own) = self
+                        .open_fallback(context, wanted, config, mode, &mut states)
+                        .await;
+                    pending = own;
+                    next = Some(opened);
+                }
+                if let Some(next) = &next {
+                    placement = place_fallback(
+                        &Self::choice_input(
+                            request,
+                            config,
+                            &Inputs {
+                                accounts,
+                                states: &states,
+                                pending: &pending,
+                                reserve,
+                                now: self.clock.now(),
+                            },
+                        ),
+                        first,
+                        Some(&FallbackProfile {
+                            name: &next.name,
+                            agent: next.agent,
+                            allowed: next.allowed.clone(),
+                            reserve: next.estimate.reserve,
+                        }),
+                    );
+                }
+            }
+            match placement.choice {
                 AccountChoice::Waiting { reason, resume_at } => {
                     return Ok(AccountPick::Waiting { reason, resume_at });
                 }
@@ -504,11 +656,16 @@ impl AccountPicker {
                     if mode == PickMode::Start && self.paused_since(account, &pauses).await? {
                         continue;
                     }
+                    let (reserve, estimate) = match (&placement.fallback, &next) {
+                        (Some(_), Some(next)) => (next.estimate.reserve, Some(&next.estimate)),
+                        _ => (reserve, estimate.as_ref()),
+                    };
                     return Ok(AccountPick::Picked(Chosen {
                         account,
                         slug,
-                        why: with_reserve(&why, reserve, estimate.as_ref()),
+                        why: with_reserve(&why, reserve, estimate),
                         snapshot,
+                        fallback: placement.fallback,
                     }));
                 }
             }
@@ -517,6 +674,113 @@ impl AccountPicker {
             reason: String::from("the accounts keep changing, try again"),
             resume_at: None,
         })
+    }
+
+    /// Why runs of the agent wait: its program was missing and the hold lasts.
+    fn held_reason(&self, agent: AgentKind, config: &DispatcherConfig) -> Option<String> {
+        self.holds
+            .active(agent, self.clock.now(), agent_command(config, agent))
+    }
+
+    /// Reads the accounts of the fallback profile into the readings; sizes its reserve.
+    async fn open_fallback(
+        &self,
+        context: &PickContext,
+        wanted: &FallbackRequest,
+        config: &DispatcherConfig,
+        mode: PickMode,
+        states: &mut HashMap<Id<Account>, AccountState>,
+    ) -> (Fallback, HashMap<Id<Account>, AccountReserve>) {
+        let read = self.read_fallback(context, wanted, mode).await;
+        for (account, state) in read {
+            let known = states.entry(account).or_default();
+            known.logged_in = state.logged_in;
+            known.usage = state.usage;
+        }
+        let pending = pending_reserve(&context.running, &context.samples, buffer(config), states);
+        (Self::fallback_of(wanted, config, context), pending)
+    }
+
+    fn choice_input<'a>(
+        request: &'a AccountRequest,
+        config: &DispatcherConfig,
+        inputs: &Inputs<'a>,
+    ) -> AccountChoiceInput<'a> {
+        AccountChoiceInput {
+            allowed: &request.allowed,
+            agent: request.agent,
+            accounts: inputs.accounts,
+            states: inputs.states,
+            strategy: config.account_strategy,
+            limit_percent: config.account_limit_percent,
+            now: inputs.now,
+            reserve: inputs.reserve,
+            pending: inputs.pending,
+            reset_grace_minutes: config.account_reset_grace_minutes,
+        }
+    }
+
+    /// Logins and limits of the accounts the fallback profile may use; each is read once a pass.
+    async fn read_fallback(
+        &self,
+        context: &PickContext,
+        wanted: &FallbackRequest,
+        mode: PickMode,
+    ) -> HashMap<Id<Account>, AccountState> {
+        let asked: Vec<Account> = context
+            .accounts
+            .iter()
+            .filter(|account| allows(&wanted.allowed, account))
+            .cloned()
+            .collect();
+        let missing: Vec<Account> = {
+            let known = context.fallback_states.lock();
+            asked
+                .iter()
+                .filter(|account| !known.contains_key(&account.id()))
+                .cloned()
+                .collect()
+        };
+        if !missing.is_empty() {
+            let read = self
+                .read_states(&context.accounts, &missing, Some(wanted.agent), mode)
+                .await;
+            let mut known = context.fallback_states.lock();
+            for account in &missing {
+                known
+                    .entry(account.id())
+                    .or_insert_with(|| read.get(&account.id()).cloned().unwrap_or_default());
+            }
+        }
+        let known = context.fallback_states.lock();
+        asked
+            .iter()
+            .filter_map(|account| Some((account.id(), known.get(&account.id())?.clone())))
+            .collect()
+    }
+
+    /// The reserve of the fallback profile from the samples of its own agent.
+    fn fallback_of(
+        wanted: &FallbackRequest,
+        config: &DispatcherConfig,
+        context: &PickContext,
+    ) -> Fallback {
+        let estimate = estimate_reserve(
+            &context.samples,
+            &ReserveFor {
+                profile: &wanted.profile,
+                agent: wanted.agent,
+                model: wanted.model.as_deref(),
+                effort: wanted.effort.as_deref(),
+            },
+            buffer(config),
+        );
+        Fallback {
+            name: wanted.profile.clone(),
+            agent: wanted.agent,
+            allowed: wanted.allowed.clone(),
+            estimate,
+        }
     }
 
     /// Whether the account has a pause the pauses read before did not show.
@@ -548,7 +812,16 @@ impl AccountPicker {
             .iter()
             .any(|pause| pause.account == chosen.account);
         if paused {
-            return self.pick(request, config, PickMode::Start).await;
+            return Ok(match self.pick(request, config, PickMode::Start).await? {
+                // the run was prepared for another profile; the next pass chooses again
+                AccountPick::Picked(again) if again.fallback != chosen.fallback => {
+                    AccountPick::Waiting {
+                        reason: String::from("the account was paused, the run is chosen again"),
+                        resume_at: None,
+                    }
+                }
+                other => other,
+            });
         }
         Ok(AccountPick::Picked(chosen.clone()))
     }
@@ -626,14 +899,12 @@ impl AccountPicker {
         let Some(profile) = &request.profile else {
             return (AccountReserve::default(), None, HashMap::new());
         };
-        let fallback = AccountReserve {
-            five_hour: config.account_reserve_five_hour,
-            week: config.account_reserve_week,
-        };
+        let fallback = buffer(config);
         let own = estimate_reserve(
             &context.samples,
             &ReserveFor {
                 profile,
+                agent: request.agent,
                 model: request.model.as_deref(),
                 effort: request.effort.as_deref(),
             },
@@ -667,6 +938,7 @@ impl AccountPicker {
                 Some(RunningWork {
                     account,
                     profile: dispatch.profile.name.clone(),
+                    agent: dispatch.profile.agent,
                     model: dispatch.profile.model.clone(),
                     effort: dispatch.profile.effort.clone(),
                     start: *starts.get(&id)?,
@@ -731,10 +1003,9 @@ impl AccountPicker {
     }
 }
 
-fn allows(request: &AccountRequest, account: &Account) -> bool {
-    request.allowed.slugs.is_empty()
-        || request
-            .allowed
+fn allows(allowed: &AllowedAccounts, account: &Account) -> bool {
+    allowed.slugs.is_empty()
+        || allowed
             .slugs
             .iter()
             .any(|slug| slug == account.slug().as_str())
@@ -777,6 +1048,97 @@ mod tests {
             "all accounts -> max; reserve 5 h 4 %, week 1 % (buffer); duration about 12 min"
         );
         assert_eq!(with_reserve("why", reserve, None), "why");
+    }
+
+    fn config_with_fallback() -> DispatcherConfig {
+        let mut config = DispatcherConfig::default();
+        let first = config.profiles[0].name.clone();
+        let second = config.profiles[1].name.clone();
+        config.profiles[0].agent = AgentKind::Codex;
+        config.profiles[0].model = None;
+        config.profiles[0].effort = None;
+        config.profiles[0].fallback = Some(second.clone());
+        assert_ne!(first, second);
+        config
+    }
+
+    #[test]
+    fn a_request_names_the_fallback_profile_with_its_own_agent_and_model() {
+        let config = config_with_fallback();
+        let (first, second) = (&config.profiles[0], &config.profiles[1]);
+        let request = AccountRequest {
+            agent: AgentKind::Codex,
+            ..AccountRequest::default()
+        }
+        .with_fallback(&config, &first.name, &[]);
+        let next = request.fallback.as_ref().unwrap();
+        assert_eq!(next.profile, second.name);
+        assert_eq!(next.agent, second.agent);
+        assert_eq!(
+            next.model,
+            super::super::invocation::agent_model(&config, second)
+        );
+        let used = FallbackUsed {
+            profile: second.name.clone(),
+            agent: second.agent,
+        };
+        let switched = request.switched_to(&used).unwrap();
+        assert_eq!(switched.profile.as_deref(), Some(second.name.as_str()));
+        assert_eq!(switched.fallback, None);
+        let other = FallbackUsed {
+            profile: String::from("nope"),
+            agent: second.agent,
+        };
+        assert_eq!(request.switched_to(&other), None);
+    }
+
+    #[test]
+    fn the_reserve_of_the_fallback_comes_from_the_samples_of_its_own_agent() {
+        let config = config_with_fallback();
+        let second = config.profiles[1].clone();
+        let request =
+            AccountRequest::default().with_fallback(&config, &config.profiles[0].name, &[]);
+        let wanted = request.fallback.as_ref().unwrap();
+        let snapshot = |five: i64| UsageSnapshot {
+            five_hour: Some(five),
+            seven_day: Some(five),
+            five_hour_resets_at: Some(Timestamp::from_millis(10_000_000)),
+            seven_day_resets_at: Some(Timestamp::from_millis(10_000_000)),
+        };
+        let sample = |agent: AgentKind, used: i64| UsageSample {
+            profile: second.name.clone(),
+            agent,
+            model: wanted.model.clone(),
+            effort: wanted.effort.clone(),
+            started_at: Timestamp::from_millis(0),
+            ended_at: Timestamp::from_millis(600_000),
+            before: snapshot(10),
+            after: snapshot(10 + used),
+        };
+        let mut samples: Vec<UsageSample> = (0..5).map(|_| sample(second.agent, 7)).collect();
+        samples.extend((0..5).map(|_| sample(AgentKind::Codex, 30)));
+        let context = PickContext {
+            accounts: Vec::new(),
+            states: HashMap::new(),
+            samples,
+            running: Vec::new(),
+            fallback_states: Mutex::default(),
+        };
+        let fallback = AccountPicker::fallback_of(wanted, &config, &context);
+        assert_eq!(fallback.estimate.reserve.five_hour, 7);
+        assert_eq!(fallback.estimate.minutes, Some(10));
+        assert!(fallback.estimate.source.starts_with("from 5 runs"));
+    }
+
+    #[test]
+    fn labels_naming_an_agent_or_an_account_leave_no_fallback() {
+        let config = config_with_fallback();
+        let name = config.profiles[0].name.clone();
+        for label in ["agent:codex", "account:max"] {
+            let request =
+                AccountRequest::default().with_fallback(&config, &name, &[label.to_owned()]);
+            assert_eq!(request.fallback, None, "{label}");
+        }
     }
 
     #[test]
