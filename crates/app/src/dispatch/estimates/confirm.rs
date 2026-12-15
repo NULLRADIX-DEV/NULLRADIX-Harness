@@ -7,9 +7,9 @@ use nullradix_domain::{
 };
 
 use super::{EstimateService, not_found, not_possible, not_ready};
-use crate::AppError;
 use crate::dispatch::candidates::Candidate;
 use crate::dispatch::pass::PassReport;
+use crate::{AppError, FieldProblem};
 
 /// Who confirms in the name of nobody.
 const PASS_NAME: &str = "dispatcher";
@@ -26,8 +26,12 @@ pub struct ConfirmInput {
     pub mode: Option<EstimateMode>,
 }
 
-fn invalid(message: &str) -> AppError {
-    AppError::invalid("estimate-invalid", message)
+/// A refusal naming the field of the confirmation that breaks a rule
+fn invalid(field: &str, message: &str) -> AppError {
+    AppError::invalid("estimate-invalid", message).with_fields(vec![FieldProblem {
+        field: field.to_owned(),
+        message: message.to_owned(),
+    }])
 }
 
 /// What the confirmed values take over from the current row when nobody changes them.
@@ -169,19 +173,20 @@ impl EstimateService {
         let level = change
             .level
             .or(kept.level)
-            .ok_or_else(|| invalid("give the level of the estimate"))?;
+            .ok_or_else(|| invalid("level", "give the level of the estimate"))?;
         let mode = change
             .mode
             .or(kept.mode)
-            .ok_or_else(|| invalid("give the mode of the estimate"))?;
+            .ok_or_else(|| invalid("mode", "give the mode of the estimate"))?;
         let minutes = change
             .minutes
             .or(kept.minutes)
-            .ok_or_else(|| invalid("give the minutes of the estimate"))?;
+            .ok_or_else(|| invalid("minutes", "give the minutes of the estimate"))?;
         if !(MINUTES_MIN..=MINUTES_MAX).contains(&minutes) {
-            return Err(invalid(&format!(
-                "minutes are {MINUTES_MIN} to {MINUTES_MAX}, not {minutes}"
-            )));
+            return Err(invalid(
+                "minutes",
+                &format!("minutes are {MINUTES_MIN} to {MINUTES_MAX}, not {minutes}"),
+            ));
         }
         let moved = kept.level != Some(level) || kept.minutes != Some(minutes);
         let changed = moved || kept.mode != Some(mode);

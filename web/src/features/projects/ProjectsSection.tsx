@@ -12,9 +12,11 @@ import {
   useCreateProject,
   useDeleteProject,
   useRenameProject,
+  useSetEstimateConfirm,
   type Project,
 } from './queries';
 import { IconButton } from '../../shared/ui/IconButton';
+import { Switch } from '../../shared/ui/Switch';
 import { Panel } from '../../shared/ui/Panel';
 import { FormDialog } from '../settings/FormDialog';
 import { useOpenedItem } from '../settings/openedItem';
@@ -133,6 +135,32 @@ function DeleteDialog({ project, onClose }: { project: Project; onClose: () => v
   );
 }
 
+// Whether a person confirms the estimate of a ticket before its build starts.
+function EstimateConfirm({ project }: { project: Project }) {
+  const hintId = useId();
+  const save = useSetEstimateConfirm();
+  return (
+    <div className="project-estimate">
+      <label className="option-row">
+        <Switch
+          checked={project.estimateConfirm}
+          disabled={save.isPending}
+          aria-label={`${PROJECT_LABEL.estimateConfirm} of ${project.key}`}
+          aria-describedby={hintId}
+          onChange={(estimateConfirm) => {
+            save.mutate({ id: project.id, estimateConfirm, version: project.version });
+          }}
+        />
+        <span>{PROJECT_LABEL.estimateConfirm}</span>
+      </label>
+      <p id={hintId} className="field-hint muted">
+        A person confirms the estimate of a ticket before its build starts. Autopilot skips it.
+      </p>
+      <FormError message={problemMessage(save.error, MESSAGES, 'Could not save the setting.')} />
+    </div>
+  );
+}
+
 function ProjectRow({ project }: { project: Project }) {
   const [mode, setMode] = useState<'view' | 'rename' | 'delete'>('view');
   const back = () => {
@@ -166,6 +194,7 @@ function ProjectRow({ project }: { project: Project }) {
           />
         </span>
       </div>
+      <EstimateConfirm project={project} />
       {mode === 'rename' && <RenameDialog project={project} onClose={back} />}
       {mode === 'delete' && <DeleteDialog project={project} onClose={back} />}
     </li>

@@ -133,11 +133,19 @@ function Move({
   );
 }
 
-// The dialog edits no agent, thinking or fallback yet, so an apply leaves them alone.
-type ProfileFields = Omit<ProfileRow, 'key' | 'id' | 'ref' | 'agent' | 'thinking' | 'fallback'>;
+// The dialog edits no agent or fallback yet, so an apply leaves them alone.
+type ProfileFields = Omit<ProfileRow, 'key' | 'id' | 'ref' | 'agent' | 'fallback'>;
 
-function profileFields({ name, model, effort, maxTurns, timeoutMinutes, accounts }: ProfileRow) {
-  return { name, model, effort, maxTurns, timeoutMinutes, accounts };
+function profileFields({
+  name,
+  model,
+  effort,
+  thinking,
+  maxTurns,
+  timeoutMinutes,
+  accounts,
+}: ProfileRow) {
+  return { name, model, effort, thinking, maxTurns, timeoutMinutes, accounts };
 }
 
 function accountsText(
@@ -155,12 +163,14 @@ function accountsText(
 function ProfileDialog({
   title,
   initial,
+  agent,
   accounts,
   onApply,
   onClose,
 }: {
   title: string;
   initial: ProfileFields;
+  agent: ProfileRow['agent'];
   accounts: readonly AccountChoice[];
   onApply: (fields: ProfileFields) => void;
   onClose: () => void;
@@ -226,6 +236,23 @@ function ProfileDialog({
           />
         </label>
       </div>
+      <label className="field">
+        <span>{PROFILE_FIELD.thinking}</span>
+        <Select
+          value={draft.thinking}
+          options={[
+            { value: 'default', label: 'Default' },
+            {
+              value: 'off',
+              label: agent === 'codex' ? 'Off (not for Codex)' : 'Off',
+              disabled: agent === 'codex',
+            },
+          ]}
+          onChange={(thinking) => {
+            set({ thinking: thinking === 'off' ? 'off' : 'default' });
+          }}
+        />
+      </label>
       <div className="form-row dispatcher-dialog-row">
         <label className="field">
           <span>{PROFILE_FIELD.turns}</span>
@@ -367,6 +394,7 @@ export function ProfilesEditor({
         <ProfileDialog
           title={open.key === null ? 'New profile' : `Edit profile ${shown.name || ''}`.trim()}
           initial={profileFields(shown)}
+          agent={shown.agent}
           accounts={accounts}
           onApply={(fields) => {
             edit((current) => {

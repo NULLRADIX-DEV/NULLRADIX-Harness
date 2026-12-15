@@ -106,6 +106,35 @@ describe('ProjectsSection', () => {
     expect(screen.getByRole('button', { name: 'New project' })).toHaveFocus();
   });
 
+  it('patches the estimate confirmation with the version of the project', async () => {
+    const { api } = projectsServer();
+    api.set(`PATCH /api/v1/projects/${ARC_ID}`, async (request) => {
+      const body = (await request.json()) as { estimateConfirm: boolean };
+      return json(200, project({ estimateConfirm: body.estimateConfirm, version: 2 }));
+    });
+    renderApp('/settings#projects');
+    await projectList();
+    const confirm = screen.getByRole('switch', { name: 'Confirm estimates of ARC' });
+    expect(confirm).toBeChecked();
+    await userEvent.click(confirm);
+
+    await waitFor(() => {
+      expect(api.requests(`PATCH /api/v1/projects/${ARC_ID}`)).toHaveLength(1);
+    });
+    const [request] = api.requests(`PATCH /api/v1/projects/${ARC_ID}`);
+    expect(await request?.clone().json()).toEqual({ estimateConfirm: false, version: 1 });
+  });
+
+  it('says so when the estimate setting changed in the meantime', async () => {
+    const { api } = projectsServer();
+    api.set(`PATCH /api/v1/projects/${ARC_ID}`, () => problem(409, 'version-conflict', 'stale'));
+    renderApp('/settings#projects');
+    await projectList();
+    await userEvent.click(screen.getByRole('switch', { name: 'Confirm estimates of ARC' }));
+
+    expect(await screen.findByText(CONFLICT_MESSAGE)).toBeInTheDocument();
+  });
+
   it('sends nothing on Enter while it asks about dropping the input', async () => {
     const { api } = projectsServer();
     renderApp('/settings#projects');

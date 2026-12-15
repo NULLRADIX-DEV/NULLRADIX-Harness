@@ -5,7 +5,14 @@ import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import { accountsQuery } from '../accounts/queries';
 import { useKnownChoices } from '../knownValues/queries';
-import { checkForm, toConfig, toForm, type DispatcherForm, type FieldErrors } from './configForm';
+import {
+  EFFORT_LEVELS,
+  checkForm,
+  toConfig,
+  toForm,
+  type DispatcherForm,
+  type FieldErrors,
+} from './configForm';
 import {
   AreaSetting,
   CheckSetting,
@@ -267,6 +274,8 @@ function Checks({ form, errors, edit }: FormProps) {
   );
 }
 
+const LEVEL_KEYS = ['light', 'medium', 'strong'] as const;
+
 function Profiles({
   form,
   errors,
@@ -317,6 +326,23 @@ function Profiles({
             set('allowFable', value);
           }}
         />
+      </Group>
+      <Group
+        title={GROUP.levels}
+        hint="The profile a ticket builds with once its estimate is confirmed. A level without a profile falls through to the next rule."
+      >
+        {LEVEL_KEYS.map((level) => (
+          <SelectSetting
+            key={level}
+            label={LABEL.levels[level]}
+            value={form.levels[level]}
+            error={errors[`levels.${level}`]}
+            options={profileOptions(names, form.levels[level], 'No profile')}
+            onChange={(value) => {
+              edit((current) => ({ ...current, levels: { ...current.levels, [level]: value } }));
+            }}
+          />
+        ))}
       </Group>
       <Group
         title={GROUP.escalationLadder}
@@ -392,6 +418,7 @@ function AccountSettings({ form, errors, edit }: FormProps) {
 
 function AutoRuns({ form, errors, edit }: FormProps) {
   const names = profileNames(form);
+  const models = useKnownChoices('models');
   const set = <K extends keyof DispatcherForm>(key: K, value: DispatcherForm[K]) => {
     edit((current) => ({ ...current, [key]: value }));
   };
@@ -467,6 +494,91 @@ function AutoRuns({ form, errors, edit }: FormProps) {
           options={profileOptions(names, form.planningProfile, 'Default profile')}
           onChange={(value) => {
             set('planningProfile', value);
+          }}
+        />
+      </Group>
+      <Group
+        title={GROUP.estimator}
+        hint="A cheap model run estimates the minutes and the level of a planned ticket before its build."
+      >
+        <CheckSetting
+          label={LABEL.estimator.estimateBeforeTheBuild}
+          checked={form.estimatorEnabled}
+          onChange={(value) => {
+            set('estimatorEnabled', value);
+          }}
+        />
+        <SelectSetting
+          label={LABEL.estimator.estimatorAgent}
+          value={form.estimatorAgent}
+          error={errors['estimator.agent']}
+          options={[
+            { value: 'claude', label: 'Claude' },
+            { value: 'codex', label: 'Codex' },
+          ]}
+          onChange={(value) => {
+            set('estimatorAgent', value === 'codex' ? 'codex' : 'claude');
+            // Codex has no max effort
+            if (value === 'codex' && form.estimatorEffort === 'max') set('estimatorEffort', '');
+          }}
+        />
+        <TextSetting
+          label={LABEL.estimator.estimatorModel}
+          choices={models}
+          marksNew={false}
+          placeholder="CLI default"
+          value={form.estimatorModel}
+          error={errors['estimator.model']}
+          onChange={(value) => {
+            set('estimatorModel', value);
+          }}
+        />
+        <SelectSetting
+          label={LABEL.estimator.estimatorEffort}
+          value={form.estimatorEffort}
+          error={errors['estimator.effort']}
+          options={[
+            { value: '', label: 'Default' },
+            ...EFFORT_LEVELS.filter(
+              (level) => form.estimatorAgent !== 'codex' || level !== 'max',
+            ).map((level) => ({ value: level, label: level })),
+          ]}
+          onChange={(value) => {
+            set('estimatorEffort', value);
+          }}
+        />
+        <NumberSetting
+          label={LABEL.estimator.estimateTimeoutMinutes}
+          value={form.estimatorTimeoutMinutes}
+          error={errors['estimator.timeoutMinutes']}
+          onChange={(value) => {
+            set('estimatorTimeoutMinutes', value);
+          }}
+        />
+        <NumberSetting
+          label={LABEL.estimator.parallelEstimates1To5}
+          value={form.estimatorWip}
+          error={errors['estimator.wip']}
+          onChange={(value) => {
+            set('estimatorWip', value);
+          }}
+        />
+        <NumberSetting
+          label={LABEL.estimator.budgetBufferPercent}
+          hint="The budget of a run is the estimate times this share, 100 to 400."
+          value={form.estimatorBufferPercent}
+          error={errors['estimator.bufferPercent']}
+          onChange={(value) => {
+            set('estimatorBufferPercent', value);
+          }}
+        />
+        <NumberSetting
+          label={LABEL.estimator.similarTicketsNeeded}
+          hint="Finished tickets of the project and level that the budget blends with the estimate."
+          value={form.estimatorSimilarMin}
+          error={errors['estimator.similarMin']}
+          onChange={(value) => {
+            set('estimatorSimilarMin', value);
           }}
         />
       </Group>

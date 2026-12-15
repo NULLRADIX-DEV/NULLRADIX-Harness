@@ -55,7 +55,7 @@ export const DISPATCHER_PAGES: readonly [DispatcherPage, ...DispatcherPage[]] = 
       hint: 'Model, effort and limits of a run, and which ticket gets which profile.',
       icon: 'M3 4h6v5H3zM15 15h6v5h-6zM15 4h6v5h-6zM6 9v8h9M9 6.5h6',
     },
-    ['profiles', 'escalationLadder', 'rules'],
+    ['profiles', 'levels', 'escalationLadder', 'rules'],
   ),
   page(
     {
@@ -70,10 +70,10 @@ export const DISPATCHER_PAGES: readonly [DispatcherPage, ...DispatcherPage[]] = 
     {
       id: 'research',
       label: 'Research and planning',
-      hint: 'Read-only runs that answer open questions and plan tickets.',
+      hint: 'Read-only runs that answer open questions and plan tickets, and the estimate before the build.',
       icon: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',
     },
-    ['research', 'planning'],
+    ['research', 'planning', 'estimator'],
   ),
   page(
     {
@@ -107,9 +107,9 @@ export function pageOfGroup(title: string): string | undefined {
 
 const FIELD_PAGES: readonly [RegExp, string][] = [
   [/^(worktreeSetup|checks|joinWorktrees|mergeStrategy|reviewBeforeMerge)/, 'merging'],
-  [/^(profiles|ladder|rules|defaultProfile|escalate|allowFable)/, 'profiles'],
+  [/^(profiles|levels|ladder|rules|defaultProfile|escalate|allowFable)/, 'profiles'],
   [/^account/, 'accounts'],
-  [/^(research|planning)/, 'research'],
+  [/^(research|planning|estimator)/, 'research'],
   [/^(claude|promptExtra)/, 'claude'],
   [/^prompts/, 'prompts'],
 ];

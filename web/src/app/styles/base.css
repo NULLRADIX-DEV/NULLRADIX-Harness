@@ -937,6 +937,11 @@ input[type='file']::file-selector-button {
   font-size: var(--text-sm);
 }
 
+.run-facts.run-budget-over {
+  color: var(--danger);
+  font-weight: 600;
+}
+
 .run-body {
   display: flex;
   flex-direction: column;

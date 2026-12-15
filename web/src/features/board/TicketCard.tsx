@@ -22,6 +22,9 @@ import type { TicketCard as Card } from '../tickets/queries';
 import { holdOf, holdingRun } from './hold';
 import { dragStore } from './dragStore';
 import { AutoIcon, CheckIcon } from '../../shared/ui/icons';
+import { EstimateChip } from '../estimates/EstimateChip';
+import { EstimateDialog } from '../estimates/EstimateDialog';
+import { chipOf } from '../estimates/format';
 import { useDensity } from './density';
 import { ClaudeMark } from './ClaudeMark';
 import { cardEdit, useIsEditing, useIsEditingLabels } from './editStore';
@@ -179,6 +182,8 @@ export function TicketCard({
   const held = holdOf(work);
   const drag = held === undefined && onStep !== undefined;
   const [labelsOpen, setLabelsOpen] = useState(false);
+  const [estimateOpen, setEstimateOpen] = useState(false);
+  const hasEstimate = chipOf(ticket.estimate, ticket.status) !== null;
   const editingLabels = useIsEditingLabels(ticket.key);
   // the compact card keeps to the title, the priority and its labels
   const attachments = compact
@@ -190,6 +195,7 @@ export function TicketCard({
   const foldLabels = compact && hasLabels && !labelsOpen && !editingLabels;
   const hasFooter =
     ticket.priority !== 'normal' ||
+    hasEstimate ||
     Boolean(assignee) ||
     hasLabels ||
     attachments.length > 0 ||
@@ -382,6 +388,13 @@ export function TicketCard({
                   {PRIORITY_LABELS[ticket.priority]}
                 </Badge>
               ))}
+            <EstimateChip
+              estimate={ticket.estimate}
+              status={ticket.status}
+              onOpen={() => {
+                setEstimateOpen(true);
+              }}
+            />
             {assignee && <Badge>@{assignee}</Badge>}
             {attachments.map(({ field, label }) => (
               <Badge key={field}>{label}</Badge>
@@ -418,6 +431,25 @@ export function TicketCard({
         </div>
       )}
       {!hasFooter && edit && <LabelEdit ticket={ticket} edit={edit} floating />}
+      {estimateOpen && (
+        // a portal still bubbles to the card: its clicks and keys are not the card's
+        <span
+          onClick={(event) => {
+            event.stopPropagation();
+          }}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+          }}
+        >
+          <EstimateDialog
+            ticketKey={ticket.key}
+            status={ticket.status}
+            onClose={() => {
+              setEstimateOpen(false);
+            }}
+          />
+        </span>
+      )}
       {selected && (
         <span className="db-card-check" id={`${id}-selected`}>
           <CheckIcon />

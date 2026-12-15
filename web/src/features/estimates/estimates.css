@@ -1,0 +1,25 @@
+/* The chip on a card keeps the badge look of a button */
+button.badge.card-estimate {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+button.badge.card-estimate:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.estimate-facts {
+  width: 100%;
+}
+
+.estimate-parts {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+.estimate-over {
+  color: var(--danger);
+  font-weight: 600;
+}

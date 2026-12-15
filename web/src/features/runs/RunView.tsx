@@ -6,7 +6,16 @@ import { RunBody } from './RunBody';
 import { RunHead } from './RunHead';
 
 // One run as a disclosure: the head always, the body once opened.
-export function RunView({ run, defaultOpen = false }: { run: Run; defaultOpen?: boolean }) {
+export function RunView({
+  run,
+  defaultOpen = false,
+  budgetMinutes = null,
+}: {
+  run: Run;
+  defaultOpen?: boolean;
+  // the budget of the estimate of the ticket, shown on a work run
+  budgetMinutes?: number | null;
+}) {
   const [open, setOpen] = useState(defaultOpen);
   const bodyId = useId();
   const now = useNow(isActive(run.status));
@@ -24,7 +33,7 @@ export function RunView({ run, defaultOpen = false }: { run: Run; defaultOpen?: 
         <span className="run-card-caret" data-open={open}>
           <ChevronDownIcon />
         </span>
-        <RunHead run={run} now={now} />
+        <RunHead run={run} now={now} budgetMinutes={budgetMinutes} />
       </button>
       <div id={bodyId} hidden={!open}>
         {open && <RunBody run={run} />}

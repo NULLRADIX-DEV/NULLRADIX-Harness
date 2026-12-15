@@ -31,6 +31,7 @@ import { conflictLabels, isLoaded, type TicketConflict } from './conflict';
 import { loadProblem, RESOLVE_FIRST, ticketProblem } from './messages';
 import { moveTargets, MoveTicketDialog } from './MoveTicketDialog';
 import { TicketDependencies } from './TicketDependencies';
+import { EstimateSection } from '../estimates/EstimateSection';
 import { TicketPlanning } from './TicketPlanning';
 import { TicketProperties } from './TicketProperties';
 import { TicketTabs, type TabKey } from './TicketTabs';
@@ -435,6 +436,7 @@ function TicketView({
         </div>
         <div className="db-panel-side">
           <TicketPlanning ticket={ticket} />
+          <EstimateSection ticket={ticket} />
           <TicketDependencies ticket={ticket} actions={actions} onOpen={onOpen} />
           <TicketWork
             ticket={ticket}
