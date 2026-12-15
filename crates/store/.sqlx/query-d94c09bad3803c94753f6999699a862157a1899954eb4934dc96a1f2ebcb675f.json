@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE dispatch_profiles\n                 SET name = ?, model = ?, effort = ?, max_turns = ?, timeout_minutes = ?,\n                     agent = ?, thinking = ?, position = ?, version = version + ?\n                 WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "d94c09bad3803c94753f6999699a862157a1899954eb4934dc96a1f2ebcb675f"
+}

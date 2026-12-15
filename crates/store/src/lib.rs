@@ -23,6 +23,7 @@ mod dispatcher_config;
 mod dispatcher_state;
 mod doc_files;
 mod error;
+mod estimates;
 mod favorites;
 mod hooks;
 mod images;

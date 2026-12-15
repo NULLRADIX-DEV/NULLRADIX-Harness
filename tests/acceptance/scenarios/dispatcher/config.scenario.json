@@ -219,6 +219,89 @@
     {
       "name": "read the final configuration",
       "http": { "method": "GET", "path": "/api/v1/dispatcher/config" }
+    },
+    {
+      "name": "write the estimator, the levels and thinking",
+      "file": {
+        "path": "{{WORK}}/estimator.json",
+        "lines": [
+          {
+            "estimator": {
+              "enabled": false,
+              "model": "sonnet",
+              "effort": "low",
+              "timeoutMinutes": 5,
+              "wip": 3,
+              "bufferPercent": 200,
+              "similarMin": 10
+            },
+            "levels": { "light": "small", "medium": null, "strong": "medium" },
+            "profiles": [
+              {
+                "name": "small",
+                "model": "sonnet",
+                "effort": "high",
+                "maxTurns": 40,
+                "timeoutMinutes": 45,
+                "accounts": [],
+                "thinking": "off"
+              },
+              {
+                "name": "medium",
+                "model": "opus",
+                "effort": "high",
+                "maxTurns": 80,
+                "timeoutMinutes": 90,
+                "accounts": ["max", "default"]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "save the estimator, the levels and thinking",
+      "cli": { "args": ["dispatcher", "config", "set", "--file", "{{WORK}}/estimator.json"] }
+    },
+    {
+      "name": "read the estimator, the levels and thinking",
+      "http": { "method": "GET", "path": "/api/v1/dispatcher/config" }
+    },
+    {
+      "name": "show the estimator, the levels and thinking",
+      "cli": { "args": ["dispatcher", "config", "show"] }
+    },
+    {
+      "name": "write estimator values out of range",
+      "file": {
+        "path": "{{WORK}}/estimator-range.json",
+        "lines": [
+          {
+            "estimator": {
+              "timeoutMinutes": 99,
+              "wip": 0,
+              "bufferPercent": 50,
+              "similarMin": 99
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "refuse estimator values out of range",
+      "cli": { "args": ["dispatcher", "config", "set", "--file", "{{WORK}}/estimator-range.json"] }
+    },
+    {
+      "name": "write a level that does not exist",
+      "file": { "path": "{{WORK}}/level.json", "lines": [{ "levels": { "huge": "small" } }] }
+    },
+    {
+      "name": "refuse a level that does not exist",
+      "cli": { "args": ["dispatcher", "config", "set", "--file", "{{WORK}}/level.json"] }
+    },
+    {
+      "name": "read the configuration the refusals left alone",
+      "http": { "method": "GET", "path": "/api/v1/dispatcher/config" }
     }
   ]
 }

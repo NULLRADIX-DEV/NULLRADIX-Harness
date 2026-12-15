@@ -24821,6 +24821,10 @@
           "escalate": {
             "type": "boolean"
           },
+          "estimator": {
+            "$ref": "#/components/schemas/EstimatorSettingsDto",
+            "description": "The estimate before the build; the default settings when left out."
+          },
           "joinWorktrees": {
             "$ref": "#/components/schemas/JoinWorktreesDto"
           },
@@ -24830,6 +24834,10 @@
               "type": "string"
             },
             "description": "Profile names from cheap to expensive."
+          },
+          "levels": {
+            "$ref": "#/components/schemas/LevelProfilesDto",
+            "description": "The profile of each level; the default levels when left out."
           },
           "maxAttempts": {
             "type": "integer",
@@ -25929,6 +25937,59 @@
           "budget",
           "doc"
         ]
+      },
+      "EstimatorSettingsDto": {
+        "type": "object",
+        "description": "The cheap model run that estimates a planned ticket.",
+        "required": [
+          "enabled",
+          "agent",
+          "timeoutMinutes",
+          "wip",
+          "bufferPercent",
+          "similarMin"
+        ],
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentKindDto"
+          },
+          "bufferPercent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Share of the base minutes the budget allows, 100 to 400 percent."
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "similarMin": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Similar finished tickets the blend with real minutes needs, 1 to 50."
+          },
+          "timeoutMinutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Time limit of an estimate run, 1 to 30 minutes."
+          },
+          "wip": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Parallel estimate runs from 1 to 5."
+          }
+        },
+        "additionalProperties": false
       },
       "EvidenceDto": {
         "type": "object",
@@ -27041,6 +27102,31 @@
             "description": "Whether this machine holds the data key; `null` unless restored or the store is silent."
           }
         }
+      },
+      "LevelProfilesDto": {
+        "type": "object",
+        "description": "The profile each level builds with, by name; none falls through to the next rule.",
+        "properties": {
+          "light": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "medium": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "strong": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "LiftMemoryDuplicates": {
         "type": "object",
@@ -30672,6 +30758,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "thinking": {
+            "$ref": "#/components/schemas/ThinkingDto",
+            "description": "Whether the model thinks first; `default` when left out."
           },
           "timeoutMinutes": {
             "type": "integer",
@@ -35201,6 +35291,14 @@
             "description": "Row version for saving and resetting; 0 while nothing was saved."
           }
         }
+      },
+      "ThinkingDto": {
+        "type": "string",
+        "description": "Whether the model thinks before it answers; `off` is for Claude profiles only.",
+        "enum": [
+          "default",
+          "off"
+        ]
       },
       "TicketDetailDto": {
         "type": "object",

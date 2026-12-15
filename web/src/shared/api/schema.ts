@@ -5115,9 +5115,13 @@ export interface components {
             /** @description Off means nothing new starts; running runs are still evaluated. */
             enabled: boolean;
             escalate: boolean;
+            /** @description The estimate before the build; the default settings when left out. */
+            estimator?: components["schemas"]["EstimatorSettingsDto"];
             joinWorktrees: components["schemas"]["JoinWorktreesDto"];
             /** @description Profile names from cheap to expensive. */
             ladder: string[];
+            /** @description The profile of each level; the default levels when left out. */
+            levels?: components["schemas"]["LevelProfilesDto"];
             /** Format: int64 */
             maxAttempts: number;
             mergeStrategy: components["schemas"]["MergeStrategyDto"];
@@ -5491,6 +5495,33 @@ export interface components {
         };
         /** @enum {string} */
         EntityDto: "project" | "board" | "ticket" | "run" | "runner" | "repository" | "worktree" | "comment" | "note" | "question" | "session" | "inbox-order" | "favorite" | "account" | "theme" | "setting" | "customization" | "snippet" | "memory" | "memory-source" | "dispatcher-config" | "dispatcher-state" | "budget" | "doc";
+        /** @description The cheap model run that estimates a planned ticket. */
+        EstimatorSettingsDto: {
+            agent: components["schemas"]["AgentKindDto"];
+            /**
+             * Format: int64
+             * @description Share of the base minutes the budget allows, 100 to 400 percent.
+             */
+            bufferPercent: number;
+            effort?: string | null;
+            enabled: boolean;
+            model?: string | null;
+            /**
+             * Format: int64
+             * @description Similar finished tickets the blend with real minutes needs, 1 to 50.
+             */
+            similarMin: number;
+            /**
+             * Format: int64
+             * @description Time limit of an estimate run, 1 to 30 minutes.
+             */
+            timeoutMinutes: number;
+            /**
+             * Format: int64
+             * @description Parallel estimate runs from 1 to 5.
+             */
+            wip: number;
+        };
         EvidenceDto: {
             /** Format: int64 */
             hits: number;
@@ -5847,6 +5878,12 @@ export interface components {
             source: string;
             /** @description Whether this machine holds the data key; `null` unless restored or the store is silent. */
             vaultKeyPresent?: boolean | null;
+        };
+        /** @description The profile each level builds with, by name; none falls through to the next rule. */
+        LevelProfilesDto: {
+            light?: string | null;
+            medium?: string | null;
+            strong?: string | null;
         };
         /** @description Lifts `source` to General and archives it and `others`, each linked to the General entry. */
         LiftMemoryDuplicates: {
@@ -7088,6 +7125,8 @@ export interface components {
             maxTurns: number;
             model?: string | null;
             name: string;
+            /** @description Whether the model thinks first; `default` when left out. */
+            thinking?: components["schemas"]["ThinkingDto"];
             /** Format: int64 */
             timeoutMinutes: number;
         };
@@ -8590,6 +8629,11 @@ export interface components {
              */
             version: number;
         };
+        /**
+         * @description Whether the model thinks before it answers; `off` is for Claude profiles only.
+         * @enum {string}
+         */
+        ThinkingDto: "default" | "off";
         TicketDetailDto: {
             /** @description Oldest first. */
             comments: components["schemas"]["CommentDto"][];

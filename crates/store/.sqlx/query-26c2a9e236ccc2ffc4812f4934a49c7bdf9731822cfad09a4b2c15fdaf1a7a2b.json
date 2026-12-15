@@ -1,0 +1,290 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT ticket_id AS \"ticket_id: Uuid\", run_id AS \"run_id: Uuid\", plan_hash, state,\n                      minutes, proposed_level, level, proposed_mode, mode, reason, split,\n                      similar_count, similar_minutes, budget_minutes, source, failure,\n                      confirmed_by, confirmed_at, over_budget_at, actual_minutes, created_at,\n                      updated_at, version\n               FROM ticket_estimates WHERE ticket_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "ticket_id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "ticket_id"
+          }
+        }
+      },
+      {
+        "name": "run_id: Uuid",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "run_id"
+          }
+        }
+      },
+      {
+        "name": "plan_hash",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "plan_hash"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "minutes",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "minutes"
+          }
+        }
+      },
+      {
+        "name": "proposed_level",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "proposed_level"
+          }
+        }
+      },
+      {
+        "name": "level",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "level"
+          }
+        }
+      },
+      {
+        "name": "proposed_mode",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "proposed_mode"
+          }
+        }
+      },
+      {
+        "name": "mode",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "mode"
+          }
+        }
+      },
+      {
+        "name": "reason",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "name": "split",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "split"
+          }
+        }
+      },
+      {
+        "name": "similar_count",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "similar_count"
+          }
+        }
+      },
+      {
+        "name": "similar_minutes",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "similar_minutes"
+          }
+        }
+      },
+      {
+        "name": "budget_minutes",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "budget_minutes"
+          }
+        }
+      },
+      {
+        "name": "source",
+        "ordinal": 14,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "name": "failure",
+        "ordinal": 15,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "failure"
+          }
+        }
+      },
+      {
+        "name": "confirmed_by",
+        "ordinal": 16,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "confirmed_by"
+          }
+        }
+      },
+      {
+        "name": "confirmed_at",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "confirmed_at"
+          }
+        }
+      },
+      {
+        "name": "over_budget_at",
+        "ordinal": 18,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "over_budget_at"
+          }
+        }
+      },
+      {
+        "name": "actual_minutes",
+        "ordinal": 19,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "actual_minutes"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 20,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 21,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "version",
+        "ordinal": 22,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "26c2a9e236ccc2ffc4812f4934a49c7bdf9731822cfad09a4b2c15fdaf1a7a2b"
+}

@@ -118,6 +118,33 @@ impl From<AgentKindDto> for AgentKind {
     }
 }
 
+/// Whether the model thinks before it answers; `off` is for Claude profiles only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThinkingDto {
+    #[default]
+    Default,
+    Off,
+}
+
+impl From<Thinking> for ThinkingDto {
+    fn from(value: Thinking) -> Self {
+        match value {
+            Thinking::Default => Self::Default,
+            Thinking::Off => Self::Off,
+        }
+    }
+}
+
+impl From<ThinkingDto> for Thinking {
+    fn from(value: ThinkingDto) -> Self {
+        match value {
+            ThinkingDto::Default => Self::Default,
+            ThinkingDto::Off => Self::Off,
+        }
+    }
+}
+
 /// Local time window for starting new runs; `to` before `from` wraps past midnight.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -234,6 +261,9 @@ pub struct ProfileDto {
     pub timeout_minutes: i64,
     /// Account ids the profile may use in this order; none means any enabled account.
     pub accounts: Vec<String>,
+    /// Whether the model thinks first; `default` when left out.
+    #[serde(default)]
+    pub thinking: ThinkingDto,
 }
 
 /// Conditions of a rule; all set ones must hold.
@@ -286,6 +316,33 @@ pub struct PlanningSettingsDto {
     pub acceptance: bool,
     /// Profile name; none uses `planning` if it exists, else the default.
     pub profile: Option<String>,
+}
+
+/// The cheap model run that estimates a planned ticket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EstimatorSettingsDto {
+    pub enabled: bool,
+    pub agent: AgentKindDto,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// Time limit of an estimate run, 1 to 30 minutes.
+    pub timeout_minutes: i64,
+    /// Parallel estimate runs from 1 to 5.
+    pub wip: i64,
+    /// Share of the base minutes the budget allows, 100 to 400 percent.
+    pub buffer_percent: i64,
+    /// Similar finished tickets the blend with real minutes needs, 1 to 50.
+    pub similar_min: i64,
+}
+
+/// The profile each level builds with, by name; none falls through to the next rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LevelProfilesDto {
+    pub light: Option<String>,
+    pub medium: Option<String>,
+    pub strong: Option<String>,
 }
 
 /// No approvals, research answers questions, Claude resolves merge conflicts.
@@ -344,6 +401,12 @@ pub struct DispatcherConfigDto {
     pub allow_fable: bool,
     pub research: ResearchSettingsDto,
     pub planning: PlanningSettingsDto,
+    /// The estimate before the build; the default settings when left out.
+    #[serde(default = "default_estimator")]
+    pub estimator: EstimatorSettingsDto,
+    /// The profile of each level; the default levels when left out.
+    #[serde(default = "default_levels")]
+    pub levels: LevelProfilesDto,
     pub autopilot: AutopilotSettingsDto,
     pub account_strategy: AccountStrategyDto,
     pub account_limit_percent: i64,
@@ -449,6 +512,64 @@ fn default_codex() -> CodexSettingsDto {
     CodexSettings::default().into()
 }
 
+impl From<EstimatorSettings> for EstimatorSettingsDto {
+    fn from(estimator: EstimatorSettings) -> Self {
+        Self {
+            enabled: estimator.enabled,
+            agent: estimator.agent.into(),
+            model: estimator.model,
+            effort: estimator.effort,
+            timeout_minutes: estimator.timeout_minutes,
+            wip: estimator.wip,
+            buffer_percent: estimator.buffer_percent,
+            similar_min: estimator.similar_min,
+        }
+    }
+}
+
+impl From<EstimatorSettingsDto> for EstimatorSettings {
+    fn from(estimator: EstimatorSettingsDto) -> Self {
+        Self {
+            enabled: estimator.enabled,
+            agent: estimator.agent.into(),
+            model: estimator.model,
+            effort: estimator.effort,
+            timeout_minutes: estimator.timeout_minutes,
+            wip: estimator.wip,
+            buffer_percent: estimator.buffer_percent,
+            similar_min: estimator.similar_min,
+        }
+    }
+}
+
+fn default_estimator() -> EstimatorSettingsDto {
+    EstimatorSettings::default().into()
+}
+
+impl From<LevelProfiles> for LevelProfilesDto {
+    fn from(levels: LevelProfiles) -> Self {
+        Self {
+            light: levels.light,
+            medium: levels.medium,
+            strong: levels.strong,
+        }
+    }
+}
+
+impl From<LevelProfilesDto> for LevelProfiles {
+    fn from(levels: LevelProfilesDto) -> Self {
+        Self {
+            light: levels.light,
+            medium: levels.medium,
+            strong: levels.strong,
+        }
+    }
+}
+
+fn default_levels() -> LevelProfilesDto {
+    LevelProfiles::default().into()
+}
+
 impl From<Profile> for ProfileDto {
     fn from(profile: Profile) -> Self {
         Self {
@@ -461,6 +582,7 @@ impl From<Profile> for ProfileDto {
             max_turns: profile.max_turns,
             timeout_minutes: profile.timeout_minutes,
             accounts: profile.accounts,
+            thinking: profile.thinking.into(),
         }
     }
 }
@@ -477,7 +599,7 @@ impl From<ProfileDto> for Profile {
             accounts: profile.accounts,
             agent: profile.agent.into(),
             fallback: profile.fallback,
-            thinking: Thinking::Default,
+            thinking: profile.thinking.into(),
         }
     }
 }
@@ -566,6 +688,8 @@ impl From<DispatcherConfig> for DispatcherConfigDto {
                 acceptance: config.planning.acceptance,
                 profile: config.planning.profile,
             },
+            estimator: config.estimator.into(),
+            levels: config.levels.into(),
             autopilot: AutopilotSettingsDto {
                 enabled: config.autopilot.enabled,
                 except_label: config.autopilot.except_label,
@@ -582,7 +706,6 @@ impl From<DispatcherConfig> for DispatcherConfigDto {
 
 impl From<DispatcherConfigDto> for DispatcherConfig {
     fn from(config: DispatcherConfigDto) -> Self {
-        let levels = LevelProfiles::for_profiles(config.profiles.iter().map(|p| p.name.as_str()));
         Self {
             enabled: config.enabled,
             wip: config.wip,
@@ -633,8 +756,8 @@ impl From<DispatcherConfigDto> for DispatcherConfig {
                 acceptance: config.planning.acceptance,
                 profile: config.planning.profile,
             },
-            estimator: EstimatorSettings::default(),
-            levels,
+            estimator: config.estimator.into(),
+            levels: config.levels.into(),
             autopilot: AutopilotSettings {
                 enabled: config.autopilot.enabled,
                 except_label: config.autopilot.except_label,

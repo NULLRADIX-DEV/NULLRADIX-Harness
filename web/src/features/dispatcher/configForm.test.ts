@@ -56,6 +56,27 @@ describe('toForm and toConfig', () => {
     expect(next.wip).toBe(4);
   });
 
+  it('carry thinking and the level profiles through the form and a rename', () => {
+    const config = defaultConfig();
+    config.profiles[0] = { ...at(config.profiles, 0), thinking: 'off' };
+    const f = toForm(config);
+    expect(at(f.profiles, 0).thinking).toBe('off');
+    expect(at(f.profiles, 1).thinking).toBe('default');
+    const next = toConfig(f, config);
+    expect(at(next.profiles, 0).thinking).toBe('off');
+    expect(at(next.profiles, 1).thinking).toBe('default');
+    expect(next.levels).toEqual({ light: 'small', medium: 'medium', strong: 'large' });
+    expect(at(addProfile(f, config).profiles, 3).thinking).toBe('default');
+    const renamed = changeProfile(f, at(f.profiles, 2).key, { name: 'huge' });
+    expect(toConfig(renamed, config).levels?.strong).toBe('huge');
+    const removed = removeProfile(f, at(f.profiles, 0).key);
+    expect(toConfig(removed, config).levels).toEqual({
+      light: null,
+      medium: 'medium',
+      strong: 'large',
+    });
+  });
+
   it('carry the agent and the fallback of a profile through the form', () => {
     const config = defaultConfig();
     const first = at(config.profiles, 0);
