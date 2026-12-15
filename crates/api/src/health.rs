@@ -3,6 +3,7 @@ use axum::extract::State;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::agents::CodexCliDto;
 use crate::secrets::SecretsHealth;
 use crate::{API_VERSION, ApiState};
 
@@ -14,6 +15,8 @@ pub struct Health {
     pub api_version: u32,
     /// What the daemon last found about stored secrets, read from memory; it runs either way.
     pub secrets: SecretsHealth,
+    /// The Codex CLI as the last check found it; health runs no check and reads no database.
+    pub codex: CodexCliDto,
 }
 
 #[utoipa::path(
@@ -29,6 +32,7 @@ pub(crate) async fn health(State(state): State<ApiState>) -> Json<Health> {
         version: String::from(env!("CARGO_PKG_VERSION")),
         api_version: API_VERSION,
         secrets: SecretsHealth::last_known(&state.accounts),
+        codex: state.dispatcher.codex_cli().last_known().into(),
     })
 }
 

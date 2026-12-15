@@ -239,6 +239,101 @@ describe('SetupPage', () => {
     });
   });
 
+  describe('the Codex CLI', () => {
+    const codexCli = (changes: Record<string, unknown>) => ({
+      status: 'found',
+      version: '0.162.1',
+      outdated: false,
+      minimum: '0.162.0',
+      reason: null,
+      ...changes,
+    });
+    const codexAccount = () => claudeAccount({ kind: 'codex' });
+
+    it('shows the version found on the account step', async () => {
+      setupServer(
+        { accounts: [codexAccount()] },
+        {},
+        {
+          'GET /api/v1/agents/codex': () => json(200, codexCli({})),
+        },
+      );
+      renderApp('/setup');
+      const account = await step(ACCOUNT_STEP);
+      expect(await account.findByText('Codex CLI 0.162.1 found.')).toBeVisible();
+      expect(account.getByText('Done')).toBeVisible();
+    });
+
+    it('notes an old version', async () => {
+      setupServer(
+        { accounts: [codexAccount()] },
+        {},
+        {
+          'GET /api/v1/agents/codex': () =>
+            json(200, codexCli({ version: '0.150.0', outdated: true })),
+        },
+      );
+      renderApp('/setup');
+      const account = await step(ACCOUNT_STEP);
+      expect(
+        await account.findByText(
+          'Codex CLI 0.150.0 found, older than 0.162.0 - update it with codex update.',
+        ),
+      ).toBeVisible();
+    });
+
+    it('leads to the Codex command when the CLI is not found', async () => {
+      setupServer(
+        { accounts: [codexAccount()] },
+        {},
+        {
+          'GET /api/v1/agents/codex': () =>
+            json(200, codexCli({ status: 'not-found', version: null })),
+        },
+      );
+      renderApp('/setup');
+      const account = await step(ACCOUNT_STEP);
+      expect(
+        await account.findByText('Codex CLI not found - install it or set its command.'),
+      ).toBeVisible();
+      expect(account.getByRole('link', { name: 'Set the Codex command' })).toHaveAttribute(
+        'href',
+        '/settings#dispatcher/claude',
+      );
+      expect(account.getByText('To do')).toBeVisible();
+    });
+
+    it('asks nothing without an enabled Codex account', async () => {
+      const { api } = setupServer(
+        { accounts: [claudeAccount()] },
+        {},
+        {
+          'GET /api/v1/agents/codex': () =>
+            json(200, codexCli({ status: 'not-found', version: null })),
+        },
+      );
+      renderApp('/setup');
+      const account = await step(ACCOUNT_STEP);
+      expect(await account.findByText('Done')).toBeVisible();
+      expect(account.queryByText(/Codex CLI/)).not.toBeInTheDocument();
+      expect(api.requests('GET /api/v1/agents/codex')).toHaveLength(0);
+    });
+
+    it('does not stop the step when the CLI cannot be read', async () => {
+      setupServer(
+        { accounts: [codexAccount()] },
+        {},
+        {
+          'GET /api/v1/agents/codex': () => problem(500, 'internal', 'boom'),
+        },
+      );
+      renderApp('/setup');
+      const account = await step(ACCOUNT_STEP);
+      expect(await account.findByText('Done')).toBeVisible();
+      expect(account.queryByText(/Codex CLI/)).not.toBeInTheDocument();
+    });
+  });
+
   describe('the plugin step', () => {
     it('installs in place and turns done', async () => {
       const { api, data } = setupServer(

@@ -13,6 +13,7 @@ use super::accounts::{
 };
 use super::candidates::{Candidates, HeldAgents};
 use super::check_port::CheckPort;
+use super::codex_cli::{CliProbe, CodexCli};
 use super::control::{ControlParts, DispatcherService};
 use super::detached::DetachedWorktreePort;
 use super::drafts::{DraftParts, TicketDrafts};
@@ -97,6 +98,8 @@ pub struct DispatcherDeps {
     pub estimates: Arc<dyn EstimateRepository>,
     /// The empty folder draft runs work in.
     pub drafts_dir: PathBuf,
+    /// Runs `codex --version` for the health of the Codex CLI.
+    pub cli_probe: Arc<dyn CliProbe>,
 }
 
 pub struct Dispatcher {
@@ -120,6 +123,8 @@ pub struct Dispatcher {
     pub drafts: Arc<TicketDrafts>,
     /// Estimate runs: settled and started by the pass, started by hand.
     pub estimates: Arc<EstimateService>,
+    /// Whether the Codex CLI is installed, and its version.
+    pub codex_cli: Arc<CodexCli>,
 }
 
 impl std::fmt::Debug for Dispatcher {
@@ -149,6 +154,12 @@ impl BudgetNotices for BudgetLog {
 )]
 #[must_use]
 pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
+    let codex_cli = Arc::new(CodexCli::new(
+        deps.cli_probe.clone(),
+        deps.config.clone(),
+        deps.accounts.clone(),
+        deps.clock.clone(),
+    ));
     let log = Arc::new(DispatchLog::new(
         deps.log,
         deps.clock.clone(),
@@ -434,6 +445,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         planning: planning.clone(),
         estimates: estimates.clone(),
         config: deps.config,
+        codex_cli: codex_cli.clone(),
         state,
         pass: pass.clone(),
         candidates,
@@ -465,5 +477,6 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         log,
         drafts,
         estimates,
+        codex_cli,
     }
 }

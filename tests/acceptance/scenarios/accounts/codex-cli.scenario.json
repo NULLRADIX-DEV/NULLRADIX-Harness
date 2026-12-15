@@ -1,0 +1,42 @@
+{
+  "title": "The daemon checks the Codex CLI once a Codex account exists",
+  "env": {
+    "FAKE_CODEX_VERSION": "0.150.0"
+  },
+  "steps": [
+    {
+      "name": "without a Codex account nothing is checked",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/agents/codex"
+      }
+    },
+    {
+      "name": "add a Codex account",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/accounts",
+        "body": {
+          "name": "GPT",
+          "kind": "codex"
+        },
+        "keep": ["kind"]
+      }
+    },
+    {
+      "name": "an old CLI is found and noted",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/agents/codex"
+      }
+    },
+    {
+      "name": "health shows what the check found",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/health",
+        "keep": ["codex"]
+      }
+    }
+  ]
+}

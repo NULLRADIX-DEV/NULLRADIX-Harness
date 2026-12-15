@@ -223,3 +223,35 @@ fn a_codex_call_replies_echoes_and_fails_as_told() {
     let marked = fake_codex("ok", "[fake-claude:fail]");
     assert_eq!(marked.status.code(), Some(1));
 }
+
+fn fake_version(version: Option<&str>) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_nullradix-fake-claude"));
+    command.arg("--version").env_remove("FAKE_CODEX_VERSION");
+    if let Some(version) = version {
+        command.env("FAKE_CODEX_VERSION", version);
+    }
+    command.output().unwrap()
+}
+
+#[test]
+fn the_version_call_prints_a_version_an_old_one_or_fails() {
+    let output = fake_version(None);
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        "codex-cli 0.162.1"
+    );
+    let old = fake_version(Some("0.150.0"));
+    assert_eq!(
+        String::from_utf8(old.stdout).unwrap().trim(),
+        "codex-cli 0.150.0"
+    );
+    let failed = fake_version(Some("fail"));
+    assert_eq!(failed.status.code(), Some(2));
+    assert_eq!(String::from_utf8(failed.stdout).unwrap(), "");
+    assert!(
+        String::from_utf8(failed.stderr)
+            .unwrap()
+            .contains("cannot tell")
+    );
+}

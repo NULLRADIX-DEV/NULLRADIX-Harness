@@ -8,6 +8,7 @@ import {
   pluginAccount,
   pluginStatus,
 } from '../../test/setupServer';
+import type { CodexCli } from '../accounts/queries';
 import { setupSteps, type Reading, type SetupInput, type SetupStepInfo } from './steps';
 
 const loaded = <T>(data: T): Reading<T> => ({ data, error: null });
@@ -85,6 +86,94 @@ describe('setupSteps', () => {
         step('account', { accounts, usage: loaded({ enabled: true, items: [loginOf(true)] }) })
           .state,
       ).toBe('done');
+    });
+
+    describe('with a Codex account', () => {
+      const accounts = withAccounts(claudeAccount({ kind: 'codex' }));
+      const cli = (changes: Partial<CodexCli>) =>
+        loaded<CodexCli>({
+          status: 'found',
+          version: '0.162.1',
+          outdated: false,
+          minimum: '0.162.0',
+          reason: null,
+          ...changes,
+        });
+
+      it('shows the version of the CLI found', () => {
+        const info = step('account', { accounts, codexCli: cli({}) });
+        expect(info.state).toBe('done');
+        expect(info.detail).toBe('Codex CLI 0.162.1 found.');
+        expect(info.action).toBeUndefined();
+      });
+
+      it('notes an old version and stays done', () => {
+        const info = step('account', {
+          accounts,
+          codexCli: cli({ version: '0.150.0', outdated: true }),
+        });
+        expect(info.state).toBe('done');
+        expect(info.detail).toBe(
+          'Codex CLI 0.150.0 found, older than 0.162.0 - update it with codex update.',
+        );
+      });
+
+      it('opens the step with the Codex command setting when the CLI is not found', () => {
+        const info = step('account', {
+          accounts,
+          codexCli: cli({ status: 'not-found', version: null }),
+        });
+        expect(info.state).toBe('open');
+        expect(info.detail).toBe('Codex CLI not found - install it or set its command.');
+        expect(info.action).toEqual({
+          label: 'Set the Codex command',
+          to: '/settings#dispatcher/claude',
+        });
+      });
+
+      it('keeps what else is missing beside a missing CLI', () => {
+        const out = loaded({ enabled: true, items: [loginOf(false)] });
+        const info = step('account', {
+          accounts,
+          usage: out,
+          codexCli: cli({ status: 'not-found', version: null }),
+        });
+        expect(info.detail).toBe(
+          'Codex CLI not found - install it or set its command. No account is logged in yet.',
+        );
+      });
+
+      it('says why a check failed', () => {
+        const info = step('account', {
+          accounts,
+          codexCli: cli({ status: 'failed', version: null, reason: 'no answer within 10 s' }),
+        });
+        expect(info.state).toBe('open');
+        expect(info.detail).toBe('Codex CLI could not be checked: no answer within 10 s.');
+        expect(info.failed).toBe(false);
+      });
+
+      it('ignores a CLI not checked, still loading or unreadable', () => {
+        const plain = step('account', { accounts });
+        expect(step('account', { accounts, codexCli: cli({ status: 'not-checked' }) })).toEqual(
+          plain,
+        );
+        expect(step('account', { accounts, codexCli: loading() })).toEqual(plain);
+        expect(step('account', { accounts, codexCli: failed('down') })).toEqual(plain);
+      });
+
+      it('does not ask about the CLI of a disabled Codex account or a Claude one', () => {
+        for (const items of [
+          withAccounts(claudeAccount({ kind: 'codex', enabled: false })),
+          withAccounts(claudeAccount()),
+        ]) {
+          const info = step('account', {
+            accounts: items,
+            codexCli: cli({ status: 'not-found', version: null }),
+          });
+          expect(info.detail ?? '').not.toContain('Codex CLI');
+        }
+      });
     });
 
     it('is done with an enabled Claude account while the usage is off', () => {

@@ -95,6 +95,20 @@ const ROOT: &str = if cfg!(windows) {
     "/work/arches"
 };
 
+/// What `codex --version` answers, as told.
+struct ScriptedCli {
+    reply: Mutex<nullradix_app::dispatch::codex_cli::ProbeReply>,
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl nullradix_app::dispatch::codex_cli::CliProbe for ScriptedCli {
+    async fn version(&self, _command: &str) -> nullradix_app::dispatch::codex_cli::ProbeReply {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.reply.lock().unwrap().clone()
+    }
+}
+
 /// The estimates of the store; settles can wait for each other at a barrier.
 struct GatedEstimates {
     inner: Arc<Store>,
@@ -1145,6 +1159,7 @@ struct Fixture {
     budgets: Arc<BudgetService>,
     runners: Arc<RunnerService>,
     estimates: Arc<GatedEstimates>,
+    cli: Arc<ScriptedCli>,
     /// The second project and its board, once a test asks for them.
     bridges: std::sync::Mutex<Option<(Id<nullradix_domain::Project>, Id<Board>)>>,
     local: Id<Runner>,
@@ -1353,6 +1368,12 @@ async fn fixture() -> Fixture {
         mark_barrier: Mutex::new(None),
         get_fails: std::sync::atomic::AtomicBool::new(false),
     });
+    let cli = Arc::new(ScriptedCli {
+        reply: Mutex::new(nullradix_app::dispatch::codex_cli::ProbeReply::Output(
+            String::from("codex-cli 0.162.1"),
+        )),
+        calls: AtomicUsize::new(0),
+    });
     let dispatcher = assemble(DispatcherDeps {
         config: config.clone(),
         states: store.clone(),
@@ -1390,6 +1411,7 @@ async fn fixture() -> Fixture {
         projects: store.clone(),
         estimates: estimates.clone(),
         drafts_dir: std::env::temp_dir(),
+        cli_probe: cli.clone(),
     });
     Fixture {
         rules,
@@ -1417,6 +1439,7 @@ async fn fixture() -> Fixture {
         budgets,
         runners,
         estimates,
+        cli,
         bridges: std::sync::Mutex::new(None),
         local,
         person,
@@ -13607,4 +13630,55 @@ async fn the_fallback_applies_to_the_build_after_the_estimate_has_run_on_its_own
     let estimate = f.estimate_of(&key).await.unwrap();
     assert_eq!(estimate.state, EstimateState::Confirmed);
     assert_eq!(estimate.values.level, Some(Level::Medium));
+}
+
+#[tokio::test]
+async fn an_old_codex_cli_is_a_note_on_a_ready_codex_ticket_and_nothing_else() {
+    use nullradix_app::dispatch::codex_cli::ProbeReply;
+    let f = fixture().await;
+    f.enable().await;
+    f.codex_account().await;
+    let codex = f.ready("Codex work", &["auto", "agent:codex"]).await;
+    let claude = f.ready("Claude work", &["auto"]).await;
+    f.configure(|config| config.wip = 5).await;
+    let note_of = |status: &nullradix_app::dispatch::control::DispatcherStatus, key: &str| {
+        status
+            .tickets
+            .iter()
+            .find(|row| row.key == key)
+            .map(|row| (row.reason.clone(), row.note.clone()))
+            .unwrap()
+    };
+
+    let status = f.dispatcher.service.status(None).await.unwrap();
+    assert_eq!(note_of(&status, &codex), (String::from("ready"), None));
+    assert_eq!(f.cli.calls.load(Ordering::SeqCst), 1);
+
+    *f.cli.reply.lock().unwrap() = ProbeReply::Output(String::from("codex-cli 0.150.0"));
+    f.configure(|config| config.codex.command = String::from("codex-old"))
+        .await;
+    let status = f.dispatcher.service.status(None).await.unwrap();
+    let (reason, note) = note_of(&status, &codex);
+    assert_eq!(reason, "ready", "the note blocks nothing");
+    let note = note.unwrap();
+    assert!(
+        note.contains("0.150.0") && note.contains("0.162.0"),
+        "{note}"
+    );
+    assert_eq!(note_of(&status, &claude), (String::from("ready"), None));
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.started.contains(&codex), "{report:?}");
+}
+
+#[tokio::test]
+async fn a_missing_codex_cli_adds_no_note_to_a_ticket() {
+    use nullradix_app::dispatch::codex_cli::ProbeReply;
+    let f = fixture().await;
+    f.enable().await;
+    f.codex_account().await;
+    *f.cli.reply.lock().unwrap() = ProbeReply::NotFound;
+    let codex = f.ready("Codex work", &["auto", "agent:codex"]).await;
+    let status = f.dispatcher.service.status(None).await.unwrap();
+    let row = status.tickets.iter().find(|row| row.key == codex).unwrap();
+    assert_eq!((row.reason.as_str(), row.note.as_deref()), ("ready", None));
 }

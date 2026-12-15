@@ -1,0 +1,73 @@
+[
+  {
+    "name": "without a Codex account nothing is checked",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/agents/codex"
+    },
+    "response": {
+      "json": {
+        "minimum": "0.162.0",
+        "outdated": false,
+        "reason": null,
+        "status": "not-checked",
+        "version": null
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "add a Codex account",
+    "request": {
+      "body": {
+        "kind": "codex",
+        "name": "GPT"
+      },
+      "method": "POST",
+      "path": "/api/v1/accounts"
+    },
+    "response": {
+      "json": {
+        "kind": "codex"
+      },
+      "location": "/api/v1/accounts/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "an old CLI is found and noted",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/agents/codex"
+    },
+    "response": {
+      "json": {
+        "minimum": "0.162.0",
+        "outdated": true,
+        "reason": null,
+        "status": "found",
+        "version": "<VERSION>"
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "health shows what the check found",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/health"
+    },
+    "response": {
+      "json": {
+        "codex": {
+          "minimum": "0.162.0",
+          "outdated": true,
+          "reason": null,
+          "status": "found",
+          "version": "<VERSION>"
+        }
+      },
+      "status": 200
+    }
+  }
+]
