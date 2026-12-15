@@ -6,10 +6,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nullradix_domain::{
-    Actor, ActorKind, ActorName, BuildEstimate, DispatcherConfig, Id, LabelOverrides, Level,
-    NotReady, ProfileChoice, ReadinessMode, Run, RunAgent, RunKind, RunTrigger, SETUP_REASON,
-    SetupState, StartText, SystemMarker, TicketKey, TicketRecord, TicketStatus, Timestamp, Version,
-    choose_profile, escalate, failed_attempts, label_overrides, run_agent, start_comment,
+    Actor, ActorKind, ActorName, AgentKind, BuildEstimate, DispatcherConfig, Id, LabelOverrides,
+    Level, NotReady, ProfileChoice, ReadinessMode, Run, RunAgent, RunKind, RunTrigger,
+    SETUP_REASON, SetupState, StartText, SystemMarker, TicketKey, TicketRecord, TicketStatus,
+    Timestamp, Version, choose_profile, escalate, failed_attempts, label_overrides, run_agent,
+    start_comment,
 };
 use parking_lot::Mutex;
 use tokio::sync::OnceCell;
@@ -87,6 +88,8 @@ struct Picked {
     trigger: RunTrigger,
     /// The level and budget of the estimate the run starts with.
     estimate: Option<BuildEstimate>,
+    /// The profile the run replaced when every account of its agent was out.
+    fallback_from: Option<String>,
 }
 
 /// The pieces of a start the background part needs as well.
@@ -225,6 +228,11 @@ impl TicketStarter {
             held: Mutex::default(),
             cancel: CancellationToken::new(),
         })
+    }
+
+    /// Keeps the tickets of an agent from starting until `until`; the text says why.
+    pub fn hold_agent(&self, agent: AgentKind, until: Timestamp, command: &str, text: String) {
+        self.accounts.holds().hold(agent, until, command, text);
     }
 
     /// Tickets being set up or checked right now.
@@ -426,34 +434,12 @@ impl TicketStarter {
             comments.iter().map(|line| line.comment.record()),
             actor.id(),
         );
-        let level = fresh.build.map(|found| found.level);
-        let (choice, resolved, overrides) = lifted_choice(config, record, earlier + 1, level);
-        // the account is chosen before the claim: with none free the ticket waits unclaimed
-        let mut request = AccountRequest::for_ticket(config, &choice, &record.labels);
-        if let Some(model) = &overrides.model {
-            request.model = Some(model.clone());
-        }
-        if let Some(effort) = &overrides.effort {
-            request.effort = Some(effort.clone());
-        }
-        let account = match self
-            .accounts
-            .pick(&request, config, PickMode::Start)
+        let picked = match self
+            .pick_account(config, record, earlier + 1, trigger, fresh.build)
             .await?
         {
-            AccountPick::Picked(chosen) => chosen,
-            AccountPick::Waiting { reason, .. } => {
-                return Ok(StartOutcome::WaitsForAccount(reason));
-            }
-        };
-        let picked = Picked {
-            choice,
-            account,
-            request,
-            overrides,
-            resolved,
-            trigger,
-            estimate: fresh.build,
+            Ok(picked) => picked,
+            Err(outcome) => return Ok(outcome),
         };
         let agent = config.work_agent(&text);
         let claimed = self
@@ -485,6 +471,82 @@ impl TicketStarter {
             self.start_failed(key, &agent, config, error).await;
         }
         launched
+    }
+
+    /// The profile, agent and account of a run, or why the ticket cannot start now.
+    async fn pick_account(
+        &self,
+        config: &DispatcherConfig,
+        record: &TicketRecord,
+        attempt: usize,
+        trigger: RunTrigger,
+        estimate: Option<BuildEstimate>,
+    ) -> Result<Result<Picked, StartOutcome>, AppError> {
+        let level = estimate.map(|found| found.level);
+        let (mut choice, mut resolved, mut overrides) =
+            lifted_choice(config, record, attempt, level);
+        let plain_why = choice
+            .why
+            .strip_suffix(overrides.note().as_str())
+            .unwrap_or(&choice.why)
+            .to_owned();
+        // the account is chosen before the claim: with none free the ticket waits unclaimed
+        let mut request = AccountRequest::for_ticket(config, &choice, &record.labels)
+            .with_fallback(config, &choice.profile, &record.labels);
+        if let Some(model) = &overrides.model {
+            request.model = Some(model.clone());
+        }
+        if let Some(effort) = &overrides.effort {
+            request.effort = Some(effort.clone());
+        }
+        let mut account = match self
+            .accounts
+            .pick(&request, config, PickMode::Start)
+            .await?
+        {
+            AccountPick::Picked(chosen) => chosen,
+            AccountPick::Waiting { reason, .. } => {
+                return Ok(Err(StartOutcome::WaitsForAccount(reason)));
+            }
+        };
+        let mut fallback_from = None;
+        if let Some(used) = account.fallback.take() {
+            let switched = request.switched_to(&used).ok_or_else(|| {
+                AppError::unavailable(
+                    "dispatch-fallback-invalid",
+                    format!(
+                        "the fallback profile {} is not in the request",
+                        used.profile
+                    ),
+                )
+            })?;
+            // every account of the agent is out: the run is the fallback profile's
+            resolved = run_agent(config, &used.profile, &record.labels);
+            overrides = label_overrides(config, &record.labels, resolved.agent);
+            fallback_from = Some(choice.profile.clone());
+            choice = ProfileChoice {
+                profile: used.profile.clone(),
+                why: format!(
+                    "{plain_why}, replaced by fallback profile {} ({}){}",
+                    used.profile,
+                    used.agent,
+                    overrides.note()
+                ),
+                ..choice
+            };
+            request = switched;
+        }
+        let picked = Picked {
+            choice,
+            account,
+            request,
+            overrides,
+            resolved,
+            trigger,
+            estimate,
+            fallback_from,
+        };
+        Ok(Ok(picked))
     }
 
     /// A runner unable to start Claude is no fault of the ticket: the run settles it, no attempt.
@@ -889,6 +951,7 @@ impl TicketStarter {
                 profile: Some(launch.picked.choice.profile.clone()),
                 overrides: launch.picked.overrides.clone(),
                 resolved: Some(launch.picked.resolved.clone()),
+                fallback_from: launch.picked.fallback_from.clone(),
                 account: Some(account.account),
                 extra_tools: Vec::new(),
                 agent: Some(launch.agent.clone()),

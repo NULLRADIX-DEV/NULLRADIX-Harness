@@ -57,6 +57,8 @@ pub struct ReadinessFacts<'a> {
     pub board_dispatch: bool,
     pub repository: RepositoryFact,
     pub estimate: EstimateFacts,
+    /// Why the agent of the build cannot start now, e.g. its program is missing.
+    pub agent_held: Option<&'a str>,
 }
 
 /// The first thing keeping the dispatcher from taking a ticket.
@@ -80,6 +82,8 @@ pub enum NotReady {
     BadLabel(String),
     /// The text after `account:` is no account id.
     BadAccountLabel(String),
+    /// The agent of the run cannot start; the text says why and until when.
+    AgentHeld(String),
     BoardOff,
     NoRepository,
     NoCheckout,
@@ -149,7 +153,7 @@ impl fmt::Display for NotReady {
             Self::NoRepository => f.write_str("the board has no repository"),
             Self::NoCheckout => f.write_str("the repository has no checkout on this machine"),
             Self::FolderGone(path) => write!(f, "the repository folder {path} does not exist"),
-            Self::BudgetReached(text) => f.write_str(text),
+            Self::AgentHeld(text) | Self::BudgetReached(text) => f.write_str(text),
             Self::EstimateMissing => f.write_str("no estimate yet"),
             Self::EstimateRunning => f.write_str("estimate running"),
             Self::EstimateAwaitsPerson => f.write_str("estimate waits for confirmation"),
@@ -232,10 +236,13 @@ pub fn not_ready(
         RepositoryFact::Present => {}
     }
     // a person starting by hand needs no estimate
-    if !dispatcher {
-        return None;
+    if dispatcher && let Some(wait) = estimate_wait(config, facts) {
+        return Some(wait);
     }
-    estimate_wait(config, facts)
+    // the build's agent is judged last: the estimate decides its level, and so its profile
+    facts
+        .agent_held
+        .map(|text| NotReady::AgentHeld(text.to_owned()))
 }
 
 /// Whether estimates are made at all: the estimator is on and its agent can run.
@@ -342,11 +349,27 @@ mod tests {
                 project_confirm: true,
                 build: None,
             },
+            agent_held: None,
         }
     }
 
     fn config() -> DispatcherConfig {
         DispatcherConfig::default()
+    }
+
+    #[test]
+    fn a_held_agent_keeps_the_ticket_back_with_its_reason_and_a_person_too() {
+        let parts = parts();
+        let mut ticket = facts(&parts);
+        ticket.agent_held = Some("the Codex CLI was not found");
+        for mode in [ReadinessMode::Dispatcher, ReadinessMode::Person] {
+            assert_eq!(
+                not_ready(&config(), &ticket, mode).unwrap().to_string(),
+                "the Codex CLI was not found"
+            );
+        }
+        ticket.agent_held = None;
+        assert_eq!(not_ready(&config(), &ticket, ReadinessMode::Person), None);
     }
 
     #[test]
@@ -681,6 +704,32 @@ mod tests {
         assert_eq!(not_ready(&off, &ticket, ReadinessMode::Dispatcher), None);
         assert!(NotReady::EstimateRunning.is_estimate_wait());
         assert!(!NotReady::NoPlan.is_estimate_wait());
+    }
+
+    #[test]
+    fn the_estimate_waits_before_a_held_agent_and_the_hold_then_stops_the_build() {
+        let parts = parts();
+        let config = config();
+        let held = "Codex was not found";
+        let wait = |state| {
+            let mut ticket = facts(&parts);
+            ticket.estimate = at(state, true);
+            ticket.agent_held = Some(held);
+            not_ready(&config, &ticket, ReadinessMode::Dispatcher)
+        };
+        assert_eq!(wait(None), Some(NotReady::EstimateMissing));
+        assert_eq!(
+            wait(Some(EstimateState::Running)),
+            Some(NotReady::EstimateRunning)
+        );
+        assert_eq!(
+            wait(Some(EstimateState::Proposed)),
+            Some(NotReady::EstimateAwaitsPerson)
+        );
+        assert_eq!(
+            wait(Some(EstimateState::Confirmed)),
+            Some(NotReady::AgentHeld(held.to_owned()))
+        );
     }
 
     #[test]

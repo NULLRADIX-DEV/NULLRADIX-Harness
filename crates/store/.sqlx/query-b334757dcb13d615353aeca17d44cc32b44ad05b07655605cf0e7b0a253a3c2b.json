@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT r.profile_name AS \"profile!\", r.model AS model, r.effort AS effort,\n                      s.at AS started_at, e.at AS ended_at,\n                      s.five_hour_pct AS b_five_hour_pct, s.seven_day_pct AS b_seven_day_pct,\n                      s.five_hour_resets_at AS b_five_hour_resets_at,\n                      s.seven_day_resets_at AS b_seven_day_resets_at,\n                      e.five_hour_pct AS a_five_hour_pct, e.seven_day_pct AS a_seven_day_pct,\n                      e.five_hour_resets_at AS a_five_hour_resets_at,\n                      e.seven_day_resets_at AS a_seven_day_resets_at\n               FROM account_usage_samples e\n               JOIN account_usage_samples s ON s.run_id = e.run_id AND s.phase = 'start'\n               JOIN runs r ON r.id = e.run_id\n               WHERE e.phase = 'end' AND r.profile_name IS NOT NULL\n               ORDER BY e.at DESC, e.id DESC LIMIT ?",
+  "query": "SELECT r.profile_name AS \"profile!\", r.agent_kind AS \"agent_kind!\",\n                      r.model AS model, r.effort AS effort,\n                      s.at AS started_at, e.at AS ended_at,\n                      s.five_hour_pct AS b_five_hour_pct, s.seven_day_pct AS b_seven_day_pct,\n                      s.five_hour_resets_at AS b_five_hour_resets_at,\n                      s.seven_day_resets_at AS b_seven_day_resets_at,\n                      e.five_hour_pct AS a_five_hour_pct, e.seven_day_pct AS a_seven_day_pct,\n                      e.five_hour_resets_at AS a_five_hour_resets_at,\n                      e.seven_day_resets_at AS a_seven_day_resets_at\n               FROM account_usage_samples e\n               JOIN account_usage_samples s ON s.run_id = e.run_id AND s.phase = 'start'\n               JOIN runs r ON r.id = e.run_id\n               WHERE e.phase = 'end' AND r.profile_name IS NOT NULL\n               ORDER BY e.at DESC, e.id DESC LIMIT ?",
   "describe": {
     "columns": [
       {
@@ -15,8 +15,19 @@
         }
       },
       {
-        "name": "model",
+        "name": "agent_kind!",
         "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "agent_kind"
+          }
+        }
+      },
+      {
+        "name": "model",
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -27,7 +38,7 @@
       },
       {
         "name": "effort",
-        "ordinal": 2,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,17 +49,6 @@
       },
       {
         "name": "started_at",
-        "ordinal": 3,
-        "type_info": "Integer",
-        "origin": {
-          "Table": {
-            "table": "account_usage_samples",
-            "name": "at"
-          }
-        }
-      },
-      {
-        "name": "ended_at",
         "ordinal": 4,
         "type_info": "Integer",
         "origin": {
@@ -59,8 +59,19 @@
         }
       },
       {
-        "name": "b_five_hour_pct",
+        "name": "ended_at",
         "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "account_usage_samples",
+            "name": "at"
+          }
+        }
+      },
+      {
+        "name": "b_five_hour_pct",
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -71,7 +82,7 @@
       },
       {
         "name": "b_seven_day_pct",
-        "ordinal": 6,
+        "ordinal": 7,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -82,7 +93,7 @@
       },
       {
         "name": "b_five_hour_resets_at",
-        "ordinal": 7,
+        "ordinal": 8,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -93,7 +104,7 @@
       },
       {
         "name": "b_seven_day_resets_at",
-        "ordinal": 8,
+        "ordinal": 9,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -104,7 +115,7 @@
       },
       {
         "name": "a_five_hour_pct",
-        "ordinal": 9,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -115,7 +126,7 @@
       },
       {
         "name": "a_seven_day_pct",
-        "ordinal": 10,
+        "ordinal": 11,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -126,7 +137,7 @@
       },
       {
         "name": "a_five_hour_resets_at",
-        "ordinal": 11,
+        "ordinal": 12,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -137,7 +148,7 @@
       },
       {
         "name": "a_seven_day_resets_at",
-        "ordinal": 12,
+        "ordinal": 13,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -152,6 +163,7 @@
     },
     "nullable": [
       true,
+      false,
       true,
       true,
       false,
@@ -166,5 +178,5 @@
       true
     ]
   },
-  "hash": "f557895d0689a227ba4b90247010b261234b989b6a50e260c3e704c2e4ee8e68"
+  "hash": "b334757dcb13d615353aeca17d44cc32b44ad05b07655605cf0e7b0a253a3c2b"
 }
