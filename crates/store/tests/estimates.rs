@@ -339,6 +339,21 @@ async fn every_column_survives_start_settle_confirm_and_the_later_writes() {
     assert_eq!(read.actual_minutes, Some(31));
     assert_eq!(read.version, Version::from_stored(5));
     assert_eq!(read.updated_at, Timestamp::from_millis(600));
+    // the same minutes again are no write: no version, no change
+    let same = fx
+        .store
+        .set_actual_minutes(fx.ticket, 31, Timestamp::from_millis(700))
+        .await
+        .unwrap();
+    assert!(same.is_none());
+    assert_eq!(fx.read().await, read);
+    let more = fx
+        .store
+        .set_actual_minutes(fx.ticket, 40, Timestamp::from_millis(800))
+        .await
+        .unwrap();
+    assert!(more.is_some());
+    assert_eq!(fx.read().await.actual_minutes, Some(40));
 }
 
 #[tokio::test]
@@ -918,7 +933,7 @@ async fn planned_tickets_show_their_estimate_state_and_finished_ones_their_texts
     let states = EstimateRepository::planned_states(store).await.unwrap();
     assert_eq!(states.len(), 1);
     assert_eq!(
-        (states[0].0, states[0].1),
+        (states[0].ticket, states[0].state),
         (fx.ticket, EstimateState::Running)
     );
     // a running estimate is not finished
@@ -988,6 +1003,151 @@ async fn a_running_estimate_without_a_run_is_failed_once() {
     assert_eq!(read.values.source, Some(EstimateSource::Fallback));
     assert!(
         EstimateRepository::fail_runless(store, &failure, at)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+impl Fixture {
+    /// The fixture ticket is planned and holds an estimate in `state`, with the minutes and budget.
+    async fn estimated(&self, state: EstimateState) {
+        self.plan().await;
+        let run = self.run(1).await;
+        assert!(self.start(run, PLAN, 100).await);
+        self.store
+            .settle(
+                self.ticket,
+                run,
+                EstimateState::Proposed,
+                &proposal(),
+                Timestamp::from_millis(200),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        if state == EstimateState::Confirmed {
+            let confirmed = EstimateValues {
+                level: Some(Level::Strong),
+                mode: Some(EstimateMode::Single),
+                minutes: Some(25),
+                budget_minutes: Some(50),
+                source: Some(EstimateSource::Person),
+                confirmed_by: Some(String::from("anna")),
+                ..EstimateValues::default()
+            };
+            let version = self.read().await.version;
+            self.store
+                .confirm(
+                    self.ticket,
+                    version,
+                    &confirmed,
+                    Timestamp::from_millis(300),
+                )
+                .await
+                .unwrap();
+        }
+    }
+
+    async fn move_to(&self, status: &str) {
+        let version = self
+            .tickets
+            .get("ARC-0001")
+            .await
+            .unwrap()
+            .view
+            .ticket
+            .record()
+            .version;
+        let patch = TicketPatch {
+            status: Some(status.to_owned()),
+            ..TicketPatch::default()
+        };
+        let options = WriteOptions {
+            by_person: false,
+            force: true,
+            allow_duplicate: true,
+            from_agent: false,
+        };
+        self.tickets
+            .update("ARC-0001", &patch, &self.person, version, options)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn planned_states_carry_the_level_minutes_and_budget_a_build_starts_from() {
+    let fx = fixture().await;
+    let store = fx.store.as_ref();
+    fx.estimated(EstimateState::Proposed).await;
+    let proposed = EstimateRepository::planned_states(store).await.unwrap();
+    assert_eq!(proposed.len(), 1);
+    // a proposal offers its proposed level
+    assert_eq!(proposed[0].level, Some(Level::Medium));
+    assert_eq!(proposed[0].minutes, Some(25));
+    assert_eq!(proposed[0].budget_minutes, Some(50));
+    let run = fx.run(2).await;
+    assert!(fx.start(run, PLAN, 400).await);
+    // a new run drops the old result, level and budget with it
+    let again = EstimateRepository::planned_states(store).await.unwrap();
+    assert_eq!(
+        (again[0].level, again[0].minutes, again[0].budget_minutes),
+        (None, None, None)
+    );
+}
+
+#[tokio::test]
+async fn the_confirmed_level_wins_over_the_proposed_one() {
+    let fx = fixture().await;
+    fx.estimated(EstimateState::Confirmed).await;
+    let states = EstimateRepository::planned_states(fx.store.as_ref())
+        .await
+        .unwrap();
+    assert_eq!(states[0].state, EstimateState::Confirmed);
+    assert_eq!(states[0].level, Some(Level::Strong));
+}
+
+#[tokio::test]
+async fn the_budget_watch_names_confirmed_unflagged_estimates_of_tickets_in_progress() {
+    let fx = fixture().await;
+    let store = fx.store.as_ref();
+    fx.estimated(EstimateState::Confirmed).await;
+    // a planned ticket is not built yet
+    assert!(
+        EstimateRepository::budget_watch(store)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    fx.move_to("in-progress").await;
+    let watch = EstimateRepository::budget_watch(store).await.unwrap();
+    assert_eq!(watch.len(), 1);
+    assert_eq!(watch[0].ticket, fx.ticket);
+    assert_eq!(watch[0].key.to_string(), "ARC-0001");
+    assert_eq!(watch[0].confirmed_at, Timestamp::from_millis(300));
+    assert_eq!(watch[0].budget_minutes, 50);
+    // once noted it is watched no more
+    store
+        .mark_over_budget(fx.ticket, Timestamp::from_millis(900))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        EstimateRepository::budget_watch(store)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_proposal_is_not_watched_even_while_the_ticket_is_in_progress() {
+    let fx = fixture().await;
+    fx.estimated(EstimateState::Proposed).await;
+    fx.move_to("in-progress").await;
+    assert!(
+        EstimateRepository::budget_watch(fx.store.as_ref())
             .await
             .unwrap()
             .is_empty()

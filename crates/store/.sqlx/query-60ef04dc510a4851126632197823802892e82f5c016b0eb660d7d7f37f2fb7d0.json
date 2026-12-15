@@ -1,0 +1,81 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT e.ticket_id AS \"ticket_id: Uuid\", e.state AS \"state!: String\",\n                      e.plan_hash AS \"plan_hash!: String\",\n                      COALESCE(e.level, e.proposed_level) AS \"level?: String\",\n                      e.minutes AS \"minutes?: i64\", e.budget_minutes AS \"budget_minutes?: i64\"\n               FROM ticket_estimates e JOIN tickets t ON t.id = e.ticket_id\n               WHERE t.status = 'planned'",
+  "describe": {
+    "columns": [
+      {
+        "name": "ticket_id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "ticket_id"
+          }
+        }
+      },
+      {
+        "name": "state!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "plan_hash!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "plan_hash"
+          }
+        }
+      },
+      {
+        "name": "level?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "minutes?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "minutes"
+          }
+        }
+      },
+      {
+        "name": "budget_minutes?: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "budget_minutes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "60ef04dc510a4851126632197823802892e82f5c016b0eb660d7d7f37f2fb7d0"
+}

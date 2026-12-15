@@ -6,14 +6,15 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nullradix_domain::{
     AUTOPILOT_PREFIX, AbortCategory, Actor, CHECK_FEEDBACK_MAX, CheckResult, DispatchOutcome,
-    DispatcherConfig, Id, QuestionKey, Run, RunKind, SystemMarker, TicketRecord, TicketStatus,
-    check_abort_reason, is_abort_of, output_tail,
+    DispatcherConfig, Id, QuestionKey, Run, RunKind, RunStatus, SystemMarker, TicketRecord,
+    TicketStatus, check_abort_reason, is_abort_of, output_tail,
 };
 use parking_lot::RwLock;
 
 use super::abort::{AbortAttempts, AbortRequest, Aborted, Standing};
 use super::accounts::AccountPicker;
 use super::checks::Checked;
+use super::estimates::{EstimateService, OverBudget, over_budget_comment, over_budget_text};
 use super::log::{DispatchLog, LogLevel};
 use super::merge::MergeAll;
 use super::outcome::{Decision, Ended, decide, question_comment};
@@ -75,6 +76,7 @@ pub struct EvaluateRuns {
     research: Option<Arc<ResearchRuns>>,
     planning: Option<Arc<PlanningRuns>>,
     merge: Option<Arc<MergeAll>>,
+    estimates: Option<Arc<EstimateService>>,
     pauses: RwLock<Arc<dyn PauseHook>>,
     notifier: Arc<dyn Notifier>,
 }
@@ -113,6 +115,7 @@ impl EvaluateRuns {
             research: None,
             planning: None,
             merge: None,
+            estimates: None,
             pauses: RwLock::new(Arc::new(NoPauseHook)),
             notifier: Arc::new(NoNotifier),
         }
@@ -174,6 +177,85 @@ impl EvaluateRuns {
     pub fn with_merge(mut self, merge: Arc<MergeAll>) -> Self {
         self.merge = Some(merge);
         self
+    }
+
+    /// Has the real minutes and the passed budget of confirmed estimates written down.
+    #[must_use]
+    pub fn with_estimates(mut self, estimates: Arc<EstimateService>) -> Self {
+        self.estimates = Some(estimates);
+        self
+    }
+
+    /// Notes the builds over their budget: one comment and one warning each, ever.
+    async fn note_budgets(&self, active: &[Run], report: &mut PassReport) {
+        let Some(estimates) = &self.estimates else {
+            return;
+        };
+        match estimates.over_budget(active).await {
+            Ok(scan) => {
+                for notice in &scan.notices {
+                    self.over_budget(notice).await;
+                }
+                for error in &scan.errors {
+                    report
+                        .errors
+                        .push(format!("estimate budgets: {}", error.message()));
+                }
+            }
+            Err(error) => report
+                .errors
+                .push(format!("estimate budgets: {}", error.message())),
+        }
+    }
+
+    /// A settled build: real minutes of a finished one, and a passed budget, go to its estimate.
+    async fn record_actual(&self, run: &Run, key: &str, outcome: DispatchOutcome) {
+        let Some(estimates) = &self.estimates else {
+            return;
+        };
+        let minutes = matches!(outcome, DispatchOutcome::Done | DispatchOutcome::Review);
+        // a lost run has no real end, so what it took is not known
+        if run.status() == RunStatus::Lost {
+            return;
+        }
+        match estimates.record_actual(key, run.id(), minutes).await {
+            Ok(Some(notice)) => self.over_budget(&notice).await,
+            Ok(None) => {}
+            Err(error) => {
+                let text = format!("estimate of {key} not updated: {}", error.message());
+                self.log.error(&text, Some(key)).await;
+            }
+        }
+    }
+
+    /// The comment and the warning of a build over its budget; the budget is marked already.
+    async fn over_budget(&self, notice: &OverBudget) {
+        let key = notice.key.to_string();
+        let body = over_budget_comment(notice);
+        let written = match self.starter.actor().await {
+            Ok(actor) => {
+                self.comments
+                    .add_system(&notice.key, &body, None, Some(notice.run), actor)
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = written {
+            self.log
+                .error(
+                    &format!("comment on {key} not written: {}", error.message()),
+                    Some(&key),
+                )
+                .await;
+        }
+        self.log
+            .write(
+                LogLevel::Warn,
+                &format!("{key}: {}", over_budget_text(notice)),
+                Some(&key),
+                Some(notice.run),
+            )
+            .await;
     }
 
     /// Settles a merge session: its job merges again, tries again or is blocked.
@@ -648,6 +730,7 @@ impl PassStep for EvaluateRuns {
         let launching = self.starter.launching_keys();
         let finished = self.runs.unevaluated(BATCH).await?;
         let active = self.runs.active().await?;
+        self.note_budgets(&active, report).await;
         let working: HashSet<&str> = active
             .iter()
             .filter_map(Run::dispatch)
@@ -681,6 +764,7 @@ impl PassStep for EvaluateRuns {
                 Ok(Settled::Yes(outcome)) => {
                     match self.runs.settle_outcome(run.id(), outcome).await {
                         Ok(_) => {
+                            self.record_actual(run, key, outcome).await;
                             self.record_end(run).await;
                             self.log
                                 .write(

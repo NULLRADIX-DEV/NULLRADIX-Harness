@@ -361,7 +361,11 @@ impl DispatcherService {
                 self.estimates.confirm_by_start(ticket).await?;
                 Ok(WorkStart::Started(Box::new(self.runs.get(id).await?)))
             }
-            StartOutcome::SettingUp => Ok(WorkStart::SettingUp),
+            StartOutcome::SettingUp => {
+                // the deferred run builds on the proposal, so the person confirms it now
+                self.estimates.confirm_by_start(ticket).await?;
+                Ok(WorkStart::SettingUp)
+            }
             StartOutcome::NotReady(reason) | StartOutcome::Skipped(reason) => {
                 Err(AppError::invalid("work-not-ready", reason))
             }
@@ -490,7 +494,8 @@ impl DispatcherService {
         candidate: &Candidate,
     ) -> Result<Option<String>, AppError> {
         let record = candidate.ticket().record();
-        let choice = choose_profile(config, &record.labels, record.priority, &record.plan);
+        let level = candidate.build.map(|build| build.level);
+        let choice = choose_profile(config, &record.labels, record.priority, &record.plan, level);
         let request = AccountRequest::for_ticket(config, &choice, &record.labels);
         Ok(
             match self

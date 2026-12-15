@@ -3,7 +3,8 @@
 use async_trait::async_trait;
 use nullradix_domain::estimate::PastTicket;
 use nullradix_domain::{
-    EstimateState, EstimateValues, Id, Level, Run, Ticket, TicketEstimate, Timestamp, Version,
+    EstimateState, EstimateValues, Id, Level, Run, Ticket, TicketEstimate, TicketKey, Timestamp,
+    Version,
 };
 
 use crate::{AppError, Change};
@@ -39,7 +40,25 @@ pub struct PlannedEstimate {
 }
 
 /// A planned ticket, the state of its estimate and the plan hash the estimate was made for.
-pub type PlannedState = (Id<Ticket>, EstimateState, String);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedState {
+    pub ticket: Id<Ticket>,
+    pub state: EstimateState,
+    pub plan_hash: String,
+    /// The confirmed level, else the proposed one; kept after the estimate went stale.
+    pub level: Option<Level>,
+    pub minutes: Option<i64>,
+    pub budget_minutes: Option<i64>,
+}
+
+/// A confirmed estimate of a ticket being built whose budget has not been passed yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BudgetWatch {
+    pub ticket: Id<Ticket>,
+    pub key: TicketKey,
+    pub confirmed_at: Timestamp,
+    pub budget_minutes: i64,
+}
 
 #[async_trait]
 pub trait EstimateRepository: Send + Sync {
@@ -50,6 +69,9 @@ pub trait EstimateRepository: Send + Sync {
 
     /// The state and plan hash of the estimate of every planned ticket that has one.
     async fn planned_states(&self) -> Result<Vec<PlannedState>, AppError>;
+
+    /// Confirmed estimates with a budget and no over-budget note, of tickets in progress.
+    async fn budget_watch(&self) -> Result<Vec<BudgetWatch>, AppError>;
 
     /// Planned tickets whose estimate is proposed, confirmed or failed, for the stale check.
     async fn finished_of_planned(&self) -> Result<Vec<PlannedEstimate>, AppError>;
@@ -115,7 +137,7 @@ pub trait EstimateRepository: Send + Sync {
         at: Timestamp,
     ) -> Result<Option<Change>, AppError>;
 
-    /// Stores the real minutes of a confirmed estimate; `None` when it is not confirmed.
+    /// Real minutes of a confirmed estimate; `None` when not confirmed or stored already.
     async fn set_actual_minutes(
         &self,
         ticket: Id<Ticket>,

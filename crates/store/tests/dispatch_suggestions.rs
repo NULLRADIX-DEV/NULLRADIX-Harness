@@ -405,7 +405,7 @@ async fn a_rule_whose_starts_fail_points_it_to_the_next_step() {
     let f = fixture().await;
     let config = f.config.get().await.unwrap().config;
     let labels = config.rules[0].when.labels.clone().unwrap();
-    let choice = choose_profile(&config, &labels, Priority::Normal, "");
+    let choice = choose_profile(&config, &labels, Priority::Normal, "", None);
     assert_eq!(choice.rule, Some(1));
     let note = start_comment(&StartText {
         agent: "worker-ARC-0001",
@@ -418,6 +418,7 @@ async fn a_rule_whose_starts_fail_points_it_to_the_next_step() {
         why: &choice.why,
         account: "default",
         account_why: "free",
+        estimate: None,
         notes: &[],
     });
     for n in 0..5 {

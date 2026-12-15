@@ -403,7 +403,7 @@ pub fn draft(input: &DraftInvocationInput<'_>) -> Invocation {
 
 #[cfg(test)]
 mod tests {
-    use nullradix_domain::DispatcherConfig;
+    use nullradix_domain::{DispatcherConfig, Thinking};
 
     use super::*;
 
@@ -692,6 +692,17 @@ mod tests {
         }
         assert!(!PLANNING_TOOLS.contains(&"Bash(nullradix plan write:*)"));
         assert!(!PLANNING_TOOLS.contains(&"Bash(nullradix comment:*)"));
+    }
+
+    #[test]
+    fn a_stored_thinking_off_changes_nothing_in_the_call() {
+        let mut config = config();
+        let plain = call(RunKind::Work, &config, &[]);
+        config.profiles[1].thinking = Thinking::Off;
+        let stored = call(RunKind::Work, &config, &[]);
+        assert_eq!(stored.env, plain.env);
+        assert_eq!(stored.args, plain.args);
+        assert!(!stored.env.set.contains_key("MAX_THINKING_TOKENS"));
     }
 
     #[test]

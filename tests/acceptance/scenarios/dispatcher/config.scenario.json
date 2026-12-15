@@ -243,8 +243,7 @@
                 "effort": "high",
                 "maxTurns": 40,
                 "timeoutMinutes": 45,
-                "accounts": [],
-                "thinking": "off"
+                "accounts": []
               },
               {
                 "name": "medium",
@@ -298,6 +297,39 @@
     {
       "name": "refuse a level that does not exist",
       "cli": { "args": ["dispatcher", "config", "set", "--file", "{{WORK}}/level.json"] }
+    },
+    {
+      "name": "write thinking off",
+      "file": {
+        "path": "{{WORK}}/thinking.json",
+        "lines": [
+          {
+            "profiles": [
+              {
+                "name": "small",
+                "model": "sonnet",
+                "effort": "high",
+                "maxTurns": 40,
+                "timeoutMinutes": 45,
+                "accounts": [],
+                "thinking": "off"
+              },
+              {
+                "name": "medium",
+                "model": "opus",
+                "effort": "high",
+                "maxTurns": 80,
+                "timeoutMinutes": 90,
+                "accounts": ["max", "default"]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "refuse thinking off, the Claude CLI cannot switch it off",
+      "cli": { "args": ["dispatcher", "config", "set", "--file", "{{WORK}}/thinking.json"] }
     },
     {
       "name": "read the configuration the refusals left alone",

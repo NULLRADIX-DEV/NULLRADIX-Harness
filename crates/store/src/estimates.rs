@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use async_trait::async_trait;
 use nullradix_app::dispatch::estimate_store::{
-    EstimateRepository, EstimateStart, PlannedEstimate, PlannedState, RunningEstimate,
+    BudgetWatch, EstimateRepository, EstimateStart, PlannedEstimate, PlannedState, RunningEstimate,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::estimate::PastTicket;
@@ -182,7 +182,9 @@ impl EstimateRepository for Store {
     async fn planned_states(&self) -> Result<Vec<PlannedState>, AppError> {
         let rows = sqlx::query!(
             r#"SELECT e.ticket_id AS "ticket_id: Uuid", e.state AS "state!: String",
-                      e.plan_hash AS "plan_hash!: String"
+                      e.plan_hash AS "plan_hash!: String",
+                      COALESCE(e.level, e.proposed_level) AS "level?: String",
+                      e.minutes AS "minutes?: i64", e.budget_minutes AS "budget_minutes?: i64"
                FROM ticket_estimates e JOIN tickets t ON t.id = e.ticket_id
                WHERE t.status = 'planned'"#,
         )
@@ -191,13 +193,47 @@ impl EstimateRepository for Store {
         .map_err(database)?;
         rows.into_iter()
             .map(|row| {
-                Ok((
-                    Id::from_uuid(row.ticket_id),
-                    parsed(&row.state, "state")?,
-                    row.plan_hash,
-                ))
+                Ok(PlannedState {
+                    ticket: Id::from_uuid(row.ticket_id),
+                    state: parsed(&row.state, "state")?,
+                    plan_hash: row.plan_hash,
+                    level: optional(row.level.as_deref(), "level")?,
+                    minutes: row.minutes,
+                    budget_minutes: row.budget_minutes,
+                })
             })
             .collect()
+    }
+
+    async fn budget_watch(&self) -> Result<Vec<BudgetWatch>, AppError> {
+        let rows = sqlx::query!(
+            r#"SELECT e.ticket_id AS "ticket_id: Uuid", p.key AS "project!: String",
+                      t.number AS "number!: i64", e.confirmed_at AS "confirmed_at!: i64",
+                      e.budget_minutes AS "budget_minutes!: i64"
+               FROM ticket_estimates e
+               JOIN tickets t ON t.id = e.ticket_id
+               JOIN projects p ON p.id = t.project_id
+               WHERE e.state = 'confirmed' AND e.over_budget_at IS NULL
+                 AND e.confirmed_at IS NOT NULL
+                 AND e.budget_minutes IS NOT NULL AND t.status = 'in-progress'
+               ORDER BY e.ticket_id"#,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        let corrupt = |what: &str| StoreError::Corrupt(format!("invalid estimate {what}"));
+        let mut found = Vec::new();
+        for row in rows {
+            let project = ProjectKey::parse(&row.project).map_err(|_| corrupt("project"))?;
+            let number = u32::try_from(row.number).map_err(|_| corrupt("ticket"))?;
+            found.push(BudgetWatch {
+                ticket: Id::from_uuid(row.ticket_id),
+                key: TicketKey::new(project, number),
+                confirmed_at: Timestamp::from_millis(row.confirmed_at),
+                budget_minutes: row.budget_minutes,
+            });
+        }
+        Ok(found)
     }
 
     async fn finished_of_planned(&self) -> Result<Vec<PlannedEstimate>, AppError> {
@@ -517,8 +553,8 @@ impl EstimateRepository for Store {
         let mut tx = self.begin().await?;
         let written = sqlx::query!(
             "UPDATE ticket_estimates
-             SET actual_minutes = ?, updated_at = ?, version = version + 1
-             WHERE ticket_id = ? AND state = 'confirmed'",
+             SET actual_minutes = ?1, updated_at = ?2, version = version + 1
+             WHERE ticket_id = ?3 AND state = 'confirmed' AND actual_minutes IS NOT ?1",
             minutes,
             millis,
             ticket,

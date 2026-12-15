@@ -315,11 +315,15 @@ fn profiles(config: &mut DispatcherConfig, check: &mut Checker) {
             1,
             None,
         );
-        if profile.thinking == Thinking::Off && profile.agent != AgentKind::Claude {
-            check.add(
-                &format!("{field}.thinking"),
-                format!("off is possible for Claude only, not for {}", profile.agent),
-            );
+        if profile.thinking == Thinking::Off {
+            let why = if profile.agent == AgentKind::Claude {
+                String::from(
+                    "off is not possible: the installed Claude CLI cannot switch thinking off",
+                )
+            } else {
+                format!("off is not possible for {}", profile.agent)
+            };
+            check.add(&format!("{field}.thinking"), why);
         }
         profile.accounts = accounts(&profile.accounts, &format!("{field}.accounts"), check);
         profile.fallback = trimmed_option(profile.fallback.as_deref());
@@ -1407,7 +1411,7 @@ mod tests {
     }
 
     #[test]
-    fn thinking_off_is_for_claude_profiles_only() {
+    fn thinking_off_is_refused_for_every_agent() {
         let off = |agent: AgentKind| {
             changed(|config| {
                 config.profiles[1].agent = agent;
@@ -1416,7 +1420,7 @@ mod tests {
                 config.profiles[1].thinking = Thinking::Off;
             })
         };
-        assert!(off(AgentKind::Claude).normalized().is_ok());
+        assert_eq!(fields(off(AgentKind::Claude)), ["profiles[1].thinking"]);
         assert_eq!(fields(off(AgentKind::Codex)), ["profiles[1].thinking"]);
         assert_eq!(Thinking::Off.as_str(), "off");
         assert_eq!("default".parse::<Thinking>(), Ok(Thinking::Default));

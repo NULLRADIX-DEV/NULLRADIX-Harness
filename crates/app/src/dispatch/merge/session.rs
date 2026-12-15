@@ -210,9 +210,10 @@ impl MergeAll {
             detail.comments.iter().map(|line| line.comment.record()),
             actor.id(),
         );
+        // a merge session is not the build the estimate sized, so it takes no estimate level
         let base = escalate(
             config,
-            choose_profile(config, &record.labels, record.priority, &record.plan),
+            choose_profile(config, &record.labels, record.priority, &record.plan, None),
             earlier + 1,
         );
         let autopilot = config.autopilot_applies(&record.labels);

@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nullradix_domain::{
-    Actor, ActorKind, ActorName, DispatcherConfig, Id, LabelOverrides, NotReady, ProfileChoice,
-    ReadinessMode, Run, RunKind, RunTrigger, SETUP_REASON, SetupState, StartText, SystemMarker,
-    TicketKey, TicketRecord, TicketStatus, Timestamp, Version, choose_profile, codex_hold,
-    escalate, failed_attempts, label_overrides, run_agent, start_comment,
+    Actor, ActorKind, ActorName, BuildEstimate, DispatcherConfig, Id, LabelOverrides, NotReady,
+    ProfileChoice, ReadinessMode, Run, RunKind, RunTrigger, SETUP_REASON, SetupState, StartText,
+    SystemMarker, TicketKey, TicketRecord, TicketStatus, Timestamp, Version, choose_profile,
+    codex_hold, escalate, failed_attempts, label_overrides, run_agent, start_comment,
 };
 use parking_lot::Mutex;
 use tokio::sync::OnceCell;
@@ -85,6 +85,8 @@ struct Picked {
     overrides: LabelOverrides,
     /// Who started the run.
     trigger: RunTrigger,
+    /// The level and budget of the estimate the run starts with.
+    estimate: Option<BuildEstimate>,
 }
 
 /// The pieces of a start the background part needs as well.
@@ -174,13 +176,27 @@ fn lifted_choice(
     config: &DispatcherConfig,
     record: &TicketRecord,
     attempt: usize,
+    estimate: Option<BuildEstimate>,
 ) -> Result<ProfileChoice, String> {
-    let base = choose_profile(config, &record.labels, record.priority, &record.plan);
+    let level = estimate.map(|found| found.level);
+    let base = choose_profile(config, &record.labels, record.priority, &record.plan, level);
     let choice = escalate(config, base, attempt);
     match codex_hold(config, &choice.profile, &record.labels) {
         Some(reason) => Err(reason),
         None => Ok(choice),
     }
+}
+
+/// The estimate line of the start comment: the minutes, the level and the budget, if there is one.
+fn estimate_text(estimate: BuildEstimate) -> Option<String> {
+    let budget = estimate.budget_minutes?;
+    let minutes = estimate
+        .minutes
+        .map_or_else(String::new, |minutes| format!("{minutes} min estimated, "));
+    Some(format!(
+        "{minutes}level {}, budget {budget} min.",
+        estimate.level.as_str()
+    ))
 }
 
 fn tail(text: &str, limit: usize) -> String {
@@ -446,7 +462,7 @@ impl TicketStarter {
             comments.iter().map(|line| line.comment.record()),
             actor.id(),
         );
-        let lifted = lifted_choice(config, record, earlier + 1);
+        let lifted = lifted_choice(config, record, earlier + 1, fresh.build);
         let mut choice = match self.remember_codex(&text, record.version, lifted) {
             Ok(choice) => choice,
             Err(reason) => return Ok(StartOutcome::CodexHeld(reason)),
@@ -478,6 +494,7 @@ impl TicketStarter {
             request,
             overrides,
             trigger,
+            estimate: fresh.build,
         };
         let agent = config.work_agent(&text);
         let claimed = self
@@ -946,6 +963,7 @@ impl TicketStarter {
         // the run exists now and counts as work under way by itself
         self.accounts.release(&text);
         let profile = run.dispatch().map(|dispatch| &dispatch.profile);
+        let estimate = launch.picked.estimate.and_then(estimate_text);
         let body = start_comment(&StartText {
             agent: &launch.agent,
             branch: &launch.branch,
@@ -957,6 +975,7 @@ impl TicketStarter {
             why: &launch.picked.choice.why,
             account: account.slug.as_str(),
             account_why: &account.why,
+            estimate: estimate.as_deref(),
             notes: &launch.notes,
         });
         self.note(&launch.key, &body, SystemMarker::Start, Some(run.id()))
@@ -1049,6 +1068,33 @@ mod tests {
     fn folders_compare_by_their_forward_slash_spelling() {
         assert!(same_folder("C:\\w\\ARC-0001\\", "C:/w/ARC-0001"));
         assert!(!same_folder("/w/ARC-0001", "/w/ARC-0002"));
+    }
+
+    #[test]
+    fn the_estimate_line_names_minutes_level_and_budget_and_needs_a_budget() {
+        let found = BuildEstimate {
+            level: nullradix_domain::Level::Strong,
+            minutes: Some(25),
+            budget_minutes: Some(50),
+        };
+        assert_eq!(
+            estimate_text(found).as_deref(),
+            Some("25 min estimated, level strong, budget 50 min.")
+        );
+        let bare = BuildEstimate {
+            minutes: None,
+            ..found
+        };
+        assert!(
+            estimate_text(bare)
+                .unwrap()
+                .starts_with("level strong, budget 50 min")
+        );
+        let none = BuildEstimate {
+            budget_minutes: None,
+            ..found
+        };
+        assert_eq!(estimate_text(none), None);
     }
 
     #[test]
