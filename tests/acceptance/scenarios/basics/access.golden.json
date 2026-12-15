@@ -9,6 +9,13 @@
     "response": {
       "json": {
         "apiVersion": 1,
+        "codex": {
+          "minimum": "0.162.0",
+          "outdated": false,
+          "reason": null,
+          "status": "not-checked",
+          "version": null
+        },
         "secrets": {
           "backend": "private file",
           "cause": null,

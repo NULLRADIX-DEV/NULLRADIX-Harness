@@ -1,6 +1,7 @@
 //! HTTP API served by the daemon.
 
 mod accounts;
+mod agents;
 mod auth;
 mod autostart;
 mod backups;
@@ -151,6 +152,7 @@ use utoipa_axum::routes;
 pub use accounts::{
     AccountDto, AccountKindDto, AccountList, CreateAccount, SetRunToken, UpdateAccount,
 };
+pub use agents::{CodexCliDto, CodexCliStatus};
 pub use auth::{
     CLAUDE_CODE_CLIENT, CLIENT_HEADER, CWD_HEADER, Elevation, Handoff, KEY_HEADER, Me,
     PrincipalKind, RUN_HEADER, RedeemStepUp, SESSION_COOKIE, SESSION_HEADER, SetStepUp, StepUpCode,
@@ -554,6 +556,7 @@ fn extension_routes(router: OpenApiRouter<ApiState>) -> OpenApiRouter<ApiState> 
         ))
         .routes(routes!(notifications::test_notification))
         .routes(routes!(notifications::telegram_chats))
+        .routes(routes!(agents::codex_cli))
         .routes(routes!(autostart::autostart, autostart::set_autostart))
         .routes(routes!(plugin::plugin))
         .routes(routes!(plugin::install_plugin))
@@ -1209,6 +1212,9 @@ pub(crate) mod tests {
         /// Where the test runner keeps the folders of its runs.
         pub(crate) runs_dir: nullradix_testkit::TestDir,
         pub(crate) drafts: Arc<nullradix_app::dispatch::drafts::TicketDrafts>,
+        /// Stands in for `codex --version`.
+        pub(crate) cli: Arc<crate::agents::fake::Probe>,
+        pub(crate) dispatcher_config: Arc<DispatcherConfigService>,
     }
 
     pub(crate) async fn test_api() -> TestApi {
@@ -1839,6 +1845,7 @@ pub(crate) mod tests {
             Arc::new(UuidV7Generator),
             signal.clone(),
         ));
+        let cli = Arc::new(crate::agents::fake::Probe::default());
         let assembled = nullradix_app::dispatch::assemble::assemble(
             nullradix_app::dispatch::assemble::DispatcherDeps {
                 config: dispatcher_config.clone(),
@@ -1877,6 +1884,7 @@ pub(crate) mod tests {
                 projects: store.clone(),
                 estimates: store.clone(),
                 drafts_dir: runs_dir.path().join("drafts"),
+                cli_probe: cli.clone(),
             },
         );
         let pauses = assembled.pauses.clone();
@@ -2056,6 +2064,8 @@ pub(crate) mod tests {
             _accounts_dir: accounts_dir,
             runs_dir,
             drafts: assembled.drafts.clone(),
+            cli,
+            dispatcher_config,
         }
     }
 

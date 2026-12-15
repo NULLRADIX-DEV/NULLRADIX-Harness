@@ -133,6 +133,8 @@ pub struct TicketReadinessDto {
     pub waits_on: Vec<String>,
     /// The dispatcher takes it now or once a place is free.
     pub ready: bool,
+    /// Something to know that does not stop it, such as an old Codex CLI.
+    pub note: Option<String>,
 }
 
 /// Planned tickets whose prerequisites all lie in earlier steps.
@@ -336,6 +338,7 @@ impl From<DispatcherStatus> for DispatcherStatusDto {
                     reason: row.reason,
                     waits_on: row.waits_on,
                     ready: row.ready,
+                    note: row.note,
                 })
                 .collect(),
             last_pass_at: status.last_pass_at.map(Timestamp::as_millis),

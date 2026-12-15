@@ -10,14 +10,18 @@ export type AccountList = components['schemas']['AccountList'];
 export type CreateAccountInput = components['schemas']['CreateAccount'];
 export type UpdateAccountInput = components['schemas']['UpdateAccount'];
 export type AccountKind = components['schemas']['AccountKindDto'];
+export type CodexCli = components['schemas']['CodexCliDto'];
 
 export const accountKeys = {
   all: ['accounts'] as const,
   list: () => [...accountKeys.all, 'list'] as const,
+  codexCli: () => [...accountKeys.all, 'codex-cli'] as const,
 };
 
 export const accountsLive: ChangeRegistry = {
   account: [accountKeys.all],
+  // a changed Codex command is probed again
+  'dispatcher-config': [accountKeys.codexCli()],
   // the Claude usage switch is a setting; another window turning it on or off shows here
   setting: [USAGE_READING_KEY],
 };
@@ -42,6 +46,14 @@ export function usageQuery() {
       });
       return transient ? USAGE_RETRY_MS : USAGE_REFRESH_MS;
     },
+  });
+}
+
+// Whether the Codex CLI is installed; the daemon probes it at most every ten minutes.
+export function codexCliQuery() {
+  return queryOptions({
+    queryKey: accountKeys.codexCli(),
+    queryFn: async () => unwrap(await api.GET('/api/v1/agents/codex')),
   });
 }
 

@@ -85,6 +85,7 @@ const busyTickets = [
     reason: 'ready - waits for a free place',
     waitsOn: [],
     ready: true,
+    note: 'Codex CLI 0.150.0 is older than 0.162.0; update it with `codex update`',
   },
   {
     key: 'ARC-0004',
@@ -191,6 +192,9 @@ describe('DispatcherOverview', () => {
     expect(first).toHaveAttribute('aria-expanded', 'true');
     expect(within(first).getByText('next')).toBeInTheDocument();
     expect(within(planned).getByText('ready - waits for a free place')).toHaveClass('ready');
+    expect(within(planned).getByText(/^Codex CLI 0.150.0 is older than 0.162.0/)).not.toHaveClass(
+      'ready',
+    );
     const second = within(planned).getByRole('button', { name: /Step 02/ });
     expect(second).toHaveAttribute('aria-expanded', 'false');
     expect(within(second).getByText('Polish it')).toBeInTheDocument();

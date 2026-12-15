@@ -881,6 +881,35 @@
         }
       }
     },
+    "/api/v1/agents/codex": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "operationId": "codex_cli",
+        "responses": {
+          "200": {
+            "description": "The Codex CLI; it is probed at most every ten minutes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodexCliDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/handoff": {
       "get": {
         "tags": [
@@ -23518,6 +23547,51 @@
           }
         }
       },
+      "CodexCliDto": {
+        "type": "object",
+        "description": "The Codex CLI the dispatcher settings name, as `<command> --version` found it.",
+        "required": [
+          "status",
+          "outdated",
+          "minimum"
+        ],
+        "properties": {
+          "minimum": {
+            "type": "string",
+            "description": "The version the runs are tested with."
+          },
+          "outdated": {
+            "type": "boolean",
+            "description": "Found, and older than `minimum`: runs go on, with a note."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the check failed, short."
+          },
+          "status": {
+            "$ref": "#/components/schemas/CodexCliStatus"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`major.minor.patch`, when found."
+          }
+        }
+      },
+      "CodexCliStatus": {
+        "type": "string",
+        "enum": [
+          "not-checked",
+          "not-found",
+          "failed",
+          "found"
+        ]
+      },
       "CodexSettingsDto": {
         "type": "object",
         "description": "How the dispatcher calls Codex and the model and effort it uses without a profile's own.",
@@ -27103,13 +27177,18 @@
           "status",
           "version",
           "apiVersion",
-          "secrets"
+          "secrets",
+          "codex"
         ],
         "properties": {
           "apiVersion": {
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "codex": {
+            "$ref": "#/components/schemas/CodexCliDto",
+            "description": "The Codex CLI as the last check found it; health runs no check and reads no database."
           },
           "secrets": {
             "$ref": "#/components/schemas/SecretsHealth",
@@ -36547,6 +36626,13 @@
         "properties": {
           "key": {
             "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Something to know that does not stop it, such as an old Codex CLI."
           },
           "ready": {
             "type": "boolean",

@@ -23,6 +23,7 @@ use nullradix_app::customizations::CustomizationService;
 use nullradix_app::dependency_graph::DependencyGraphService;
 use nullradix_app::dispatch::accounts::AccountPauses;
 use nullradix_app::dispatch::assemble::{DispatcherDeps, assemble};
+use nullradix_app::dispatch::codex_cli::CodexCli;
 use nullradix_app::dispatch::control::DispatcherService;
 use nullradix_app::dispatch::local_time::LocalTime;
 use nullradix_app::dispatch::pass::DispatchPass;
@@ -78,9 +79,9 @@ use nullradix_domain::{Actor, ConfigDir, NetworkShares, Reach, Timestamp};
 use nullradix_os::Paths;
 use nullradix_runner::{
     CurlAssetFetcher, CurlCatalogFetcher, CurlPost, CurlTokenEndpoint, CurlUsageApi,
-    DiscordChannel, LocalAccountFolders, LocalChecks, LocalClaudeLogins, LocalCodexAccounts,
-    LocalDetached, LocalLoginRenewal, LocalLoginRunner, LocalRunner, LocalSetup, NtfyChannel, Post,
-    SupervisorCommand, TelegramChannel, TranscriptRoots,
+    DiscordChannel, LocalAccountFolders, LocalChecks, LocalClaudeLogins, LocalCliProbe,
+    LocalCodexAccounts, LocalDetached, LocalLoginRenewal, LocalLoginRunner, LocalRunner,
+    LocalSetup, NtfyChannel, Post, SupervisorCommand, TelegramChannel, TranscriptRoots,
 };
 use nullradix_store::Store;
 use tokio::net::TcpListener;
@@ -871,7 +872,9 @@ fn start_dispatcher(
         projects: Arc::new(store.clone()),
         estimates: Arc::new(store.clone()),
         drafts_dir: parts.drafts_dir,
+        cli_probe: Arc::new(LocalCliProbe::new()),
     });
+    spawn_codex_check(dispatcher.codex_cli.clone(), shutdown.clone());
     let scheduler = spawn_scheduler(
         dispatcher.pass.clone(),
         PASS_INTERVAL,
@@ -1069,6 +1072,16 @@ fn spawn_secret_check(vault: Arc<SecretVault>, shutdown: CancellationToken) {
         tokio::select! {
             () = shutdown.cancelled() => {}
             status = vault.status() => tracing::debug!(?status, "the secret vault was checked"),
+        }
+    });
+}
+
+/// Checks the Codex CLI once after the start, so health can report it.
+fn spawn_codex_check(codex: Arc<CodexCli>, shutdown: CancellationToken) {
+    tokio::spawn(async move {
+        tokio::select! {
+            () = shutdown.cancelled() => {}
+            state = codex.state() => tracing::debug!(?state, "the Codex CLI was checked"),
         }
     });
 }

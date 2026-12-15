@@ -252,6 +252,9 @@ function StepItem({
               <span className="overview-step-title">
                 {row.title}
                 <span className={`overview-reason${row.ready ? ' ready' : ''}`}>{row.reason}</span>
+                {typeof row.note === 'string' && (
+                  <span className="overview-reason">{row.note}</span>
+                )}
               </span>
             </li>
           ))}

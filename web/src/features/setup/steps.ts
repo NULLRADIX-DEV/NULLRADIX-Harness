@@ -10,9 +10,11 @@ import { pluginQuery } from '../../shared/query/plugin';
 import { DEFAULT_THEME, themesQuery, type ThemeList } from '../../shared/query/themes';
 import {
   accountsQuery,
+  codexCliQuery,
   usageQuery,
   type AccountList,
   type AccountStatus,
+  type CodexCli,
 } from '../accounts/queries';
 import { boardsQuery, type Board } from '../boards/queries';
 
@@ -57,6 +59,8 @@ export interface Reading<T> {
 export interface SetupInput {
   accounts: Reading<AccountList>;
   usage: Reading<{ enabled: boolean; items: readonly AccountStatus[] }>;
+  // read only while an enabled Codex account exists; a missing or failed read says nothing
+  codexCli?: Reading<CodexCli> | undefined;
   plugin: Reading<PluginStatus>;
   boards: Reading<readonly Board[]>;
   themes: Reading<ThemeList>;
@@ -101,7 +105,7 @@ function plural(count: number, noun: string): string {
   return `${String(count)} ${noun}${count === 1 ? '' : 's'}`;
 }
 
-function accountVerdict({ accounts, usage }: SetupInput): Verdict {
+function accountBase({ accounts, usage }: SetupInput): Verdict {
   const open = { label: 'Open accounts', to: '/settings#accounts' };
   if (accounts.error !== null) return { ...failure(accounts.error), action: open };
   if (accounts.data === undefined) return { state: 'loading' };
@@ -126,6 +130,47 @@ function accountVerdict({ accounts, usage }: SetupInput): Verdict {
     };
   }
   return { state: 'done' };
+}
+
+const CODEX_COMMAND: StepAction = {
+  label: 'Set the Codex command',
+  to: '/settings#dispatcher/claude',
+};
+
+function hasCodexAccount(accounts: Reading<AccountList>): boolean {
+  return accounts.data?.items.some((item) => item.kind === 'codex' && item.enabled) ?? false;
+}
+
+// With a Codex account the CLI has to be there: a missing one stops the step, an old one is a note.
+function accountVerdict(input: SetupInput): Verdict {
+  const base = accountBase(input);
+  const cli = input.codexCli?.data;
+  if (cli === undefined || !hasCodexAccount(input.accounts)) return base;
+  if (base.state === 'loading' || base.failed === true) return base;
+  const before = base.state === 'open' && base.detail !== undefined ? ` ${base.detail}` : '';
+  if (cli.status === 'not-found') {
+    return {
+      state: 'open',
+      detail: `Codex CLI not found - install it or set its command.${before}`,
+      action: CODEX_COMMAND,
+    };
+  }
+  if (cli.status === 'failed') {
+    const reason = cli.reason ?? 'no reason given';
+    return {
+      state: 'open',
+      detail: `Codex CLI could not be checked: ${reason}.${before}`,
+      action: CODEX_COMMAND,
+    };
+  }
+  if (cli.status !== 'found' || cli.version == null) return base;
+  const found = cli.outdated
+    ? `Codex CLI ${cli.version} found, older than ${cli.minimum} - update it with codex update.`
+    : `Codex CLI ${cli.version} found.`;
+  return {
+    ...base,
+    detail: base.state === 'open' && base.detail !== undefined ? `${base.detail} ${found}` : found,
+  };
 }
 
 function pluginVerdict({ plugin }: SetupInput): Verdict {
@@ -223,12 +268,15 @@ export function useSetupSteps({ enabled = true }: { enabled?: boolean } = {}): S
   // the usage route reads no login while the setting is off, so it is not asked then
   const { setupSkipped, claudeUsage } = useInterfaceSettings();
   const usage = useQuery({ ...usageQuery(), enabled: enabled && claudeUsage });
+  const codexWanted = hasCodexAccount(reading(accounts, ''));
+  const codexCli = useQuery({ ...codexCliQuery(), enabled: enabled && codexWanted });
   const plugin = useQuery({ ...pluginQuery(), enabled });
   const boards = useQuery({ ...boardsQuery(), enabled });
   const themes = useQuery({ ...themesQuery(), enabled });
   const steps = setupSteps({
     accounts: reading(accounts, 'Could not read the accounts.'),
     usage: claudeUsage ? reading(usage, 'Could not read the Claude logins.') : USAGE_OFF,
+    codexCli: codexWanted ? reading(codexCli, 'Could not check the Codex CLI.') : undefined,
     plugin: reading(plugin, 'Could not read the plugin state.'),
     boards: reading(boards, 'Could not read the boards.'),
     themes: reading(themes, 'Could not read the themes.'),

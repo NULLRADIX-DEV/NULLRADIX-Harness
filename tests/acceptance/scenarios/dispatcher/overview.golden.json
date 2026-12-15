@@ -156,6 +156,7 @@
           "tickets": [
             {
               "key": "ARC-0001",
+              "note": null,
               "ready": false,
               "reason": "the board has no repository",
               "title": "Build the login",
@@ -163,6 +164,7 @@
             },
             {
               "key": "ARC-0002",
+              "note": null,
               "ready": false,
               "reason": "waits for ARC-0001",
               "title": "Style the login",

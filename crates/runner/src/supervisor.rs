@@ -99,7 +99,7 @@ fn agent_launch(
 /// The command to start; on Windows an agent run finds its program like the shell does.
 #[cfg_attr(not(windows), allow(clippy::unnecessary_wraps))]
 /// An error is the message of why the agent program cannot start.
-fn command(spec: &SpecFile) -> Result<Command, String> {
+pub(crate) fn command(spec: &SpecFile) -> Result<Command, String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -173,7 +173,7 @@ fn claude_override(spec: &SpecFile, replacement: Option<String>) -> SpecFile {
 }
 
 /// A plain `codex` run may use `NULLRADIX_CODEX` as its command; no other agent does.
-fn codex_override(spec: &SpecFile, replacement: Option<String>) -> SpecFile {
+pub(crate) fn codex_override(spec: &SpecFile, replacement: Option<String>) -> SpecFile {
     replaced(spec, AgentKind::Codex, "codex", replacement)
 }
 

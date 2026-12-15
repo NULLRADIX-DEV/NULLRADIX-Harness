@@ -15,6 +15,7 @@ use super::accounts::{
 };
 use super::candidates::{Candidate, Candidates};
 use super::checks::CheckingTicket;
+use super::codex_cli::{CodexCli, CodexCliState};
 use super::estimates::{ConfirmInput, EstimateService, SplitInput};
 use super::local_time::LocalTime;
 use super::merge_jobs::MergeJobRepository;
@@ -74,6 +75,14 @@ fn run_under_way(record: &TicketRecord, what: &str) -> AppError {
 /// Runs of a ticket looked at to find one not ended.
 const RUNS_LOOKED_AT: u32 = 20;
 
+/// Whether the work of the ticket starts with a Codex run.
+fn runs_on_codex(config: &DispatcherConfig, candidate: &Candidate) -> bool {
+    let record = candidate.ticket().record();
+    let level = candidate.build.map(|build| build.level);
+    let choice = choose_profile(config, &record.labels, record.priority, &record.plan, level);
+    run_agent(config, &choice.profile, &record.labels).agent == AgentKind::Codex
+}
+
 /// A planned ticket with the reason the dispatcher does or does not take it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TicketReadiness {
@@ -85,6 +94,8 @@ pub struct TicketReadiness {
     pub waits_on: Vec<String>,
     /// The dispatcher takes it now or once a place is free.
     pub ready: bool,
+    /// Something to know that does not stop it, such as an old Codex CLI.
+    pub note: Option<String>,
 }
 
 /// A run of the dispatcher not ended, with what the overview shows beside it.
@@ -195,6 +206,7 @@ fn readiness_row(candidate: &Candidate, reason: String, ready: bool) -> TicketRe
         reason,
         waits_on,
         ready,
+        note: None,
     }
 }
 
@@ -204,6 +216,7 @@ pub struct DispatcherService {
     planning: Arc<PlanningRuns>,
     estimates: Arc<EstimateService>,
     config: Arc<DispatcherConfigService>,
+    codex_cli: Arc<CodexCli>,
     state: Arc<DispatcherStateService>,
     pass: Arc<DispatchPass>,
     candidates: Arc<Candidates>,
@@ -235,6 +248,7 @@ pub struct ControlParts {
     pub planning: Arc<PlanningRuns>,
     pub estimates: Arc<EstimateService>,
     pub config: Arc<DispatcherConfigService>,
+    pub codex_cli: Arc<CodexCli>,
     pub state: Arc<DispatcherStateService>,
     pub pass: Arc<DispatchPass>,
     pub candidates: Arc<Candidates>,
@@ -261,6 +275,7 @@ impl DispatcherService {
             planning: parts.planning,
             estimates: parts.estimates,
             config: parts.config,
+            codex_cli: parts.codex_cli,
             state: parts.state,
             pass: parts.pass,
             candidates: parts.candidates,
@@ -277,6 +292,12 @@ impl DispatcherService {
             local: parts.local,
             interval: parts.interval,
         }
+    }
+
+    /// Whether the Codex CLI is installed, and which version.
+    #[must_use]
+    pub const fn codex_cli(&self) -> &Arc<CodexCli> {
+        &self.codex_cli
     }
 
     /// The pass, for slices putting their steps in or taking its lock.
@@ -597,6 +618,8 @@ impl DispatcherService {
             .count();
         let mut free = config.wip - i64::try_from(active).unwrap_or(i64::MAX);
         let mut tickets = Vec::new();
+        // read once, and only when a ticket of a Codex run is ready
+        let mut cli: Option<CodexCliState> = None;
         let context = self.accounts.load(None, PickMode::Preview).await?;
         for candidate in self.candidates.scan(&config, board).await? {
             let (reason, ready) = match &candidate.not_ready {
@@ -614,7 +637,14 @@ impl DispatcherService {
                     None => (String::from("ready - waits for a free place"), true),
                 },
             };
-            tickets.push(readiness_row(&candidate, reason, ready));
+            let mut row = readiness_row(&candidate, reason, ready);
+            if ready && runs_on_codex(&config, &candidate) {
+                if cli.is_none() {
+                    cli = Some(self.codex_cli.state().await?);
+                }
+                row.note = cli.as_ref().and_then(CodexCliState::outdated_note);
+            }
+            tickets.push(row);
         }
         let last = self.pass.last_report().or_else(|| {
             state

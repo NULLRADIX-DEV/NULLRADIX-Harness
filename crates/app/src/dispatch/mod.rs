@@ -8,6 +8,7 @@ pub mod assemble;
 pub mod candidates;
 pub mod check_port;
 pub mod checks;
+pub mod codex_cli;
 pub mod codex_invocation;
 pub mod codex_rules;
 pub mod codex_stream;

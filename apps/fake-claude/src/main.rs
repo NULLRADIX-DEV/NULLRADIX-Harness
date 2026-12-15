@@ -13,6 +13,9 @@ const PIXEL_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
+    if args == ["--version"] {
+        return version();
+    }
     if args.starts_with(&[String::from("auth"), String::from("login")]) {
         return auth_login(&args);
     }
@@ -78,6 +81,25 @@ fn main() -> ExitCode {
         }
         _ => {
             write(result(&reply(&mode, &prompt)).to_string().as_bytes());
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+/// `codex --version`: `FAKE_CODEX_VERSION` is a version, `fail` or `hang`; 0.162.1 without it.
+fn version() -> ExitCode {
+    match env::var("FAKE_CODEX_VERSION").as_deref() {
+        Ok("fail") => {
+            let _ = io::stderr().write_all(b"fake codex cannot tell its version\n");
+            ExitCode::from(2)
+        }
+        Ok("hang") => sleep_forever(),
+        Ok(version) if !version.is_empty() => {
+            write(format!("codex-cli {version}\n").as_bytes());
+            ExitCode::SUCCESS
+        }
+        _ => {
+            write(b"codex-cli 0.162.1\n");
             ExitCode::SUCCESS
         }
     }

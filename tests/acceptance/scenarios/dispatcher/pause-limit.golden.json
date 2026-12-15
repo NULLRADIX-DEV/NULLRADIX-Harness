@@ -305,6 +305,7 @@
         "tickets": [
           {
             "key": "ARC-0001",
+            "note": null,
             "ready": false,
             "reason": "waits - no account free (default: paused until <CLOCK> UTC) - free again from <CLOCK> UTC",
             "title": "Build the login",

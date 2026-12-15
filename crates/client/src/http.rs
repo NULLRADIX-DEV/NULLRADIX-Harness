@@ -2268,6 +2268,7 @@ mod tests {
                 projects: store.clone(),
                 estimates: store.clone(),
                 drafts_dir: scratch.join("drafts"),
+                cli_probe: Arc::new(nullradix_app::dispatch::codex_cli::NoCli),
             },
         );
         let themes = theme_service(&store, &signal);

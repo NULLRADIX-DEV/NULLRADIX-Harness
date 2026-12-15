@@ -133,6 +133,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/codex": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["codex_cli"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/handoff": {
         parameters: {
             query?: never;
@@ -4642,6 +4658,20 @@ export interface components {
         CodeSymbolList: {
             items: components["schemas"]["RepositorySymbolsDto"][];
         };
+        /** @description The Codex CLI the dispatcher settings name, as `<command> --version` found it. */
+        CodexCliDto: {
+            /** @description The version the runs are tested with. */
+            minimum: string;
+            /** @description Found, and older than `minimum`: runs go on, with a note. */
+            outdated: boolean;
+            /** @description Why the check failed, short. */
+            reason?: string | null;
+            status: components["schemas"]["CodexCliStatus"];
+            /** @description `major.minor.patch`, when found. */
+            version?: string | null;
+        };
+        /** @enum {string} */
+        CodexCliStatus: "not-checked" | "not-found" | "failed" | "found";
         /** @description How the dispatcher calls Codex and the model and effort it uses without a profile's own. */
         CodexSettingsDto: {
             /** @description `codex` or a full path. */
@@ -5849,6 +5879,8 @@ export interface components {
         Health: {
             /** Format: int32 */
             apiVersion: number;
+            /** @description The Codex CLI as the last check found it; health runs no check and reads no database. */
+            codex: components["schemas"]["CodexCliDto"];
             /** @description What the daemon last found about stored secrets, read from memory; it runs either way. */
             secrets: components["schemas"]["SecretsHealth"];
             status: string;
@@ -8973,6 +9005,8 @@ export interface components {
         /** @description A planned ticket and why the dispatcher does or does not take it. */
         TicketReadinessDto: {
             key: string;
+            /** @description Something to know that does not stop it, such as an old Codex CLI. */
+            note?: string | null;
             /** @description The dispatcher takes it now or once a place is free. */
             ready: boolean;
             reason: string;
@@ -10136,6 +10170,34 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    codex_cli: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Codex CLI; it is probed at most every ten minutes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodexCliDto"];
+                };
+            };
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
