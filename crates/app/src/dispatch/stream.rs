@@ -489,15 +489,9 @@ fn base_reason(agent: &str, ending: &Ending, output: &ClaudeOutput) -> Option<Ab
     }
 }
 
-/// The abort of a Claude run not ending well; none for a clean end.
-#[must_use]
-pub fn classify(ending: &Ending, output: &ClaudeOutput) -> Option<Abort> {
-    classify_agent("claude", ending, output)
-}
-
 /// The abort of a run of the named agent not ending well; none for a clean end.
 #[must_use]
-pub fn classify_agent(agent: &str, ending: &Ending, output: &ClaudeOutput) -> Option<Abort> {
+pub fn classify(agent: &str, ending: &Ending, output: &ClaudeOutput) -> Option<Abort> {
     let mut abort = base_reason(agent, ending, output)?;
     if !output.denied_examples.is_empty() {
         abort.reason = format!(
@@ -718,14 +712,14 @@ mod tests {
     }
 
     fn category(ending: &Ending, output: &ClaudeOutput) -> Option<AbortCategory> {
-        classify(ending, output).map(|abort| abort.category)
+        classify("claude", ending, output).map(|abort| abort.category)
     }
 
     #[test]
     fn a_clean_run_has_no_abort_and_a_timeout_comes_first() {
         let clean = parse(&[stdout(&success())]);
-        assert_eq!(classify(&ending(false, Some(0)), &clean), None);
-        let abort = classify(&ending(true, None), &clean).unwrap();
+        assert_eq!(classify("claude", &ending(false, Some(0)), &clean), None);
+        let abort = classify("claude", &ending(true, None), &clean).unwrap();
         assert_eq!(abort.category, AbortCategory::Timeout);
         assert!(abort.reason.starts_with("time limit of 90 min reached"));
     }
@@ -756,7 +750,7 @@ mod tests {
         let max_turns = parse(&[stdout(&json!({
             "type": "result", "subtype": "error_max_turns", "is_error": true, "result": ""
         }))]);
-        let abort = classify(&ending(false, Some(1)), &max_turns).unwrap();
+        let abort = classify("claude", &ending(false, Some(1)), &max_turns).unwrap();
         assert_eq!(abort.category, AbortCategory::MaxTurns);
         assert_eq!(abort.reason, "maximum number of turns (80) reached");
 
@@ -766,7 +760,7 @@ mod tests {
             Some(AbortCategory::Context)
         );
         let plain = parse(&[]);
-        let abort = classify(&ending(false, Some(3)), &plain).unwrap();
+        let abort = classify("claude", &ending(false, Some(3)), &plain).unwrap();
         assert_eq!(abort.category, AbortCategory::ExitCode);
         assert_eq!(abort.reason, "claude exited with code 3");
         let missing = parse(&[(Pipe::Stderr, String::from("cannot start claude"))]);
@@ -777,7 +771,7 @@ mod tests {
         let errored = parse(&[stdout(&json!({
             "type": "result", "subtype": "error_during_execution", "is_error": true
         }))]);
-        let abort = classify(&ending(false, Some(0)), &errored).unwrap();
+        let abort = classify("claude", &ending(false, Some(0)), &errored).unwrap();
         assert_eq!(abort.category, AbortCategory::ClaudeError);
         assert_eq!(
             abort.reason,
@@ -791,7 +785,9 @@ mod tests {
             "type": "result", "subtype": "error_max_turns", "is_error": true,
             "permission_denials": [{ "tool_name": "Bash", "tool_input": { "command": "make" } }]
         }))]);
-        let reason = classify(&ending(false, Some(1)), &output).unwrap().reason;
+        let reason = classify("claude", &ending(false, Some(1)), &output)
+            .unwrap()
+            .reason;
         assert!(reason.ends_with(
             "denied tool calls: Bash: make (check the allowed tools in the dispatcher settings)"
         ));

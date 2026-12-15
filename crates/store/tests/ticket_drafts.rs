@@ -592,7 +592,7 @@ async fn a_start_writes_a_plain_run_with_the_draft_call() {
         format!("ticket-draft {}", fx.board.id())
     );
     let spec = fx.last_spec();
-    assert!(spec.claude);
+    assert_eq!(spec.agent, Some(nullradix_domain::AgentKind::Claude));
     assert_eq!(spec.cwd, fx.folder);
     assert_eq!(spec.timeout, Some(Duration::from_mins(5)));
     assert_eq!(spec.args[0], "-p");
@@ -1013,7 +1013,7 @@ async fn runs_that_are_no_drafts_are_not_found() {
         timeout: None,
         env: RunEnv::default(),
         stdin: None,
-        claude: false,
+        agent: None,
     };
     let plain = fx.runs.start("echo", &spec).await.unwrap();
     // the label of a draft on a run of the dispatcher is not enough

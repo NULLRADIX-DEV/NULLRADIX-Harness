@@ -12,16 +12,15 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use nullradix_app::dispatch::codex_stream::CodexStream;
 use nullradix_app::dispatch::stream::{
-    ClaudeStream, DROPPED_LINE, Joined, LineJoiner, Pipe, images,
+    AgentStream, ClaudeStream, DROPPED_LINE, Joined, LineJoiner, Pipe, images,
 };
 use nullradix_app::{Clock, SystemClock};
-use nullradix_domain::{RunOutcome, Screenshot, Timestamp};
+use nullradix_domain::{AgentKind, RunOutcome, Screenshot, Timestamp};
 use nullradix_os::{ProcessTree, write_atomic};
 
-use crate::launch;
-#[cfg(windows)]
-use crate::launch::Launch;
+use crate::launch::{self, Launch};
 use crate::protocol::{
     ClaudeFile, EnvFile, OutputRecord, ResultFile, RunFiles, SpecFile, hold_lock, read_json,
 };
@@ -85,33 +84,47 @@ fn program(spec: &SpecFile) -> PathBuf {
     }
 }
 
-/// The command to start; on Windows a Claude run finds its program like the shell does.
+/// How an agent run starts its program on Windows; none for a plain program.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn agent_launch(
+    spec: &SpecFile,
+    path: &str,
+    exists: &dyn Fn(&str) -> bool,
+) -> Option<Result<(String, Launch), String>> {
+    let agent = spec.agent()?;
+    let program = program(spec).to_string_lossy().into_owned();
+    Some(launch::plan(&program, &spec.args, path, exists).map_err(|error| error.message(agent)))
+}
+
+/// The command to start; on Windows an agent run finds its program like the shell does.
 #[cfg_attr(not(windows), allow(clippy::unnecessary_wraps))]
-fn command(spec: &SpecFile) -> Result<Command, launch::LaunchError> {
+/// An error is the message of why the agent program cannot start.
+fn command(spec: &SpecFile) -> Result<Command, String> {
     #[cfg(windows)]
-    if spec.claude {
+    {
         use std::os::windows::process::CommandExt;
 
         let path = ["PATH", "Path"]
             .iter()
             .find_map(|name| std::env::var(name).ok())
             .unwrap_or_default();
-        let program = program(spec).to_string_lossy().into_owned();
-        let (resolved, how) = launch::plan(&program, &spec.args, &path, &launch::file_exists)?;
-        return Ok(match how {
-            Launch::Direct => {
-                let mut command = Command::new(resolved);
-                command.args(&spec.args);
-                command
-            }
-            Launch::Batch(line) => {
-                let mut command = Command::new("cmd");
-                command
-                    .args(["/d", "/s", "/c"])
-                    .raw_arg(format!("\"{line}\""));
-                command
-            }
-        });
+        if let Some(planned) = agent_launch(spec, &path, &launch::file_exists) {
+            let (resolved, how) = planned?;
+            return Ok(match how {
+                Launch::Direct => {
+                    let mut command = Command::new(resolved);
+                    command.args(&spec.args);
+                    command
+                }
+                Launch::Batch(line) => {
+                    let mut command = Command::new("cmd");
+                    command
+                        .args(["/d", "/s", "/c"])
+                        .raw_arg(format!("\"{line}\""));
+                    command
+                }
+            });
+        }
     }
     let mut command = ProcessTree::command(program(spec));
     command.args(&spec.args);
@@ -136,7 +149,10 @@ fn apply_env(command: &mut Command, env: &EnvFile, inherited: &dyn Fn(&str) -> O
 /// On Windows Claude Code needs Git Bash for the Bash rules to apply.
 fn git_bash_env(spec: &SpecFile) -> EnvFile {
     let mut env = spec.env.clone();
-    if cfg!(windows) && spec.claude && !env.set.contains_key("CLAUDE_CODE_GIT_BASH_PATH") {
+    if cfg!(windows)
+        && spec.agent() == Some(AgentKind::Claude)
+        && !env.set.contains_key("CLAUDE_CODE_GIT_BASH_PATH")
+    {
         let lookup = |name: &str| std::env::var(name).ok();
         let git = launch::where_git();
         if let Some(found) = launch::git_bash(&lookup, git.as_deref(), &launch::file_exists) {
@@ -151,22 +167,28 @@ fn git_bash_env(spec: &SpecFile) -> EnvFile {
     env
 }
 
-/// A plain `claude` may be replaced by the command in `NULLRADIX_CLAUDE`, as for logins.
+/// A plain `claude` run may use `NULLRADIX_CLAUDE` as its command; no other agent does.
 fn claude_override(spec: &SpecFile, replacement: Option<String>) -> SpecFile {
     let replacement = replacement.filter(|command| !command.trim().is_empty());
     match replacement {
-        Some(command) if spec.claude && spec.program == "claude" => SpecFile {
-            program: command,
-            ..spec.clone()
-        },
+        Some(command) if spec.agent() == Some(AgentKind::Claude) && spec.program == "claude" => {
+            SpecFile {
+                program: command,
+                ..spec.clone()
+            }
+        }
         _ => spec.clone(),
     }
 }
 
 fn execute(files: &RunFiles, spec: &SpecFile) -> io::Result<ResultFile> {
     let spec = &claude_override(spec, std::env::var("NULLRADIX_CLAUDE").ok());
+    let agent = spec.agent();
     let with_claude = |file: ResultFile| ResultFile {
-        claude: spec.claude.then(ClaudeFile::default),
+        claude: agent.map(|agent| ClaudeFile {
+            agent: agent.into(),
+            ..ClaudeFile::default()
+        }),
         ..file
     };
     // a start the daemon gave up on is cancelled before the command can do anything
@@ -175,7 +197,7 @@ fn execute(files: &RunFiles, spec: &SpecFile) -> io::Result<ResultFile> {
     }
     let mut command = match command(spec) {
         Ok(command) => command,
-        Err(error) => return Ok(with_claude(failure(Some(127), &error.to_string()))),
+        Err(reason) => return Ok(with_claude(failure(Some(127), &reason))),
     };
     command
         .current_dir(&spec.cwd)
@@ -191,13 +213,13 @@ fn execute(files: &RunFiles, spec: &SpecFile) -> io::Result<ResultFile> {
     });
     let mut tree = match ProcessTree::spawn(&mut command) {
         Ok(tree) => tree,
-        Err(error) if spec.claude && error.kind() == io::ErrorKind::NotFound => {
-            return Ok(with_claude(failure(
-                Some(127),
-                &launch::not_found(&spec.program),
-            )));
-        }
         Err(error) => {
+            if let (io::ErrorKind::NotFound, Some(agent)) = (error.kind(), agent) {
+                return Ok(with_claude(failure(
+                    Some(127),
+                    &launch::not_found(agent, &spec.program),
+                )));
+            }
             // the same words on every platform, where the system message differs
             let reason = match error.kind() {
                 io::ErrorKind::NotFound => String::from("program not found"),
@@ -223,7 +245,7 @@ fn execute(files: &RunFiles, spec: &SpecFile) -> io::Result<ResultFile> {
     if let Some(stderr) = tree.take_stderr() {
         forward(stderr, "stderr", sender, Arc::new(SystemClock));
     }
-    let mut output = OutputWriter::create(files, spec.claude)?;
+    let mut output = OutputWriter::create(files, agent)?;
     let deadline = spec
         .timeout_ms
         .and_then(|millis| Instant::now().checked_add(Duration::from_millis(millis)));
@@ -366,19 +388,25 @@ impl<R: Read> Lines<R> {
     }
 }
 
-/// Reads a Claude run's output while it is written: usage, errors and screenshots.
-struct ClaudeWatch {
-    stream: ClaudeStream,
+/// Reads an agent run's output while it is written: usage, errors and screenshots.
+struct AgentWatch {
+    agent: AgentKind,
+    stream: Box<dyn AgentStream>,
     folder: PathBuf,
     screenshots: Vec<Screenshot>,
     // one per pipe, as the pieces of both interleave
     joiners: [LineJoiner; 2],
 }
 
-impl ClaudeWatch {
-    fn new(files: &RunFiles) -> Self {
+impl AgentWatch {
+    fn new(files: &RunFiles, agent: AgentKind) -> Self {
+        let stream: Box<dyn AgentStream> = match agent {
+            AgentKind::Claude => Box::new(ClaudeStream::new()),
+            AgentKind::Codex => Box::new(CodexStream::new()),
+        };
         Self {
-            stream: ClaudeStream::new(),
+            agent,
+            stream,
             folder: files.artifacts(),
             screenshots: Vec::new(),
             joiners: [LineJoiner::default(), LineJoiner::default()],
@@ -401,7 +429,7 @@ impl ClaudeWatch {
 
     fn line(&mut self, pipe: Pipe, text: &str) {
         self.stream.feed(pipe, text);
-        if pipe == Pipe::Stdout {
+        if pipe == Pipe::Stdout && self.agent == AgentKind::Claude {
             for image in images(text) {
                 // a screenshot failing to be kept must not fail the run
                 let _ = self.keep(&image.media_type, &image.data, image.tool_use_id);
@@ -457,7 +485,7 @@ impl ClaudeWatch {
 
     fn into_file(mut self) -> ClaudeFile {
         self.finish_lines();
-        ClaudeFile::new(self.stream.finish(), &self.screenshots)
+        ClaudeFile::new(self.agent, self.stream.finish(), &self.screenshots)
     }
 }
 
@@ -467,17 +495,17 @@ struct OutputWriter {
     index: File,
     offset: u64,
     seq: i64,
-    claude: Option<ClaudeWatch>,
+    watch: Option<AgentWatch>,
 }
 
 impl OutputWriter {
-    fn create(files: &RunFiles, claude: bool) -> io::Result<Self> {
+    fn create(files: &RunFiles, agent: Option<AgentKind>) -> io::Result<Self> {
         Ok(Self {
             output: File::create(files.output())?,
             index: File::create(files.index())?,
             offset: 0,
             seq: 0,
-            claude: claude.then(|| ClaudeWatch::new(files)),
+            watch: agent.map(|agent| AgentWatch::new(files, agent)),
         })
     }
 
@@ -495,8 +523,8 @@ impl OutputWriter {
         self.output.write_all(&line)?;
         self.index.write_all(&self.offset.to_le_bytes())?;
         self.offset += u64::try_from(line.len()).map_err(io::Error::other)?;
-        if let Some(claude) = &mut self.claude {
-            claude.observe(piece);
+        if let Some(watch) = &mut self.watch {
+            watch.observe(piece);
         }
         Ok(())
     }
@@ -520,7 +548,7 @@ impl OutputWriter {
     }
 
     fn into_claude(self) -> Option<ClaudeFile> {
-        self.claude.map(ClaudeWatch::into_file)
+        self.watch.map(AgentWatch::into_file)
     }
 }
 
@@ -530,7 +558,7 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::protocol::read_output;
+    use crate::protocol::{AgentFile, read_output};
 
     fn shell(script: &str) -> (String, Vec<String>) {
         if cfg!(windows) {
@@ -567,7 +595,7 @@ mod tests {
     fn only_a_plain_claude_run_may_be_replaced_through_the_environment() {
         let claude = SpecFile {
             program: String::from("claude"),
-            claude: true,
+            agent: Some(AgentFile::Claude),
             ..SpecFile::default()
         };
         let replaced = |spec: &SpecFile, command: Option<&str>| {
@@ -582,10 +610,73 @@ mod tests {
         };
         assert_eq!(replaced(&named, Some("/bin/fake")), "/opt/claude");
         let plain = SpecFile {
-            claude: false,
+            agent: None,
             ..claude
         };
         assert_eq!(replaced(&plain, Some("/bin/fake")), "claude");
+    }
+
+    #[test]
+    fn the_claude_environment_never_replaces_the_program_of_a_codex_run() {
+        for program in ["codex", "claude"] {
+            let codex = SpecFile {
+                program: program.to_owned(),
+                agent: Some(AgentFile::Codex),
+                ..SpecFile::default()
+            };
+            let kept = claude_override(&codex, Some(String::from("/bin/fake")));
+            assert_eq!(kept.program, program);
+        }
+    }
+
+    #[test]
+    fn an_older_spec_with_claude_set_reads_as_a_claude_run() {
+        let old = r#"{"program":"claude","args":[],"cwd":"/w","timeoutMs":null,"claude":true}"#;
+        let spec: SpecFile = serde_json::from_str(old).unwrap();
+        assert_eq!(spec.agent(), Some(AgentKind::Claude));
+        let old = r#"{"program":"ls","args":[],"cwd":"/w","timeoutMs":null,"claude":false}"#;
+        let spec: SpecFile = serde_json::from_str(old).unwrap();
+        assert_eq!(spec.agent(), None);
+        let new = r#"{"program":"codex","args":[],"cwd":"/w","timeoutMs":null,"agent":"codex"}"#;
+        let spec: SpecFile = serde_json::from_str(new).unwrap();
+        assert_eq!(spec.agent(), Some(AgentKind::Codex));
+    }
+
+    #[test]
+    fn a_codex_shim_starts_through_the_launch_plan_and_a_plain_program_does_not() {
+        let exists = |path: &str| path == "C:\\npm\\codex.cmd";
+        let codex = SpecFile {
+            program: String::from("codex"),
+            args: vec![String::from("exec"), String::from("--json")],
+            agent: Some(AgentFile::Codex),
+            ..SpecFile::default()
+        };
+        let (found, how) = agent_launch(&codex, "C:\\npm", &exists).unwrap().unwrap();
+        assert_eq!(found, "C:\\npm\\codex.cmd");
+        assert_eq!(
+            how,
+            Launch::Batch(String::from("C:\\npm\\codex.cmd exec --json"))
+        );
+        let missing = agent_launch(&codex, "C:\\other", &exists).unwrap();
+        assert_eq!(
+            missing,
+            Err(String::from("codex-not-found: codex does not exist"))
+        );
+        let plain = SpecFile {
+            agent: None,
+            ..codex
+        };
+        assert!(agent_launch(&plain, "C:\\npm", &exists).is_none());
+    }
+
+    #[test]
+    fn a_codex_run_gets_no_git_bash_settings() {
+        let codex = SpecFile {
+            program: String::from("codex"),
+            agent: Some(AgentFile::Codex),
+            ..SpecFile::default()
+        };
+        assert_eq!(git_bash_env(&codex).set.len(), 0);
     }
 
     #[test]
@@ -643,7 +734,7 @@ two
     fn the_output_file_holds_the_read_time_of_each_piece() {
         let dir = nullradix_testkit::tempdir();
         let files = RunFiles::at(dir.path());
-        let mut writer = OutputWriter::create(&files, false).unwrap();
+        let mut writer = OutputWriter::create(&files, None).unwrap();
         writer
             .write(&Piece {
                 stream: "stdout",
@@ -866,6 +957,35 @@ next",
         assert_eq!(lines[0].text.trim(), "from the batch");
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_codex_batch_shim_runs_through_cmd_and_reports_as_codex() {
+        let dir = nullradix_testkit::tempdir();
+        fs::write(
+            dir.path().join("codex.cmd"),
+            "@echo from the codex shim\r\n",
+        )
+        .unwrap();
+        let spec = SpecFile {
+            program: String::from(".\\codex.cmd"),
+            cwd: dir.path().to_path_buf(),
+            agent: Some(AgentFile::Codex),
+            ..SpecFile::default()
+        };
+        fs::write(
+            dir.path().join("spec.json"),
+            serde_json::to_vec(&spec).unwrap(),
+        )
+        .unwrap();
+        let files = RunFiles::at(dir.path());
+        supervise(files.dir()).unwrap();
+        let report = result(&files);
+        assert_eq!(report.outcome, "succeeded");
+        assert_eq!(report.claude.unwrap().agent, AgentFile::Codex);
+        let lines = read_output(&files, 0, 10).unwrap().lines;
+        assert_eq!(lines[0].text.trim(), "from the codex shim");
+    }
+
     #[test]
     fn stops_at_the_timeout() {
         let dir = nullradix_testkit::tempdir();
@@ -905,7 +1025,7 @@ next",
             program: program.to_owned(),
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
             cwd: dir.to_path_buf(),
-            claude: true,
+            agent: Some(AgentFile::Claude),
             ..SpecFile::default()
         };
         fs::write(dir.join("spec.json"), serde_json::to_vec(&spec).unwrap()).unwrap();
@@ -927,6 +1047,10 @@ next",
 
     /// A Claude run output kept in a file the shell prints, as JSON quoting in cmd is a trap.
     fn replay(dir: &Path, lines: &[&str]) -> RunFiles {
+        replay_as(dir, AgentFile::Claude, lines)
+    }
+
+    fn replay_as(dir: &Path, agent: AgentFile, lines: &[&str]) -> RunFiles {
         fs::write(
             dir.join("replay.jsonl"),
             lines.join(
@@ -945,11 +1069,80 @@ next",
             program,
             args: std::mem::take(&mut args),
             cwd: dir.to_path_buf(),
-            claude: true,
+            agent: Some(agent),
             ..SpecFile::default()
         };
         fs::write(dir.join("spec.json"), serde_json::to_vec(&spec).unwrap()).unwrap();
         RunFiles::at(dir)
+    }
+
+    const TWO_TURNS: &str =
+        include_str!("../../app/src/dispatch/fixtures/codex/two-turns.hand-made.jsonl");
+
+    #[test]
+    fn a_codex_run_leaves_the_report_of_the_codex_stream_in_the_result() {
+        let dir = nullradix_testkit::tempdir();
+        let lines: Vec<&str> = TWO_TURNS.lines().collect();
+        let files = replay_as(dir.path(), AgentFile::Codex, &lines);
+        supervise(files.dir()).unwrap();
+        let report = result(&files);
+        assert_eq!(report.outcome, "succeeded");
+        let codex = report.claude.unwrap();
+        assert_eq!(codex.agent, AgentFile::Codex);
+        assert_eq!(
+            codex.session_id.as_deref(),
+            Some("01a273ab-0000-7000-8000-000000000001")
+        );
+        assert!(codex.has_result && !codex.is_error);
+        let usage = codex.usage.unwrap();
+        assert_eq!(
+            (
+                usage.input_tokens,
+                usage.output_tokens,
+                usage.cache_read_tokens
+            ),
+            (Some(900), Some(120), Some(2100))
+        );
+        assert_eq!(usage.cost_usd, None);
+        assert_eq!(usage.num_turns, Some(2));
+        assert_eq!(codex.screenshots.len(), 0);
+    }
+
+    #[test]
+    fn the_same_lines_read_as_nothing_by_the_claude_stream() {
+        let dir = nullradix_testkit::tempdir();
+        let lines: Vec<&str> = TWO_TURNS.lines().collect();
+        let files = replay_as(dir.path(), AgentFile::Claude, &lines);
+        supervise(files.dir()).unwrap();
+        let claude = result(&files).claude.unwrap();
+        assert_eq!(claude.agent, AgentFile::Claude);
+        assert!(!claude.has_result);
+        assert_eq!(claude.usage, None);
+    }
+
+    #[test]
+    fn a_missing_codex_is_reported_by_its_own_name() {
+        let dir = nullradix_testkit::tempdir();
+        let spec = SpecFile {
+            program: String::from("nullradix-no-such-codex"),
+            cwd: dir.path().to_path_buf(),
+            agent: Some(AgentFile::Codex),
+            ..SpecFile::default()
+        };
+        fs::write(
+            dir.path().join("spec.json"),
+            serde_json::to_vec(&spec).unwrap(),
+        )
+        .unwrap();
+        let files = RunFiles::at(dir.path());
+        supervise(files.dir()).unwrap();
+        let report = result(&files);
+        assert_eq!(report.exit_code, Some(127));
+        assert_eq!(
+            report.error.as_deref(),
+            Some("codex-not-found: nullradix-no-such-codex does not exist")
+        );
+        assert_eq!(report.claude.unwrap().agent, AgentFile::Codex);
     }
 
     #[test]

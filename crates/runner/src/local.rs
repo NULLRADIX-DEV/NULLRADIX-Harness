@@ -23,7 +23,7 @@ use nullradix_os::{create_data_dir, spawn_detached, write_atomic};
 
 use crate::accounts::refuses_typed;
 use crate::protocol::{
-    EnvFile, OutputRead, RunFiles, SpecFile, read_checks, read_output, read_report,
+    AgentFile, EnvFile, OutputRead, RunFiles, SpecFile, read_checks, read_output, read_report,
     supervisor_alive, write_checks,
 };
 use crate::transcript::{TranscriptRoots, Transcripts};
@@ -146,7 +146,8 @@ impl RunnerPort for LocalRunner {
                 defaults: spec.env.defaults.clone(),
             },
             stdin: spec.stdin.clone(),
-            claude: spec.claude,
+            claude: false,
+            agent: spec.agent.map(AgentFile::from),
         };
         let supervisor = self.supervisor.clone();
         let runs = self.runs.clone();
@@ -334,6 +335,7 @@ mod tests {
 
     use nullradix_app::ErrorKind;
     use nullradix_app::runs::RunEnv;
+    use nullradix_domain::AgentKind;
 
     use super::*;
 
@@ -356,7 +358,30 @@ mod tests {
             timeout: Some(Duration::from_secs(1)),
             env: RunEnv::default(),
             stdin: None,
-            claude: false,
+            agent: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_spec_file_names_the_agent_of_the_run() {
+        let dir = nullradix_testkit::tempdir();
+        let runner = runner(dir.path());
+        for (number, agent, name) in [
+            (6, Some(AgentKind::Claude), Some("claude")),
+            (7, Some(AgentKind::Codex), Some("codex")),
+            (8, None, None),
+        ] {
+            let id = Id::from_uuid(uuid::Uuid::from_u128(number));
+            let mut spec = spec(dir.path().to_path_buf());
+            spec.agent = agent;
+            // the missing supervisor fails after the spec is written
+            let _ = runner.start(id, &spec).await;
+            let text = fs::read_to_string(runner.files(id).spec()).unwrap();
+            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(value["agent"].as_str(), name);
+            assert!(value.get("claude").is_none());
+            let read: SpecFile = serde_json::from_str(&text).unwrap();
+            assert_eq!(read.agent(), agent);
         }
     }
 

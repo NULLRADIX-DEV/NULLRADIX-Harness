@@ -36,8 +36,8 @@ use nullradix_app::worktrees::{
 };
 use nullradix_app::{AppError, ChangeSignal, SystemClock, UuidV7Generator};
 use nullradix_domain::{
-    AbortCategory, AccountSlug, CheckReport, CheckResult, CheckStatus, ConfigDir, Id, Run, RunEnd,
-    RunKind, RunOutcome, RunStatus, Screenshot,
+    AbortCategory, AccountSlug, AgentKind, CheckReport, CheckResult, CheckStatus, ConfigDir, Id,
+    Run, RunEnd, RunKind, RunOutcome, RunStatus, Screenshot,
 };
 use nullradix_store::Store;
 
@@ -398,6 +398,7 @@ fn claude_report(lines: &[OutputLine], screenshots: Vec<Screenshot>) -> ClaudeRe
         stream.feed(pipe, &line.text);
     }
     ClaudeReport {
+        agent: AgentKind::Claude,
         output: stream.finish(),
         screenshots,
     }
@@ -443,7 +444,7 @@ async fn a_started_run_records_its_settings_and_hands_the_prompt_over() {
     let stored = fx.runs.get(run.id()).await.unwrap();
     assert_eq!(stored.dispatch(), run.dispatch());
     let spec = fx.runner.specs.lock().unwrap().pop().unwrap();
-    assert!(spec.claude);
+    assert_eq!(spec.agent, Some(AgentKind::Claude));
     assert_eq!(spec.stdin.as_deref(), Some("Implement the ticket."));
     assert_eq!(spec.timeout, Some(Duration::from_mins(90)));
     assert_eq!(spec.env.set["NULLRADIX_TICKET"], "ARC-0001");
@@ -644,6 +645,30 @@ async fn failed_runs_record_why_they_aborted() {
 }
 
 #[tokio::test]
+async fn an_abort_names_the_agent_the_report_came_from() {
+    let fx = fixture().await;
+    let run = fx.dispatch.start(request("ARC-0001")).await.unwrap();
+    fx.runner.script(
+        run.id(),
+        Script {
+            report: Some(report(
+                RunOutcome::Failed,
+                3,
+                ClaudeReport {
+                    agent: AgentKind::Codex,
+                    ..claude_report(&[], Vec::new())
+                },
+            )),
+            ..Script::default()
+        },
+    );
+    let done = wait_until_finished(&fx.runs, run.id()).await;
+    let abort = done.result().unwrap().abort.clone().unwrap();
+    assert_eq!(abort.category, AbortCategory::ExitCode);
+    assert_eq!(abort.reason, "codex exited with code 3");
+}
+
+#[tokio::test]
 async fn a_cancelled_run_is_no_abort() {
     let fx = fixture().await;
     let run = fx.dispatch.start(request("ARC-0001")).await.unwrap();
@@ -757,7 +782,7 @@ fn plain_spec() -> RunSpec {
         timeout: None,
         env: nullradix_app::runs::RunEnv::default(),
         stdin: None,
-        claude: false,
+        agent: None,
     }
 }
 

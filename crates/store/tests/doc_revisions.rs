@@ -686,7 +686,7 @@ async fn a_start_writes_a_plain_run_with_the_draft_call_and_leaves_the_document(
     assert!(run.dispatch().is_none(), "a plain run has no dispatch row");
     assert_eq!(run.label().as_str(), format!("doc-revision {}", fx.board));
     let spec = fx.last_spec();
-    assert!(spec.claude);
+    assert_eq!(spec.agent, Some(nullradix_domain::AgentKind::Claude));
     assert_eq!(spec.cwd, fx.folder);
     assert_eq!(spec.timeout, Some(Duration::from_mins(5)));
     assert_eq!(spec.args[0], "-p");
@@ -1053,7 +1053,7 @@ async fn runs_that_are_no_revisions_are_not_found_and_their_label_is_kept() {
         timeout: None,
         env: RunEnv::default(),
         stdin: None,
-        claude: false,
+        agent: None,
     };
     let plain = fx.runs.start("echo", &spec).await.unwrap();
     let label = format!("doc-revision {}", fx.board);

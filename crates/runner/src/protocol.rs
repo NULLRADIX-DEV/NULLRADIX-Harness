@@ -10,8 +10,8 @@ use std::time::Duration;
 use nullradix_app::dispatch::stream::ClaudeOutput;
 use nullradix_app::runs::{ClaudeReport, OUTPUT_READ_BYTES, OutputLine, OutputStream, RunReport};
 use nullradix_domain::{
-    CheckReport, CheckResult, CheckStatus, DeniedTool, ModelUsage, RunEnd, RunOutcome, RunUsage,
-    Screenshot, Timestamp,
+    AgentKind, CheckReport, CheckResult, CheckStatus, DeniedTool, ModelUsage, RunEnd, RunOutcome,
+    RunUsage, Screenshot, Timestamp,
 };
 use nullradix_os::{process_alive, write_atomic};
 use serde::{Deserialize, Serialize};
@@ -130,6 +130,33 @@ pub(crate) struct EnvFile {
     pub(crate) defaults: BTreeMap<String, String>,
 }
 
+/// The agent a run speaks for, named as `AgentKind` names it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum AgentFile {
+    #[default]
+    Claude,
+    Codex,
+}
+
+impl From<AgentKind> for AgentFile {
+    fn from(agent: AgentKind) -> Self {
+        match agent {
+            AgentKind::Claude => Self::Claude,
+            AgentKind::Codex => Self::Codex,
+        }
+    }
+}
+
+impl From<AgentFile> for AgentKind {
+    fn from(agent: AgentFile) -> Self {
+        match agent {
+            AgentFile::Claude => Self::Claude,
+            AgentFile::Codex => Self::Codex,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SpecFile {
@@ -141,8 +168,20 @@ pub(crate) struct SpecFile {
     pub(crate) env: EnvFile,
     #[serde(default)]
     pub(crate) stdin: Option<String>,
-    #[serde(default)]
+    /// Read from specs written before `agent`; never written.
+    #[serde(default, skip_serializing)]
     pub(crate) claude: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) agent: Option<AgentFile>,
+}
+
+impl SpecFile {
+    /// The agent of the run; an older spec with `claude: true` names Claude.
+    pub(crate) fn agent(&self) -> Option<AgentKind> {
+        self.agent
+            .map(AgentKind::from)
+            .or_else(|| self.claude.then_some(AgentKind::Claude))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -181,6 +220,9 @@ pub(crate) struct ScreenshotFile {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ClaudeFile {
+    /// Absent in results written before Codex; those are Claude runs.
+    #[serde(default)]
+    pub(crate) agent: AgentFile,
     pub(crate) session_id: Option<String>,
     pub(crate) has_result: bool,
     pub(crate) subtype: Option<String>,
@@ -193,8 +235,9 @@ pub(crate) struct ClaudeFile {
 }
 
 impl ClaudeFile {
-    pub(crate) fn new(output: ClaudeOutput, screenshots: &[Screenshot]) -> Self {
+    pub(crate) fn new(agent: AgentKind, output: ClaudeOutput, screenshots: &[Screenshot]) -> Self {
         Self {
+            agent: agent.into(),
             session_id: output.session_id,
             has_result: output.has_result,
             subtype: output.subtype,
@@ -272,6 +315,7 @@ impl ClaudeFile {
             }
         });
         ClaudeReport {
+            agent: self.agent.into(),
             output: ClaudeOutput {
                 session_id: self.session_id,
                 has_result: self.has_result,
@@ -796,5 +840,39 @@ mod tests {
         .into_report();
         assert_eq!(report.outcome, RunOutcome::TimedOut);
         assert_eq!(report.end.error.as_deref(), Some("took too long"));
+    }
+
+    #[test]
+    fn an_older_result_reads_as_the_report_of_a_claude_run() {
+        let old = r#"{"outcome":"succeeded","exitCode":0,"error":null,"claude":{"sessionId":"s-1","hasResult":true,"subtype":"success","isError":false,"errorText":"","usage":null,"denied":[["Bash",2]],"deniedExamples":[],"screenshots":[]}}"#;
+        let file: ResultFile = serde_json::from_str(old).unwrap();
+        let report = file.into_report().claude.unwrap();
+        assert_eq!(report.agent, AgentKind::Claude);
+        assert_eq!(report.output.session_id.as_deref(), Some("s-1"));
+        assert_eq!(report.output.denied[0].count, 2);
+        let plain = r#"{"outcome":"succeeded","exitCode":0,"error":null}"#;
+        let file: ResultFile = serde_json::from_str(plain).unwrap();
+        assert!(file.into_report().claude.is_none());
+    }
+
+    #[test]
+    fn the_agent_of_a_report_survives_the_result_file() {
+        let output = ClaudeOutput {
+            session_id: Some(String::from("thread-1")),
+            has_result: true,
+            ..ClaudeOutput::default()
+        };
+        let file = ResultFile {
+            outcome: String::from("succeeded"),
+            exit_code: Some(0),
+            error: None,
+            claude: Some(ClaudeFile::new(AgentKind::Codex, output, &[])),
+        };
+        let json = serde_json::to_string(&file).unwrap();
+        assert!(json.contains(r#""agent":"codex""#));
+        let back: ResultFile = serde_json::from_str(&json).unwrap();
+        let report = back.into_report().claude.unwrap();
+        assert_eq!(report.agent, AgentKind::Codex);
+        assert_eq!(report.output.session_id.as_deref(), Some("thread-1"));
     }
 }

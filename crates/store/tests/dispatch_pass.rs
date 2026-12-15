@@ -67,9 +67,10 @@ use nullradix_app::worktrees::{
 };
 use nullradix_app::{AppError, Change, ChangeSignal, Clock, UuidV7Generator};
 use nullradix_domain::{
-    Abort, AbortCategory, Account, Actor, ActorKind, Board, CheckReport, CheckResult, CheckStatus,
-    CheckStep, ConfigDir, DispatchOutcome, Id, Run, RunEnd, RunKind, RunOutcome, RunResult, Runner,
-    SetupState, SystemMarker, TicketStatus, Timestamp, Version, WorktreeSetupStep,
+    Abort, AbortCategory, Account, Actor, ActorKind, AgentKind, Board, CheckReport, CheckResult,
+    CheckStatus, CheckStep, ConfigDir, DispatchOutcome, Id, Run, RunEnd, RunKind, RunOutcome,
+    RunResult, Runner, SetupState, SystemMarker, TicketStatus, Timestamp, Version,
+    WorktreeSetupStep,
 };
 use nullradix_store::Store;
 use tokio::sync::Notify;
@@ -8549,7 +8550,7 @@ async fn a_retry_is_refused_while_a_merge_session_runs_for_a_sibling() {
         timeout: None,
         env: nullradix_app::runs::RunEnv::default(),
         stdin: None,
-        claude: true,
+        agent: Some(AgentKind::Claude),
     };
     f.runs
         .start_planned(f.runs.next_id(), "merge session", &spec, Some(dispatch))

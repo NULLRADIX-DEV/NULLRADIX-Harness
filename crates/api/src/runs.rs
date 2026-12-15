@@ -245,7 +245,7 @@ pub(crate) async fn start_run(
         timeout: input.timeout_seconds.map(Duration::from_secs),
         env: RunEnv::default(),
         stdin: None,
-        claude: false,
+        agent: None,
     };
     let run = RunDto::from(state.runs.start(&input.label, &spec).await?);
     let mut headers = HeaderMap::new();

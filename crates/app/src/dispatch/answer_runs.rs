@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use nullradix_domain::{Id, Run, RunStatus, codex_hold};
+use nullradix_domain::{AgentKind, Id, Run, RunStatus, codex_hold};
 use parking_lot::Mutex;
 use serde_json::Value;
 
@@ -203,7 +203,7 @@ impl AnswerRuns {
             timeout: Some(invocation.timeout),
             env: invocation.env,
             stdin: Some(prompt),
-            claude: true,
+            agent: Some(AgentKind::Claude),
         };
         let run = self
             .parts

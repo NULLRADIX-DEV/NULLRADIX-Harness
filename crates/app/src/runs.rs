@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    DeniedTool, DispatchOutcome, DispatchRun, Id, Run, RunEnd, RunError, RunKind, RunLabel,
-    RunOutcome, RunResult, Screenshot, Timestamp, Version,
+    AgentKind, DeniedTool, DispatchOutcome, DispatchRun, Id, Run, RunEnd, RunError, RunKind,
+    RunLabel, RunOutcome, RunResult, Screenshot, Timestamp, Version,
 };
 use strum::{EnumString, IntoStaticStr};
 use uuid::Uuid;
@@ -64,8 +64,8 @@ pub struct RunSpec {
     pub env: RunEnv,
     /// Written to the program's input, closed afterwards.
     pub stdin: Option<String>,
-    /// The program speaks Claude's stream-json; the runner reads usage and screenshots from it.
-    pub claude: bool,
+    /// The agent whose event stream the program speaks; the runner reads its output.
+    pub agent: Option<AgentKind>,
 }
 
 impl RunSpec {
@@ -111,9 +111,10 @@ pub struct OutputLine {
     pub at: Option<Timestamp>,
 }
 
-/// What the runner read from the output of a Claude run.
+/// What the runner read from the output of an agent run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClaudeReport {
+    pub agent: AgentKind,
     pub output: ClaudeOutput,
     pub screenshots: Vec<Screenshot>,
 }
@@ -123,7 +124,7 @@ pub struct ClaudeReport {
 pub struct RunReport {
     pub outcome: RunOutcome,
     pub end: RunEnd,
-    /// Present when the spec said the program speaks Claude's stream-json.
+    /// Present when the spec named an agent.
     pub claude: Option<ClaudeReport>,
 }
 
@@ -534,6 +535,7 @@ impl RunService {
         let abort = (report.outcome != RunOutcome::Cancelled)
             .then(|| {
                 classify(
+                    claude.agent.as_str(),
                     &Ending {
                         timed_out: report.outcome == RunOutcome::TimedOut,
                         exit_code: report.end.exit_code,
@@ -608,7 +610,7 @@ mod tests {
             timeout: Some(Duration::from_secs(1)),
             env: RunEnv::default(),
             stdin: None,
-            claude: false,
+            agent: None,
         };
         assert!(valid.validate().is_ok());
         let cases = [

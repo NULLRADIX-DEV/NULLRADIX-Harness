@@ -218,7 +218,7 @@ fn spec() -> RunSpec {
         timeout: None,
         env: RunEnv::default(),
         stdin: None,
-        claude: false,
+        agent: None,
     }
 }
 
