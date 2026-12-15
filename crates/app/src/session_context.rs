@@ -48,6 +48,16 @@ fn utf16(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
+/// What a Codex run reads first; it fires no session hook. Only a writing run is told to write.
+#[must_use]
+pub fn run_hint(writes: bool) -> String {
+    if writes {
+        hint_lines()
+    } else {
+        CODE_LINE.to_owned()
+    }
+}
+
 /// The code map hint of a start that gets no memory text, such as a run; it names itself.
 #[must_use]
 pub fn alone(code_hint: &str) -> String {

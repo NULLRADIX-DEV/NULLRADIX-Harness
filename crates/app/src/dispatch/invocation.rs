@@ -2,7 +2,10 @@
 
 use std::time::Duration;
 
-use nullradix_domain::{ClaudeSettings, Profile, RunKind, memory_denied_tools, memory_tools};
+use nullradix_domain::{
+    AgentKind, ClaudeSettings, DispatcherConfig, Profile, RunAgent, RunKind, memory_denied_tools,
+    memory_tools,
+};
 
 use crate::hooks::{SESSION_VAR, TICKET_VAR};
 use crate::runs::RunEnv;
@@ -206,6 +209,42 @@ pub fn effective_effort(claude: &ClaudeSettings, profile: &Profile) -> Option<St
         return None;
     }
     profile.effort.clone().or_else(|| claude.effort.clone())
+}
+
+/// The profile as one run uses it: the agent it resolved to, with the model and effort that fit.
+#[must_use]
+pub fn resolved_profile(profile: &Profile, resolved: &RunAgent) -> Profile {
+    Profile {
+        agent: resolved.agent,
+        model: resolved.model.clone(),
+        effort: resolved.effort.clone(),
+        ..profile.clone()
+    }
+}
+
+/// The model of a run in the settings of its agent; Codex's `default` names none.
+#[must_use]
+pub fn agent_model(config: &DispatcherConfig, profile: &Profile) -> Option<String> {
+    match profile.agent {
+        AgentKind::Claude => effective_model(&config.claude, profile),
+        AgentKind::Codex => profile
+            .model
+            .clone()
+            .or_else(|| config.codex.model.clone())
+            .filter(|model| !model.is_empty() && model != "default"),
+    }
+}
+
+/// The effort of a run in the settings of its agent.
+#[must_use]
+pub fn agent_effort(config: &DispatcherConfig, profile: &Profile) -> Option<String> {
+    match profile.agent {
+        AgentKind::Claude => effective_effort(&config.claude, profile),
+        AgentKind::Codex => profile
+            .effort
+            .clone()
+            .or_else(|| config.codex.effort.clone()),
+    }
 }
 
 fn strings(tools: &[&str]) -> Vec<String> {

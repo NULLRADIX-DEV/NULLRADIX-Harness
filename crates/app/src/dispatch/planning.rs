@@ -6,18 +6,20 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    AbortCategory, DispatchOutcome, DispatcherConfig, IdleReason, LabelOverrides,
-    PLAN_AGENT_PREFIX, Run, RunKind, RunStatus, RunTrigger, SystemMarker, TicketRecord,
-    TicketStatus, Timestamp, idle_reason, is_auto, planning_candidate,
+    AbortCategory, AgentKind, DispatchOutcome, DispatcherConfig, IdleReason, LabelOverrides,
+    PLAN_AGENT_PREFIX, Run, RunAgent, RunKind, RunStatus, RunTrigger, SystemMarker, TicketRecord,
+    TicketStatus, Timestamp, idle_reason, is_auto, planning_candidate, run_agent,
 };
 use parking_lot::Mutex;
 use uuid::Uuid;
 
 use super::accounts::{AccountPick, AccountPicker, AccountRequest, PickMode};
+use super::answer_runs::final_text;
 use super::detached::{
     DetachedCreate, DetachedCreated, DetachedPurpose, DetachedRemove, DetachedRemoved,
     DetachedWorktreePort, detached_busy, detached_root,
 };
+use super::final_result::plan_of;
 use super::local_time::LocalTime;
 use super::log::{DispatchLog, LogLevel};
 use super::outcome::never_spawned;
@@ -28,6 +30,7 @@ use super::runs::{DispatchRuns, StartDispatchRun};
 use super::start::TicketStarter;
 use super::state::DispatcherStateService;
 use super::tracking::{AutoRunRepository, TrackKind, Tracked};
+use crate::authors::Author;
 use crate::boards::BoardRepository;
 use crate::budgets::BudgetService;
 use crate::comments::CommentService;
@@ -278,14 +281,15 @@ impl PlanningRuns {
             .map(|found| found.root.clone())
             .ok_or_else(|| no_repo(&text))?;
         let profile = Self::choice(config);
-        // before any pick, claim or worktree: every retry would repeat their side effects
-        if let Some(reason) = nullradix_domain::codex_hold(config, &profile, &[]) {
-            return Err(super::control::codex_unavailable(reason));
-        }
+        let resolved = run_agent(config, &profile, &[]);
         let chosen = match self
             .parts
             .accounts
-            .pick(&AccountRequest::default(), config, PickMode::Start)
+            .pick(
+                &AccountRequest::for_profile(config, &profile),
+                config,
+                PickMode::Start,
+            )
             .await?
         {
             AccountPick::Picked(chosen) => chosen,
@@ -300,7 +304,14 @@ impl PlanningRuns {
             .claim_planning(&text, &agent, actor, false)
             .await?;
         let launched = self
-            .launch(&text, &root, trigger, &profile, chosen.account, &agent)
+            .launch(
+                &text,
+                &root,
+                trigger,
+                (&profile, resolved),
+                chosen.account,
+                &agent,
+            )
             .await;
         let (run, path) = match launched {
             Ok(found) => found,
@@ -321,7 +332,7 @@ impl PlanningRuns {
         text: &str,
         root: &str,
         trigger: PlanTrigger,
-        profile: &str,
+        (profile, resolved): (&str, RunAgent),
         account: nullradix_domain::Id<nullradix_domain::Account>,
         agent: &str,
     ) -> Result<(Run, String), AppError> {
@@ -341,7 +352,7 @@ impl PlanningRuns {
                 return Err(detached_busy(DetachedPurpose::Plan, &path));
             }
         };
-        let started = match self.parts.prompts.plan_prompt(text).await {
+        let started = match self.prompt(text, resolved.agent).await {
             Ok(prompt) => {
                 self.parts
                     .dispatch
@@ -359,6 +370,7 @@ impl PlanningRuns {
                         extra_tools: Vec::new(),
                         agent: Some(agent.to_owned()),
                         overrides: LabelOverrides::default(),
+                        resolved: Some(resolved),
                     })
                     .await
             }
@@ -371,6 +383,67 @@ impl PlanningRuns {
                 Err(error)
             }
         }
+    }
+
+    /// The instruction of the run; a Codex run reads the ticket in it, as it cannot ask for it.
+    async fn prompt(&self, key: &str, agent: AgentKind) -> Result<String, AppError> {
+        let prompt = self.parts.prompts.plan_prompt(key).await?;
+        if agent != AgentKind::Codex {
+            return Ok(prompt);
+        }
+        let material = self.parts.prompts.plan_material(key).await?;
+        Ok(format!("{prompt}\n\n{material}"))
+    }
+
+    /// A Codex run saves its plan from its final message; the reason it could not, if any.
+    async fn save_final(&self, run: &Run, key: &str, agent: &str) -> Option<String> {
+        let dispatch = run.dispatch()?;
+        let ended_well = run.result().is_none_or(|result| result.abort.is_none())
+            && run.status() != RunStatus::Cancelled;
+        if dispatch.profile.agent != AgentKind::Codex || never_spawned(run) || !ended_well {
+            return None;
+        }
+        // a run that did not succeed has no final message to read; its own error is the reason
+        if run.status() != RunStatus::Succeeded {
+            return Some(run.error().unwrap_or("the run did not succeed").to_owned());
+        }
+        self.write_final(run, key, agent).await.err()
+    }
+
+    async fn write_final(&self, run: &Run, key: &str, agent: &str) -> Result<(), String> {
+        let message = |error: AppError| error.message().to_owned();
+        let detail = self.parts.tickets.get(key).await.map_err(message)?;
+        if planned(detail.view.ticket.record(), agent, run.created_at()) {
+            return Ok(());
+        }
+        let text = final_text(&self.parts.runs, run.id(), Some(AgentKind::Codex))
+            .await
+            .map_err(message)?
+            .map_err(|failure| failure.message)?;
+        let input = plan_of(&text)?;
+        let person = self.parts.starter.actor().await.map_err(message)?;
+        let session = run.id().to_string();
+        let author = Author {
+            by_person: false,
+            name: Some(agent),
+            session: Some(&session),
+        };
+        let actor = self
+            .parts
+            .comments
+            .author(author, person)
+            .await
+            .map_err(message)?;
+        let options = WriteOptions {
+            from_agent: true,
+            ..WriteOptions::default()
+        };
+        self.parts
+            .tickets
+            .plan(key, &input, &actor, options)
+            .await
+            .map_err(|error| format!("the plan was refused: {}", error.message()))?;
+        Ok(())
     }
 
     /// Gives the planning claim back; what goes wrong is only logged.
@@ -468,7 +541,10 @@ impl PlanningRuns {
         };
         let key = dispatch.subject_key.clone().unwrap_or_default();
         let agent = dispatch.agent.clone().unwrap_or_else(|| agent_of(&key));
-        let outcome = self.outcome(run, &key, &agent, config, pauses).await;
+        let failure = self.save_final(run, &key, &agent).await;
+        let outcome = self
+            .outcome(run, &key, &agent, config, pauses, failure.as_deref())
+            .await;
         if let Some((root, path)) = detached_root(DetachedPurpose::Plan, &dispatch.cwd) {
             self.remove(&root, &path).await;
         }
@@ -523,6 +599,7 @@ impl PlanningRuns {
         agent: &str,
         config: &DispatcherConfig,
         pauses: &dyn PauseHook,
+        failure: Option<&str>,
     ) -> Result<DispatchOutcome, AppError> {
         let detail = match self.parts.tickets.get(key).await {
             Ok(detail) => detail,
@@ -596,7 +673,7 @@ impl PlanningRuns {
             }
             return Ok(outcome_of(kind));
         }
-        let why = why_empty(run);
+        let why = failure.map_or_else(|| why_empty(run), str::to_owned);
         let body = format!(
             "[dispatch] plan-empty: {why}.\nNo automatic retry - \"Plan\" on the ticket starts a new one.{back}\n\nRun: {}",
             run.id()
@@ -914,13 +991,8 @@ impl PlanningRuns {
                 }
                 // a held project leaves its tickets for later and the others go on
                 Err(error) if error.code() == "budget-reached" => {}
-                // a busy account, a pause or a Codex hold ends the round without blaming anything
-                Err(error)
-                    if matches!(
-                        error.code(),
-                        "dispatch-paused" | "dispatch-no-account" | "codex-unavailable"
-                    ) =>
-                {
+                // a busy account or a pause ends the round without blaming anything
+                Err(error) if matches!(error.code(), "dispatch-paused" | "dispatch-no-account") => {
                     break;
                 }
                 Err(error) => {

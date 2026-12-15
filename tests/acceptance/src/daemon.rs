@@ -43,7 +43,10 @@ const SCRUBBED: &[&str] = &[
     "FAKE_CLAUDE_MODE",
     "FAKE_CLAUDE_REPLY",
     "FAKE_CLAUDE_REPLY_FILE",
+    "FAKE_CODEX_MODE",
+    "FAKE_CODEX_REPLY",
     "NULLRADIX_CLAUDE",
+    "NULLRADIX_CODEX",
 ];
 
 /// The programs under test, found in the target directory above the test binary.
@@ -148,6 +151,8 @@ impl Daemon {
         // logins of accounts run the fake Claude unless a scenario names another command
         let mut env = env.clone();
         env.entry(String::from("NULLRADIX_CLAUDE"))
+            .or_insert_with(|| binaries.fake_claude.to_string_lossy().into_owned());
+        env.entry(String::from("NULLRADIX_CODEX"))
             .or_insert_with(|| binaries.fake_claude.to_string_lossy().into_owned());
         let env = &env;
         let home = tempfile::Builder::new()

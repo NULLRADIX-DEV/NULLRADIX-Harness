@@ -188,7 +188,7 @@ pub(crate) struct QuestionDraftPath {
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person` for a run or session of an agent", body = Problem),
         (status = 404, description = "`project-not-found`, `board-not-found`, `doc-not-found` for a path that is no document of the board or is gone", body = Problem),
-        (status = 409, description = "`question-draft-running`: the board has a running question draft; `dispatch-no-account`: no Claude account is free; `codex-unavailable`: the profile runs Codex, which cannot run yet", body = Problem),
+        (status = 409, description = "`question-draft-running`: the board has a running question draft; `dispatch-no-account`: no account of the run's agent is free", body = Problem),
         (status = 422, description = "`board-repository-missing`, `checkout-missing`, `doc-too-large`: over 2 MiB or over 200000 characters, `doc-path-too-long` with the field `path`, `input-invalid`: an unknown field, a body over its limit or one that is not the expected JSON, `path-invalid` for an id that is no UUID, `dispatch-profile-unknown`: the planning profile is gone, `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call", body = Problem),
         (status = 503, description = "The runner could not start it", body = Problem),
     )

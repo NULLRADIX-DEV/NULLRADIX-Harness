@@ -812,7 +812,7 @@ async fn no_free_account_is_a_conflict_and_leaves_no_run() {
 }
 
 #[tokio::test]
-async fn a_codex_profile_is_refused_before_an_account_is_picked() {
+async fn a_codex_profile_needs_a_codex_account() {
     let fx = fixture().await;
     let view = fx.config.get().await.unwrap();
     let mut config = view.config;
@@ -825,12 +825,61 @@ async fn a_codex_profile_is_refused_before_an_account_is_picked() {
         }
     }
     fx.config.update(config, view.version, None).await.unwrap();
-    // no account is free either; the Codex hold comes first
-    fx.no_default_account().await;
+    // the only account is a Claude one
     let error = fx.start().await.unwrap_err();
-    assert_eq!(code(&error), (ErrorKind::Conflict, "codex-unavailable"));
+    assert_eq!(code(&error), (ErrorKind::Conflict, "dispatch-no-account"));
     assert_eq!(fx.runs.list(10).await.unwrap(), Vec::new());
     assert!(fx.runner.specs.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_codex_draft_runs_read_only_and_its_last_message_is_the_answer() {
+    let fx = fixture().await;
+    let view = fx.config.get().await.unwrap();
+    let mut config = view.config;
+    let name = config.default_profile.clone();
+    for profile in &mut config.profiles {
+        if profile.name == name {
+            profile.agent = nullradix_domain::AgentKind::Codex;
+            profile.model = None;
+            profile.effort = None;
+        }
+    }
+    fx.config.update(config, view.version, None).await.unwrap();
+    fx.accounts
+        .create_of_kind("Codex", None, nullradix_domain::AccountKind::Codex, None)
+        .await
+        .unwrap();
+    let started = fx.start().await.unwrap();
+    let spec = fx.last_spec();
+    assert_eq!(spec.agent, Some(nullradix_domain::AgentKind::Codex));
+    let sandbox = spec.args.iter().position(|arg| arg == "-s").unwrap();
+    assert_eq!(spec.args[sandbox + 1], "read-only");
+    assert!(spec.stdin.unwrap().contains("open questions"));
+    let message = json!([{ "title": "Which store?", "description": "A or B." }]).to_string();
+    let event = |value: serde_json::Value| value.to_string();
+    let lines = vec![
+        stdout(1, &event(json!({"type":"thread.started","thread_id":"t1"}))),
+        stdout(2, &event(json!({"type":"turn.started"}))),
+        stdout(
+            3,
+            &event(
+                json!({"type":"item.completed","item":{"id":"i0","type":"agent_message","text":message}}),
+            ),
+        ),
+        stdout(
+            4,
+            &event(
+                json!({"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":5}}),
+            ),
+        ),
+    ];
+    fx.finish(started.run, lines, Some(RunOutcome::Succeeded))
+        .await;
+    let read = fx.drafts.read(started.run).await.unwrap();
+    assert_eq!(read.state, QuestionDraftState::Ready);
+    assert_eq!(read.drafts.len(), 1);
+    assert_eq!(read.drafts[0].title, "Which store?");
 }
 
 #[tokio::test]

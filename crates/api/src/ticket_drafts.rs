@@ -278,7 +278,7 @@ pub(crate) struct DraftPath {
         (status = 401, body = Problem),
         (status = 403, description = "`decision-needs-person` for a run or session of an agent", body = Problem),
         (status = 404, description = "`project-not-found`, `board-not-found` or `doc-not-found`: the path is no document of the board", body = Problem),
-        (status = 409, description = "`ticket-draft-running`: the board has a running draft; `dispatch-no-account`: no Claude account is free; `codex-unavailable`: the profile runs Codex, which cannot run yet", body = Problem),
+        (status = 409, description = "`ticket-draft-running`: the board has a running draft; `dispatch-no-account`: no account of the run's agent is free", body = Problem),
         (status = 422, description = "`ticket-draft-source-invalid`: not exactly one of `text` and `document`; `doc-too-large`: the document has over 200000 characters; `board-repository-missing` or `checkout-missing`: the board has no documents here; `ticket-draft-text-invalid` with field `text`: empty or over 32768 characters; `input-invalid`: an unknown field or a body that is not the expected JSON; `dispatch-profile-unknown`: the planning profile is gone; `run-program-invalid`, `run-cwd-invalid` or `run-timeout-invalid`: the daemon settings give no usable call", body = Problem),
         (status = 503, description = "The runner could not start it", body = Problem),
     )

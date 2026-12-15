@@ -5,13 +5,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nullradix_domain::{
-    Account, Actor, Board, DispatcherConfig, DispatcherPhase, Id, MergeJob, MergePhase, PlanStep,
-    PlannedTicket, Run, TicketEstimate, TicketRecord, TicketStatus, Timestamp, Version,
-    choose_profile, idle_reason, phase, plan_steps, unlocks,
+    Account, Actor, AgentKind, Board, DispatcherConfig, DispatcherPhase, Id, MergeJob, MergePhase,
+    PlanStep, PlannedTicket, Run, TicketEstimate, TicketRecord, TicketStatus, Timestamp, Version,
+    choose_profile, idle_reason, phase, plan_steps, run_agent, unlocks,
 };
 
 use super::accounts::{
-    AccountPick, AccountPicker, AccountRequest, PauseReason, PickContext, PickMode,
+    AccountPick, AccountPicker, AccountRequest, Chosen, PauseReason, PickContext, PickMode,
 };
 use super::candidates::{Candidate, Candidates};
 use super::checks::CheckingTicket;
@@ -55,12 +55,7 @@ pub(super) fn budget_reached(reason: String) -> AppError {
     AppError::conflict("budget-reached", reason)
 }
 
-/// The refusal of a start on a Codex profile, which cannot run until A1 S6 lands.
-pub(super) fn codex_unavailable(reason: String) -> AppError {
-    AppError::conflict("codex-unavailable", reason)
-}
-
-/// The refusal of a start when no Claude account is free; `reason` is the text of the choice.
+/// The refusal of a start when no account is free; `reason` is the text of the choice.
 pub(super) fn no_account_free(reason: String) -> AppError {
     AppError::conflict("dispatch-no-account", reason)
 }
@@ -290,6 +285,34 @@ impl DispatcherService {
         &self.pass
     }
 
+    /// The account of a run started by hand; Codex needs one for its home, Claude keeps its own.
+    pub async fn pick_run_account(
+        &self,
+        profile: Option<&str>,
+        kind: RunKind,
+    ) -> Result<Option<Chosen>, AppError> {
+        let config = self.config.get().await?.config;
+        let name = super::runs::profile_name(&config, profile, kind);
+        if config.profile(name).is_none() || run_agent(&config, name, &[]).agent != AgentKind::Codex
+        {
+            return Ok(None);
+        }
+        let request = AccountRequest::for_profile(&config, name);
+        match self
+            .accounts
+            .pick(&request, &config, PickMode::Start)
+            .await?
+        {
+            AccountPick::Picked(chosen) => Ok(Some(chosen)),
+            AccountPick::Waiting { reason, .. } => Err(no_account_free(reason)),
+        }
+    }
+
+    /// Keeps how full the account of a run started by hand was.
+    pub async fn record_run_start(&self, run: Id<Run>, chosen: &Chosen) {
+        self.accounts.record_start(run, chosen).await;
+    }
+
     /// Starts the research of an open question at once, whatever the switch or the window say.
     pub async fn start_research(&self, question: &str) -> Result<Run, AppError> {
         self.research.start_manual(question).await
@@ -372,7 +395,6 @@ impl DispatcherService {
             StartOutcome::FolderBusy(reason) => Err(AppError::conflict("work-folder-busy", reason)),
             StartOutcome::WaitsForAccount(reason) => Err(no_account_free(reason)),
             StartOutcome::BudgetReached(reason) => Err(budget_reached(reason)),
-            StartOutcome::CodexHeld(reason) => Err(codex_unavailable(reason)),
             StartOutcome::Conflict(reason) => {
                 Err(AppError::conflict("work-start-conflict", reason))
             }
@@ -573,16 +595,10 @@ impl DispatcherService {
         let mut tickets = Vec::new();
         let context = self.accounts.load(None, PickMode::Preview).await?;
         for candidate in self.candidates.scan(&config, board).await? {
-            // the ladder lifted the ticket onto a Codex profile at its last start
-            let lifted = self.starter.codex_held(
-                &candidate.key().to_string(),
-                candidate.ticket().record().version,
-            );
-            let (reason, ready) = match (&candidate.not_ready, lifted) {
-                (Some(reason), _) => (reason.to_string(), false),
-                (None, Some(held)) => (held, false),
+            let (reason, ready) = match &candidate.not_ready {
+                Some(reason) => (reason.to_string(), false),
                 // with no account free the ticket waits without taking a place
-                (None, None) => match self
+                None => match self
                     .waits_for_account(&context, &config, &candidate)
                     .await?
                 {

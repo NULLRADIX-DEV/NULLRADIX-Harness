@@ -246,15 +246,40 @@ impl AccountRequest {
         choice: &ProfileChoice,
         labels: &[String],
     ) -> Self {
-        let profile = config.profile(&choice.profile);
+        let resolved = run_agent(config, &choice.profile, labels);
+        let profile = config
+            .profile(&choice.profile)
+            .map(|found| super::invocation::resolved_profile(found, &resolved));
         Self {
             allowed: allowed_accounts(config, choice, labels),
-            agent: run_agent(config, &choice.profile, labels).agent,
+            agent: resolved.agent,
             profile: Some(choice.profile.clone()),
             model: profile
-                .and_then(|profile| super::invocation::effective_model(&config.claude, profile)),
+                .as_ref()
+                .and_then(|profile| super::invocation::agent_model(config, profile)),
             effort: profile
-                .and_then(|profile| super::invocation::effective_effort(&config.claude, profile)),
+                .as_ref()
+                .and_then(|profile| super::invocation::agent_effort(config, profile)),
+        }
+    }
+
+    /// The request of a run without a ticket: the profile's accounts, agent, model and effort.
+    #[must_use]
+    pub fn for_profile(config: &DispatcherConfig, profile: &str) -> Self {
+        let Some(found) = config.profile(profile) else {
+            return Self::default();
+        };
+        let resolved = run_agent(config, profile, &[]);
+        let run = super::invocation::resolved_profile(found, &resolved);
+        Self {
+            allowed: AllowedAccounts {
+                slugs: found.accounts.clone(),
+                from: (!found.accounts.is_empty()).then(|| format!("profile {profile}")),
+            },
+            agent: resolved.agent,
+            profile: None,
+            model: super::invocation::agent_model(config, &run),
+            effort: super::invocation::agent_effort(config, &run),
         }
     }
 }
@@ -393,7 +418,14 @@ impl AccountPicker {
             .filter(|account| request.is_none_or(|request| allows(request, account)))
             .cloned()
             .collect();
-        let mut states = self.read_states(&accounts, &asked, mode).await;
+        let mut states = self
+            .read_states(
+                &accounts,
+                &asked,
+                request.map(|request| request.agent),
+                mode,
+            )
+            .await;
         for (account, reason) in self.budgets.holds_now().await?.accounts {
             states.entry(account).or_default().budget = Some(reason);
         }
@@ -526,8 +558,18 @@ impl AccountPicker {
         &self,
         all: &[Account],
         asked: &[Account],
+        agent: Option<AgentKind>,
         mode: PickMode,
     ) -> HashMap<Id<Account>, AccountState> {
+        // sharing out matters among the accounts of the agent that runs
+        let of_agent = |list: &[Account]| -> Vec<Account> {
+            list.iter()
+                .filter(|account| agent.is_none_or(|agent| account.kind() == agent.account_kind()))
+                .cloned()
+                .collect()
+        };
+        let (all, asked) = (of_agent(all), of_agent(asked));
+        let (all, asked) = (all.as_slice(), asked.as_slice());
         // limits are only asked once there is something to share out or an account has a ceiling
         let enabled = all.iter().filter(|account| account.enabled());
         let multi = enabled.clone().count() > 1

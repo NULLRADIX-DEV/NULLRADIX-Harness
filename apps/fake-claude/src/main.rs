@@ -1,4 +1,4 @@
-//! Stands in for Claude Code in tests; `FAKE_CLAUDE_MODE` picks the behaviour. Never shipped.
+//! Stands in for Claude Code, and for Codex when called as `codex exec`, in tests. Never shipped.
 
 use std::env;
 use std::io::{self, Read, Write};
@@ -18,6 +18,9 @@ fn main() -> ExitCode {
     }
     let mut prompt = String::new();
     let _ = io::stdin().read_to_string(&mut prompt);
+    if is_codex_exec(&args) {
+        return codex_exec(&prompt);
+    }
     if is_merge_session(&prompt) {
         return merge_session(&prompt);
     }
@@ -74,6 +77,77 @@ fn main() -> ExitCode {
             write(result(&reply(&mode, &prompt)).to_string().as_bytes());
             ExitCode::SUCCESS
         }
+    }
+}
+
+/// Codex is called as `codex [--no-daemon] exec --json ...`.
+fn is_codex_exec(args: &[String]) -> bool {
+    args.iter().any(|arg| arg == "exec") && args.iter().any(|arg| arg == "--json")
+}
+
+/// A Codex run as `codex exec --json` streams it; the events follow the real ones.
+fn codex_exec(prompt: &str) -> ExitCode {
+    let mode = marker(prompt)
+        .or_else(|| env::var("FAKE_CODEX_MODE").ok())
+        .unwrap_or_else(|| String::from("ok"));
+    let started = [
+        json!({ "type": "thread.started", "thread_id": "01a273a9-0000-7000-8000-000000000001" }),
+        json!({ "type": "turn.started" }),
+    ];
+    let failed = |message: &str| {
+        let mut events = started.to_vec();
+        events.push(json!({ "type": "turn.failed", "error": { "message": message } }));
+        write(lines(&events).as_bytes());
+        ExitCode::FAILURE
+    };
+    match mode.as_str() {
+        "sleep" => sleep_forever(),
+        "fail" => failed("the fake codex was told to fail"),
+        "usage-limit" => {
+            failed("You've hit your usage limit. Upgrade to Pro or try again at 9:12 PM.")
+        }
+        _ => {
+            let ticket = ticket();
+            let mut events = started.to_vec();
+            events.push(json!({
+                "type": "item.completed",
+                "item": {
+                    "id": "item_0", "type": "command_execution",
+                    "command": format!("nullradix ticket show {ticket}"),
+                    "aggregated_output": "ok", "exit_code": 0, "status": "completed"
+                }
+            }));
+            events.push(json!({
+                "type": "item.completed",
+                "item": { "id": "item_1", "type": "agent_message", "text": codex_reply(&mode, prompt) }
+            }));
+            events.push(json!({
+                "type": "turn.completed",
+                "usage": {
+                    "input_tokens": 1000, "cached_input_tokens": 600,
+                    "cache_write_input_tokens": 0, "output_tokens": 50,
+                    "reasoning_output_tokens": 10
+                }
+            }));
+            write(lines(&events).as_bytes());
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+/// The last message of a Codex run: a given reply, an echo of what came in, or `done`.
+fn codex_reply(mode: &str, prompt: &str) -> String {
+    match mode {
+        "reply" => env::var("FAKE_CODEX_REPLY").unwrap_or_default(),
+        "echo" => {
+            let args: Vec<String> = env::args().skip(1).collect();
+            format!(
+                "ticket={} args={} prompt={prompt}",
+                ticket(),
+                args.join(" ")
+            )
+        }
+        _ => String::from("done"),
     }
 }
 

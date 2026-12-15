@@ -27,7 +27,7 @@ use nullradix_app::dispatch::control::DispatcherService;
 use nullradix_app::dispatch::local_time::LocalTime;
 use nullradix_app::dispatch::pass::DispatchPass;
 use nullradix_app::dispatch::review_decide::ReviewDecisions;
-use nullradix_app::dispatch::runs::{DispatchRuns, RunFilesPort};
+use nullradix_app::dispatch::runs::{DispatchRuns, McpServer, RunFilesPort};
 use nullradix_app::dispatch::scheduler::{PASS_INTERVAL, spawn_scheduler};
 use nullradix_app::dispatch::start::TicketStarter;
 use nullradix_app::dispatch::stats::DispatchStatsService;
@@ -356,7 +356,7 @@ async fn serve(
         &dispatcher_config,
         &account_services.accounts,
         &signal,
-        config.profile,
+        config,
     )
     .await?;
     let (themes, catalog, customizations, snippets) = start_extensions(config, &store, &signal);
@@ -1571,7 +1571,7 @@ async fn start_runs(
     dispatcher_config: &Arc<DispatcherConfigService>,
     accounts: &Arc<AccountService>,
     signal: &ChangeSignal,
-    profile: Profile,
+    config: &Config,
 ) -> anyhow::Result<(Arc<RunService>, Arc<DispatchRuns>)> {
     let runs = RunService::new(
         Arc::new(store.clone()),
@@ -1586,15 +1586,26 @@ async fn start_runs(
         tracing::info!(recovered, "watching runs from before the restart");
     }
     let files: Arc<dyn RunFilesPort> = runner;
-    let dispatch = Arc::new(DispatchRuns::new(
-        runs.clone(),
-        dispatcher_config.clone(),
-        accounts.clone(),
-        Arc::new(store.clone()),
-        Arc::new(store.clone()),
-        files,
-        profile.plugin_name(),
-    ));
+    let dispatch = Arc::new(
+        DispatchRuns::new(
+            runs.clone(),
+            dispatcher_config.clone(),
+            accounts.clone(),
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            files,
+            config.profile.plugin_name(),
+        )
+        .with_codex_accounts(Arc::new(codex_accounts(config)))
+        .with_mcp_server(McpServer {
+            program: None,
+            home: config
+                .home()
+                .map(|home| home.to_string_lossy().into_owned()),
+            profile: clap::ValueEnum::to_possible_value(&config.profile)
+                .map(|value| value.get_name().to_owned()),
+        }),
+    );
     Ok((runs, dispatch))
 }
 

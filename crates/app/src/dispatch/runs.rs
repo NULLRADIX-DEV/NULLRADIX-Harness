@@ -6,21 +6,28 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    AgentKind, CheckReport, DeniedTool, DispatchRun, Id, LabelOverrides, Profile, QuestionKey, Run,
-    RunKind, RunProfile, RunTrigger, TicketKey, codex_hold,
+    AgentKind, CheckReport, DeniedTool, DispatchRun, DispatcherConfig, Id, LabelOverrides, Profile,
+    QuestionKey, Run, RunAgent, RunKind, RunProfile, RunTrigger, TicketKey, run_agent,
 };
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-use super::invocation::{InvocationInput, build, effective_effort, effective_model};
+use super::codex_invocation::{self, CodexInvocationInput};
+use super::codex_rules;
+use super::invocation::{
+    Invocation, InvocationInput, agent_effort, agent_model, build, resolved_profile,
+};
 use super::stream::{DROPPED_LINE, Joined, LineJoiner, MAX_JOINED_BYTES, Pipe};
 use super::transcript::{LineKind, TranscriptFormatter, TranscriptLine};
 use crate::AppError;
 use crate::accounts::AccountService;
 use crate::dispatcher_config::DispatcherConfigService;
+use crate::dispatcher_prompts::for_agent;
 use crate::questions::{self, QuestionRepository};
 use crate::runs::{OutputLine, OutputStream, RunArtifact, RunFilter, RunLink, RunService, RunSpec};
+use crate::session_context;
 use crate::tickets::{self, TicketRepository};
+use crate::usage::CodexAccounts;
 
 /// Output lines read per transcript page at most.
 pub const MAX_TRANSCRIPT_LINES: u32 = 50_000;
@@ -46,6 +53,8 @@ pub struct StartDispatchRun {
     pub agent: Option<String>,
     /// Model and effort from the ticket labels; they override the profile.
     pub overrides: LabelOverrides,
+    /// The agent the labels chose with the model and effort that fit it; none takes the profile's.
+    pub resolved: Option<RunAgent>,
 }
 
 /// Bytes of files a run left on its runner.
@@ -118,6 +127,29 @@ pub struct DispatchRuns {
     files: Arc<dyn RunFilesPort>,
     /// The plugin serving the memory tools; runs get those of their kind by name.
     memory_plugin: String,
+    /// How a Codex run starts the memory server; a Claude run has its plugin.
+    mcp: McpServer,
+    /// Where the rules file of a Codex work or merge run is kept.
+    codex: Option<Arc<dyn CodexAccounts>>,
+}
+
+/// What the call of one run is made from.
+#[derive(Clone, Copy)]
+struct Call<'a> {
+    config: &'a DispatcherConfig,
+    profile: &'a Profile,
+    subject: &'a str,
+    run_id: &'a str,
+    config_dir: Option<&'a str>,
+}
+
+/// The program that serves the NULLRADIX tools to a Codex run, and the daemon it talks to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct McpServer {
+    /// The program to start; the running binary, looked up for each run, when left out.
+    pub program: Option<String>,
+    pub home: Option<String>,
+    pub profile: Option<String>,
 }
 
 impl std::fmt::Debug for DispatchRuns {
@@ -126,30 +158,37 @@ impl std::fmt::Debug for DispatchRuns {
     }
 }
 
-fn profile_of<'a>(
-    config: &'a nullradix_domain::DispatcherConfig,
-    request: &StartDispatchRun,
-) -> Result<&'a Profile, AppError> {
-    let name = request
-        .profile
-        .as_deref()
-        .or(match request.kind {
+/// The profile a run of `kind` uses: the one asked for, else that of its kind, else the default.
+pub(super) fn profile_name<'a>(
+    config: &'a DispatcherConfig,
+    asked: Option<&'a str>,
+    kind: RunKind,
+) -> &'a str {
+    asked
+        .or(match kind {
             RunKind::Research => config.research.profile.as_deref(),
             RunKind::Plan => config.planning.profile.as_deref(),
             RunKind::Work | RunKind::Merge => None,
         })
-        .unwrap_or(&config.default_profile);
+        .unwrap_or(&config.default_profile)
+}
+
+fn profile_of<'a>(
+    config: &'a DispatcherConfig,
+    request: &'a StartDispatchRun,
+) -> Result<&'a Profile, AppError> {
+    let name = profile_name(config, request.profile.as_deref(), request.kind);
     config.profile(name).ok_or_else(|| profile_unknown(name))
 }
 
-fn run_profile(config: &nullradix_domain::DispatcherConfig, profile: &Profile) -> RunProfile {
+fn run_profile(config: &DispatcherConfig, profile: &Profile) -> RunProfile {
     RunProfile {
         id: profile.id,
         name: profile.name.clone(),
         agent: profile.agent,
         fallback_from: None,
-        model: effective_model(&config.claude, profile),
-        effort: effective_effort(&config.claude, profile),
+        model: agent_model(config, profile),
+        effort: agent_effort(config, profile),
         max_turns: u32::try_from(profile.max_turns).unwrap_or(u32::MAX),
         timeout_minutes: u32::try_from(profile.timeout_minutes).unwrap_or(u32::MAX),
     }
@@ -180,7 +219,23 @@ impl DispatchRuns {
             questions,
             files,
             memory_plugin: memory_plugin.to_owned(),
+            mcp: McpServer::default(),
+            codex: None,
         }
+    }
+
+    /// Lets Codex work and merge runs get their rules file before they start.
+    #[must_use]
+    pub fn with_codex_accounts(mut self, codex: Arc<dyn CodexAccounts>) -> Self {
+        self.codex = Some(codex);
+        self
+    }
+
+    /// Names the program Codex runs start the memory server with.
+    #[must_use]
+    pub fn with_mcp_server(mut self, mcp: McpServer) -> Self {
+        self.mcp = mcp;
+        self
     }
 
     /// The key of the existing ticket or question a run is about.
@@ -200,7 +255,7 @@ impl DispatchRuns {
         }
     }
 
-    /// Starts a Claude run from the configuration in force; progress arrives as events.
+    /// Starts a run of its agent from the configuration in force; progress arrives as events.
     pub async fn start(&self, request: StartDispatchRun) -> Result<Run, AppError> {
         if request.prompt.trim().is_empty() {
             return Err(AppError::invalid(
@@ -211,7 +266,12 @@ impl DispatchRuns {
         let subject = self.subject(request.kind, &request.subject).await?;
         self.config.sync_hash().await?;
         let view = self.config.get().await?;
-        let mut profile = profile_of(&view.config, &request)?.clone();
+        let found = profile_of(&view.config, &request)?;
+        let resolved = request
+            .resolved
+            .clone()
+            .unwrap_or_else(|| run_agent(&view.config, &found.name, &[]));
+        let mut profile = resolved_profile(found, &resolved);
         if let Some(model) = &request.overrides.model {
             profile.model = Some(model.clone());
         }
@@ -219,38 +279,58 @@ impl DispatchRuns {
             profile.effort = Some(effort.clone());
         }
         let profile = &profile;
-        // the backstop of dispatch runs: a Codex profile never runs as Claude
-        if let Some(reason) = codex_hold(&view.config, &profile.name, &[]) {
-            return Err(super::control::codex_unavailable(reason));
-        }
         let account = match request.account {
             Some(id) => Some(self.accounts.get(id).await?),
             None => None,
         };
+        if let Some(account) = &account
+            && account.kind() != profile.agent.account_kind()
+        {
+            return Err(AppError::invalid(
+                "run-account-invalid",
+                format!(
+                    "account {} is a {} account, {} needs a {} account",
+                    account.slug(),
+                    account.kind().as_str(),
+                    profile.agent,
+                    profile.agent.account_kind().as_str()
+                ),
+            ));
+        }
+        if profile.agent == AgentKind::Codex {
+            let Some(account) = &account else {
+                return Err(super::control::no_account_free(String::from(
+                    "no account of the run's agent is free",
+                )));
+            };
+            if !request.kind.is_restricted() {
+                self.ensure_rules(account.config_dir()).await?;
+            }
+        }
         let id = self.runs.next_id();
         let run_id = id.to_string();
-        let invocation = build(&InvocationInput {
-            kind: request.kind,
-            claude: &view.config.claude,
-            profile,
-            extra_tools: &request.extra_tools,
-            memory_plugin: &self.memory_plugin,
-            ticket_key: (!request.kind.is_about_question()).then_some(subject.as_str()),
-            run_id: &run_id,
-            config_dir: account
-                .as_ref()
-                .and_then(|account| account.config_dir())
-                .map(nullradix_domain::ConfigDir::as_str),
-            git_bash: view.config.claude.git_bash_path.as_deref(),
-        });
+        let config_dir = account
+            .as_ref()
+            .and_then(|account| account.config_dir())
+            .map(nullradix_domain::ConfigDir::as_str);
+        let (invocation, stdin) = self.call(
+            &request,
+            &Call {
+                config: &view.config,
+                profile,
+                subject: &subject,
+                run_id: &run_id,
+                config_dir,
+            },
+        );
         let spec = RunSpec {
             program: invocation.program,
             args: invocation.args.clone(),
             cwd: request.cwd.clone(),
             timeout: Some(invocation.timeout),
             env: invocation.env,
-            stdin: Some(request.prompt.clone()),
-            agent: Some(AgentKind::Claude),
+            stdin: Some(stdin.clone()),
+            agent: Some(profile.agent),
         };
         let dispatch = DispatchRun {
             kind: request.kind,
@@ -262,12 +342,91 @@ impl DispatchRuns {
             agent: request.agent.clone(),
             cwd: request.cwd.to_string_lossy().into_owned(),
             args: invocation.args,
-            prompt: request.prompt,
+            prompt: stdin,
         };
         let label = format!("{} {subject}", request.kind.as_str());
         self.runs
             .start_planned(id, &label, &spec, Some(dispatch))
             .await
+    }
+
+    /// What starts the memory server of a Codex run: the binary running now, else its name.
+    fn mcp_program(&self) -> String {
+        self.mcp.program.clone().unwrap_or_else(|| {
+            std::env::current_exe().map_or_else(
+                |_| String::from("nullradix"),
+                |exe| exe.to_string_lossy().into_owned(),
+            )
+        })
+    }
+
+    /// The rules file forbidding commands, in place before a work or merge run of Codex starts.
+    async fn ensure_rules(
+        &self,
+        dir: Option<&nullradix_domain::ConfigDir>,
+    ) -> Result<(), AppError> {
+        // without a way to write the rules the run must not start unguarded
+        let Some(codex) = &self.codex else {
+            return Err(AppError::unavailable(
+                "codex-rules-unwritable",
+                "the rules of the Codex home cannot be written: no Codex files are served",
+            ));
+        };
+        codex
+            .ensure_rules(dir, &codex_rules::rules_file())
+            .await
+            .map_err(|reason| {
+                AppError::unavailable(
+                    "codex-rules-unwritable",
+                    format!("the rules of the Codex home cannot be written: {reason}"),
+                )
+            })
+    }
+
+    /// The program call of the run and the text its input gets, for the agent of its profile.
+    fn call(&self, request: &StartDispatchRun, call: &Call<'_>) -> (Invocation, String) {
+        let Call {
+            config,
+            profile,
+            subject,
+            run_id,
+            config_dir,
+        } = *call;
+        let ticket_key = (!request.kind.is_about_question()).then_some(subject);
+        match profile.agent {
+            AgentKind::Claude => {
+                let invocation = build(&InvocationInput {
+                    kind: request.kind,
+                    claude: &config.claude,
+                    profile,
+                    extra_tools: &request.extra_tools,
+                    memory_plugin: &self.memory_plugin,
+                    ticket_key,
+                    run_id,
+                    config_dir,
+                    git_bash: config.claude.git_bash_path.as_deref(),
+                });
+                (invocation, request.prompt.clone())
+            }
+            AgentKind::Codex => {
+                let hint = session_context::run_hint(!request.kind.is_restricted());
+                let call = codex_invocation::build(&CodexInvocationInput {
+                    kind: request.kind,
+                    codex: &config.codex,
+                    profile,
+                    mcp_program: &self.mcp_program(),
+                    ticket_key,
+                    daemon_home: self.mcp.home.as_deref(),
+                    daemon_profile: self.mcp.profile.as_deref(),
+                    run_id,
+                    cwd: &request.cwd,
+                    codex_home: config_dir,
+                    session_context: Some(&hint),
+                    prompt: &for_agent(request.prompt.clone(), profile.agent, request.kind),
+                });
+                (call.invocation, call.stdin)
+            }
+        }
     }
 
     /// Runs newest first, narrowed to a ticket or question, a kind or a session.

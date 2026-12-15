@@ -568,7 +568,7 @@ impl LoginService {
     async fn email_of(&self, account: &Account) -> Option<String> {
         if account.kind() == AccountKind::Codex {
             let codex = self.codex.as_ref()?;
-            return codex.login(account.config_dir()).await?.email;
+            return codex.login(account.config_dir()).await.found()?.email;
         }
         self.logins.email(account.config_dir()).await
     }
@@ -636,6 +636,7 @@ impl Watch {
         codex
             .login(self.account.config_dir())
             .await
+            .found()
             .is_some_and(|login| login.updated_at.is_none_or(|at| at >= started))
     }
 
