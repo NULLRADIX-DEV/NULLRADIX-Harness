@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT p.key AS \"project!: String\", t.number AS \"number!: i64\",\n                      t.title AS \"title!: String\", e.level AS \"level!: String\",\n                      e.actual_minutes AS \"minutes!: i64\"\n               FROM ticket_estimates e\n               JOIN tickets t ON t.id = e.ticket_id\n               JOIN projects p ON p.id = t.project_id\n               WHERE e.level IS NOT NULL AND e.actual_minutes IS NOT NULL\n                 AND e.updated_at >= ?1 AND p.key = ?2\n               ORDER BY e.updated_at DESC\n               LIMIT ?3",
+  "describe": {
+    "columns": [
+      {
+        "name": "project!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "number!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "level!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "level"
+          }
+        }
+      },
+      {
+        "name": "minutes!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "actual_minutes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "7969dd7804b367b7c56c003777ab52162706c2bce4dd1f298578af1299d56d00"
+}

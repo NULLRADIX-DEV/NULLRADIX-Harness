@@ -16,6 +16,8 @@ use super::check_port::CheckPort;
 use super::control::{ControlParts, DispatcherService};
 use super::detached::DetachedWorktreePort;
 use super::drafts::{DraftParts, TicketDrafts};
+use super::estimate_store::EstimateRepository;
+use super::estimates::{EstimateParts, EstimateService, StartEstimates};
 use super::evaluate::EvaluateRuns;
 use super::local_time::LocalTime;
 use super::log::{DispatchLog, DispatcherLogRepository, LogLevel};
@@ -91,6 +93,8 @@ pub struct DispatcherDeps {
     /// Time between scheduled passes; none when no scheduler runs.
     pub interval: Option<Duration>,
     pub projects: Arc<dyn ProjectRepository>,
+    /// Stores the estimates of tickets.
+    pub estimates: Arc<dyn EstimateRepository>,
     /// The empty folder draft runs work in.
     pub drafts_dir: PathBuf,
 }
@@ -114,6 +118,8 @@ pub struct Dispatcher {
     pub log: Arc<DispatchLog>,
     /// Tickets from text: draft runs on a board.
     pub drafts: Arc<TicketDrafts>,
+    /// Estimate runs: settled and started by the pass, started by hand.
+    pub estimates: Arc<EstimateService>,
 }
 
 impl std::fmt::Debug for Dispatcher {
@@ -271,6 +277,18 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         memory_plugin: deps.dispatch.memory_plugin().to_owned(),
         folder: deps.drafts_dir,
     });
+    let estimates = EstimateService::new(EstimateParts {
+        answers: drafts.answers(),
+        repository: deps.estimates,
+        tickets: deps.tickets.clone(),
+        candidates: candidates.clone(),
+        runs: deps.runs.clone(),
+        config: deps.config.clone(),
+        budgets: deps.budgets.clone(),
+        log: log.clone(),
+        clock: deps.clock.clone(),
+        signal: deps.signal.clone(),
+    });
     let merge_all = Arc::new(
         MergeAll::new(MergeParts {
             queue: merges.clone(),
@@ -352,6 +370,10 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         )),
     );
     pass.set_step(
+        PassPhase::StartEstimates,
+        Arc::new(StartEstimates(estimates.clone())),
+    );
+    pass.set_step(
         PassPhase::StartReady,
         Arc::new(StartReady::new(
             candidates.clone(),
@@ -406,6 +428,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         tickets: deps.tickets.clone(),
         research: research.clone(),
         planning: planning.clone(),
+        estimates: estimates.clone(),
         config: deps.config,
         state,
         pass: pass.clone(),
@@ -437,5 +460,6 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         retries,
         log,
         drafts,
+        estimates,
     }
 }

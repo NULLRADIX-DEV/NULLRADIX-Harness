@@ -3,8 +3,9 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
-use nullradix_domain::{AgentKind, Id, Run, RunStatus, codex_hold};
+use nullradix_domain::{AgentKind, Id, Profile, Run, RunStatus, codex_hold};
 use parking_lot::Mutex;
 use serde_json::Value;
 
@@ -35,6 +36,18 @@ pub struct AnswerParts {
     /// The empty folder the runs work in.
     pub folder: PathBuf,
 }
+
+/// The agent, model and limit a run uses in place of the planning profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnswerModel {
+    pub agent: AgentKind,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub timeout: Duration,
+}
+
+/// What a failure says when Claude ended the run with an error result.
+pub const ERROR_RESULT: &str = "the run ended with an error result";
 
 /// Why a run gave no answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,7 +134,19 @@ impl AnswerRuns {
         prompt: String,
         running: AppError,
     ) -> Result<Run, AppError> {
-        self.start_guarded(label, label, false, prompt, running)
+        self.start_guarded(label, label, false, prompt, running, None)
+            .await
+    }
+
+    /// Like `start`, with the agent, model and time limit of `model`.
+    pub async fn start_with(
+        &self,
+        label: &str,
+        prompt: String,
+        running: AppError,
+        model: &AnswerModel,
+    ) -> Result<Run, AppError> {
+        self.start_guarded(label, label, false, prompt, running, Some(model))
             .await
     }
 
@@ -133,7 +158,7 @@ impl AnswerRuns {
         prompt: String,
         running: AppError,
     ) -> Result<Run, AppError> {
-        self.start_guarded(prefix, label, true, prompt, running)
+        self.start_guarded(prefix, label, true, prompt, running, None)
             .await
     }
 
@@ -144,6 +169,7 @@ impl AnswerRuns {
         by_prefix: bool,
         prompt: String,
         running: AppError,
+        model: Option<&AnswerModel>,
     ) -> Result<Run, AppError> {
         if !self.starting.lock().insert(guard.to_owned()) {
             return Err(running);
@@ -169,13 +195,38 @@ impl AnswerRuns {
             .as_deref()
             .unwrap_or(&config.default_profile);
         let profile = config.profile(name).ok_or_else(|| profile_unknown(name))?;
-        if let Some(reason) = codex_hold(&config, name, &[]) {
+        // a run with its own agent does not follow the profile
+        if model.is_none()
+            && let Some(reason) = codex_hold(&config, name, &[])
+        {
             return Err(super::control::codex_unavailable(reason));
         }
+        if model.is_some_and(|model| model.agent == AgentKind::Codex) {
+            return Err(super::control::codex_unavailable(String::from(
+                "the agent of this run is Codex - Codex runs are not available yet",
+            )));
+        }
+        // a run with its own model takes nothing of the planning profile but its limits
+        let own = model.map(|model| Profile {
+            agent: model.agent,
+            model: model.model.clone(),
+            effort: model.effort.clone(),
+            ..profile.clone()
+        });
+        let profile = own.as_ref().unwrap_or(profile);
+        let request = match (&own, model) {
+            (Some(own), Some(model)) => AccountRequest {
+                agent: model.agent,
+                model: invocation::effective_model(&config.claude, own),
+                effort: model.effort.clone(),
+                ..AccountRequest::default()
+            },
+            _ => AccountRequest::default(),
+        };
         let chosen = match self
             .parts
             .picker
-            .pick(&AccountRequest::default(), &config, PickMode::Start)
+            .pick(&request, &config, PickMode::Start)
             .await?
         {
             AccountPick::Picked(chosen) => chosen,
@@ -200,10 +251,10 @@ impl AnswerRuns {
             program: invocation.program,
             args: invocation.args,
             cwd: self.parts.folder.clone(),
-            timeout: Some(invocation.timeout),
+            timeout: Some(model.map_or(invocation.timeout, |model| model.timeout)),
             env: invocation.env,
             stdin: Some(prompt),
-            agent: Some(AgentKind::Claude),
+            agent: Some(profile.agent),
         };
         let run = self
             .parts
@@ -299,7 +350,7 @@ fn result_event(line: &str) -> Option<Result<String, &'static str>> {
     let success = event.get("subtype").and_then(Value::as_str) == Some("success")
         && event.get("is_error").and_then(Value::as_bool) != Some(true);
     if !success {
-        return Some(Err("the run ended with an error result"));
+        return Some(Err(ERROR_RESULT));
     }
     Some(
         event

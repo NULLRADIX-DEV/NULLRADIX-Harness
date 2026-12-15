@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT e.actual_minutes AS \"minutes!: i64\"\n               FROM ticket_estimates e INDEXED BY ix_estimates_similar\n               JOIN tickets t ON t.id = e.ticket_id\n               JOIN projects p ON p.id = t.project_id\n               WHERE e.level = ?1 AND e.actual_minutes IS NOT NULL AND e.updated_at >= ?2\n                 AND p.key = ?3\n               ORDER BY e.updated_at DESC\n               LIMIT ?4",
+  "describe": {
+    "columns": [
+      {
+        "name": "minutes!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "ticket_estimates",
+            "name": "actual_minutes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "f3056310e4dedea17e27d0120ff9191730dd071eacb81eac6aa590cf7930403c"
+}
