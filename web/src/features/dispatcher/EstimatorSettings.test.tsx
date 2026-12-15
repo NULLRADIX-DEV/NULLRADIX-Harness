@@ -125,32 +125,16 @@ describe('the thinking of a profile', () => {
     return { form, dialog: within(screen.getByRole('dialog')) };
   }
 
-  it('can be turned off for a Claude profile', async () => {
-    const fake = server();
-    const { form, dialog } = await dialogOf('Edit profile 1');
-
-    await choose(dialog.getByRole('combobox', { name: 'Thinking' }), 'Off');
-    await userEvent.click(dialog.getByRole('button', { name: 'Apply' }));
-    await save(form);
-
-    await waitFor(() => {
-      expect(fake.saves).toHaveLength(1);
-    });
-    expect(fake.saves[0]?.config.profiles[0]?.thinking).toBe('off');
-  });
-
-  it('cannot be turned off for a Codex profile', async () => {
+  it.each(['claude', 'codex'] as const)('cannot be turned off for a %s profile', async (agent) => {
     server((config) => ({
       ...config,
-      profiles: config.profiles.map((profile, at) =>
-        at === 0 ? { ...profile, agent: 'codex' as const } : profile,
-      ),
+      profiles: config.profiles.map((profile, at) => (at === 0 ? { ...profile, agent } : profile)),
     }));
     const { dialog } = await dialogOf('Edit profile 1');
 
     const thinking = dialog.getByRole('combobox', { name: 'Thinking' });
     await userEvent.click(thinking);
-    const off = await screen.findByRole('option', { name: 'Off (not for Codex)' });
+    const off = await screen.findByRole('option', { name: 'Off (not supported)' });
     expect(off).toHaveAttribute('aria-disabled', 'true');
     await userEvent.click(off);
     expect(thinking).toHaveTextContent('Default');

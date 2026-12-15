@@ -163,14 +163,12 @@ function accountsText(
 function ProfileDialog({
   title,
   initial,
-  agent,
   accounts,
   onApply,
   onClose,
 }: {
   title: string;
   initial: ProfileFields;
-  agent: ProfileRow['agent'];
   accounts: readonly AccountChoice[];
   onApply: (fields: ProfileFields) => void;
   onClose: () => void;
@@ -242,11 +240,8 @@ function ProfileDialog({
           value={draft.thinking}
           options={[
             { value: 'default', label: 'Default' },
-            {
-              value: 'off',
-              label: agent === 'codex' ? 'Off (not for Codex)' : 'Off',
-              disabled: agent === 'codex',
-            },
+            // Neither CLI can switch thinking off today, so the server refuses it.
+            { value: 'off', label: 'Off (not supported)', disabled: true },
           ]}
           onChange={(thinking) => {
             set({ thinking: thinking === 'off' ? 'off' : 'default' });
@@ -394,7 +389,6 @@ export function ProfilesEditor({
         <ProfileDialog
           title={open.key === null ? 'New profile' : `Edit profile ${shown.name || ''}`.trim()}
           initial={profileFields(shown)}
-          agent={shown.agent}
           accounts={accounts}
           onApply={(fields) => {
             edit((current) => {
