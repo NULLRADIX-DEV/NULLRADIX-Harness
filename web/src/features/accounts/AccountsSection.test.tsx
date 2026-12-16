@@ -766,8 +766,7 @@ describe('AccountsSection login', () => {
     expect(await max.findByRole('alert')).toHaveTextContent('not an email address');
   });
 
-  // Logins read PATH, not claude.command, so no fix can lead there.
-  it('shows a login that cannot find Claude Code without a fix button', async () => {
+  it('offers the Claude command when a login cannot find Claude Code', async () => {
     const { api } = loginServer();
     api.set(`POST /api/v1/accounts/${MAX_ID}/login`, () =>
       problem(503, 'claude-not-found', 'Claude Code was not found as claude'),
@@ -778,10 +777,13 @@ describe('AccountsSection login', () => {
     expect(await max.findByRole('alert')).toHaveTextContent(
       'Claude Code was not found. Install it, then try again.',
     );
-    expect(max.queryByRole('link', { name: 'Set the Claude command' })).not.toBeInTheDocument();
+    expect(max.getByRole('link', { name: 'Set the Claude command' })).toHaveAttribute(
+      'href',
+      '/settings#dispatcher/claude',
+    );
   });
 
-  it('shows an add with a login that cannot find Claude Code without a fix button', async () => {
+  it('offers the Claude command when an add with a login cannot find Claude Code', async () => {
     const { api } = accountsServer([defaultAccount()]);
     api.set('POST /api/v1/accounts/login', () =>
       problem(503, 'claude-not-found', 'Claude Code was not found as claude'),
@@ -794,7 +796,10 @@ describe('AccountsSection login', () => {
     expect(await form.findByRole('alert')).toHaveTextContent(
       'Claude Code was not found. Install it, then try again.',
     );
-    expect(form.queryByRole('link', { name: 'Set the Claude command' })).not.toBeInTheDocument();
+    expect(form.getByRole('link', { name: 'Set the Claude command' })).toHaveAttribute(
+      'href',
+      '/settings#dispatcher/claude',
+    );
   });
 
   it('adds an account and logs it in with only an email', async () => {

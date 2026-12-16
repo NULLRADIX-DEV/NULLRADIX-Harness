@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nullradix_app::accounts::{AccountFolders, AccountService};
+use nullradix_app::dispatcher_config::DispatcherConfigService;
 use nullradix_app::login::{
     LoginProcess, LoginRunner, LoginService, LoginSpec, LoginState, LoginStatus,
 };
@@ -591,6 +592,45 @@ async fn a_codex_login_starts_in_the_home_of_the_account_without_an_email() {
     f.logins.login(&claude, None, true).await.unwrap();
     let spec = f.runner.specs.lock().unwrap()[1].clone();
     assert_eq!((spec.kind, spec.device), (AccountKind::Claude, false));
+}
+
+#[tokio::test]
+async fn logins_start_with_the_commands_of_the_dispatcher_settings() {
+    let store = Arc::new(Store::in_memory().await.unwrap());
+    let settings = Arc::new(DispatcherConfigService::new(
+        store.clone(),
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        ChangeSignal::new(),
+    ));
+    let accounts = Arc::new(AccountService::new(
+        store.clone(),
+        memory_vault(store.clone()),
+        Arc::new(Folders),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        ChangeSignal::new(),
+    ));
+    let runner = Arc::new(Runner::default());
+    let logins = Arc::new(
+        LoginService::new(
+            runner.clone(),
+            accounts.clone(),
+            Arc::new(Email(Mutex::new(None), Mutex::new(None))),
+            Arc::new(SystemClock),
+        )
+        .with_codex(Arc::new(CodexFiles::default()))
+        .with_commands(settings.clone()),
+    );
+    let view = settings.get().await.unwrap();
+    let mut draft = view.config.clone();
+    draft.claude.command = String::from("/opt/claude");
+    settings.update(draft, view.version, None).await.unwrap();
+    let max = accounts.create("Max", None, None).await.unwrap();
+    logins.login(&max, None, false).await.unwrap();
+    let spec = runner.specs.lock().unwrap()[0].clone();
+    assert_eq!(spec.command.as_deref(), Some("/opt/claude"));
 }
 
 #[tokio::test]

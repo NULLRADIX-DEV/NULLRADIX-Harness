@@ -36,7 +36,7 @@ pub struct LoginSpec {
     pub kind: AccountKind,
     /// Codex logs in with a code typed on another device instead of a local browser callback.
     pub device: bool,
-    /// The Codex command of the dispatcher settings; none means `codex` of the path.
+    /// The command of the dispatcher settings for the kind; none means the one of the path.
     pub command: Option<String>,
 }
 
@@ -254,7 +254,7 @@ pub struct LoginService {
     accounts: Arc<AccountService>,
     logins: Arc<dyn ClaudeLogins>,
     codex: Option<Arc<dyn CodexAccounts>>,
-    codex_command: Option<Arc<DispatcherConfigService>>,
+    commands: Option<Arc<DispatcherConfigService>>,
     clock: Arc<dyn Clock>,
     timeout: Duration,
     running: Mutex<HashMap<Id<Account>, Login>>,
@@ -281,7 +281,7 @@ impl LoginService {
             accounts,
             logins,
             codex: None,
-            codex_command: None,
+            commands: None,
             clock,
             timeout: LOGIN_TIMEOUT,
             running: Mutex::new(HashMap::new()),
@@ -296,17 +296,22 @@ impl LoginService {
         self
     }
 
-    /// Starts logins with the Codex command of the dispatcher settings, read at each start.
+    /// Starts logins with the commands of the dispatcher settings, read at each start.
     #[must_use]
-    pub fn with_codex_command(mut self, settings: Arc<DispatcherConfigService>) -> Self {
-        self.codex_command = Some(settings);
+    pub fn with_commands(mut self, settings: Arc<DispatcherConfigService>) -> Self {
+        self.commands = Some(settings);
         self
     }
 
-    async fn stored_codex_command(&self) -> Option<String> {
-        let settings = self.codex_command.as_ref()?;
-        let view = settings.get().await.ok()?;
-        Some(view.config.codex.command).filter(|command| !command.trim().is_empty())
+    async fn stored_command(&self, kind: AccountKind) -> Option<String> {
+        let settings = self.commands.as_ref()?;
+        let config = settings.get().await.ok()?.config;
+        let command = if kind == AccountKind::Codex {
+            config.codex.command
+        } else {
+            config.claude.command
+        };
+        Some(command).filter(|command| !command.trim().is_empty())
     }
 
     /// Whether a Codex login of another account runs; they share one local callback port.
@@ -415,11 +420,7 @@ impl LoginService {
             email: if codex { None } else { email },
             kind,
             device: codex && device,
-            command: if codex {
-                self.stored_codex_command().await
-            } else {
-                None
-            },
+            command: self.stored_command(kind).await,
         };
         let status = Arc::new(Mutex::new(LoginStatus {
             state: LoginState::Running,

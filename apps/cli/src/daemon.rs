@@ -1056,7 +1056,7 @@ async fn start_accounts(
             Arc::new(SystemClock),
         )
         .with_codex(codex)
-        .with_codex_command(dispatcher_config.clone()),
+        .with_commands(dispatcher_config.clone()),
     );
     Ok(AccountServices {
         accounts,
