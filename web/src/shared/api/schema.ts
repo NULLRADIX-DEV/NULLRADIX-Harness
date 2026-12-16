@@ -7978,7 +7978,7 @@ export interface components {
          * @description What a run does.
          * @enum {string}
          */
-        RunKindDto: "work" | "merge" | "research" | "plan";
+        RunKindDto: "work" | "merge" | "research" | "plan" | "orchestrate" | "review" | "manage";
         RunList: {
             items: components["schemas"]["RunDto"][];
         };

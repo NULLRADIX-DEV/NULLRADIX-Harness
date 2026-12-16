@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE team_rounds SET tip = ?, anchor_run_id = ?, verdict = ?\n             WHERE team_id = ? AND round = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "cea7d3259258943d87d9c76f131cf71616c13d878adf7f752ed052b397fc3506"
+}

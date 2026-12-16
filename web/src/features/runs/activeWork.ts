@@ -23,6 +23,9 @@ export const KIND_LABELS: Readonly<Record<WorkKind, string>> = {
   research: 'Researching',
   merge: 'Merging',
   plan: 'Planning',
+  orchestrate: 'Orchestrating',
+  review: 'Reviewing',
+  manage: 'Managing',
   waiting: 'Waiting for input',
 };
 

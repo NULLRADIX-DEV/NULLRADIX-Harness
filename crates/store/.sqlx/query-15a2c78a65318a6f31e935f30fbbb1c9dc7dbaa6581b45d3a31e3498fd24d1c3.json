@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO team_members (run_id, team_id, role, slot, part, round, step)\n             VALUES (?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "15a2c78a65318a6f31e935f30fbbb1c9dc7dbaa6581b45d3a31e3498fd24d1c3"
+}

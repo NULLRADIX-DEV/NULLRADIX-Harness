@@ -40,6 +40,10 @@ plan on the most careful assumption and state it in the plan.";
 const CODEX_RESEARCH_SHAPE: &str = "the research, as {\"context\": \"...\", \"options\": [{\"title\": \"...\", \
 \"text\": \"...\", \"pros\": [\"...\"], \"cons\": [\"...\"], \"recommended\": true}]}, without a code fence and with no \
 text around it).";
+// team roles answer through their team tools, so this note sets no answer shape
+const CODEX_TEAM_READ_ONLY: &str = "Tools: you have no Read, Glob, Grep, Write or Monitor tool and no \
+skills, and the folder is read-only: you cannot create or change files. Search the code with the shell \
+(git grep, rg, ls, cat) and do not call the memory write tools. Answer the way this instruction asks.";
 
 /// `prompt` plus what a Codex run needs to know about its tools; Claude's stays as it is.
 #[must_use]
@@ -50,6 +54,7 @@ pub fn for_agent(prompt: String, agent: AgentKind, kind: RunKind) -> String {
     let note = match kind {
         RunKind::Plan => format!("{CODEX_READ_ONLY}{CODEX_PLAN_SHAPE}"),
         RunKind::Research => format!("{CODEX_READ_ONLY}{CODEX_RESEARCH_SHAPE}"),
+        RunKind::Orchestrate | RunKind::Review | RunKind::Manage => CODEX_TEAM_READ_ONLY.to_owned(),
         RunKind::Work | RunKind::Merge => {
             format!("{CODEX_WORK} {}", codex_rules::forbidden_note())
         }
@@ -775,5 +780,21 @@ mod material_tests {
         assert!(!done.contains("[dispatch]"));
         assert!(done.contains("Older comments are left out."));
         assert!(done.chars().count() <= MATERIAL_MAX);
+    }
+
+    #[test]
+    fn codex_team_roles_read_only_without_the_research_answer() {
+        for kind in [RunKind::Orchestrate, RunKind::Review, RunKind::Manage] {
+            let prompt = for_agent("Do it.".to_owned(), AgentKind::Codex, kind);
+            assert!(prompt.contains("the folder is read-only"), "{kind:?}");
+            assert!(!prompt.contains("\"options\""), "{kind:?}");
+            assert!(!prompt.contains("ignore every step"), "{kind:?}");
+        }
+        let research = for_agent("Do it.".to_owned(), AgentKind::Codex, RunKind::Research);
+        assert!(research.contains("\"options\""));
+        assert_eq!(
+            for_agent("Do it.".to_owned(), AgentKind::Claude, RunKind::Review),
+            "Do it."
+        );
     }
 }

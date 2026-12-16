@@ -170,7 +170,11 @@ pub(super) fn profile_name<'a>(
         .or(match kind {
             RunKind::Research => config.research.profile.as_deref(),
             RunKind::Plan => config.planning.profile.as_deref(),
-            RunKind::Work | RunKind::Merge => None,
+            RunKind::Work
+            | RunKind::Merge
+            | RunKind::Orchestrate
+            | RunKind::Review
+            | RunKind::Manage => None,
         })
         .unwrap_or(&config.default_profile)
 }

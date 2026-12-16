@@ -254,7 +254,9 @@ fn strings(tools: &[&str]) -> Vec<String> {
 fn denied_tools(input: &InvocationInput<'_>) -> Vec<String> {
     let mut denied = match input.kind {
         RunKind::Work | RunKind::Merge => strings(&WORK_DENIED_TOOLS),
-        RunKind::Research => strings(&RESEARCH_DENIED_TOOLS),
+        RunKind::Research | RunKind::Orchestrate | RunKind::Review | RunKind::Manage => {
+            strings(&RESEARCH_DENIED_TOOLS)
+        }
         RunKind::Plan => {
             let mut denied = strings(&RESEARCH_DENIED_TOOLS);
             denied.extend(strings(&PLANNING_ONLY_DENIED_TOOLS));
@@ -267,7 +269,9 @@ fn denied_tools(input: &InvocationInput<'_>) -> Vec<String> {
 
 fn allowed_tools(input: &InvocationInput<'_>) -> Vec<String> {
     let mut tools = match input.kind {
-        RunKind::Research => strings(&RESEARCH_TOOLS),
+        RunKind::Research | RunKind::Orchestrate | RunKind::Review | RunKind::Manage => {
+            strings(&RESEARCH_TOOLS)
+        }
         RunKind::Plan => strings(&PLANNING_TOOLS),
         RunKind::Work => input.claude.allowed_tools.clone(),
         RunKind::Merge => {

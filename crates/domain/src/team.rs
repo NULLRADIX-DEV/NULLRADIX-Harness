@@ -1,6 +1,7 @@
 //! Agent teams: template, states, split and review parsing, scheduling, rounds and budget.
 
 mod choice;
+mod message;
 mod problem;
 mod review;
 mod rounds;
@@ -13,6 +14,7 @@ mod step;
 mod template;
 
 pub use choice::{TeamChoice, choose_team, team_label_keywords, template_not_ready};
+pub use message::{MessageAuthor, MessageKind, Team, TeamMessage};
 pub use problem::FieldProblem;
 pub use review::{
     FINDING_PATH_MAX, FINDING_TEXT_MAX, FINDINGS_MAX, FindingFields, FindingSeverity, ReviewError,

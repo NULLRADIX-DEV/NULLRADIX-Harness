@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO team_parts (team_id, round, position, title, brief, touches, state,\n                                         branch, tip, attempts, version)\n                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n                 ON CONFLICT (team_id, round, position) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": []
+  },
+  "hash": "8eb72714cf1040c5671c55138ccbdf0a5b347ad02d9488a3f9898053b2c89dbd"
+}

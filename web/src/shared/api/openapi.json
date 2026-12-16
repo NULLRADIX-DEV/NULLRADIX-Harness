@@ -33492,7 +33492,10 @@
           "work",
           "merge",
           "research",
-          "plan"
+          "plan",
+          "orchestrate",
+          "review",
+          "manage"
         ]
       },
       "RunList": {
