@@ -60,8 +60,7 @@ export interface TicketActions {
   comment: (body: string) => Promise<boolean>;
 }
 
-// Every change of an open ticket, based on the version of the last read.
-// Without `choices` a newer version fails the change, as no view shows the choice.
+// Every change of an open ticket; without `choices` a newer version just fails it.
 export function useTicketActions(
   ticket: Ticket,
   pendingSaveRef: RefObject<Promise<boolean> | null>,
