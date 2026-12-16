@@ -84,7 +84,7 @@ pub const TEAM_REVIEW_TOOL: &str = "Bash(nullradix team review:*)";
 pub const TEAM_REPORT_TOOL: &str = "Bash(nullradix team report:*)";
 
 /// Denied to orchestrator and reviewer runs on top of the work and plan denials.
-pub const TEAM_READ_DENIED_TOOLS: [&str; 72] = [
+pub const TEAM_READ_DENIED_TOOLS: [&str; 58] = [
     "Edit",
     "Write",
     "Bash(nullradix ticket comment:*)",
@@ -125,25 +125,11 @@ pub const TEAM_READ_DENIED_TOOLS: [&str; 72] = [
     "Bash(nullradix session unfavorite:*)",
     // raw JSON-RPC would get past the MCP rules
     "Bash(nullradix mcp:*)",
-    // global options of git hide the subcommand from every rule above
-    "Bash(git -C:*)",
-    "Bash(git -C*)",
-    "Bash(git -c:*)",
-    "Bash(git -c*)",
-    "Bash(git --git-dir:*)",
-    "Bash(git --git-dir=*)",
-    "Bash(git --work-tree:*)",
-    "Bash(git --work-tree=*)",
-    "Bash(git --exec-path:*)",
-    "Bash(git --exec-path=*)",
-    "Bash(git --namespace:*)",
-    "Bash(git --namespace=*)",
-    "Bash(git branch -f:*)",
-    "Bash(git branch -m:*)",
-    "Bash(git branch -M:*)",
-    "Bash(git branch --delete:*)",
-    "Bash(git branch --force:*)",
-    "Bash(git branch --move:*)",
+    // any option before the subcommand hides it from every rule above
+    "Bash(git -*)",
+    "Bash(git branch:*)",
+    "Bash(git remote:*)",
+    "Bash(git update-index:*)",
     "Bash(git add:*)",
     "Bash(git rm:*)",
     "Bash(git mv:*)",
@@ -1601,12 +1587,9 @@ mod tests {
         assert_team_read_denies(
             "git",
             &[
-                "branch -f",
-                "branch -m",
-                "branch -M",
-                "branch --delete",
-                "branch --force",
-                "branch --move",
+                "branch",
+                "remote",
+                "update-index",
                 "add",
                 "rm",
                 "mv",
@@ -1629,31 +1612,11 @@ mod tests {
 
     #[test]
     fn orchestrate_and_review_runs_deny_the_global_options_of_git() {
-        assert_team_read_denies(
-            "git",
-            &[
-                "-C",
-                "-c",
-                "--git-dir",
-                "--work-tree",
-                "--exec-path",
-                "--namespace",
-            ],
-        );
         let config = DispatcherConfig::default();
         for (kind, role) in TEAM_READ_RUNS {
             let call = team_call(kind, &config, Some(seat(role, None)));
             let denied = listed(&call, "--disallowedTools");
-            for tool in [
-                "Bash(git -C*)",
-                "Bash(git -c*)",
-                "Bash(git --git-dir=*)",
-                "Bash(git --work-tree=*)",
-                "Bash(git --exec-path=*)",
-                "Bash(git --namespace=*)",
-            ] {
-                assert!(denied.contains(&tool.to_owned()), "{kind:?} {tool}");
-            }
+            assert!(denied.contains(&"Bash(git -*)".to_owned()), "{kind:?}");
         }
     }
 

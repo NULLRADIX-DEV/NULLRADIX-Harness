@@ -538,5 +538,22 @@ mod tests {
             .collect::<Vec<_>>(),
             ["team-review"]
         );
+        // the ticket text is required wherever a role reads it
+        let ids = |role: RolePrompt, template: &str| {
+            missing_role_parts(role, template)
+                .iter()
+                .map(|part| part.id)
+                .collect::<Vec<_>>()
+        };
+        for role in [
+            RolePrompt::Orchestrate,
+            RolePrompt::Build,
+            RolePrompt::Review,
+        ] {
+            let without = sample(role).replace("{{material}}", "");
+            assert_eq!(ids(role, &without), ["material"], "{role:?}");
+        }
+        let without = sample(RolePrompt::Review).replace("{{partBriefs}}", "");
+        assert_eq!(ids(RolePrompt::Review, &without), ["partBriefs"]);
     }
 }

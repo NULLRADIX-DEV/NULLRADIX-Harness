@@ -130,12 +130,12 @@ const PART_BRANCH: PlaceholderInfo = info(
 );
 const MATERIAL: PlaceholderInfo = info(
     "material",
-    "Plan, acceptance and handbook under a header, ending with a blank line; empty when none",
+    "Plan, acceptance and handbook under a header, ending with a newline; empty when none",
 );
 const BUILDERS: PlaceholderInfo = info("builders", "Number of builders that may run at once");
 const PART_BRIEFS: PlaceholderInfo = info(
     "partBriefs",
-    "The parts of the round and their briefs under a header, ending with a blank line; or empty",
+    "The parts of the round and their briefs under a header, ending with a newline; or empty",
 );
 const TOUCHES: PlaceholderInfo = info(
     "touches",
