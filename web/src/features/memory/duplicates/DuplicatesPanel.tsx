@@ -26,6 +26,7 @@ import {
   useDismissDuplicates,
   useLiftDuplicates,
   useMergeDuplicates,
+  useScanDuplicates,
   type DuplicateCluster,
   type DuplicateEntry,
 } from './queries';
@@ -277,6 +278,7 @@ function Cluster({ cluster }: { cluster: DuplicateCluster }) {
 // Entries that read alike, across projects and General: merge them, or lift one to General.
 export function DuplicatesPanel() {
   const duplicates = useQuery(duplicatesQuery());
+  const scan = useScanDuplicates();
   if (duplicates.status === 'pending') {
     return (
       <SkeletonGroup label="duplicate entries" className="skeleton-stack">
@@ -307,15 +309,18 @@ export function DuplicatesPanel() {
       <div className="mem-dups-bar">
         <Button
           type="button"
-          disabled={duplicates.isFetching}
+          disabled={duplicates.isFetching || scan.isPending}
           onClick={() => {
-            void duplicates.refetch();
+            scan.mutate();
           }}
         >
-          {duplicates.isFetching ? 'Scanning...' : 'Scan again'}
+          {duplicates.isFetching || scan.isPending ? 'Scanning...' : 'Scan again'}
         </Button>
         <span className="mem-dup-note">Groups are not refreshed when entries change.</span>
       </div>
+      <FormError
+        message={scan.isError ? memoryProblem(scan.error, 'Could not scan again.') : null}
+      />
       {truncated && (
         <Alert
           tone="warning"

@@ -18,6 +18,8 @@ const BODY_CHUNK: usize = 16;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GraphFilter {
     pub kind: Option<MemoryKind>,
+    /// Entries of this kind are left out; a graph with no kind leaves out the journal.
+    pub kind_not: Option<MemoryKind>,
     /// Entries in one of these states; any state when empty.
     pub states: Vec<MemoryState>,
     pub tag: Option<String>,
@@ -107,6 +109,9 @@ impl MemoryService {
         filter: &GraphFilter,
     ) -> Result<MemoryGraph, AppError> {
         let mut filter = filter.clone();
+        if filter.kind.is_none() {
+            filter.kind_not = Some(MemoryKind::Journal);
+        }
         if let MemoryActor::Agent { .. } = actor {
             filter.states = vec![MemoryState::Active];
             filter.in_force_at = Some(self.clock.now());

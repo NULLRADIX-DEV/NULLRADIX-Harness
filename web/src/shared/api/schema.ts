@@ -13731,7 +13731,10 @@ export interface operations {
     };
     list_memory_duplicates: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Scans again though no entry changed; the last scan is reused when left out. */
+                force?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;

@@ -1,15 +1,17 @@
 import { useQuery } from '@tanstack/react-query';
-import { useId, useState, type SubmitEvent } from 'react';
+import { useId, useMemo, useState, type SubmitEvent } from 'react';
 import { Alert } from '../../../shared/ui/Alert';
 import { Button } from '../../../shared/ui/Button';
 import { Dialog } from '../../../shared/ui/Dialog';
 import { EmptyState } from '../../../shared/ui/EmptyState';
 import { FormError } from '../../../shared/ui/FormError';
 import { Skeleton, SkeletonGroup } from '../../../shared/ui/Skeleton';
+import { boardsQuery } from '../../boards/queries';
+import type { Project } from '../../projects/queries';
 import { useScopeNames } from '../history/useScopeNames';
 import { memoryProblem } from '../messages';
 import { memoryGapsQuery, useClearGaps, useDismissGap, type MemoryGap } from './queries';
-import { gapScopeLabel } from './usage';
+import { gapInProject, gapScopeLabel } from './usage';
 import './usage.css';
 
 const TIME = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -57,9 +59,18 @@ function ClearDialog({
   );
 }
 
-// The searches agents made that found no entry: what the memory lacks.
-export function GapsPanel() {
+// The searches agents made that found no entry: what the memory lacks; of a project, its own.
+export function GapsPanel({ project }: { project?: Project | undefined }) {
   const gaps = useQuery(memoryGapsQuery());
+  const boards = useQuery(boardsQuery());
+  const projectId = project?.id;
+  const shown = useMemo(() => {
+    if (projectId === undefined) return gaps.data ?? [];
+    const own = new Set(
+      (boards.data ?? []).filter((board) => board.projectId === projectId).map((board) => board.id),
+    );
+    return (gaps.data ?? []).filter((gap) => gapInProject(gap.scope, projectId, own));
+  }, [gaps.data, boards.data, projectId]);
   const names = useScopeNames();
   const dismiss = useDismissGap();
   const clear = useClearGaps();
@@ -105,25 +116,27 @@ export function GapsPanel() {
           then dismiss the search. Kept for 90 days, at most 500. Counts are approximate and refresh
           when you reload or return to this tab.
         </p>
-        <Button
-          type="button"
-          disabled={gaps.data.length === 0}
-          onClick={() => {
-            setClearing(true);
-          }}
-        >
-          Clear all
-        </Button>
+        {project === undefined && (
+          <Button
+            type="button"
+            disabled={shown.length === 0}
+            onClick={() => {
+              setClearing(true);
+            }}
+          >
+            Clear all
+          </Button>
+        )}
       </div>
       <FormError message={problem} />
-      {gaps.data.length === 0 ? (
+      {shown.length === 0 ? (
         <EmptyState
           title="No search without a hit."
           hint="Searches of agents that find nothing are listed here."
         />
       ) : (
         <ul className="mem-gap-rows" aria-label="Searches without a hit">
-          {gaps.data.map((gap) => (
+          {shown.map((gap) => (
             <li key={`${gap.scope}\n${gap.query}`} className="mem-gap">
               <span className="mem-gap-query mono">{gap.query}</span>
               <span className="mem-gap-facts">

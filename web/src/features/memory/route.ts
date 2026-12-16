@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
+import { writeCodeRoute } from '../codemap/route';
 import { CODE_PARAMS, ENTRY_PARAM, readFilter, writeFilter, type MemoryFilter } from './filter';
 
 export type MemoryView =
@@ -15,6 +16,14 @@ export interface MemoryRoute {
   entryId: string | null;
   // a filter given with it is set in the same step
   openEntry: (id: string | null, filter?: MemoryFilter) => void;
+  // the code view of the project at a file, or at a symbol of a file
+  openCode: (target: CodeTarget) => void;
+}
+
+export interface CodeTarget {
+  repository: string;
+  path: string;
+  symbol: string | null;
 }
 
 // Filter and open entry live in the address, so a link or another view can set them.
@@ -23,10 +32,11 @@ export function useMemoryRoute(): MemoryRoute {
   const filter = useMemo(() => readFilter(params), [params]);
   const entryId = params.get(ENTRY_PARAM);
   const asked = params.get('view');
-  // code, context and journal belong to a project, the graph to all; the rest to General
+  // code, context and journal belong to a project, the graph and gaps to all; the rest to General
   const view: MemoryView =
     asked === 'graph' ||
-    ((asked === 'gaps' || asked === 'duplicates' || asked === 'upkeep') && filter.project === '')
+    asked === 'gaps' ||
+    ((asked === 'duplicates' || asked === 'upkeep') && filter.project === '')
       ? asked
       : filter.project !== '' && (asked === 'code' || asked === 'context' || asked === 'journal')
         ? asked
@@ -75,5 +85,21 @@ export function useMemoryRoute(): MemoryRoute {
     },
     [setParams],
   );
-  return { view, setView, filter, setFilter, entryId, openEntry };
+  const openCode = useCallback(
+    (target: CodeTarget) => {
+      setParams((prev) => {
+        const next = new URLSearchParams(prev);
+        for (const name of [...CODE_PARAMS, 'ci', 'cv', ENTRY_PARAM]) next.delete(name);
+        next.set('view', 'code');
+        return writeCodeRoute(next, {
+          repository: target.repository,
+          tab: 'outline',
+          path: target.path,
+          symbol: target.symbol ?? '',
+        });
+      });
+    },
+    [setParams],
+  );
+  return { view, setView, filter, setFilter, entryId, openEntry, openCode };
 }

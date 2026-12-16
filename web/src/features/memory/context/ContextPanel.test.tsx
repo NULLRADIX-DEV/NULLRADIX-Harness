@@ -85,9 +85,16 @@ describe('the context preview of a project', () => {
     const user = await open();
     const field = screen.getByLabelText('Token budget for full entries');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    // the range message goes into a region that is there before the value is wrong
+    const form = field.closest('form');
+    if (form === null) throw new Error('no budget form');
+    const range = within(form).getByRole('status');
+    expect(range).toBeEmptyDOMElement();
     await user.clear(field);
     await user.type(field, '100');
-    expect(screen.getByRole('alert')).toHaveTextContent(/Between 200 and 50,000 tokens/);
+    expect(within(form).getByRole('status')).toBe(range);
+    expect(range).toHaveTextContent(/Between 200 and 50,000 tokens/);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(field).toBeInvalid();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     await user.clear(field);

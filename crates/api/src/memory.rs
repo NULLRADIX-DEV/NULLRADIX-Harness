@@ -868,6 +868,7 @@ pub(crate) async fn memory_graph(
     };
     let filter = GraphFilter {
         kind: parse_kind(query.kind.as_deref())?,
+        kind_not: None,
         states,
         tag: match query.tag.as_deref() {
             Some(tag) => memory_tags(&[tag])
