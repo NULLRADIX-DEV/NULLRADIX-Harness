@@ -76,6 +76,7 @@ pub struct TemplateSeatDto {
     pub prompt: Option<String>,
     /// Answers only: the profile was deleted and `profile` names it as saved; saving ignores it.
     #[serde(default)]
+    #[schema(required = true)]
     pub profile_gone: bool,
 }
 
@@ -284,7 +285,7 @@ pub(crate) async fn list_team_templates(
         (status = 403, description = "`decision-needs-person` for a run or session of an agent", body = Problem),
         (status = 404, description = "`project-not-found`", body = Problem),
         (status = 409, description = "`team-template-name-taken`: the scope has a template of this name", body = Problem),
-        (status = 422, description = "`team-template-invalid` with the field problems `name`, `maxRounds`, `budgetCents`, `budgetTokens`, `members`, `members[i].profile` (also for a profile that does not exist) and `members[i].prompt` (unknown variables or missing parts)", body = Problem),
+        (status = 422, description = "`team-template-invalid` with the field problems `name`, `maxRounds`, `budgetCents`, `budgetTokens`, `members`, `members[i].profile` (also for a profile that does not exist) and `members[i].prompt` (unknown variables or missing parts); `team-template-limit` when the scope holds 50 templates already", body = Problem),
     )
 )]
 pub(crate) async fn create_team_template(
@@ -365,7 +366,7 @@ pub(crate) async fn update_team_template(
         (status = 403, description = "`decision-needs-person` for a run or session of an agent", body = Problem),
         (status = 404, description = "`team-template-not-found`", body = Problem),
         (status = 409, description = "`version-conflict`, or `team-template-last-default` for the global default", body = Problem),
-        (status = 422, description = "`version-invalid` for a version below 1", body = Problem),
+        (status = 422, description = "`query-invalid` without a version; `version-invalid` for one below 1", body = Problem),
     )
 )]
 pub(crate) async fn delete_team_template(

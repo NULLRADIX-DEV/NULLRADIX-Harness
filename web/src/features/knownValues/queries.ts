@@ -27,7 +27,7 @@ export const knownValueKeys = {
   keys: ['known-keys'] as const,
 };
 
-// Lists follow their holders; keywords the dispatcher and accounts; git branches the boards.
+// Lists follow holders; keywords dispatcher, accounts, templates; git branches boards.
 export const knownValuesLive: ChangeRegistry = {
   ticket: [knownValueKeys.all, knownValueKeys.keys],
   note: [knownValueKeys.all],
@@ -36,6 +36,7 @@ export const knownValuesLive: ChangeRegistry = {
   repository: [knownValueKeys.branches],
   'dispatcher-config': [knownValueKeys.everywhere()],
   account: [knownValueKeys.everywhere()],
+  'team-template': [knownValueKeys.everywhere()],
 };
 
 export const KNOWN_VALUES_PROBLEM =

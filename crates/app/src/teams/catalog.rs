@@ -598,11 +598,17 @@ fn effective(rows: StoredSettings) -> bool {
         .is_some_and(|row| row.by_default)
 }
 
-/// Profile names lose surrounding blanks; the rest of a seat is kept as it came.
+/// Profile names and own prompts lose surrounding blanks; a blank prompt is none.
 fn normalize(template: &mut TeamTemplate) {
     for member in &mut template.members {
         if let Some(profile) = member.profile.as_mut() {
             *profile = profile.trim().to_owned();
+        }
+        if let Some(prompt) = member.prompt.as_mut() {
+            *prompt = prompt.trim().to_owned();
+        }
+        if member.prompt.as_deref() == Some("") {
+            member.prompt = None;
         }
     }
 }

@@ -9095,7 +9095,7 @@ export interface components {
             /** @description Name of a profile; left out follows the profile choice of the ticket. */
             profile?: string | null;
             /** @description Answers only: the profile was deleted and `profile` names it as saved; saving ignores it. */
-            profileGone?: boolean;
+            profileGone: boolean;
             /** @description Replaces the built-in prompt of the seat, at most 20000 characters. */
             prompt?: string | null;
             role: components["schemas"]["TeamRoleDto"];
@@ -22722,7 +22722,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `team-template-invalid` with the field problems `name`, `maxRounds`, `budgetCents`, `budgetTokens`, `members`, `members[i].profile` (also for a profile that does not exist) and `members[i].prompt` (unknown variables or missing parts) */
+            /** @description `team-template-invalid` with the field problems `name`, `maxRounds`, `budgetCents`, `budgetTokens`, `members`, `members[i].profile` (also for a profile that does not exist) and `members[i].prompt` (unknown variables or missing parts); `team-template-limit` when the scope holds 50 templates already */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22790,7 +22790,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version-invalid` for a version below 1 */
+            /** @description `query-invalid` without a version; `version-invalid` for one below 1 */
             422: {
                 headers: {
                     [name: string]: unknown;

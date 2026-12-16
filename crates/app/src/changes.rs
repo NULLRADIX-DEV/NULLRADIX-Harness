@@ -38,7 +38,7 @@ pub enum Entity {
     Doc,
     Team,
     TeamMessage,
-    /// Team templates and the team by default switch.
+    /// Team templates; switch changes use the project id as key, the nil uuid for global.
     TeamTemplate,
 }
 

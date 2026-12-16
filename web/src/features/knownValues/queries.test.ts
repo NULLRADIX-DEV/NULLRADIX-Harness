@@ -21,8 +21,8 @@ describe('known values', () => {
     }
   });
 
-  it('reload the keywords when the dispatcher settings or the accounts change', () => {
-    for (const entity of ['dispatcher-config', 'account']) {
+  it('reload the keywords when the dispatcher settings, accounts or team templates change', () => {
+    for (const entity of ['dispatcher-config', 'account', 'team-template']) {
       expect(liveRegistry[entity]).toContainEqual(knownValueKeys.everywhere());
     }
   });

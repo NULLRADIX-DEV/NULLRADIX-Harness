@@ -24,8 +24,8 @@ use nullradix_app::{
 };
 use nullradix_domain::team::default_template;
 use nullradix_domain::{
-    Id, LimitChange, NotReady, Project, TeamMember, TeamOrigin, TeamRole, TeamTemplate,
-    TemplateProblem, Timestamp, template_not_ready,
+    Id, LimitChange, NotReady, Project, TEAM_PROMPT_MAX, TeamMember, TeamOrigin, TeamRole,
+    TeamTemplate, TemplateProblem, Timestamp, template_not_ready,
 };
 use nullradix_store::Store;
 use nullradix_store::teams::NewTeam;
@@ -880,4 +880,101 @@ async fn the_seed_finds_the_profile_of_the_usual_name() {
         .unwrap();
         assert_eq!(switch, (0, 1));
     }
+}
+
+const BUILD_PROMPT: &str =
+    "Build {{ticketId}} part {{part}}: {{material}} and answer with the tool team_report ";
+
+fn prompt_of(length: usize) -> String {
+    format!("{BUILD_PROMPT}{}", "x".repeat(length - BUILD_PROMPT.len()))
+}
+
+#[tokio::test]
+async fn blanks_around_a_prompt_do_not_count_and_are_not_stored() {
+    let fixture = fixture().await;
+    let exact = prompt_of(TEAM_PROMPT_MAX).trim().to_owned();
+    let mut input = template("padded");
+    input.members[1].prompt = Some(format!("  \n{exact}\n\t   "));
+    assert!(input.members[1].prompt.as_deref().unwrap().len() > TEAM_PROMPT_MAX);
+    let saved = fixture.catalog.create(None, input, false).await.unwrap();
+    assert_eq!(
+        saved.template.members[1].prompt.as_deref(),
+        Some(exact.as_str())
+    );
+    let found = fixture.catalog.get(saved.id).await.unwrap();
+    assert_eq!(
+        found.template.members[1].prompt.as_deref(),
+        Some(exact.as_str())
+    );
+
+    let mut over = template("over");
+    over.members[1].prompt = Some(format!("{exact}x"));
+    let error = fixture.catalog.create(None, over, false).await.unwrap_err();
+    assert_eq!(error.code(), "team-template-invalid");
+
+    // a blank prompt takes the built-in one again
+    let mut blank = template("blank");
+    blank.members[1].prompt = Some(String::from(" \n "));
+    let saved = fixture.catalog.create(None, blank, false).await.unwrap();
+    assert_eq!(saved.template.members[1].prompt, None);
+
+    // an edit trims the same way
+    let mut all = saved.template.members.clone();
+    all[1].prompt = Some(format!("\n{exact}  "));
+    let change = TemplatePatch {
+        members: Some(all),
+        ..patch()
+    };
+    let edited = fixture
+        .catalog
+        .update(saved.id, saved.version.value(), change)
+        .await
+        .unwrap();
+    assert_eq!(
+        edited.template.members[1].prompt.as_deref(),
+        Some(exact.as_str())
+    );
+}
+
+#[tokio::test]
+async fn a_project_default_may_be_dropped_but_the_global_one_may_not() {
+    let fixture = fixture().await;
+    let own = fixture.scoped("mine", true).await;
+    assert_eq!(fixture.defaults(Some(fixture.project())).await, ["mine"]);
+    let stop = TemplatePatch {
+        default: DefaultChange::Drop,
+        ..patch()
+    };
+    let dropped = fixture
+        .catalog
+        .update(own.id, own.version.value(), stop)
+        .await
+        .unwrap();
+    assert!(!dropped.is_default);
+    assert!(fixture.defaults(Some(fixture.project())).await.is_empty());
+    let global = fixture.catalog.list(None).await.unwrap().remove(0);
+    assert!(global.is_default);
+    let stop = TemplatePatch {
+        default: DefaultChange::Drop,
+        ..patch()
+    };
+    assert_eq!(
+        code(
+            fixture
+                .catalog
+                .update(global.id, global.version.value(), stop)
+                .await
+        ),
+        "team-template-last-default"
+    );
+}
+
+#[tokio::test]
+async fn a_profile_with_blanks_around_it_is_trimmed_and_found() {
+    let fixture = fixture().await;
+    let mut input = template("spaced");
+    input.members[0].profile = Some(String::from(" medium "));
+    let saved = fixture.catalog.create(None, input, false).await.unwrap();
+    assert_eq!(saved.template.members[0].profile.as_deref(), Some("medium"));
+    assert!(saved.gone.is_empty());
 }
