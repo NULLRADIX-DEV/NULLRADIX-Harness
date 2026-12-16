@@ -36,6 +36,8 @@ pub enum Entity {
     DispatcherState,
     Budget,
     Doc,
+    Team,
+    TeamMessage,
 }
 
 impl Entity {
@@ -166,6 +168,9 @@ mod tests {
         assert_eq!("budget".parse::<Entity>(), Ok(Entity::Budget));
         assert_eq!(Entity::Doc.as_str(), "doc");
         assert_eq!("doc".parse::<Entity>(), Ok(Entity::Doc));
+        assert_eq!(Entity::Team.as_str(), "team");
+        assert_eq!(Entity::TeamMessage.as_str(), "team-message");
+        assert_eq!("team-message".parse::<Entity>(), Ok(Entity::TeamMessage));
         assert_eq!(
             "dispatcher-config".parse::<Entity>(),
             Ok(Entity::DispatcherConfig)

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) AS \"posted!: i64\" FROM team_messages WHERE run_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "posted!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d36619595fc1f67432dd3a72e5b71ac65f2544cccf3cac9fd9c7f7e8d2cee23d"
+}

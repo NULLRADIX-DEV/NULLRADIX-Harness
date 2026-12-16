@@ -2,39 +2,17 @@
 
 use std::str::FromStr;
 
+pub use nullradix_app::teams::{TeamMemberRecord, TeamPartRecord, TeamRecord, TeamRoundRecord};
 use nullradix_app::{AppError, Change};
 use nullradix_domain::{
-    Id, MemberStep, RoundVerdict, Run, Team, TeamOrigin, TeamPartState, TeamRole, TeamState,
-    Ticket, Timestamp, Version,
+    Id, MemberStep, RoundVerdict, Run, Team, TeamOrigin, TeamRole, TeamState, Ticket, Timestamp,
+    Version,
 };
 use sqlx::SqliteConnection;
 use uuid::Uuid;
 
 use crate::error::{database, foreign_key_violation};
 use crate::{Store, StoreError, runs};
-
-/// A team as stored.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TeamRecord {
-    pub id: Id<Team>,
-    pub ticket: Id<Ticket>,
-    pub template_id: Option<Uuid>,
-    /// The template as it was when the team started, as JSON.
-    pub template: String,
-    pub origin: TeamOrigin,
-    pub state: TeamState,
-    pub round: u32,
-    pub max_rounds: u32,
-    pub base_commit: Option<String>,
-    pub hold_reason: Option<String>,
-    pub budget_cents: Option<i64>,
-    pub budget_tokens: Option<i64>,
-    pub budget_warned_at: Option<Timestamp>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-    pub finished_at: Option<Timestamp>,
-    pub version: Version,
-}
 
 /// A team that starts in round 1 with its split.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,22 +41,6 @@ pub enum TeamInsertError {
     Store(#[from] AppError),
 }
 
-/// One part of the work of a team in a round.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TeamPartRecord {
-    pub team: Id<Team>,
-    pub round: u32,
-    pub position: u32,
-    pub title: String,
-    pub brief: String,
-    pub touches: Vec<String>,
-    pub state: TeamPartState,
-    pub branch: Option<String>,
-    pub tip: Option<String>,
-    pub attempts: u32,
-    pub version: Version,
-}
-
 /// A member run to record with its run row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewMember {
@@ -88,33 +50,6 @@ pub struct NewMember {
     pub part: Option<u32>,
     pub round: u32,
     pub step: MemberStep,
-}
-
-/// A member run of a team.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TeamMemberRecord {
-    pub run: Id<Run>,
-    pub team: Id<Team>,
-    pub role: TeamRole,
-    pub slot: u32,
-    pub part: Option<u32>,
-    pub round: u32,
-    pub step: MemberStep,
-    /// What the member reported, as JSON.
-    pub report: Option<String>,
-    pub reported_at: Option<Timestamp>,
-    pub settled_at: Option<Timestamp>,
-}
-
-/// What one round of a team stands at.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TeamRoundRecord {
-    pub team: Id<Team>,
-    pub round: u32,
-    pub tip: Option<String>,
-    /// The run the checks of the round are filed under.
-    pub anchor_run: Option<Id<Run>>,
-    pub verdict: Option<RoundVerdict>,
 }
 
 /// What became of a report to a member row.

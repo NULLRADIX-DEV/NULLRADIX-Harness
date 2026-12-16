@@ -40,6 +40,7 @@ mod login;
 mod mcp;
 mod mcp_code;
 mod mcp_docs;
+mod mcp_team;
 mod memory;
 mod memory_backup;
 mod memory_code_links;
@@ -70,6 +71,7 @@ mod session_detail;
 mod sessions;
 mod snippets;
 mod spec_progress;
+mod teams;
 mod theme_catalog;
 mod theme_fetch;
 mod themes;
@@ -128,6 +130,7 @@ use nullradix_app::runs::RunService;
 use nullradix_app::search::SearchService;
 use nullradix_app::sessions::SessionService;
 use nullradix_app::snippets::SnippetService;
+use nullradix_app::teams::TeamChannel;
 use nullradix_app::theme_catalog::CatalogService;
 use nullradix_app::theme_fetch::ThemeAssets;
 use nullradix_app::theme_preview::ThemePreviews;
@@ -350,6 +353,11 @@ pub use sessions::{
 };
 pub use snippets::{CreateSnippet, SnippetDto, SnippetList, UpdateSnippet};
 pub use spec_progress::{SpecProgressDto, SpecProgressListDto};
+pub use teams::{
+    MemberStepDto, MessageAuthorDto, MessageKindDto, PostTeamMessage, RoundVerdictDto, TeamDto,
+    TeamMemberDto, TeamMessageDto, TeamMessageList, TeamOriginDto, TeamPartDto, TeamPartStateDto,
+    TeamRoleDto, TeamRoundDto, TeamStateDto,
+};
 pub use theme_catalog::{
     AddCatalogSource, CatalogDto, CatalogProblemDto, CatalogSourceDto, CatalogSourceListDto,
     CatalogSourceStatusDto, CatalogStateDto, CatalogThemeDto, SkippedEntryDto,
@@ -452,6 +460,8 @@ pub struct ApiState {
     pub dependency_graph: Arc<DependencyGraphService>,
     pub spec_progress: Arc<SpecProgressService>,
     pub comments: Arc<CommentService>,
+    /// The channel of a ticket's team.
+    pub team_channel: Arc<TeamChannel>,
     pub questions: Arc<QuestionService>,
     pub worktrees: Arc<WorktreeService>,
     pub reviews: Arc<ReviewService>,
@@ -591,6 +601,7 @@ fn extension_routes(router: OpenApiRouter<ApiState>) -> OpenApiRouter<ApiState> 
             snippets::delete_snippet
         ))
         .routes(routes!(snippets::active_snippets))
+        .merge(team_routes())
         .merge(memory_routes())
 }
 
@@ -686,6 +697,12 @@ fn memory_source_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(memory_sources::reset_memory_discovery))
         .routes(routes!(memory_sources::export_memory))
         .routes(routes!(memory_sources::import_memory))
+}
+
+fn team_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(teams::get_team))
+        .routes(routes!(teams::list_team_messages, teams::post_team_message))
 }
 
 fn known_value_routes() -> OpenApiRouter<ApiState> {
@@ -1951,6 +1968,13 @@ pub(crate) mod tests {
             dependency_graph: Arc::new(DependencyGraphService::new(store.clone())),
             spec_progress: Arc::new(SpecProgressService::new(store.clone())),
             comments,
+            team_channel: Arc::new(nullradix_app::teams::TeamChannel::new(
+                store.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                Arc::new(UuidV7Generator),
+                signal.clone(),
+            )),
             questions,
             worktrees,
             reviews,

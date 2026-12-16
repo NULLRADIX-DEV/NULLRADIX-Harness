@@ -3651,6 +3651,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tickets/{ticketKey}/team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_team"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tickets/{ticketKey}/team-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_team_messages"];
+        put?: never;
+        post: operations["post_team_message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tickets/{ticketKey}/work-runs": {
         parameters: {
             query?: never;
@@ -5630,7 +5662,7 @@ export interface components {
             elevatedUntil: number;
         };
         /** @enum {string} */
-        EntityDto: "project" | "board" | "ticket" | "run" | "runner" | "repository" | "worktree" | "comment" | "note" | "question" | "session" | "inbox-order" | "favorite" | "account" | "theme" | "setting" | "customization" | "snippet" | "memory" | "memory-source" | "dispatcher-config" | "dispatcher-state" | "budget" | "doc";
+        EntityDto: "project" | "board" | "ticket" | "run" | "runner" | "repository" | "worktree" | "comment" | "note" | "question" | "session" | "inbox-order" | "favorite" | "account" | "theme" | "setting" | "customization" | "snippet" | "memory" | "memory-source" | "dispatcher-config" | "dispatcher-state" | "budget" | "doc" | "team" | "team-message";
         /** @description The estimate of a ticket for its current plan. */
         EstimateDto: {
             /**
@@ -6226,6 +6258,8 @@ export interface components {
             elevatedUntil?: number | null;
             kind: components["schemas"]["PrincipalKind"];
         };
+        /** @enum {string} */
+        MemberStepDto: "split" | "build" | "fix" | "merge" | "review";
         /** @description Who made a change. */
         MemoryActorDto: {
             /** @description `run:<id>`, `session:<id>`, `claude-code:<key or none>` or `sync:<id>`; none for a person. */
@@ -6972,6 +7006,10 @@ export interface components {
         };
         /** @enum {string} */
         MergeStrategyDto: "merge" | "squash";
+        /** @enum {string} */
+        MessageAuthorDto: "member" | "person" | "system";
+        /** @enum {string} */
+        MessageKindDto: "chat" | "finding" | "report" | "status";
         ModelUsageDto: {
             /** Format: int64 */
             cacheReadTokens?: number | null;
@@ -7315,6 +7353,14 @@ export interface components {
         };
         /** @enum {string} */
         PluginOutcomeDto: "installed" | "updated" | "up-to-date" | "failed";
+        /** @description A message for the channel. */
+        PostTeamMessage: {
+            /** @description At most 8000 characters; surrounding whitespace is dropped. */
+            body: string;
+            kind?: components["schemas"]["MessageKindDto"] | null;
+            /** @description A role such as `builder`, or one seat of it such as `builder:1`; everyone when left out. */
+            to?: string | null;
+        };
         PreviewPrompt: {
             /** @description Ticket key for work, plan and merge, question key for research; none uses sample values. */
             key?: string | null;
@@ -7913,6 +7959,8 @@ export interface components {
         };
         /** @enum {string} */
         ReviewStateDto: "pending" | "approved" | "returned";
+        /** @enum {string} */
+        RoundVerdictDto: "pass" | "changes" | "failed-checks";
         /** @description Conditions of a rule; all set ones must hold. */
         RuleConditionDto: {
             /**
@@ -8761,6 +8809,119 @@ export interface components {
             /** @description Such as `origin/release`, or the branch or commit of the main checkout. */
             from: string;
         };
+        /** @description The team of a ticket with its parts, members and rounds. */
+        TeamDto: {
+            baseCommit?: string | null;
+            /** Format: int64 */
+            budgetCents?: number | null;
+            /** Format: int64 */
+            budgetTokens?: number | null;
+            /** Format: int64 */
+            createdAt: number;
+            /** Format: int64 */
+            finishedAt?: number | null;
+            /** @description Why a held or blocked team waits. */
+            holdReason?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            maxRounds: number;
+            /** @description Member runs in the order they started. */
+            members: components["schemas"]["TeamMemberDto"][];
+            origin: components["schemas"]["TeamOriginDto"];
+            /** @description The parts of the current round. */
+            parts: components["schemas"]["TeamPartDto"][];
+            /** Format: int32 */
+            round: number;
+            rounds: components["schemas"]["TeamRoundDto"][];
+            state: components["schemas"]["TeamStateDto"];
+            ticketKey: string;
+            /** Format: int64 */
+            updatedAt: number;
+            /** Format: int64 */
+            version: number;
+        };
+        /** @description A member run of the team. */
+        TeamMemberDto: {
+            /** Format: int32 */
+            part?: number | null;
+            /** Format: int64 */
+            reportedAt?: number | null;
+            role: components["schemas"]["TeamRoleDto"];
+            /** Format: int32 */
+            round: number;
+            /** Format: uuid */
+            runId: string;
+            /**
+             * Format: int64
+             * @description Set once the run is over and counted.
+             */
+            settledAt?: number | null;
+            /** Format: int32 */
+            slot: number;
+            step: components["schemas"]["MemberStepDto"];
+        };
+        /** @description A message of the channel of a ticket's team. */
+        TeamMessageDto: {
+            /** Format: uuid */
+            actorId?: string | null;
+            authorKind: components["schemas"]["MessageAuthorDto"];
+            body: string;
+            /** Format: int64 */
+            createdAt: number;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["MessageKindDto"];
+            role?: components["schemas"]["TeamRoleDto"] | null;
+            /** Format: uuid */
+            runId?: string | null;
+            /**
+             * Format: int64
+             * @description Counts from 1 per ticket; `after` of the list takes it.
+             */
+            seq: number;
+            toRole?: components["schemas"]["TeamRoleDto"] | null;
+            /** Format: int32 */
+            toSlot?: number | null;
+        };
+        /** @description Messages after a number, oldest first. */
+        TeamMessageList: {
+            items: components["schemas"]["TeamMessageDto"][];
+            /** @description More messages follow the last one: ask again with its `seq`. */
+            more: boolean;
+        };
+        /** @enum {string} */
+        TeamOriginDto: "dispatcher" | "person" | "goal";
+        /** @description One part of the work of a team in a round. */
+        TeamPartDto: {
+            /** Format: int32 */
+            attempts: number;
+            branch?: string | null;
+            brief: string;
+            /** Format: int32 */
+            position: number;
+            /** Format: int32 */
+            round: number;
+            state: components["schemas"]["TeamPartStateDto"];
+            tip?: string | null;
+            title: string;
+            touches: string[];
+        };
+        /** @enum {string} */
+        TeamPartStateDto: "waiting" | "building" | "built" | "merged" | "failed";
+        /** @enum {string} */
+        TeamRoleDto: "orchestrator" | "builder" | "reviewer";
+        /** @description What one round came to. */
+        TeamRoundDto: {
+            /** Format: uuid */
+            anchorRunId?: string | null;
+            /** Format: int32 */
+            round: number;
+            tip?: string | null;
+            verdict?: components["schemas"]["RoundVerdictDto"] | null;
+        };
+        /** @enum {string} */
+        TeamStateDto: "splitting" | "building" | "integrating" | "checking" | "reviewing" | "waiting" | "held" | "blocked" | "passed" | "stopped";
         /** @description A chat the Telegram bot saw lately. */
         TelegramChatDto: {
             /** @description The chat id as text: group ids are negative. */
@@ -25179,6 +25340,176 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_team: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ticket key such as `ARC-0007`; case and padding do not matter. */
+                ticketKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The newest team of the ticket */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-not-found` or `team-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_team_messages: {
+        parameters: {
+            query?: {
+                /** @description Messages after this number; 0 reads from the start. */
+                after?: number;
+                /** @description At most this many; 50 when left out, 200 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Ticket key such as `ARC-0007`; case and padding do not matter. */
+                ticketKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Messages after `after`, oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMessageList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    post_team_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ticket key such as `ARC-0007`; case and padding do not matter. */
+                ticketKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostTeamMessage"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMessageDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-not-member` or `team-kind-refused` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-not-found` or `team-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-run-settled` or `team-not-active` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A message of 0 or over 8000 characters, 200 posts of a run, a bad recipient */
             422: {
                 headers: {
                     [name: string]: unknown;

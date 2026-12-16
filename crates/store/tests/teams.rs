@@ -794,6 +794,7 @@ async fn concurrent_appends_through_one_store_get_consecutive_numbers_per_ticket
                 .append_team_message(&message(n, target, &format!("note {n}")))
                 .await
                 .unwrap()
+                .message
                 .seq
         }));
     }
@@ -836,7 +837,7 @@ async fn messages_list_after_a_number_with_a_limit_and_keep_their_fields() {
     finding.to_slot = Some(3);
     finding.kind = MessageKind::Finding;
     finding.data = Some(String::from(r#"{"path":"a.rs"}"#));
-    let written = store.append_team_message(&finding).await.unwrap();
+    let written = store.append_team_message(&finding).await.unwrap().message;
     assert_eq!(written.seq, 1);
     for n in 2..=5 {
         store
@@ -865,5 +866,5 @@ async fn messages_list_after_a_number_with_a_limit_and_keep_their_fields() {
         .append_team_message(&message(8, ticket, "after"))
         .await
         .unwrap();
-    assert_eq!(next.seq, 6);
+    assert_eq!(next.message.seq, 6);
 }
