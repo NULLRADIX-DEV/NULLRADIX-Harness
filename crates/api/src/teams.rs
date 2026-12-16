@@ -494,7 +494,7 @@ pub(crate) async fn list_team_messages(
         (status = 403, description = "`team-not-member` or `team-kind-refused`", body = Problem),
         (status = 404, description = "`ticket-not-found` or `team-not-found`", body = Problem),
         (status = 409, description = "`team-run-settled` or `team-not-active`", body = Problem),
-        (status = 422, description = "A message of 0 or over 8000 characters, 200 posts of a run, a bad recipient", body = Problem),
+        (status = 422, description = "A message of 0 or over 8000 characters, 200 posts of a run, a bad recipient or `team-channel-full`", body = Problem),
     )
 )]
 pub(crate) async fn post_team_message(

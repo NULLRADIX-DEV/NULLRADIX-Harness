@@ -99,7 +99,7 @@ pub struct TeamMessageRecord {
     pub id: Id<TeamMessage>,
     pub ticket: Id<Ticket>,
     pub team: Option<Id<Team>>,
-    /// Counts from 1 per ticket, in the order of the writes.
+    /// Counts from 1 per ticket in the order of the writes; dropped status messages leave gaps.
     pub seq: i64,
     pub author: MessageAuthor,
     pub run: Option<Id<Run>>,

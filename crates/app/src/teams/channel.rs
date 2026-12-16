@@ -20,7 +20,7 @@ use crate::{AppError, ChangeSignal, Clock, IdGenerator};
 pub const BODY_MAX: usize = 8000;
 /// Messages one run may post; the next one is refused.
 pub const RUN_POSTS_MAX: u32 = 200;
-/// Messages the channel of a ticket holds; the next one is refused.
+/// Messages the channel of a ticket holds; the oldest status messages make room.
 pub const CHANNEL_MAX: u32 = 5000;
 /// Messages a page holds when the caller names no limit.
 pub const PAGE_DEFAULT: u32 = 50;

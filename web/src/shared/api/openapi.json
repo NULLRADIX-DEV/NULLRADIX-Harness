@@ -20752,7 +20752,7 @@
             }
           },
           "422": {
-            "description": "A message of 0 or over 8000 characters, 200 posts of a run, a bad recipient",
+            "description": "A message of 0 or over 8000 characters, 200 posts of a run, a bad recipient or `team-channel-full`",
             "content": {
               "application/json": {
                 "schema": {

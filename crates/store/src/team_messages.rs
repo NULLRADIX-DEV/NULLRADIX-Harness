@@ -1,4 +1,4 @@
-//! The append-only channel of a ticket's team.
+//! The channel of a ticket's team: appends, and drops of old status messages when full.
 
 use nullradix_app::teams::{AppendError, AppendLimits, CHANNEL_MAX, Written, append_refusal};
 pub use nullradix_app::teams::{NewTeamMessage, TeamMessageRecord};

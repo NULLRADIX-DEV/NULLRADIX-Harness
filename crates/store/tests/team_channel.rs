@@ -681,7 +681,10 @@ async fn the_write_itself_refuses_a_full_channel_and_a_team_that_is_over() {
         .append_message(&new_message(8, other, &elsewhere, None), limits(None))
         .await;
     assert!(matches!(over, Err(AppendError::Over)));
-    assert_eq!(store.team_messages(other, 0, 10).await.unwrap().len(), 1);
+    // only the app itself still reports on a team that is over
+    let report = status_message(9, other, &elsewhere);
+    store.append_message(&report, limits(None)).await.unwrap();
+    assert_eq!(store.team_messages(other, 0, 10).await.unwrap().len(), 2);
 }
 
 fn status_message(n: u128, ticket: Id<Ticket>, team: &TeamRecord) -> NewTeamMessage {
