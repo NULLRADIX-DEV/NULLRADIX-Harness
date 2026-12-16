@@ -22,12 +22,14 @@ const NUMBER = new Intl.NumberFormat('en-US');
 function BudgetRow({ project, budget }: { project: string; budget: ContextBudget }) {
   const inputId = useId();
   const helpId = useId();
+  const rangeId = useId();
   const save = useSetBudget(project);
   const [draft, setDraft] = useState<string | null>(null);
   const shown = draft ?? String(budget.tokens);
   const tokens = Number(shown);
   const valid = Number.isInteger(tokens) && tokens >= budget.min && tokens <= budget.max;
   const changed = draft !== null && tokens !== budget.tokens;
+  const invalid = draft !== null && !valid;
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -59,8 +61,8 @@ function BudgetRow({ project, budget }: { project: string; budget: ContextBudget
           id={inputId}
           type="number"
           value={shown}
-          aria-describedby={helpId}
-          {...(draft !== null && !valid ? { 'aria-invalid': true as const } : {})}
+          aria-describedby={invalid ? `${helpId} ${rangeId}` : helpId}
+          {...(invalid ? { 'aria-invalid': true as const } : {})}
           onChange={setDraft}
         />
         <Button type="submit" variant="primary" disabled={!changed || !valid || save.isPending}>
@@ -70,14 +72,14 @@ function BudgetRow({ project, budget }: { project: string; budget: ContextBudget
           Use default
         </Button>
       </div>
-      <p
-        id={helpId}
-        className="mem-budget-help"
-        role={draft !== null && !valid ? 'alert' : undefined}
-      >
-        {draft !== null && !valid
+      <p id={helpId} className="mem-budget-help">
+        Always entries beyond it become one line; the default is {NUMBER.format(budget.default)}{' '}
+        tokens. Agents read an entry in full with memory_get.
+      </p>
+      <p id={rangeId} className="mem-budget-help" role="status">
+        {invalid
           ? `Between ${NUMBER.format(budget.min)} and ${NUMBER.format(budget.max)} tokens.`
-          : `Always entries beyond it become one line; the default is ${NUMBER.format(budget.default)} tokens. Agents read an entry in full with memory_get.`}
+          : ''}
       </p>
       <FormError message={memoryProblem(save.error, 'Could not save the budget.')} />
     </form>
