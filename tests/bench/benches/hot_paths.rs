@@ -66,7 +66,7 @@ fn bench_startup(c: &mut Criterion, binary: &Path, snapshot: &Path) {
         b.iter_custom(|runs| {
             (0..runs)
                 .map(|_| {
-                    let fresh = tempfile::tempdir().unwrap();
+                    let fresh = nullradix_testkit::tempdir();
                     let (daemon, took) = Daemon::start(binary, fresh.path()).unwrap();
                     daemon.stop().unwrap();
                     took
@@ -89,7 +89,7 @@ fn bench_startup(c: &mut Criterion, binary: &Path, snapshot: &Path) {
 }
 
 fn hot_paths(c: &mut Criterion) {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = nullradix_testkit::tempdir();
     let mut group = c.benchmark_group("calibration");
     group
         .sample_size(30)
@@ -101,12 +101,12 @@ fn hot_paths(c: &mut Criterion) {
     group.finish();
 
     let binary = locate_daemon().unwrap();
-    let home = tempfile::tempdir().unwrap();
+    let home = nullradix_testkit::tempdir();
     let (daemon, _) = Daemon::start(&binary, home.path()).unwrap();
     let api = daemon.api();
     let seeded = seed(&api, TICKETS).unwrap();
     daemon.stop().unwrap();
-    let snapshot = tempfile::tempdir().unwrap();
+    let snapshot = nullradix_testkit::tempdir();
     copy_dir(home.path(), snapshot.path()).unwrap();
     let (daemon, _) = Daemon::start(&binary, home.path()).unwrap();
     let api = daemon.api();
