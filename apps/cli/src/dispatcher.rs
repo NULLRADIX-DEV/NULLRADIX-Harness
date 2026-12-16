@@ -202,6 +202,9 @@ fn describe_status(status: &nullradix_api::DispatcherStatusDto) -> String {
     }
     for ticket in &status.tickets {
         let _ = writeln!(out, "  {} {}: {}", ticket.key, ticket.title, ticket.reason);
+        if let Some(note) = &ticket.note {
+            let _ = writeln!(out, "    note: {note}");
+        }
     }
     for error in &status.last_errors {
         let _ = writeln!(out, "  error: {error}");
@@ -308,6 +311,30 @@ mod tests {
             config,
             json!({ "wip": 3, "claude": { "command": "claude", "maxTurns": 90 }, "ladder": ["c"], "window": null })
         );
+    }
+
+    #[test]
+    fn the_status_prints_a_ticket_note_below_its_reason() {
+        let ticket = |key: &str, note: Option<&str>| {
+            json!({ "key": key, "title": "Title", "reason": "ready", "waitsOn": [],
+                "ready": true, "note": note })
+        };
+        let status: nullradix_api::DispatcherStatusDto = serde_json::from_value(json!({
+            "enabled": true, "state": "idle", "message": "waiting", "pausedUntil": null,
+            "wip": 2, "active": 0, "planning": 0, "runs": [],
+            "tickets": [ticket("NR-1", Some("Codex CLI 0.150.0 is older than 0.162.0")),
+                ticket("NR-2", None)],
+            "lastPassAt": null, "lastErrors": [], "nextPassAt": null,
+            "agentPrefix": "agent", "boardId": null, "version": 1
+        }))
+        .unwrap();
+        let text = describe_status(&status);
+        assert!(
+            text.contains(
+                "  NR-1 Title: ready\n    note: Codex CLI 0.150.0 is older than 0.162.0\n"
+            )
+        );
+        assert_eq!(text.matches("note:").count(), 1);
     }
 
     #[test]
