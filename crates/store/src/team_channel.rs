@@ -3,8 +3,8 @@
 use async_trait::async_trait;
 use nullradix_app::AppError;
 use nullradix_app::teams::{
-    AppendError, NewTeamMessage, TeamChannelRepository, TeamMemberRecord, TeamMessageRecord,
-    TeamPartRecord, TeamRecord, TeamRoundRecord, Written,
+    AppendError, AppendLimits, NewTeamMessage, TeamChannelRepository, TeamMemberRecord,
+    TeamMessageRecord, TeamPartRecord, TeamRecord, TeamRoundRecord, Written,
 };
 use nullradix_domain::{Id, Run, Team, Ticket, TicketKey};
 
@@ -55,11 +55,8 @@ impl TeamChannelRepository for Store {
     async fn append(
         &self,
         message: &NewTeamMessage,
-        run_limit: Option<u32>,
+        limits: AppendLimits,
     ) -> Result<Written, AppendError> {
-        match run_limit {
-            None => Ok(self.append_team_message(message).await?),
-            Some(limit) => self.append_run_message(message, limit).await,
-        }
+        self.append_message(message, limits).await
     }
 }

@@ -9,8 +9,8 @@ use nullradix_domain::{
 };
 
 use super::records::{
-    AppendError, NewTeamMessage, TeamMemberRecord, TeamMessageRecord, TeamPartRecord, TeamRecord,
-    TeamRoundRecord, Written,
+    AppendError, AppendLimits, NewTeamMessage, TeamMemberRecord, TeamMessageRecord, TeamPartRecord,
+    TeamRecord, TeamRoundRecord, Written,
 };
 use crate::runs::RunRepository;
 use crate::tickets;
@@ -20,6 +20,8 @@ use crate::{AppError, ChangeSignal, Clock, IdGenerator};
 pub const BODY_MAX: usize = 8000;
 /// Messages one run may post; the next one is refused.
 pub const RUN_POSTS_MAX: u32 = 200;
+/// Messages the channel of a ticket holds; the next one is refused.
+pub const CHANNEL_MAX: u32 = 5000;
 /// Messages a page holds when the caller names no limit.
 pub const PAGE_DEFAULT: u32 = 50;
 /// Most messages a page holds.
@@ -74,12 +76,13 @@ impl Recipient {
 pub struct Post<'a> {
     pub kind: MessageKind,
     pub body: &'a str,
-    pub to: Option<Recipient>,
+    /// The recipient as written; read once the poster is let in.
+    pub to: Option<&'a str>,
 }
 
 impl<'a> Post<'a> {
     #[must_use]
-    pub const fn chat(body: &'a str, to: Option<Recipient>) -> Self {
+    pub const fn chat(body: &'a str, to: Option<&'a str>) -> Self {
         Self {
             kind: MessageKind::Chat,
             body,
@@ -138,11 +141,11 @@ pub trait TeamChannelRepository: Send + Sync {
         after_seq: i64,
         limit: u32,
     ) -> Result<Vec<TeamMessageRecord>, AppError>;
-    /// Appends the message; a `run_limit` also guards the write against a settled member.
+    /// Appends the message unless the limits, an over team or a settled member forbid it.
     async fn append(
         &self,
         message: &NewTeamMessage,
-        run_limit: Option<u32>,
+        limits: AppendLimits,
     ) -> Result<Written, AppendError>;
 }
 
@@ -151,11 +154,17 @@ pub fn team_not_found() -> AppError {
     AppError::not_found("team-not-found", "the ticket has no team")
 }
 
-fn not_member() -> AppError {
+/// The caller is no running member of the team of the ticket.
+#[must_use]
+pub fn not_member() -> AppError {
     AppError::forbidden(
         "team-not-member",
         "only running members of the team of this ticket take part in its channel",
     )
+}
+
+fn team_over() -> AppError {
+    AppError::conflict("team-not-active", "the team of this ticket is over")
 }
 
 fn run_settled() -> AppError {
@@ -282,14 +291,16 @@ impl TeamChannel {
         let Some(member) = self.repository.member(run).await? else {
             return Ok(Err(Refusal::NotMember));
         };
-        if member.settled_at.is_some() {
-            return Ok(Err(Refusal::Settled));
-        }
         let Some(team) = self.repository.team(member.team).await? else {
             return Ok(Err(Refusal::NotMember));
         };
-        // one active team per ticket, so an active team is the one of its ticket
-        if !team.state.is_active() || ticket.is_some_and(|ticket| ticket != team.ticket) {
+        if ticket.is_some_and(|ticket| ticket != team.ticket) {
+            return Ok(Err(Refusal::NotMember));
+        }
+        if member.settled_at.is_some() {
+            return Ok(Err(Refusal::Settled));
+        }
+        if !team.state.is_active() {
             return Ok(Err(Refusal::NotMember));
         }
         let running = self.runs.get(run).await?;
@@ -357,10 +368,7 @@ impl TeamChannel {
                     .await?
                     .ok_or_else(team_not_found)?;
                 if !team.state.is_active() {
-                    return Err(AppError::conflict(
-                        "team-not-active",
-                        "the team of this ticket is over",
-                    ));
+                    return Err(team_over());
                 }
                 self.append(&team, poster, None, post).await
             }
@@ -379,9 +387,14 @@ impl TeamChannel {
             return Err(kind_refused(post.kind));
         }
         let body = required_text(post.body, BODY_MAX).map_err(body_invalid)?;
+        let to = post.to.map(Recipient::parse).transpose()?;
         let (author, run, actor, run_limit) = match poster {
             Poster::Person(person) => (MessageAuthor::Person, None, Some(person.id()), None),
             Poster::Run(run) => (MessageAuthor::Member, Some(run), None, Some(RUN_POSTS_MAX)),
+        };
+        let limits = AppendLimits {
+            run: run_limit,
+            channel: CHANNEL_MAX,
         };
         let message = NewTeamMessage {
             id: self.ids.next::<TeamMessage>(),
@@ -391,14 +404,14 @@ impl TeamChannel {
             run,
             actor,
             role,
-            to_role: post.to.map(|to| to.role),
-            to_slot: post.to.and_then(|to| to.slot),
+            to_role: to.map(|to| to.role),
+            to_slot: to.and_then(|to| to.slot),
             kind: post.kind,
             body: body.to_owned(),
             data: None,
             at: self.clock.now(),
         };
-        match self.repository.append(&message, run_limit).await {
+        match self.repository.append(&message, limits).await {
             Ok(written) => {
                 self.signal.notify(&written.change);
                 Ok(written.message)
@@ -407,7 +420,12 @@ impl TeamChannel {
                 "team-post-limit",
                 format!("a run posts at most {RUN_POSTS_MAX} messages"),
             )),
+            Err(AppendError::Full) => Err(AppError::invalid(
+                "team-channel-full",
+                format!("the channel of a ticket holds at most {CHANNEL_MAX} messages"),
+            )),
             Err(AppendError::Settled) => Err(run_settled()),
+            Err(AppendError::Over) => Err(team_over()),
             Err(AppendError::Store(error)) => Err(error),
         }
     }

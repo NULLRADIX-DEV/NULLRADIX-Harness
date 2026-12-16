@@ -1,20 +1,20 @@
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, StatusCode};
 use nullradix_app::AppError;
 use nullradix_app::teams::{
-    Post, Poster, Recipient, TeamDetail, TeamMemberRecord, TeamMessageRecord, TeamPartRecord,
-    TeamRoundRecord,
+    Post, Poster, TeamDetail, TeamMemberRecord, TeamMessageRecord, TeamPartRecord, TeamRoundRecord,
+    not_member,
 };
 use nullradix_domain::{
-    Id, MemberStep, MessageAuthor, MessageKind, RoundVerdict, Run, TeamOrigin, TeamPartState,
-    TeamRole, TeamState, Timestamp,
+    Actor, Id, MemberStep, MessageAuthor, MessageKind, RoundVerdict, Run, TeamOrigin,
+    TeamPartState, TeamRole, TeamState, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::auth::RUN_HEADER;
+use crate::auth::{AgentContext, RUN_HEADER};
 use crate::tickets::TicketPath;
 use crate::{ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
@@ -416,12 +416,23 @@ pub(crate) struct TeamMessagesQuery {
     limit: Option<u32>,
 }
 
-/// The run an agent request names; none when it names no run.
-pub(crate) fn run_of(headers: &HeaderMap) -> Option<Result<Id<Run>, ()>> {
-    let text = headers
-        .get(RUN_HEADER)
-        .and_then(|value| value.to_str().ok())?;
-    Some(text.trim().parse::<Id<Run>>().map_err(|_| ()))
+/// Who posts: the run the request names, or the person when no agent sends it.
+fn poster_of<'a>(
+    headers: &HeaderMap,
+    context: AgentContext,
+    person: &'a Actor,
+) -> Result<Poster<'a>, AppError> {
+    match headers.get(RUN_HEADER) {
+        // a header that names no run is refused, never taken as the person
+        Some(value) => value
+            .to_str()
+            .ok()
+            .and_then(|text| text.trim().parse::<Id<Run>>().ok())
+            .map(Poster::Run)
+            .ok_or_else(not_member),
+        None if context.is_agent() => Err(not_member()),
+        None => Ok(Poster::Person(person)),
+    }
 }
 
 #[utoipa::path(
@@ -489,27 +500,16 @@ pub(crate) async fn list_team_messages(
 pub(crate) async fn post_team_message(
     State(state): State<ApiState>,
     headers: HeaderMap,
+    Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<TicketPath>,
     ApiJson(input): ApiJson<PostTeamMessage>,
 ) -> Result<(StatusCode, Json<TeamMessageDto>), ApiError> {
-    let to = input.to.as_deref().map(Recipient::parse).transpose()?;
     let post = Post {
         kind: input.kind.map_or(MessageKind::Chat, MessageKind::from),
         body: &input.body,
-        to,
+        to: input.to.as_deref(),
     };
-    // a request naming a run is that run's: one that is no member is refused, not taken as a person
-    let poster = match run_of(&headers) {
-        None => Poster::Person(&state.person),
-        Some(Ok(run)) => Poster::Run(run),
-        Some(Err(())) => {
-            return Err(AppError::forbidden(
-                "team-not-member",
-                "the run header names no run of a team",
-            )
-            .into());
-        }
-    };
+    let poster = poster_of(&headers, context, &state.person)?;
     let message = state
         .team_channel
         .post(&path.ticket_key, poster, &post)
@@ -520,7 +520,7 @@ pub(crate) async fn post_team_message(
 #[cfg(test)]
 mod tests {
     use axum::body::Body;
-    use axum::http::Request;
+    use axum::http::{HeaderValue, Request};
     use nullradix_app::dispatcher_config::DispatcherConfigRepository as _;
     use nullradix_app::teams::TeamChannelRepository as _;
     use nullradix_domain::{
@@ -771,7 +771,7 @@ mod tests {
         let (status, _) = post(json!({ "body": "x", "color": "red" }), None).await;
         assert_eq!(status, 422);
 
-        // a run that is no member, a made up run and a member of no team of this ticket
+        // a run that is no member, a made up run and an empty header
         let stranger = Uuid::now_v7().to_string();
         for run in [stranger.as_str(), "run-1", ""] {
             let (status, problem) =
@@ -808,5 +808,86 @@ mod tests {
         )
         .await;
         assert_eq!((status, code(&problem)), (409, Some("team-run-settled")));
+    }
+
+    /// Posts `body` with the extra headers and the person's bearer token.
+    async fn post_with(
+        api: &TestApi,
+        body: Value,
+        headers: Vec<(&str, HeaderValue)>,
+    ) -> (u16, Value) {
+        let mut request = bearer(
+            Request::post("/api/v1/tickets/ARC-1/team-messages"),
+            &api.token,
+        )
+        .header("content-type", "application/json");
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        let request = request.body(Body::from(body.to_string())).unwrap();
+        let (status, _, json) = send(&api.router, request).await;
+        (status.as_u16(), json)
+    }
+
+    #[tokio::test]
+    async fn an_agent_without_a_usable_run_never_posts_as_the_person() {
+        let api = with_ticket().await;
+        start_team(&api).await;
+        let body = || json!({ "body": "as the person" });
+        let named =
+            |name: &'static str, value: &'static str| vec![(name, HeaderValue::from_static(value))];
+        let refused = [
+            named(crate::SESSION_HEADER, "session-1"),
+            named(crate::CLIENT_HEADER, crate::CLAUDE_CODE_CLIENT),
+            // a header that is no readable text
+            vec![(
+                crate::RUN_HEADER,
+                HeaderValue::from_bytes(&[0xe4, 0xf6]).unwrap(),
+            )],
+            // a session naming no run, next to a garbage run
+            vec![
+                (crate::SESSION_HEADER, HeaderValue::from_static("session-1")),
+                (crate::RUN_HEADER, HeaderValue::from_static("run-1")),
+            ],
+        ];
+        for headers in refused {
+            let (status, problem) = post_with(&api, body(), headers.clone()).await;
+            assert_eq!(
+                (status, code(&problem)),
+                (403, Some("team-not-member")),
+                "{headers:?}"
+            );
+        }
+        let (status, page) = call(
+            &api,
+            "GET",
+            "/api/v1/tickets/ARC-1/team-messages",
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(
+            (status, page["items"].as_array().map(Vec::len)),
+            (200, Some(0))
+        );
+        let (status, _) = post_with(&api, body(), Vec::new()).await;
+        assert_eq!(status, 201);
+    }
+
+    #[tokio::test]
+    async fn a_poster_is_checked_before_the_recipient_is_read() {
+        let api = with_ticket().await;
+        let team = start_team(&api).await;
+        let run = member(&api, team, TeamRole::Builder).await;
+        let stranger = Uuid::now_v7().to_string();
+        let body = json!({ "body": "x", "to": "boss" });
+        let url = "/api/v1/tickets/ARC-1/team-messages";
+        let (status, problem) = call(&api, "POST", url, Some(body.clone()), Some(&stranger)).await;
+        assert_eq!((status, code(&problem)), (403, Some("team-not-member")));
+        let (status, problem) = call(&api, "POST", url, Some(body), Some(&run)).await;
+        assert_eq!(
+            (status, code(&problem)),
+            (422, Some("team-recipient-invalid"))
+        );
     }
 }

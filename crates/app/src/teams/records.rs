@@ -120,15 +120,30 @@ pub struct Written {
     pub change: Change,
 }
 
-/// Why a message of a member run was not appended.
+/// What an append is checked against inside its transaction.
+#[derive(Debug, Clone, Copy)]
+pub struct AppendLimits {
+    /// Messages one member run may post; none for a person.
+    pub run: Option<u32>,
+    /// Messages the channel of a ticket holds.
+    pub channel: u32,
+}
+
+/// Why a message was not appended.
 #[derive(Debug, thiserror::Error)]
 pub enum AppendError {
     /// The run posted its share already.
     #[error("the run has posted its limit")]
     Capped,
+    /// The channel of the ticket holds all it may.
+    #[error("the channel is full")]
+    Full,
     /// The member row is settled, or there is none.
     #[error("the member run is settled")]
     Settled,
+    /// The team is over.
+    #[error("the team is over")]
+    Over,
     #[error(transparent)]
     Store(#[from] AppError),
 }

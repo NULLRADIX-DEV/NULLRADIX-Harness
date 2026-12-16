@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use nullradix_app::AppError;
-use nullradix_app::teams::{BODY_MAX, PAGE_MAX, Post, Recipient, Seat, TeamMessageRecord};
+use nullradix_app::teams::{BODY_MAX, PAGE_MAX, Post, Seat, TeamMessageRecord, not_member};
 use nullradix_domain::{Id, MessageAuthor, Run};
 use serde_json::{Map, Value, json};
 
@@ -128,12 +128,10 @@ async fn post(
 ) -> Result<Answer, AppError> {
     let text =
         text_argument(arguments, "text")?.ok_or_else(|| arguments_problem("text is required"))?;
-    let to = text_argument(arguments, "to")?
-        .map(|to| Recipient::parse(&to))
-        .transpose()?;
+    let to = text_argument(arguments, "to")?;
     let message = state
         .team_channel
-        .post_as(run, &Post::chat(&text, to))
+        .post_as(run, &Post::chat(&text, to.as_deref()))
         .await?;
     Ok(Answer {
         text: format!("Posted message #{}.", message.seq),
@@ -153,10 +151,7 @@ pub(crate) async fn call(
     arguments: &Map<String, Value>,
 ) -> Result<Answer, AppError> {
     let Some(run) = run_of(origin) else {
-        return Err(AppError::forbidden(
-            "team-not-member",
-            "only running members of a team use the team tools",
-        ));
+        return Err(not_member());
     };
     match name {
         "team_read" => read(state, run, arguments).await,
