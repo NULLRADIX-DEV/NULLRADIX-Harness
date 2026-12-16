@@ -326,7 +326,7 @@ impl MemoryService {
         let stale = self.repository.upkeep_stale(now, 0).await?.total;
         let unused = self.unused_entries(&before, now, 0).await?.total;
         let (duplicate_groups, duplicates_truncated) =
-            match self.duplicates(&MemoryActor::Person).await {
+            match self.duplicates(&MemoryActor::Person, false).await {
                 Ok(report) => (Some(report.clusters.len() as u64), report.truncated),
                 Err(error) => {
                     tracing::warn!(%error, "the consolidation cannot scan for duplicates");

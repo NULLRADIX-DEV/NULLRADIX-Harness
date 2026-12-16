@@ -5349,6 +5349,17 @@
           "memory"
         ],
         "operationId": "list_memory_duplicates",
+        "parameters": [
+          {
+            "name": "force",
+            "in": "query",
+            "description": "Scans again though no entry changed; the last scan is reused when left out.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Clusters of near-duplicate active entries, found by trigram similarity of title and text; only the person reads them",
