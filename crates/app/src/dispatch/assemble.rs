@@ -226,6 +226,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         accounts: accounts.clone(),
         dispatch: deps.dispatch.clone(),
         runs: deps.runs.clone(),
+        templates: deps.team_templates.clone(),
         prompts: deps.prompts.clone(),
         git: deps.merge_git.clone(),
         clock: deps.clock.clone(),

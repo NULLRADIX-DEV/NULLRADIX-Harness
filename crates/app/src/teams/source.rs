@@ -3,6 +3,7 @@
 use async_trait::async_trait;
 use nullradix_domain::team::default_template;
 use nullradix_domain::{Id, Project, TeamTemplate};
+use uuid::Uuid;
 
 use crate::AppError;
 
@@ -12,6 +13,14 @@ pub trait TeamTemplateSource: Send + Sync {
     async fn templates(&self, project: Id<Project>) -> Result<Vec<TeamTemplate>, AppError>;
     /// Whether tickets of the project get a team without asking for one.
     async fn by_default(&self, project: Id<Project>) -> Result<bool, AppError>;
+    /// The stored template the snapshot was taken from, when there is one that still matches.
+    async fn template_id(
+        &self,
+        _project: Id<Project>,
+        _template: &TeamTemplate,
+    ) -> Result<Option<Uuid>, AppError> {
+        Ok(None)
+    }
 }
 
 /// Whether a team starts without a `team:` label; the label itself always starts one.

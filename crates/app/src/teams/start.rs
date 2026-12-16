@@ -13,6 +13,7 @@ use super::channel::TeamChannel;
 use super::records::TeamRecord;
 use super::repository::TeamRepository;
 use super::snapshot::{template_json, template_of};
+use super::source::TeamTemplateSource;
 use super::writes::{NewMember, NewTeam, Seating};
 use crate::dispatch::accounts::{AccountPick, AccountPicker, AccountRequest, Chosen, PickMode};
 use crate::dispatch::merge_git::MergeGit;
@@ -67,6 +68,7 @@ pub struct TeamParts {
     pub accounts: Arc<AccountPicker>,
     pub dispatch: Arc<DispatchRuns>,
     pub runs: Arc<RunService>,
+    pub templates: Arc<dyn TeamTemplateSource>,
     pub prompts: Arc<DispatcherPromptService>,
     pub git: Arc<dyn MergeGit>,
     pub clock: Arc<dyn Clock>,
@@ -127,10 +129,20 @@ impl TeamService {
             },
         };
         let tip = self.parts.git.branch_tip(&request.root, &branch).await?;
+        // the snapshot is what counts; a template that cannot be found leaves the id empty
+        let template_id = self
+            .parts
+            .templates
+            .template_id(record.project, &request.template)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(error = %error.message(), "the stored template of a team was not looked up");
+                None
+            });
         let new = NewTeam {
             id: self.parts.ids.next::<Team>(),
             ticket: record.id,
-            template_id: None,
+            template_id,
             template: template_json(&request.template),
             origin: request.origin,
             max_rounds: request.template.max_rounds,

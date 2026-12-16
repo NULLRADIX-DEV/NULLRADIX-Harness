@@ -1164,6 +1164,7 @@ impl nullradix_app::teams::TeamTemplateSource for Templates {
 
 struct Fixture {
     templates: Arc<Templates>,
+    catalog: Arc<nullradix_app::teams::TeamCatalog>,
     rules: Arc<Rules>,
     notices: Arc<Notices>,
     hook: Arc<Hooked>,
@@ -1204,6 +1205,15 @@ async fn fixture() -> Fixture {
 
 /// A fixture whose estimates and by-default switch may start teams, or not.
 async fn fixture_with(automatic: bool) -> Fixture {
+    fixture_from(automatic, false).await
+}
+
+/// A fixture whose teams read the templates and the switch from the stored catalog.
+async fn fixture_stored() -> Fixture {
+    fixture_from(true, true).await
+}
+
+async fn fixture_from(automatic: bool, stored: bool) -> Fixture {
     let store = Arc::new(Store::in_memory().await.unwrap());
     let signal = ChangeSignal::new();
     let clock = Arc::new(FakeClock(
@@ -1410,6 +1420,18 @@ async fn fixture_with(automatic: bool) -> Fixture {
         calls: AtomicUsize::new(0),
     });
     let templates = Arc::new(Templates::new());
+    let catalog = Arc::new(nullradix_app::teams::TeamCatalog::new(
+        store.clone(),
+        store.clone(),
+        clock.clone(),
+        Arc::new(UuidV7Generator),
+        signal.clone(),
+    ));
+    let source: Arc<dyn nullradix_app::teams::TeamTemplateSource> = if stored {
+        catalog.clone()
+    } else {
+        templates.clone()
+    };
     let dispatcher = assemble(DispatcherDeps {
         config: config.clone(),
         states: store.clone(),
@@ -1456,11 +1478,12 @@ async fn fixture_with(automatic: bool) -> Fixture {
             Arc::new(UuidV7Generator),
             signal.clone(),
         )),
-        team_templates: templates.clone(),
+        team_templates: source,
         team_policy: nullradix_app::teams::TeamStartPolicy { automatic },
     });
     Fixture {
         templates,
+        catalog,
         rules,
         notices,
         hook,
@@ -14403,4 +14426,100 @@ async fn a_ticket_that_changes_while_its_team_starts_stops_the_team() {
     assert!(f.comments.list(&key).await.unwrap().iter().all(|line| {
         line.comment.record().system_marker != Some(nullradix_domain::SystemMarker::Start)
     }));
+}
+
+/// A template named `name` with an orchestrator, `builders` builders and one reviewer.
+fn pair_template(name: &str, builders: usize) -> nullradix_domain::TeamTemplate {
+    let mut template = nullradix_domain::team::default_template();
+    name.clone_into(&mut template.name);
+    let mut kept = 0;
+    template.members.retain(|member| match member.role {
+        nullradix_domain::TeamRole::Builder => {
+            kept += 1;
+            kept <= builders
+        }
+        nullradix_domain::TeamRole::Reviewer => member.slot == 0,
+        nullradix_domain::TeamRole::Orchestrator => true,
+    });
+    template
+}
+
+#[tokio::test]
+async fn a_project_template_named_by_the_label_starts_a_team_with_its_snapshot() {
+    use nullradix_app::teams::snapshot::template_of;
+    use nullradix_domain::TeamRole;
+    let f = fixture_stored().await;
+    f.enable().await;
+    let key = f.ready("Pair", &["auto", "team:pair"]).await;
+    let project = f.record(&key).await.project;
+    let stored = f
+        .catalog
+        .create(Some(project), pair_template("pair", 1), false)
+        .await
+        .unwrap();
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [key.clone()], "{report:?}");
+    let team = f.team_of(&key).await.unwrap();
+    let snapshot = template_of(&team.template).unwrap();
+    assert_eq!(snapshot.name, "pair");
+    assert_eq!(snapshot.members_of(TeamRole::Builder).len(), 1);
+    assert_eq!(team.template_id, Some(stored.id.as_uuid()));
+    // a template deleted meanwhile leaves the team and its snapshot as they are
+    f.catalog
+        .delete(stored.id, stored.version.value())
+        .await
+        .unwrap();
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    let again = f.team_of(&key).await.unwrap();
+    assert_eq!(template_of(&again.template).unwrap().name, "pair");
+}
+
+#[tokio::test]
+async fn a_name_without_a_stored_template_keeps_the_ticket_back() {
+    let f = fixture_stored().await;
+    f.enable().await;
+    let key = f.ready("Named", &["auto", "team:nobody"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.started.is_empty(), "{report:?}");
+    let status = f.dispatcher.service.status(None).await.unwrap();
+    let row = status.tickets.iter().find(|row| row.key == key).unwrap();
+    assert!(row.reason.contains("nobody"), "{}", row.reason);
+}
+
+#[tokio::test]
+async fn the_stored_by_default_switch_starts_teams_and_a_project_row_overrides_it() {
+    let f = fixture_stored().await;
+    f.enable().await;
+    f.configure(|config| config.wip = 2).await;
+    let global = f.catalog.settings(None).await.unwrap();
+    f.catalog
+        .put_settings(
+            None,
+            Some(true),
+            global.version.map_or(0, nullradix_domain::Version::value),
+        )
+        .await
+        .unwrap();
+    let first = f.ready("Plain", &["auto"]).await;
+    assert_eq!(f.dispatcher.pass.run().await.started, [first.clone()]);
+    assert!(f.team_of(&first).await.is_some());
+    // the project says no: the next ticket is a single run
+    let project = f.record(&first).await.project;
+    f.catalog
+        .put_settings(Some(project), Some(false), 0)
+        .await
+        .unwrap();
+    let second = f.ready("Single", &["auto"]).await;
+    assert_eq!(f.dispatcher.pass.run().await.started, [second.clone()]);
+    assert!(f.team_of(&second).await.is_none());
+    // team:single and a named template still win over the switch
+    f.catalog
+        .put_settings(Some(project), None, 1)
+        .await
+        .unwrap();
+    f.configure(|config| config.wip = 3).await;
+    let third = f.ready("Alone", &["auto", "team:single"]).await;
+    assert_eq!(f.dispatcher.pass.run().await.started, [third.clone()]);
+    assert!(f.team_of(&third).await.is_none());
 }

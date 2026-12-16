@@ -1888,6 +1888,13 @@ pub(crate) mod tests {
             signal.clone(),
         ));
         let cli = Arc::new(crate::agents::fake::Probe::default());
+        let team_catalog = Arc::new(TeamCatalog::new(
+            store.clone(),
+            store.clone(),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        ));
         let assembled = nullradix_app::dispatch::assemble::assemble(
             nullradix_app::dispatch::assemble::DispatcherDeps {
                 config: dispatcher_config.clone(),
@@ -1935,7 +1942,7 @@ pub(crate) mod tests {
                     Arc::new(UuidV7Generator),
                     signal.clone(),
                 )),
-                team_templates: Arc::new(nullradix_app::teams::CodeTemplates),
+                team_templates: team_catalog.clone(),
                 // T9 turns automatic team starts on
                 team_policy: nullradix_app::teams::TeamStartPolicy::default(),
             },
@@ -2075,13 +2082,7 @@ pub(crate) mod tests {
                 Arc::new(SystemClock),
                 signal.clone(),
             )),
-            team_templates: Arc::new(TeamCatalog::new(
-                store.clone(),
-                store.clone(),
-                Arc::new(SystemClock),
-                Arc::new(UuidV7Generator),
-                signal.clone(),
-            )),
+            team_templates: team_catalog.clone(),
             memory,
             memory_sources,
             memory_backup,
