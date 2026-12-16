@@ -1683,7 +1683,8 @@ async fn apply(
             .await?
             .ok_or_else(|| boards::not_found(board))?;
         let source = source_board(write, old.board).await?;
-        after.board = old
+        // `after` has lost the link already when this patch clears it
+        after.board = after
             .on_board(&source, &target)
             .map_err(|error| board_move_error(&error))?
             .board;

@@ -72,6 +72,22 @@ pub struct CreatedBranch {
 }
 
 #[must_use]
+pub fn board_has_started_tickets(board: &str, started: usize) -> AppError {
+    let (count, them) = if started == 1 {
+        ("1 started ticket".to_owned(), "it")
+    } else {
+        (format!("{started} started tickets"), "them")
+    };
+    AppError::conflict(
+        "board-has-started-tickets",
+        format!(
+            "board {board} has {count}; merging {them} or clearing {} branch link releases {them}",
+            if started == 1 { "its" } else { "their" },
+        ),
+    )
+}
+
+#[must_use]
 pub fn branch_name_empty() -> AppError {
     AppError::invalid("branch-name-empty", "the branch name is empty")
 }
@@ -320,6 +336,9 @@ impl BoardService {
             .checkout(runner, path)
             .await
             .map_err(|error| refusal_on(error, "path"))?;
+        if current.board.repository() != Some(repository.id()) {
+            self.refuse_started(&current).await?;
+        }
         let name = repository.name().as_str().to_owned();
         let pointed = self
             .point(current, Some(repository.id()), Some(name), expected)
@@ -377,7 +396,28 @@ impl BoardService {
         if current.board.version() != expected {
             return Err(AppError::version_conflict("board", id));
         }
+        if current.board.repository().is_some() {
+            self.refuse_started(&current).await?;
+        }
         self.point(current, None, None, expected).await
+    }
+
+    /// Refuses while tickets of the board have a branch link; they belong to its repository.
+    async fn refuse_started(&self, current: &BoardSummary) -> Result<(), AppError> {
+        let mut read = self.tickets.begin().await?;
+        let tickets = read.board_tickets(current.board.id()).await?;
+        drop(read);
+        let started = tickets
+            .iter()
+            .filter(|ticket| ticket.record().branch.is_some())
+            .count();
+        if started == 0 {
+            return Ok(());
+        }
+        Err(board_has_started_tickets(
+            current.board.name().as_str(),
+            started,
+        ))
     }
 
     async fn point(
