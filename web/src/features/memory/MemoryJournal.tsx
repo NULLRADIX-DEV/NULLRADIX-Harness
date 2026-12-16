@@ -1,12 +1,16 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import { Alert } from '../../shared/ui/Alert';
+import { Button } from '../../shared/ui/Button';
 import { EmptyState } from '../../shared/ui/EmptyState';
 import { Skeleton, SkeletonGroup } from '../../shared/ui/Skeleton';
 import { NO_FILTER } from './filter';
 import { memoryProblem } from './messages';
 import { memoryListQuery, type MemorySummary } from './queries';
 import { sourceLabel } from './row';
+
+// Days one page holds; further pages load on request.
+export const JOURNAL_PAGE = 60;
 
 // The day log of a project: one row a day, newest first; a day opens in the detail beside it.
 export function MemoryJournal({
@@ -18,12 +22,9 @@ export function MemoryJournal({
   selectedId: string | null;
   onOpen: (id: string) => void;
 }) {
-  const list = useInfiniteQuery(memoryListQuery({ ...NO_FILTER, kind: 'journal', project }));
-  const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = list;
-  const pages = list.data?.pages.length ?? 0;
-  useEffect(() => {
-    if (hasNextPage && !isFetching && !isFetchNextPageError) void fetchNextPage();
-  }, [hasNextPage, isFetching, isFetchNextPageError, pages, fetchNextPage]);
+  const list = useInfiniteQuery(
+    memoryListQuery({ ...NO_FILTER, kind: 'journal', project }, JOURNAL_PAGE),
+  );
   // a day is titled by its date, so the titles sort as the days do
   const days = useMemo(() => {
     const seen = new Set<string>();
@@ -65,29 +66,53 @@ export function MemoryJournal({
   }
   const tabStop = days.some((day) => day.id === selectedId) ? selectedId : days[0]?.id;
   return (
-    <ul className="mem-rows" aria-label={`Journal of ${project}`}>
-      {days.map((day) => (
-        <li key={day.id}>
-          <button
-            type="button"
-            data-memory-id={day.id}
-            tabIndex={day.id === tabStop ? 0 : -1}
-            className={day.id === selectedId ? 'mem-row-button on' : 'mem-row-button'}
-            aria-current={day.id === selectedId ? 'true' : undefined}
-            onClick={() => {
-              onOpen(day.id);
-            }}
-          >
-            <span className="mem-row-text" title={day.summary}>
-              <span className="mem-row-main">{day.title}</span>{' '}
-              <span className="mem-row-muted">{day.summary}</span>
-            </span>
-            <span className="mem-row-side">
-              <span className="mem-row-source">{sourceLabel(day)}</span>
-            </span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="mem-rows" aria-label={`Journal of ${project}`}>
+        {days.map((day) => (
+          <li key={day.id}>
+            <button
+              type="button"
+              data-memory-id={day.id}
+              tabIndex={day.id === tabStop ? 0 : -1}
+              className={day.id === selectedId ? 'mem-row-button on' : 'mem-row-button'}
+              aria-current={day.id === selectedId ? 'true' : undefined}
+              onClick={() => {
+                onOpen(day.id);
+              }}
+            >
+              <span className="mem-row-text" title={day.summary}>
+                <span className="mem-row-main">{day.title}</span>{' '}
+                <span className="mem-row-muted">{day.summary}</span>
+              </span>
+              <span className="mem-row-side">
+                <span className="mem-row-source">{sourceLabel(day)}</span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {list.isFetchNextPageError && (
+        <Alert
+          tone="danger"
+          title={
+            memoryProblem(list.error, 'Could not load more days.') ?? 'Could not load more days.'
+          }
+          onRetry={() => {
+            void list.fetchNextPage();
+          }}
+        />
+      )}
+      {list.hasNextPage && !list.isFetchNextPageError && (
+        <Button
+          type="button"
+          disabled={list.isFetchingNextPage}
+          onClick={() => {
+            void list.fetchNextPage();
+          }}
+        >
+          {list.isFetchingNextPage ? 'Loading...' : 'Load more'}
+        </Button>
+      )}
+    </>
   );
 }

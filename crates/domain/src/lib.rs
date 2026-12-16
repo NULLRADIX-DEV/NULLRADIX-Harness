@@ -221,8 +221,8 @@ pub use memory::{
     MEMORY_WHY_MAX, MemoryChanges, MemoryContext, MemoryDraft, MemoryEntry, MemoryError,
     MemoryKind, MemoryOrigin, MemoryQuery, MemoryRecord, MemoryScope, MemoryState, PartForm,
     STATE_REVIEW_DAYS, STATE_TAGS, SectionEntry, SectionLimit, Validity, claude_code_writer,
-    estimate_tokens, memory_body, memory_context, memory_denied_tools, memory_note, memory_section,
-    memory_tags, memory_title, memory_tools, memory_writer,
+    estimate_tokens, memory_body, memory_context, memory_context_beyond, memory_denied_tools,
+    memory_note, memory_section, memory_tags, memory_title, memory_tools, memory_writer,
 };
 pub use memory_code_links::{
     CODE_LINKS_MAX, CodeLink, CodeLinkId, CodeLinkTarget, LinkCheck, NewCodeLink,

@@ -8,8 +8,8 @@ use nullradix_domain::{
     MemoryChanges, MemoryContext, MemoryDetails, MemoryDraft, MemoryEntry, MemoryError, MemoryKind,
     MemoryOrigin, MemoryQuery, MemoryScope, MemorySource, MemoryState, NewCodeLink, OriginRef,
     Project, Repository, Revision, SectionEntry, SectionLimit, Timestamp, Validity, Version,
-    memory_body, memory_context, memory_description, memory_how_to_apply, memory_note, memory_tags,
-    memory_title, memory_why,
+    memory_body, memory_context_beyond, memory_description, memory_how_to_apply, memory_note,
+    memory_tags, memory_title, memory_why,
 };
 use uuid::Uuid;
 
@@ -366,6 +366,13 @@ pub trait MemoryRepository: Send + Sync {
         board: Option<Id<Board>>,
         now: Timestamp,
     ) -> Result<Vec<MemoryView>, AppError>;
+    /// Entries `prompt_entries` leaves out because its cap on index lines is reached.
+    async fn prompt_unlisted(
+        &self,
+        project: Option<Id<Project>>,
+        board: Option<Id<Board>>,
+        now: Timestamp,
+    ) -> Result<usize, AppError>;
     /// Tokens the project lets the full entries of its context take; none when it sets none.
     async fn context_budget(&self, project: Id<Project>) -> Result<Option<usize>, AppError>;
     /// Sets the budget of the project, or clears it with none; the change when it differs.
@@ -1285,6 +1292,7 @@ impl MemoryService {
         let now = self.clock.now();
         let budget = self.budget_of(project).await?;
         let views = self.repository.prompt_entries(project, board, now).await?;
+        let unlisted = self.repository.prompt_unlisted(project, board, now).await?;
         let labels = views
             .iter()
             .map(|view| {
@@ -1300,7 +1308,9 @@ impl MemoryService {
                 scope,
             })
             .collect();
-        Ok(memory_context(&entries, now, limit, budget))
+        Ok(memory_context_beyond(
+            &entries, now, limit, budget, unlisted,
+        ))
     }
 }
 
@@ -1621,6 +1631,15 @@ mod tests {
                     project_key: Some(String::from("ARC")),
                 })
                 .collect())
+        }
+
+        async fn prompt_unlisted(
+            &self,
+            _project: Option<Id<Project>>,
+            _board: Option<Id<Board>>,
+            _now: Timestamp,
+        ) -> Result<usize, AppError> {
+            Ok(0)
         }
 
         async fn source_files(

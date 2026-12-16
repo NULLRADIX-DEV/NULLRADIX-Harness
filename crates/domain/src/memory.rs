@@ -1147,6 +1147,18 @@ pub fn memory_context(
     limit: SectionLimit,
     budget: usize,
 ) -> MemoryContext {
+    memory_context_beyond(entries, now, limit, budget, 0)
+}
+
+/// Like `memory_context`, but `unlisted` more index entries exist than `entries` holds.
+#[must_use]
+pub fn memory_context_beyond(
+    entries: &[SectionEntry<'_>],
+    now: Timestamp,
+    limit: SectionLimit,
+    budget: usize,
+    unlisted: usize,
+) -> MemoryContext {
     let mut candidates: Vec<(&MemoryRecord, &str)> = entries
         .iter()
         .filter(|item| item.entry.record().kind.in_prompts() && item.entry.in_force(now))
@@ -1215,7 +1227,14 @@ pub fn memory_context(
             tokens: cost,
         });
     }
-    let left_out = append_lines(&mut text, &mut parts, &lines, limit, limit.size(tail));
+    let left_out = append_lines(
+        &mut text,
+        &mut parts,
+        &lines,
+        unlisted,
+        limit,
+        limit.size(tail),
+    );
     text.push_str(tail);
     MemoryContext {
         text: Some(text),
@@ -1229,6 +1248,7 @@ fn append_lines(
     text: &mut String,
     parts: &mut Vec<ContextPart>,
     lines: &[&MemoryRecord],
+    unlisted: usize,
     limit: SectionLimit,
     tail: usize,
 ) -> usize {
@@ -1260,7 +1280,7 @@ fn append_lines(
         });
         named += 1;
     }
-    let left_out = lines.len() - named;
+    let left_out = lines.len() - named + unlisted;
     if left_out > 0 {
         let _ = writeln!(
             text,
@@ -2179,6 +2199,24 @@ mod tests {
         assert_eq!(
             full(PartForm::Full) + full(PartForm::Line) + context.left_out,
             80
+        );
+    }
+
+    #[test]
+    fn entries_past_the_load_cap_count_in_the_left_out_line() {
+        let entries = [MemoryEntry::by_person(
+            id(1),
+            draft(MemoryKind::Knowledge, "Only", false),
+            at(1),
+        )];
+        let items = to_items(&entries);
+        let context = memory_context_beyond(&items, at(2), SectionLimit::PROMPT, BIG, 7);
+        assert_eq!(context.left_out, 7);
+        let text = context.text.unwrap();
+        assert!(text.contains("- and 7 more, find them"), "{text}");
+        assert_eq!(
+            memory_context(&items, at(2), SectionLimit::PROMPT, BIG).left_out,
+            0
         );
     }
 
