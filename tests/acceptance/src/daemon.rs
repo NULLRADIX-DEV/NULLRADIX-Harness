@@ -9,8 +9,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
+use nullradix_testkit::TestDir;
 use serde_json::Value;
-use tempfile::TempDir;
 use ureq::Agent;
 
 /// Generous for a loaded machine; the daemon is waited for, not guessed at.
@@ -137,7 +137,7 @@ pub(crate) struct Daemon {
     child: Child,
     pub(crate) address: SocketAddr,
     pub(crate) token: String,
-    pub(crate) home: TempDir,
+    pub(crate) home: TestDir,
     pub(crate) work: PathBuf,
     env: BTreeMap<String, String>,
     nullradix: PathBuf,
@@ -156,9 +156,7 @@ impl Daemon {
         env.entry(String::from("NULLRADIX_CODEX"))
             .or_insert_with(|| binaries.fake_claude.to_string_lossy().into_owned());
         let env = &env;
-        let home = tempfile::Builder::new()
-            .prefix("nullradix-acceptance")
-            .tempdir()?;
+        let home = nullradix_testkit::tempdir_with_prefix("nullradix-acceptance");
         let work = home.path().join("work");
         fs::create_dir_all(&work)?;
         let log = fs::File::create(home.path().join("daemon.stderr"))?;
