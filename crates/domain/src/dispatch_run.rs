@@ -24,10 +24,10 @@ impl RunKind {
         self.into()
     }
 
-    /// Research and plan runs get a fixed, read-mostly tool set.
+    /// Every kind but work and merge gets a fixed, read-mostly tool set.
     #[must_use]
     pub const fn is_restricted(self) -> bool {
-        matches!(self, Self::Research | Self::Plan)
+        !matches!(self, Self::Work | Self::Merge)
     }
 
     /// Research runs belong to a question, every other kind to a ticket.

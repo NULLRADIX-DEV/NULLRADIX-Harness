@@ -49,12 +49,10 @@ pub fn for_agent(prompt: String, agent: AgentKind, kind: RunKind) -> String {
     }
     let note = match kind {
         RunKind::Plan => format!("{CODEX_READ_ONLY}{CODEX_PLAN_SHAPE}"),
-        RunKind::Research => format!("{CODEX_READ_ONLY}{CODEX_RESEARCH_SHAPE}"),
-        RunKind::Work
-        | RunKind::Merge
-        | RunKind::Orchestrate
-        | RunKind::Review
-        | RunKind::Manage => {
+        RunKind::Research | RunKind::Orchestrate | RunKind::Review | RunKind::Manage => {
+            format!("{CODEX_READ_ONLY}{CODEX_RESEARCH_SHAPE}")
+        }
+        RunKind::Work | RunKind::Merge => {
             format!("{CODEX_WORK} {}", codex_rules::forbidden_note())
         }
     };

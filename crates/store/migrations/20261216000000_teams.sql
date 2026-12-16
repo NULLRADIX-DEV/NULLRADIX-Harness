@@ -91,7 +91,7 @@ CREATE TABLE teams (
     'splitting', 'building', 'integrating', 'checking', 'reviewing', 'waiting', 'held', 'blocked',
     'passed', 'stopped')),
   round            INTEGER NOT NULL DEFAULT 1 CHECK (round BETWEEN 1 AND 10),
-  max_rounds       INTEGER NOT NULL DEFAULT 3 CHECK (max_rounds BETWEEN 1 AND 5),
+  max_rounds       INTEGER NOT NULL DEFAULT 3 CHECK (max_rounds BETWEEN 1 AND 10),
   base_commit      TEXT CHECK (base_commit IS NULL OR length(base_commit) BETWEEN 1 AND 64),
   hold_reason      TEXT CHECK (hold_reason IS NULL OR length(hold_reason) <= 500),
   budget_cents     INTEGER CHECK (budget_cents IS NULL OR budget_cents > 0),

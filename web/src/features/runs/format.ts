@@ -56,6 +56,9 @@ export const KIND_TITLES: Readonly<Record<RunKind, string>> = {
   merge: 'Merge session',
   research: 'Research',
   plan: 'Planning',
+  orchestrate: 'Orchestrating',
+  review: 'Reviewing',
+  manage: 'Managing',
 };
 
 export interface RunOutcome {

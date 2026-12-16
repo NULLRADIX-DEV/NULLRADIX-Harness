@@ -30,6 +30,9 @@ const KIND_LABELS: Record<RunLine['kind'], string> = {
   merge: 'Merge',
   research: 'Research',
   plan: 'Planning',
+  orchestrate: 'Orchestrating',
+  review: 'Reviewing',
+  manage: 'Managing',
 };
 
 const PHASE_LABELS: Partial<Record<QueuedMerge['phase'], string>> = {

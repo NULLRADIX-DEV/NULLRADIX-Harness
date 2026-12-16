@@ -17,13 +17,13 @@ use nullradix_app::tickets::{NewTicket, TicketService, WriteOptions};
 use nullradix_app::{ChangeSignal, ErrorKind, SystemClock, UuidV7Generator};
 use nullradix_domain::{
     AgentKind, DispatchRun, DispatcherConfig, Id, MemberStep, MessageAuthor, MessageKind,
-    RoundVerdict, Run, RunKind, RunLabel, RunProfile, RunTrigger, Team, TeamMessage, TeamOrigin,
-    TeamPartState, TeamRole, TeamState, Ticket, Timestamp, Version,
+    RoundVerdict, Run, RunEnd, RunKind, RunLabel, RunOutcome, RunProfile, RunTrigger, Team,
+    TeamMessage, TeamOrigin, TeamPartState, TeamRole, TeamState, Ticket, Timestamp, Version,
 };
 use nullradix_store::Store;
 use nullradix_store::team_messages::NewTeamMessage;
 use nullradix_store::teams::{
-    NewMember, NewTeam, TeamInsertError, TeamPartRecord, TeamRecord, TeamRoundRecord,
+    MemberReport, NewMember, NewTeam, TeamInsertError, TeamPartRecord, TeamRecord, TeamRoundRecord,
 };
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -125,16 +125,27 @@ async fn migrated() -> SqlitePool {
 async fn old_runs_keep_every_column_index_and_referencing_row() {
     let old = old_store().await;
     let columns = "SELECT name FROM pragma_table_info('runs') ORDER BY cid";
+    let definitions = "SELECT cid || '|' || name || '|' || type || '|' || \"notnull\" || '|'
+                       || quote(dflt_value) || '|' || pk
+                       FROM pragma_table_info('runs') ORDER BY cid";
+    let references = "SELECT id || '|' || seq || '|' || \"table\" || '|' || \"from\" || '|'
+                      || quote(\"to\") || '|' || on_update || '|' || on_delete || '|' || match
+                      FROM pragma_foreign_key_list('runs') ORDER BY id, seq";
     let indexes = "SELECT name FROM sqlite_master
                    WHERE type = 'index' AND tbl_name = 'runs' AND sql IS NOT NULL ORDER BY name";
     let columns_before = names(&old, columns).await;
     let indexes_before = names(&old, indexes).await;
+    let definitions_before = names(&old, definitions).await;
+    let references_before = names(&old, references).await;
+    assert!(definitions_before.len() > 30 && references_before.len() >= 3);
     assert!(columns_before.contains(&String::from("fallback_from")));
     assert_eq!(indexes_before.len(), 6);
 
     let pool = migrated().await;
     assert_eq!(names(&pool, columns).await, columns_before);
     assert_eq!(names(&pool, indexes).await, indexes_before);
+    assert_eq!(names(&pool, definitions).await, definitions_before);
+    assert_eq!(names(&pool, references).await, references_before);
     let same: Vec<String> = columns_before
         .iter()
         .map(|column| format!("b.{column} IS r.{column}"))
@@ -180,13 +191,56 @@ async fn the_new_run_kinds_are_accepted_and_others_refused() {
     assert!(refused(&pool, sql).await);
 }
 
+#[tokio::test]
+async fn the_database_itself_refuses_a_second_active_team_and_too_many_rounds() {
+    let fixture = fixture().await;
+    let ticket = fixture.ticket("Build teams").await;
+    let team = fixture.team(ticket, 1).await.unwrap();
+    // a second connection to the same file writes without the store's own checks
+    let options = SqliteConnectOptions::new()
+        .filename(fixture.dir.path().join("nullradix.db"))
+        .foreign_keys(true);
+    let pool = &SqlitePool::connect_with(options).await.unwrap();
+    let insert = |n: u8, state: &str, max_rounds: u8| {
+        let ticket = ticket.as_uuid();
+        let state = state.to_owned();
+        async move {
+            sqlx::query(
+                "INSERT INTO teams (id, ticket_id, template, origin, state, max_rounds,
+                                    created_at, updated_at)
+                 VALUES (?, ?, '{}', 'person', ?, ?, 1, 1)",
+            )
+            .bind(Uuid::from_u128(u128::from(n)))
+            .bind(ticket)
+            .bind(state)
+            .bind(i64::from(max_rounds))
+            .execute(pool)
+            .await
+        }
+    };
+    // the index refuses it although insert_team's own check is bypassed
+    assert!(insert(2, "building", 3).await.is_err());
+    assert!(insert(3, "splitting", 3).await.is_err());
+    // over teams are no hindrance
+    insert(4, "passed", 3).await.unwrap();
+    assert_eq!(
+        fixture.store.active_team(ticket).await.unwrap().unwrap().id,
+        team.id
+    );
+    // a person may grant rounds up to ten, but no more
+    fixture.finish(&team, TeamState::Stopped).await;
+    insert(5, "waiting", 10).await.unwrap();
+    assert!(insert(6, "stopped", 11).await.is_err());
+    assert!(insert(7, "stopped", 0).await.is_err());
+}
+
 struct Fixture {
     store: Arc<Store>,
     tickets: TicketService,
     project: nullradix_domain::Project,
     board: Id<nullradix_domain::Board>,
     person: nullradix_domain::Actor,
-    _dir: nullradix_testkit::TestDir,
+    dir: nullradix_testkit::TestDir,
 }
 
 async fn fixture() -> Fixture {
@@ -223,7 +277,7 @@ async fn fixture() -> Fixture {
         project,
         board,
         person,
-        _dir: dir,
+        dir,
     }
 }
 
@@ -441,7 +495,7 @@ async fn a_stale_version_write_fails_and_a_missing_row_gives_none() {
             .is_none()
     );
 
-    store.insert_parts(&[part(team.id, 1, 0)]).await.unwrap();
+    assert_eq!(store.insert_parts(&[part(team.id, 1, 0)]).await.unwrap(), 1);
     let mut first = store.parts(team.id, 1).await.unwrap().remove(0);
     first.state = TeamPartState::Building;
     first.branch = Some(String::from("team/ARC-1/1"));
@@ -467,7 +521,7 @@ async fn parts_take_positions_0_to_8_by_round() {
         .rev()
         .map(|position| part(team.id, 1, position))
         .collect();
-    store.insert_parts(&nine).await.unwrap();
+    assert_eq!(store.insert_parts(&nine).await.unwrap(), 9);
     let positions: Vec<u32> = store
         .parts(team.id, 1)
         .await
@@ -482,16 +536,27 @@ async fn parts_take_positions_0_to_8_by_round() {
     );
     assert!(store.parts(team.id, 2).await.unwrap().is_empty());
 
+    // a repeated split fails nothing, keeps the stored part and reports no new part
+    let mut again = part(team.id, 1, 0);
+    again.title = String::from("changed");
+    let mixed = [again, part(team.id, 2, 0)];
+    assert_eq!(store.insert_parts(&mixed).await.unwrap(), 1);
+    assert_eq!(store.insert_parts(&nine).await.unwrap(), 0);
+    assert_eq!(store.parts(team.id, 1).await.unwrap()[0].title, "part 0");
+    assert_eq!(store.parts(team.id, 1).await.unwrap().len(), 9);
+    assert_eq!(store.parts(team.id, 2).await.unwrap().len(), 1);
+
     // the tenth part takes none of the inserts of the batch with it
-    let batch = [part(team.id, 2, 0), part(team.id, 2, 9)];
+    let batch = [part(team.id, 3, 0), part(team.id, 3, 9)];
     assert!(store.insert_parts(&batch).await.is_err());
-    assert!(store.parts(team.id, 2).await.unwrap().is_empty());
-    let mut long = part(team.id, 2, 0);
+    assert!(store.parts(team.id, 3).await.unwrap().is_empty());
+    let mut long = part(team.id, 3, 0);
     long.brief = "x".repeat(8001);
     assert!(store.insert_parts(&[long]).await.is_err());
-    let mut untitled = part(team.id, 2, 0);
+    let mut untitled = part(team.id, 3, 0);
     untitled.title = String::new();
     assert!(store.insert_parts(&[untitled]).await.is_err());
+    assert!(store.parts(team.id, 3).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -545,18 +610,15 @@ async fn a_report_after_the_member_settled_updates_nothing() {
         .unwrap();
 
     let at = Timestamp::from_millis(40);
-    assert!(
-        store
-            .report_member(reviewer.id(), r#"{"verdict":"pass"}"#, at)
-            .await
-            .unwrap()
+    let report = |json: &'static str, at: Timestamp| store.report_member(reviewer.id(), json, at);
+    assert_eq!(
+        report(r#"{"verdict":"pass"}"#, at).await.unwrap(),
+        MemberReport::Recorded
     );
     // an open member may report again
-    assert!(
-        store
-            .report_member(reviewer.id(), r#"{"verdict":"changes"}"#, at)
-            .await
-            .unwrap()
+    assert_eq!(
+        report(r#"{"verdict":"changes"}"#, at).await.unwrap(),
+        MemberReport::Recorded
     );
     assert!(
         store
@@ -570,22 +632,97 @@ async fn a_report_after_the_member_settled_updates_nothing() {
             .await
             .unwrap()
     );
-    assert!(
-        !store
-            .report_member(
-                reviewer.id(),
-                r#"{"verdict":"pass"}"#,
-                Timestamp::from_millis(70)
-            )
+    assert_eq!(
+        report(r#"{"verdict":"pass"}"#, Timestamp::from_millis(70))
             .await
-            .unwrap()
+            .unwrap(),
+        MemberReport::Settled
     );
     let row = store.member(reviewer.id()).await.unwrap().unwrap();
     assert_eq!(row.report.as_deref(), Some(r#"{"verdict":"changes"}"#));
     assert_eq!(row.reported_at, Some(at));
     assert_eq!(row.settled_at, Some(Timestamp::from_millis(50)));
     let unknown = Id::from_uuid(Uuid::from_u128(5));
-    assert!(!store.report_member(unknown, "{}", at).await.unwrap());
+    assert_eq!(
+        store.report_member(unknown, "{}", at).await.unwrap(),
+        MemberReport::NotMember
+    );
+}
+
+#[tokio::test]
+async fn running_members_are_those_of_the_team_round_and_role_whose_run_is_not_over() {
+    let fixture = fixture().await;
+    let ticket = fixture.ticket("Build teams").await;
+    let team = fixture.team(ticket, 1).await.unwrap();
+    let store = &fixture.store;
+    with_config(store).await;
+    let running_of = |round: u32, role: TeamRole| {
+        let store = store.clone();
+        let team = team.id;
+        async move {
+            store
+                .running_members(team, round, role)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|member| member.run)
+                .collect::<Vec<_>>()
+        }
+    };
+
+    let waiting = run(1, RunKind::Review);
+    let working = run(2, RunKind::Review);
+    let done = run(3, RunKind::Review);
+    let later = run(4, RunKind::Review);
+    let builder = run(5, RunKind::Work);
+    for (run, role, round) in [
+        (&waiting, TeamRole::Reviewer, 1),
+        (&working, TeamRole::Reviewer, 1),
+        (&done, TeamRole::Reviewer, 1),
+        (&later, TeamRole::Reviewer, 2),
+        (&builder, TeamRole::Builder, 1),
+    ] {
+        let new = NewMember {
+            role,
+            round,
+            ..member(team.id)
+        };
+        store.insert_member_run(run, &new).await.unwrap();
+    }
+    // a run that has not started yet is already counted as running
+    assert_eq!(
+        running_of(1, TeamRole::Reviewer).await,
+        vec![waiting.id(), working.id(), done.id()]
+    );
+
+    let started = |run: &Run| run.started(7, Timestamp::from_millis(20)).unwrap();
+    let working_now = started(&working);
+    store.update(&working_now, working.version()).await.unwrap();
+    let done_now = started(&done);
+    store.update(&done_now, done.version()).await.unwrap();
+    let end = RunEnd {
+        exit_code: Some(0),
+        error: None,
+    };
+    let over = done_now
+        .finished(RunOutcome::Succeeded, end, Timestamp::from_millis(30))
+        .unwrap();
+    store.update(&over, done_now.version()).await.unwrap();
+
+    // the finished reviewer drops out, the running ones stay in start order
+    assert_eq!(
+        running_of(1, TeamRole::Reviewer).await,
+        vec![waiting.id(), working.id()]
+    );
+    assert_eq!(running_of(2, TeamRole::Reviewer).await, vec![later.id()]);
+    assert_eq!(running_of(1, TeamRole::Builder).await, vec![builder.id()]);
+    assert!(running_of(1, TeamRole::Orchestrator).await.is_empty());
+    let other = Id::from_uuid(Uuid::from_u128(66));
+    let none = store
+        .running_members(other, 1, TeamRole::Reviewer)
+        .await
+        .unwrap();
+    assert!(none.is_empty());
 }
 
 #[tokio::test]
@@ -641,7 +778,7 @@ fn message(n: u128, ticket: Id<Ticket>, body: &str) -> NewTeamMessage {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn message_numbers_increase_and_stay_unique_under_concurrent_appends() {
+async fn concurrent_appends_through_one_store_get_consecutive_numbers_per_ticket() {
     let fixture = fixture().await;
     let ticket = fixture.ticket("Build teams").await;
     let other = fixture.ticket("Another").await;

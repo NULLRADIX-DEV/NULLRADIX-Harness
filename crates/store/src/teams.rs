@@ -117,6 +117,16 @@ pub struct TeamRoundRecord {
     pub verdict: Option<RoundVerdict>,
 }
 
+/// What became of a report to a member row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberReport {
+    Recorded,
+    /// The member is settled, so its report stays as it was.
+    Settled,
+    /// The run belongs to no team.
+    NotMember,
+}
+
 pub(crate) fn corrupt(what: &str) -> StoreError {
     StoreError::Corrupt(format!("invalid team {what}"))
 }
@@ -469,9 +479,10 @@ impl Store {
         Ok(Some(row.into_team()?))
     }
 
-    /// Inserts the parts of a round together.
-    pub async fn insert_parts(&self, parts: &[TeamPartRecord]) -> Result<(), AppError> {
+    /// Inserts the parts of a round together; an existing part counts as given. Returns new ones.
+    pub async fn insert_parts(&self, parts: &[TeamPartRecord]) -> Result<u32, AppError> {
         let mut tx = self.begin().await?;
+        let mut added = 0_u64;
         for part in parts {
             let team = part.team.as_uuid();
             let round = i64::from(part.round);
@@ -481,10 +492,11 @@ impl Store {
             let state = part.state.as_str();
             let attempts = i64::from(part.attempts);
             let version = part.version.value();
-            sqlx::query!(
+            let written = sqlx::query!(
                 "INSERT INTO team_parts (team_id, round, position, title, brief, touches, state,
                                          branch, tip, attempts, version)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT (team_id, round, position) DO NOTHING",
                 team,
                 round,
                 position,
@@ -500,9 +512,10 @@ impl Store {
             .execute(&mut *tx)
             .await
             .map_err(database)?;
+            added += written.rows_affected();
         }
         tx.commit().await.map_err(database)?;
-        Ok(())
+        Ok(u32::try_from(added).unwrap_or(u32::MAX))
     }
 
     /// The parts of a round by position.
@@ -638,13 +651,44 @@ impl Store {
         Ok(row.map(MemberRow::into_member).transpose()?)
     }
 
-    /// Stores the report of a member that is not settled; whether a row changed.
+    /// The members of a team and round with `role` whose run is still starting or running.
+    pub async fn running_members(
+        &self,
+        team: Id<Team>,
+        round: u32,
+        role: TeamRole,
+    ) -> Result<Vec<TeamMemberRecord>, AppError> {
+        let team = team.as_uuid();
+        let round = i64::from(round);
+        let role = role.as_str();
+        let rows = sqlx::query_as!(
+            MemberRow,
+            r#"SELECT m.run_id AS "run_id: Uuid", m.team_id AS "team_id: Uuid", m.role, m.slot,
+                      m.part, m.round, m.step, m.report, m.reported_at, m.settled_at
+               FROM team_members m JOIN runs r ON r.id = m.run_id
+               WHERE m.team_id = ? AND m.round = ? AND m.role = ?
+                 AND r.status IN ('starting', 'running')
+               ORDER BY m.rowid"#,
+            team,
+            round,
+            role,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        Ok(rows
+            .into_iter()
+            .map(MemberRow::into_member)
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Stores the report of a member that is not settled; says why nothing was stored.
     pub async fn report_member(
         &self,
         run: Id<Run>,
         report: &str,
         at: Timestamp,
-    ) -> Result<bool, AppError> {
+    ) -> Result<MemberReport, AppError> {
         let run = run.as_uuid();
         let at = at.as_millis();
         let mut tx = self.begin().await?;
@@ -658,8 +702,21 @@ impl Store {
         .execute(&mut *tx)
         .await
         .map_err(database)?;
+        let result = if written.rows_affected() > 0 {
+            MemberReport::Recorded
+        } else {
+            let exists = sqlx::query_scalar!("SELECT 1 FROM team_members WHERE run_id = ?", run)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(database)?;
+            if exists.is_some() {
+                MemberReport::Settled
+            } else {
+                MemberReport::NotMember
+            }
+        };
         tx.commit().await.map_err(database)?;
-        Ok(written.rows_affected() > 0)
+        Ok(result)
     }
 
     /// Settles a member run; whether it was not settled before.
