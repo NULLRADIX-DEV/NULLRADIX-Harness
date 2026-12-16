@@ -1,9 +1,11 @@
 use super::config::DispatcherConfig;
+use super::prompt_check::unknown_role_placeholders;
 use super::prompt_defaults::{
     ACCEPTANCE_RULE, LINK_RULE, OUTCOMES, OUTCOMES_AUTOPILOT, TOOL_RULE, default_template,
+    role_placeholders, role_template,
 };
 use super::prompt_template::{PromptValues, UnknownPlaceholders, render_template};
-use super::values::PromptKind;
+use super::values::{PromptKind, RolePrompt};
 
 /// A decided question of the ticket the next run must know.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -256,8 +258,31 @@ pub fn render_prompt(
     render_template(default_template(run.kind()), &all)
 }
 
+/// Renders the instruction of a team role; a placeholder the role lacks refuses the template.
+pub fn render_role_prompt(
+    role: RolePrompt,
+    template: Option<&str>,
+    given: &PromptValues,
+) -> Result<String, UnknownPlaceholders> {
+    let template = template.unwrap_or_else(|| role_template(role));
+    let unknown = unknown_role_placeholders(role, template);
+    if !unknown.is_empty() {
+        return Err(UnknownPlaceholders(unknown));
+    }
+    let all: PromptValues = role_placeholders(role)
+        .iter()
+        .map(|known| {
+            let value = given.get(known.name).cloned().unwrap_or_default();
+            (known.name.to_owned(), value)
+        })
+        .collect();
+    render_template(template, &all)
+}
+
 #[cfg(test)]
 mod tests {
+    use strum::IntoEnumIterator;
+
     use super::*;
     use crate::WorktreeSetupStep;
 
@@ -442,5 +467,127 @@ mod tests {
             let text = render_prompt(&run, &config, None).unwrap();
             assert!(!text.contains("{{"), "{:?}", run.kind());
         }
+    }
+
+    fn role_values(pairs: &[(&str, &str)]) -> PromptValues {
+        values(pairs)
+    }
+
+    #[test]
+    fn a_role_prompt_fills_its_variables_and_drops_empty_blocks() {
+        let given = role_values(&[
+            ("ticketId", "ARC-9"),
+            ("title", "Discounts"),
+            ("branch", "ticket/ARC-0009-discounts"),
+            ("round", "2"),
+            ("maxRounds", "3"),
+            ("focus", "Look for logic errors."),
+            ("diffBase", "abc123"),
+            ("findings", "- must: src/price.ts:3 wrong rounding"),
+        ]);
+        let text = render_role_prompt(RolePrompt::Review, None, &given).unwrap();
+        assert!(
+            text.contains("ticket ARC-9 (\"Discounts\"), round 2 of 3"),
+            "{text}"
+        );
+        assert!(text.contains("git diff abc123..HEAD"), "{text}");
+        assert!(
+            text.contains("- must: src/price.ts:3 wrong rounding"),
+            "{text}"
+        );
+        assert!(text.contains("team_review"), "{text}");
+        assert!(!text.contains("{{"), "{text}");
+        // checks, outcomes and messages are empty and leave no blank line behind
+        assert!(!text.contains("\n\n\n"), "{text}");
+    }
+
+    #[test]
+    fn a_role_prompt_refuses_an_unknown_variable_in_the_template() {
+        let given = role_values(&[("ticketId", "ARC-9"), ("nope", "x")]);
+        let own = "Review {{ticketId}} with {{nope}} and {{agent}}";
+        let error = render_role_prompt(RolePrompt::Review, Some(own), &given).unwrap_err();
+        assert_eq!(error.0, ["nope", "agent"]);
+        let fine = render_role_prompt(RolePrompt::Review, Some("Check {{ticketId}}"), &given);
+        assert_eq!(fine.as_deref(), Ok("Check ARC-9"));
+    }
+
+    #[test]
+    fn every_role_default_renders_with_no_values_at_all() {
+        for role in RolePrompt::iter() {
+            let text = render_role_prompt(role, None, &PromptValues::new()).unwrap();
+            assert!(!text.contains("{{"), "{role:?}");
+        }
+    }
+
+    #[test]
+    fn the_material_and_the_part_briefs_reach_the_prompts_of_roles_without_ticket_show() {
+        let given = role_values(&[
+            ("ticketId", "ARC-9"),
+            (
+                "material",
+                "The ticket:\nPlan:\nRound the price.\nAcceptance:\nTwo decimals.\n",
+            ),
+            ("partBriefs", "The parts:\nPart 1: build the rounding\n"),
+            ("builders", "3"),
+            ("branch", "team/ARC-9/2"),
+        ]);
+        for role in [
+            RolePrompt::Orchestrate,
+            RolePrompt::Build,
+            RolePrompt::Review,
+        ] {
+            let text = render_role_prompt(role, None, &given).unwrap();
+            assert!(
+                text.contains("Round the price.\nAcceptance:\nTwo decimals."),
+                "{role:?}"
+            );
+        }
+        let review = render_role_prompt(RolePrompt::Review, None, &given).unwrap();
+        assert!(review.contains("Part 1: build the rounding"));
+        let split = render_role_prompt(RolePrompt::Orchestrate, None, &given).unwrap();
+        assert!(split.contains("at most 3 builders run at once"));
+        let build = render_role_prompt(RolePrompt::Build, None, &given).unwrap();
+        assert!(build.contains("branch team/ARC-9/2 of your part"));
+        // the command stays a hint; the text above carries the material
+        for text in [&split, &build, &review] {
+            assert!(text.contains("nullradix ticket show ARC-9 adds the comments"));
+            assert!(text.contains("The ticket:\nPlan:\nRound"));
+            assert!(text.contains("Two decimals.\n\n"));
+        }
+    }
+
+    #[test]
+    fn an_empty_material_leaves_no_header_and_no_gap_behind() {
+        for role in [
+            RolePrompt::Orchestrate,
+            RolePrompt::Build,
+            RolePrompt::Review,
+        ] {
+            let text = render_role_prompt(role, None, &PromptValues::new()).unwrap();
+            assert!(!text.contains("\n\n\n"), "{role:?}");
+            assert!(!text.contains("The ticket (plan"), "{role:?}");
+            assert!(!text.contains("The parts of the round"), "{role:?}");
+        }
+    }
+
+    #[test]
+    fn ticket_text_cannot_inject_template_syntax() {
+        let given = role_values(&[
+            ("ticketId", "ARC-9"),
+            ("title", "Fix {{part}} and {{ticketId}}"),
+            ("part", "2"),
+            ("material", "Plan: use {{part}} and {{nope}} here"),
+            ("partBriefs", "{{branch}}"),
+            ("branch", "team/ARC-9/2"),
+        ]);
+        for role in RolePrompt::iter() {
+            let text = render_role_prompt(role, None, &given).unwrap();
+            assert!(text.contains("Fix {{part}} and {{ticketId}}"), "{role:?}");
+            assert!(!text.contains("Fix 2 and"), "{role:?}");
+        }
+        let build = render_role_prompt(RolePrompt::Build, None, &given).unwrap();
+        assert!(build.contains("Plan: use {{part}} and {{nope}} here"));
+        let review = render_role_prompt(RolePrompt::Review, None, &given).unwrap();
+        assert!(review.contains("\n{{branch}}\n"));
     }
 }

@@ -44,6 +44,16 @@ text around it).";
 const CODEX_TEAM_READ_ONLY: &str = "Tools: you have no Read, Glob, Grep, Write or Monitor tool and no \
 skills, and the folder is read-only: you cannot create or change files. Search the code with the shell \
 (git grep, rg, ls, cat) and do not call the memory write tools. Answer the way this instruction asks.";
+const CODEX_TEAM_TOOLS: &str = "Tools: you have no Read, Glob, Grep, Write or Monitor tool and no \
+skills, and the folder is read-only: you cannot create or change files. Search the code with the shell \
+(git grep, rg, ls, cat). Nullradix commands do not work in the shell here: reach the team channel \
+with the tools team_read and team_post of the nullradix server. Do not call the memory write tools. ";
+const CODEX_ORCHESTRATE_ANSWER: &str = "You answer by calling the tool team_split once, with the parts \
+as [{\"title\": \"...\", \"brief\": \"...\", \"touches\": [\"path\"]}], 1 to 8 of them; your final message \
+carries no answer.";
+const CODEX_REVIEW_ANSWER: &str = "You answer by calling the tool team_review once, with the verdict \
+\"pass\" or \"changes\" and the findings as [{\"severity\": \"must\" | \"should\" | \"nit\", \"path\": \"...\", \
+\"line\": 1, \"text\": \"...\"}]; your final message carries no answer.";
 
 /// `prompt` plus what a Codex run needs to know about its tools; Claude's stays as it is.
 #[must_use]
@@ -54,7 +64,9 @@ pub fn for_agent(prompt: String, agent: AgentKind, kind: RunKind) -> String {
     let note = match kind {
         RunKind::Plan => format!("{CODEX_READ_ONLY}{CODEX_PLAN_SHAPE}"),
         RunKind::Research => format!("{CODEX_READ_ONLY}{CODEX_RESEARCH_SHAPE}"),
-        RunKind::Orchestrate | RunKind::Review | RunKind::Manage => CODEX_TEAM_READ_ONLY.to_owned(),
+        RunKind::Orchestrate => format!("{CODEX_TEAM_TOOLS}{CODEX_ORCHESTRATE_ANSWER}"),
+        RunKind::Review => format!("{CODEX_TEAM_TOOLS}{CODEX_REVIEW_ANSWER}"),
+        RunKind::Manage => CODEX_TEAM_READ_ONLY.to_owned(),
         RunKind::Work | RunKind::Merge => {
             format!("{CODEX_WORK} {}", codex_rules::forbidden_note())
         }
@@ -796,5 +808,22 @@ mod material_tests {
             for_agent("Do it.".to_owned(), AgentKind::Claude, RunKind::Review),
             "Do it."
         );
+    }
+
+    #[test]
+    fn codex_orchestrate_and_review_get_their_own_answer_tool() {
+        let orchestrate = for_agent("Do it.".to_owned(), AgentKind::Codex, RunKind::Orchestrate);
+        assert!(
+            orchestrate.contains("calling the tool team_split"),
+            "{orchestrate}"
+        );
+        assert!(!orchestrate.contains("team_review"), "{orchestrate}");
+        let review = for_agent("Do it.".to_owned(), AgentKind::Codex, RunKind::Review);
+        assert!(review.contains("calling the tool team_review"), "{review}");
+        assert!(!review.contains("team_split"), "{review}");
+        for text in [&orchestrate, &review] {
+            assert!(text.contains("the folder is read-only"), "{text}");
+            assert!(text.contains("team_read and team_post"), "{text}");
+        }
     }
 }

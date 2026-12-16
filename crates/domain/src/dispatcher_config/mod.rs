@@ -17,11 +17,15 @@ pub use normalize::{
     effort_problem, model_problem,
 };
 pub use prompt_check::{
-    RequiredPart, missing_parts, required_parts, size_problem, unknown_placeholders,
+    RequiredPart, missing_parts, missing_role_parts, required_parts, required_role_parts,
+    size_problem, unknown_placeholders, unknown_role_placeholders,
 };
-pub use prompt_defaults::{PlaceholderInfo, default_template, placeholders};
+pub use prompt_defaults::{
+    PlaceholderInfo, default_template, placeholders, role_placeholders, role_template,
+};
 pub use prompt_run::{
     AnsweredQuestion, MergeRun, PlanRun, PromptRun, ResearchRun, WorkRun, render_prompt,
+    render_role_prompt,
 };
 pub use prompt_template::{PromptValues, UnknownPlaceholders, placeholder_names, render_template};
 pub use values::{
@@ -31,5 +35,5 @@ pub use values::{
     DEFAULT_ALLOWED_TOOLS, EFFORT_LEVELS, ESTIMATOR_TIMEOUT_MAX_MINUTES, EstimatorSettings,
     JoinWorktrees, LevelProfiles, MAX_PARALLEL_AUTO_RUNS, MODEL_ALIASES, MergeStrategy,
     PERMISSION_MODES, PROFILE_NAME_MAX, PlanningSettings, Profile, PromptKind, PromptTemplates,
-    ResearchSettings, Rule, RuleCondition, Thinking, TimeWindow, WorktreeSetupStep,
+    ResearchSettings, RolePrompt, Rule, RuleCondition, Thinking, TimeWindow, WorktreeSetupStep,
 };

@@ -180,11 +180,13 @@ pub use dispatcher_config::{
     FINGERPRINT_HASH_LEN, Fingerprint, JoinWorktrees, LevelProfiles, MAX_PARALLEL_AUTO_RUNS,
     MODEL_ALIASES, MergeRun, MergeStrategy, PERMISSION_MODES, PLAN_AGENT_PREFIX, PROFILE_NAME_MAX,
     PlaceholderInfo, PlanRun, PlanningSettings, Profile, PromptKind, PromptRun, PromptTemplates,
-    PromptValues, RESEARCH_AGENT_PREFIX, RequiredPart, ResearchRun, ResearchSettings, Rule,
-    RuleCondition, Thinking, TimeWindow, UnknownPlaceholders, WorkRun, WorktreeSetupStep,
+    PromptValues, RESEARCH_AGENT_PREFIX, RequiredPart, ResearchRun, ResearchSettings, RolePrompt,
+    Rule, RuleCondition, Thinking, TimeWindow, UnknownPlaceholders, WorkRun, WorktreeSetupStep,
     agent_effort_problem, agent_model_problem, allowed_models, default_template, effort_problem,
-    is_auto, missing_parts, model_problem, placeholder_names, placeholders, render_prompt,
-    render_template, required_parts, size_problem, unknown_placeholders,
+    is_auto, missing_parts, missing_role_parts, model_problem, placeholder_names, placeholders,
+    render_prompt, render_role_prompt, render_template, required_parts, required_role_parts,
+    role_placeholders, role_template, size_problem, unknown_placeholders,
+    unknown_role_placeholders,
 };
 pub use doc::{
     DOC_BYTES_MAX, DOC_PATH_MAX, DOC_TITLE_BYTES, DOCS_MAX, DocGroup, DocPath, DocPathError,
@@ -223,6 +225,7 @@ pub use memory::{
     STATE_REVIEW_DAYS, STATE_TAGS, SectionEntry, SectionLimit, Validity, claude_code_writer,
     estimate_tokens, memory_body, memory_context, memory_context_beyond, memory_denied_tools,
     memory_note, memory_section, memory_tags, memory_title, memory_tools, memory_writer,
+    team_tools,
 };
 pub use memory_code_links::{
     CODE_LINKS_MAX, CodeLink, CodeLinkId, CodeLinkTarget, LinkCheck, NewCodeLink,

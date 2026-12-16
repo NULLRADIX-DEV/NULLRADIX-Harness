@@ -957,10 +957,14 @@ mod tests {
     async fn only_running_work_and_merge_runs_write() {
         let api = mcp_api().await;
         let plan = running_run(&api, "plan").await;
+        let orchestrate = running_run(&api, "orchestrate").await;
+        let review = running_run(&api, "review").await;
         let finished = dispatched_run(&api, "work").await;
         let missing = String::from("0190a000-0000-7000-8000-000000000000");
         for run in [
             Some(plan.as_str()),
+            Some(orchestrate.as_str()),
+            Some(review.as_str()),
             Some(finished.as_str()),
             Some("run-1"),
             Some(missing.as_str()),
@@ -984,6 +988,26 @@ mod tests {
                 answer["result"]["structuredContent"]["code"], "memory-writer-unknown",
                 "{run:?}"
             );
+            let journal = journal_message(&json!({ "text": "x", "project": "RUN" }));
+            let (_, answer) = post_as(&api, journal.to_string(), run).await;
+            assert_eq!(
+                answer["result"]["structuredContent"]["code"], "memory-writer-unknown",
+                "{run:?}"
+            );
+            let body = json!({ "kind": "experience", "title": "T", "body": "x" });
+            let mut request = bearer(Request::post("/api/v1/memory"), &api.token)
+                .header(header::CONTENT_TYPE, "application/json");
+            if let Some(run) = run {
+                request = request.header(RUN_HEADER, run);
+            }
+            let (status, _, problem) = send(
+                &api.router,
+                request.body(Body::from(body.to_string())).unwrap(),
+            )
+            .await;
+            if run.is_some() {
+                assert_eq!(status.as_u16(), 403, "{run:?} {problem}");
+            }
         }
         let work = Some(api.run.as_str());
         let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
