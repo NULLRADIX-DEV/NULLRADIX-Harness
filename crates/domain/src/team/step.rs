@@ -5,6 +5,10 @@ use super::state::{RoundVerdict, TeamPartState, TeamState};
 
 /// Failed splits after which the team builds the ticket as one part.
 pub const SPLIT_ATTEMPTS_MAX: u32 = 2;
+/// Failed conflict resolutions after which the team is blocked.
+pub const CONFLICT_ATTEMPTS_MAX: u32 = 2;
+/// Reviewer runs without a valid verdict are restarted this often per round.
+pub const REVIEW_RESTARTS_MAX: u32 = 1;
 
 /// Where the split stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,9 +36,26 @@ pub enum ChecksFact {
 pub enum ReviewsFact {
     NotStarted,
     Running,
-    /// Every reviewer has given a verdict.
-    Done {
-        all_pass: bool,
+    /// No reviewer run is going; `missing` of them ended without a valid verdict.
+    Settled {
+        /// Some valid verdict asks for changes.
+        changes: bool,
+        missing: usize,
+        /// Reviewer restarts spent in this round.
+        restarts: u32,
+    },
+}
+
+/// Where the merge of built parts into the ticket branch stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeFact {
+    Idle,
+    /// An orchestrator run resolves a conflict.
+    Running,
+    /// The merge of this part conflicted; `failed` resolutions ended without a result.
+    Conflict {
+        position: usize,
+        failed: u32,
     },
 }
 
@@ -60,8 +81,7 @@ pub struct TeamFacts<'a> {
     pub max_attempts: u32,
     pub split: SplitFact,
     pub parts: &'a [StepPart<'a>],
-    /// An orchestrator run resolves a merge conflict.
-    pub merge_running: bool,
+    pub merge: MergeFact,
     pub checks: ChecksFact,
     pub reviews: ReviewsFact,
     /// The tip moved or the tree got dirty since the checks.
@@ -77,18 +97,25 @@ pub enum TeamAction {
     /// The budget is reached: no member run starts, the team is held.
     Hold,
     StartOrchestrator,
-    /// Take the ticket as one part with its own touches.
+    /// Take the ticket as one part with its own touches; the advance follows in the same step.
     FallBackToOnePart,
     AdvanceTo(TeamState),
     StartBuilder {
         position: usize,
     },
+    /// A clean merge starts no run, so a held budget does not stop it.
     MergePart {
+        position: usize,
+    },
+    /// Start an orchestrator run that resolves the conflict of this part.
+    ResolveConflict {
         position: usize,
     },
     RunChecks,
     StartReviewers,
-    /// Open this round with fix builders for the findings and failed checks.
+    /// Start the reviewers again that ended without a valid verdict.
+    RestartReviewers,
+    /// Open this round with up to 9 fix parts (8 part fixes, one general): positions 0-8.
     StartRound(u32),
     Pass,
     Block {
@@ -102,7 +129,9 @@ impl TeamAction {
             self,
             Self::StartOrchestrator
                 | Self::StartBuilder { .. }
+                | Self::ResolveConflict { .. }
                 | Self::StartReviewers
+                | Self::RestartReviewers
                 | Self::StartRound(_)
         )
     }
@@ -111,15 +140,17 @@ impl TeamAction {
 /// The actions for a team now; the same facts give the same actions, so a restart repeats nothing.
 #[must_use]
 pub fn team_step(facts: &TeamFacts<'_>) -> Vec<TeamAction> {
-    if !facts.state.is_driven() {
-        return Vec::new();
-    }
     let mut actions = match facts.state {
         TeamState::Splitting => splitting(facts),
         TeamState::Building => building(facts),
         TeamState::Integrating => integrating(facts),
         TeamState::Checking => checking(facts),
-        _ => reviewing(facts),
+        TeamState::Reviewing => reviewing(facts),
+        TeamState::Waiting
+        | TeamState::Held
+        | TeamState::Blocked
+        | TeamState::Passed
+        | TeamState::Stopped => return Vec::new(),
     };
     match facts.budget {
         TeamBudgetCheck::Within => {}
@@ -140,7 +171,10 @@ fn splitting(facts: &TeamFacts<'_>) -> Vec<TeamAction> {
         SplitFact::Running => vec![],
         SplitFact::Given => vec![TeamAction::AdvanceTo(TeamState::Building)],
         SplitFact::Idle { failed } if failed >= SPLIT_ATTEMPTS_MAX => {
-            vec![TeamAction::FallBackToOnePart]
+            vec![
+                TeamAction::FallBackToOnePart,
+                TeamAction::AdvanceTo(TeamState::Building),
+            ]
         }
         SplitFact::Idle { .. } => vec![TeamAction::StartOrchestrator],
     }
@@ -184,6 +218,23 @@ fn next_merge(facts: &TeamFacts<'_>) -> Option<usize> {
         .min()
 }
 
+/// The merge to do now: a clean merge, a conflict to resolve, or a block after failed resolutions.
+fn merge_action(facts: &TeamFacts<'_>) -> Option<TeamAction> {
+    match facts.merge {
+        MergeFact::Running => None,
+        MergeFact::Conflict { position, failed } if failed >= CONFLICT_ATTEMPTS_MAX => {
+            Some(TeamAction::Block {
+                reason: format!(
+                    "Team: merge conflict of part {} not resolved after {failed} attempts",
+                    position + 1
+                ),
+            })
+        }
+        MergeFact::Conflict { position, .. } => Some(TeamAction::ResolveConflict { position }),
+        MergeFact::Idle => next_merge(facts).map(|position| TeamAction::MergePart { position }),
+    }
+}
+
 fn building(facts: &TeamFacts<'_>) -> Vec<TeamAction> {
     if let Some(reason) = exhausted(facts) {
         return block(reason);
@@ -192,8 +243,11 @@ fn building(facts: &TeamFacts<'_>) -> Vec<TeamAction> {
         return vec![TeamAction::AdvanceTo(TeamState::Integrating)];
     }
     let mut actions = Vec::new();
-    if let Some(position) = next_merge(facts).filter(|_| !facts.merge_running) {
-        actions.push(TeamAction::MergePart { position });
+    if let Some(action) = merge_action(facts) {
+        if matches!(action, TeamAction::Block { .. }) {
+            return vec![action];
+        }
+        actions.push(action);
     }
     let view: Vec<SchedulePart<'_>> = facts
         .parts
@@ -222,11 +276,9 @@ fn integrating(facts: &TeamFacts<'_>) -> Vec<TeamAction> {
     if facts.parts.iter().any(|part| is_pending(facts, part)) {
         return vec![TeamAction::AdvanceTo(TeamState::Building)];
     }
-    if facts.merge_running {
-        return vec![];
-    }
-    match next_merge(facts) {
-        Some(position) => vec![TeamAction::MergePart { position }],
+    match merge_action(facts) {
+        Some(action) => vec![action],
+        None if facts.merge == MergeFact::Running => vec![],
         None => vec![TeamAction::AdvanceTo(TeamState::Checking)],
     }
 }
@@ -251,6 +303,9 @@ fn checking(facts: &TeamFacts<'_>) -> Vec<TeamAction> {
 }
 
 fn reviewing(facts: &TeamFacts<'_>) -> Vec<TeamAction> {
+    if facts.reviewers == 0 {
+        return vec![TeamAction::Pass];
+    }
     if facts.tree_changed {
         return block(String::from(
             "Team: the tip moved or the tree changed during the review",
@@ -259,8 +314,19 @@ fn reviewing(facts: &TeamFacts<'_>) -> Vec<TeamAction> {
     match facts.reviews {
         ReviewsFact::NotStarted => vec![TeamAction::StartReviewers],
         ReviewsFact::Running => vec![],
-        ReviewsFact::Done { all_pass: true } => after_round(facts, RoundVerdict::Pass),
-        ReviewsFact::Done { all_pass: false } => after_round(facts, RoundVerdict::Changes),
+        ReviewsFact::Settled {
+            missing, restarts, ..
+        } if missing > 0 => {
+            if restarts < REVIEW_RESTARTS_MAX {
+                vec![TeamAction::RestartReviewers]
+            } else {
+                block(String::from(
+                    "Team: a reviewer ended without a valid verdict",
+                ))
+            }
+        }
+        ReviewsFact::Settled { changes: true, .. } => after_round(facts, RoundVerdict::Changes),
+        ReviewsFact::Settled { changes: false, .. } => after_round(facts, RoundVerdict::Pass),
     }
 }
 
@@ -278,7 +344,8 @@ mod tests {
         round: u32,
         split: SplitFact,
         parts: Vec<(TeamPartState, u32, Vec<String>)>,
-        merge_running: bool,
+        merge: MergeFact,
+        reviewers: usize,
         checks: ChecksFact,
         reviews: ReviewsFact,
         tree_changed: bool,
@@ -292,7 +359,8 @@ mod tests {
                 round: 1,
                 split: SplitFact::Idle { failed: 0 },
                 parts: Vec::new(),
-                merge_running: false,
+                merge: MergeFact::Idle,
+                reviewers: 2,
                 checks: ChecksFact::NotRun,
                 reviews: ReviewsFact::NotStarted,
                 tree_changed: false,
@@ -322,16 +390,24 @@ mod tests {
                 round: self.round,
                 max_rounds: 3,
                 builders: 2,
-                reviewers: 2,
+                reviewers: self.reviewers,
                 max_attempts: 2,
                 split: self.split,
                 parts: &parts,
-                merge_running: self.merge_running,
+                merge: self.merge,
                 checks: self.checks,
                 reviews: self.reviews,
                 tree_changed: self.tree_changed,
                 budget: self.budget,
             })
+        }
+    }
+
+    fn settled(changes: bool, missing: usize, restarts: u32) -> ReviewsFact {
+        ReviewsFact::Settled {
+            changes,
+            missing,
+            restarts,
         }
     }
 
@@ -360,7 +436,13 @@ mod tests {
         team.split = SplitFact::Idle {
             failed: SPLIT_ATTEMPTS_MAX,
         };
-        assert_eq!(team.actions(), [TeamAction::FallBackToOnePart]);
+        assert_eq!(
+            team.actions(),
+            [
+                TeamAction::FallBackToOnePart,
+                TeamAction::AdvanceTo(TeamState::Building)
+            ]
+        );
     }
 
     #[test]
@@ -387,7 +469,7 @@ mod tests {
             .part(Waiting, 0, &["src/x"])
             .part(Building, 1, &["docs"]);
         assert_eq!(team.actions(), [TeamAction::MergePart { position: 0 }]);
-        team.merge_running = true;
+        team.merge = MergeFact::Running;
         assert_eq!(team.actions(), []);
     }
 
@@ -404,7 +486,7 @@ mod tests {
             .part(Built, 1, &["src"])
             .part(Merged, 1, &["web"]);
         assert_eq!(merging.actions(), [TeamAction::MergePart { position: 0 }]);
-        merging.merge_running = true;
+        merging.merge = MergeFact::Running;
         assert_eq!(merging.actions(), []);
         let done = Fixture::new(TeamState::Integrating).part(Merged, 1, &["src"]);
         assert_eq!(done.actions(), [TeamAction::AdvanceTo(TeamState::Checking)]);
@@ -454,14 +536,14 @@ mod tests {
         assert_eq!(team.actions(), [TeamAction::StartReviewers]);
         team.reviews = ReviewsFact::Running;
         assert_eq!(team.actions(), []);
-        team.reviews = ReviewsFact::Done { all_pass: true };
+        team.reviews = settled(false, 0, 0);
         assert_eq!(team.actions(), [TeamAction::Pass]);
     }
 
     #[test]
     fn changes_open_the_next_round_and_round_three_blocks() {
         let mut team = Fixture::new(TeamState::Reviewing);
-        team.reviews = ReviewsFact::Done { all_pass: false };
+        team.reviews = settled(true, 0, 0);
         assert_eq!(team.actions(), [TeamAction::StartRound(2)]);
         team.round = 3;
         assert_eq!(
@@ -473,7 +555,7 @@ mod tests {
     #[test]
     fn a_moved_tip_voids_the_verdict_and_blocks() {
         let mut team = Fixture::new(TeamState::Reviewing);
-        team.reviews = ReviewsFact::Done { all_pass: true };
+        team.reviews = settled(false, 0, 0);
         team.tree_changed = true;
         assert!(block_text(&team.actions()).contains("tip moved"));
     }
@@ -497,7 +579,7 @@ mod tests {
         merging.budget = TeamBudgetCheck::Hold;
         assert_eq!(merging.actions(), [TeamAction::MergePart { position: 0 }]);
         let mut idle = Fixture::new(TeamState::Reviewing);
-        idle.reviews = ReviewsFact::Done { all_pass: true };
+        idle.reviews = settled(false, 0, 0);
         idle.budget = TeamBudgetCheck::Hold;
         assert_eq!(idle.actions(), [TeamAction::Pass]);
     }
@@ -514,5 +596,129 @@ mod tests {
             let team = Fixture::new(state).part(Waiting, 0, &["src"]);
             assert_eq!(team.actions(), [], "{state:?}");
         }
+    }
+
+    #[test]
+    fn no_round_opens_while_a_reviewer_still_runs() {
+        let mut team = Fixture::new(TeamState::Reviewing);
+        team.reviews = ReviewsFact::Running;
+        assert_eq!(team.actions(), []);
+    }
+
+    #[test]
+    fn a_reviewer_without_a_verdict_is_restarted_once_then_the_team_blocks() {
+        let mut team = Fixture::new(TeamState::Reviewing);
+        team.reviews = settled(true, 1, 0);
+        assert_eq!(team.actions(), [TeamAction::RestartReviewers]);
+        team.reviews = settled(false, 1, 0);
+        assert_eq!(team.actions(), [TeamAction::RestartReviewers]);
+        team.reviews = settled(true, 1, REVIEW_RESTARTS_MAX);
+        assert_eq!(
+            block_text(&team.actions()),
+            "Team: a reviewer ended without a valid verdict"
+        );
+    }
+
+    #[test]
+    fn a_team_without_reviewers_in_reviewing_passes_and_never_starts_them() {
+        let mut team = Fixture::new(TeamState::Reviewing);
+        team.reviewers = 0;
+        assert_eq!(team.actions(), [TeamAction::Pass]);
+    }
+
+    #[test]
+    fn a_conflict_starts_a_resolver_and_the_second_failure_blocks() {
+        for state in [TeamState::Integrating, TeamState::Building] {
+            let mut team = Fixture::new(state).part(Built, 1, &["src"]);
+            if state == TeamState::Building {
+                team = team.part(Waiting, 0, &["web"]);
+            }
+            team.merge = MergeFact::Conflict {
+                position: 0,
+                failed: 0,
+            };
+            assert!(
+                team.actions()
+                    .contains(&TeamAction::ResolveConflict { position: 0 })
+            );
+            team.merge = MergeFact::Conflict {
+                position: 0,
+                failed: 1,
+            };
+            assert!(
+                team.actions()
+                    .contains(&TeamAction::ResolveConflict { position: 0 })
+            );
+            team.merge = MergeFact::Conflict {
+                position: 0,
+                failed: 2,
+            };
+            assert_eq!(
+                block_text(&team.actions()),
+                "Team: merge conflict of part 1 not resolved after 2 attempts"
+            );
+        }
+    }
+
+    #[test]
+    fn a_held_budget_stops_the_conflict_resolver_but_not_a_clean_merge() {
+        let mut team = Fixture::new(TeamState::Integrating).part(Built, 1, &["src"]);
+        team.budget = TeamBudgetCheck::Hold;
+        team.merge = MergeFact::Conflict {
+            position: 0,
+            failed: 0,
+        };
+        assert_eq!(team.actions(), [TeamAction::Hold]);
+        team.merge = MergeFact::Idle;
+        assert_eq!(team.actions(), [TeamAction::MergePart { position: 0 }]);
+    }
+
+    #[test]
+    fn a_pending_part_sends_integrating_back_to_building() {
+        let team = Fixture::new(TeamState::Integrating)
+            .part(Built, 1, &["src"])
+            .part(Waiting, 0, &["web"]);
+        assert_eq!(team.actions(), [TeamAction::AdvanceTo(TeamState::Building)]);
+    }
+
+    #[test]
+    fn integrating_blocks_on_a_part_with_its_attempts_used_up() {
+        let team = Fixture::new(TeamState::Integrating)
+            .part(Built, 1, &["src"])
+            .part(Failed, 2, &["web"]);
+        assert_eq!(
+            block_text(&team.actions()),
+            "Team: part 2 failed after 2 attempts"
+        );
+    }
+
+    #[test]
+    fn a_held_budget_drops_every_action_that_starts_a_member_run() {
+        let held = |mut team: Fixture| {
+            team.budget = TeamBudgetCheck::Hold;
+            team.actions()
+        };
+        let only_hold = [TeamAction::Hold];
+        assert_eq!(held(Fixture::new(TeamState::Splitting)), only_hold);
+        let mut changes = Fixture::new(TeamState::Reviewing);
+        changes.reviews = settled(true, 0, 0);
+        assert_eq!(held(changes), only_hold);
+        let mut checks = Fixture::new(TeamState::Checking);
+        checks.checks = ChecksFact::Failed;
+        assert_eq!(held(checks), only_hold);
+        assert_eq!(held(Fixture::new(TeamState::Reviewing)), only_hold);
+        let mut restart = Fixture::new(TeamState::Reviewing);
+        restart.reviews = settled(false, 1, 0);
+        assert_eq!(held(restart), only_hold);
+    }
+
+    #[test]
+    fn the_fallback_part_is_not_held_back_by_a_budget() {
+        let mut team = Fixture::new(TeamState::Splitting);
+        team.split = SplitFact::Idle {
+            failed: SPLIT_ATTEMPTS_MAX,
+        };
+        team.budget = TeamBudgetCheck::Hold;
+        assert_eq!(team.actions().len(), 2);
     }
 }

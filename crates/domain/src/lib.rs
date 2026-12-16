@@ -321,14 +321,15 @@ pub use snippet::{
 pub use spec_progress::{Bucket, SpecProgress, SpecedTicket, bucket, spec_progress};
 pub use step::{STEP_MAX, Step, StepEdit, StepError};
 pub use team::{
-    BUILDERS_MAX, BUILDERS_MIN, ChecksFact, FINDING_PATH_MAX, FINDING_TEXT_MAX, FINDINGS_MAX,
-    FieldProblem, FindingFields, FindingSeverity, FixRouting, GeneralFix, MemberStep,
-    PART_BRIEF_MAX, PART_TITLE_MAX, PART_TOUCHES_MAX, PartFields, PartFixes, REVIEWERS_MAX,
-    ROUNDS_DEFAULT, ROUNDS_MAX, ROUNDS_MIN, ReviewError, ReviewFinding, ReviewFocus, ReviewReport,
-    ReviewVerdict, ReviewsFact, RoundDecision, RoundVerdict, RoutePart, SLOTS_MAX,
-    SPLIT_ATTEMPTS_MAX, SPLIT_PARTS_MAX, SchedulePart, SplitError, SplitFact, StepPart,
-    TEAM_PROMPT_MAX, TEAM_TEMPLATE_NAME_MAX, TeamAction, TeamBudget, TeamBudgetCheck, TeamChoice,
-    TeamFacts, TeamMember, TeamOrigin, TeamPart, TeamPartState, TeamRole, TeamState, TeamTemplate,
+    BUILDERS_MAX, BUILDERS_MIN, CONFLICT_ATTEMPTS_MAX, ChecksFact, FINDING_PATH_MAX,
+    FINDING_TEXT_MAX, FINDINGS_MAX, FIX_PARTS_MAX, FieldProblem, FindingFields, FindingSeverity,
+    FixRouting, GeneralFix, MemberStep, MergeFact, PART_BRIEF_MAX, PART_TITLE_MAX,
+    PART_TOUCHES_MAX, PartFields, PartFixes, REVIEW_RESTARTS_MAX, REVIEWERS_MAX, ROUNDS_DEFAULT,
+    ROUNDS_MAX, ROUNDS_MIN, ReviewError, ReviewFinding, ReviewFocus, ReviewReport, ReviewVerdict,
+    ReviewsFact, RoundDecision, RoundVerdict, RoutePart, SLOTS_MAX, SPLIT_ATTEMPTS_MAX,
+    SPLIT_PARTS_MAX, SchedulePart, SplitError, SplitFact, StepPart, TEAM_PROMPT_MAX,
+    TEAM_TEMPLATE_NAME_MAX, TeamAction, TeamBudget, TeamBudgetCheck, TeamChoice, TeamFacts,
+    TeamMember, TeamOrigin, TeamPart, TeamPartState, TeamRole, TeamState, TeamTemplate,
     TemplateProblem, VerdictFields, check_budget, choose_team, decide_round, fallback_part,
     hold_text, parts_to_start, read_split, read_verdict, rounds_used_up_text, route_findings,
     spend_percent, team_label_keywords, team_step, template_not_ready, warning_text,

@@ -19,7 +19,7 @@ pub use review::{
     ReviewFinding, ReviewReport, ReviewVerdict, VerdictFields, read_verdict,
 };
 pub use rounds::{RoundDecision, decide_round, rounds_used_up_text};
-pub use routing::{FixRouting, GeneralFix, PartFixes, RoutePart, route_findings};
+pub use routing::{FIX_PARTS_MAX, FixRouting, GeneralFix, PartFixes, RoutePart, route_findings};
 pub use schedule::{SchedulePart, parts_to_start};
 pub use spend::{
     TeamBudget, TeamBudgetCheck, check_budget, hold_text, spend_percent, warning_text,
@@ -30,8 +30,8 @@ pub use split::{
 };
 pub use state::{MemberStep, RoundVerdict, TeamOrigin, TeamPartState, TeamState};
 pub use step::{
-    ChecksFact, ReviewsFact, SPLIT_ATTEMPTS_MAX, SplitFact, StepPart, TeamAction, TeamFacts,
-    team_step,
+    CONFLICT_ATTEMPTS_MAX, ChecksFact, MergeFact, REVIEW_RESTARTS_MAX, ReviewsFact,
+    SPLIT_ATTEMPTS_MAX, SplitFact, StepPart, TeamAction, TeamFacts, team_step,
 };
 pub use template::{
     BUILDERS_MAX, BUILDERS_MIN, REVIEWERS_MAX, ROUNDS_DEFAULT, ROUNDS_MAX, ROUNDS_MIN, ReviewFocus,

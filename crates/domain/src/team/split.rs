@@ -88,6 +88,7 @@ fn read_touches(touches: &[&str]) -> Result<Vec<String>, PartError> {
     })?;
     let mut unique: Vec<String> = Vec::new();
     for path in paths {
+        let path = clean_touch(&path).map_err(|problem| ("touches", problem))?;
         if !unique.contains(&path) {
             unique.push(path);
         }
@@ -97,6 +98,27 @@ fn read_touches(touches: &[&str]) -> Result<Vec<String>, PartError> {
         count if count > PART_TOUCHES_MAX => Err(too_many),
         _ => Ok(unique),
     }
+}
+
+/// A relative path in the form the overlap check reads; anything it cannot compare is refused.
+fn clean_touch(path: &str) -> Result<String, FieldProblem> {
+    let slashed = path.replace('\\', "/");
+    let plain = slashed.strip_prefix("./").unwrap_or(&slashed);
+    let plain = plain.trim_end_matches('/');
+    if plain.is_empty() || plain == "." {
+        return Err(FieldProblem::Invalid("names the whole repository"));
+    }
+    let drive = plain.as_bytes().get(1) == Some(&b':');
+    if plain.starts_with('/') || drive {
+        return Err(FieldProblem::Invalid("has an absolute path"));
+    }
+    if plain.contains(['*', '?', '[']) {
+        return Err(FieldProblem::Invalid("has glob characters"));
+    }
+    if plain.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        return Err(FieldProblem::Invalid("has an empty, . or .. segment"));
+    }
+    Ok(plain.to_owned())
 }
 
 /// The one part a team falls back on: the ticket's own touches, cut to the limits.
@@ -192,6 +214,39 @@ mod tests {
         assert!(read_split(&[part("T", &many)]).is_err());
         let long = "p".repeat(AREA_MAX + 1);
         assert!(read_split(&[part("T", &[&long])]).is_err());
+    }
+
+    #[test]
+    fn touches_that_defeat_the_overlap_check_are_refused() {
+        let refused = |touch: &str| {
+            let split = read_split(&[part("T", &["src/a", touch])]);
+            matches!(
+                split,
+                Err(SplitError::Part {
+                    field: "touches",
+                    problem: FieldProblem::Invalid(_),
+                    ..
+                })
+            )
+        };
+        for whole in ["/", "./", ".", "./.", ".\\", "//"] {
+            assert!(refused(whole), "{whole}");
+        }
+        for glob in ["src/*", "src/a?.rs", "src/[ab]", "**/x"] {
+            assert!(refused(glob), "{glob}");
+        }
+        for dots in ["..", "../x", "src/../x", "src\\..\\x", "src/./a", "src//a"] {
+            assert!(refused(dots), "{dots}");
+        }
+        for absolute in ["/etc/x", "C:/x", "C:\\x"] {
+            assert!(refused(absolute), "{absolute}");
+        }
+    }
+
+    #[test]
+    fn touches_are_kept_in_the_form_the_overlap_check_reads() {
+        let split = read_split(&[part("T", &["./src/", "src\\a", "docs/a.md", "src"])]).unwrap();
+        assert_eq!(split[0].touches, ["src", "src/a", "docs/a.md"]);
     }
 
     #[test]

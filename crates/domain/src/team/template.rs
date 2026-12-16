@@ -1,7 +1,7 @@
 use strum::{EnumString, IntoStaticStr};
 
 use super::problem::FieldProblem;
-use crate::{BUDGET_CENTS_MAX, BUDGET_TOKENS_MAX, PROFILE_NAME_MAX, TextError, optional_text};
+use crate::{BUDGET_CENTS_MAX, BUDGET_TOKENS_MAX, PROFILE_NAME_MAX, TextError, required_text};
 
 /// Longest template name.
 pub const TEAM_TEMPLATE_NAME_MAX: usize = 40;
@@ -125,7 +125,7 @@ pub enum TemplateProblem {
     },
     #[error("max rounds is {ROUNDS_MIN} to {ROUNDS_MAX}, not {0}")]
     Rounds(u32),
-    #[error("the {0} budget is above zero and within the limit")]
+    #[error("the {0} budget must be above zero and within the limit")]
     Budget(&'static str),
 }
 
@@ -178,13 +178,16 @@ impl TeamTemplate {
             });
         }
         check_focus(member)?;
+        // a text that is set must not be blank; none means the default
         let named = |field, text: Option<&str>, max| {
-            optional_text(text.unwrap_or_default(), max)
-                .map_err(|error: TextError| TemplateProblem::Member {
-                    field,
-                    problem: error.into(),
-                })
-                .map(|_| ())
+            text.map_or(Ok(()), |text| {
+                required_text(text, max)
+                    .map(|_| ())
+                    .map_err(|error: TextError| TemplateProblem::Member {
+                        field,
+                        problem: error.into(),
+                    })
+            })
         };
         named("profile", member.profile.as_deref(), PROFILE_NAME_MAX)?;
         named("prompt", member.prompt.as_deref(), TEAM_PROMPT_MAX)
@@ -410,7 +413,23 @@ mod tests {
                 problem: FieldProblem::TooLong(TEAM_PROMPT_MAX)
             })
         );
+        template.members[1].prompt = Some(String::from("  "));
+        assert_eq!(
+            template.validate(),
+            Err(TemplateProblem::Member {
+                field: "prompt",
+                problem: FieldProblem::Empty
+            })
+        );
         template.members[1].prompt = None;
+        template.members[1].profile = Some(String::from("  "));
+        assert_eq!(
+            template.validate(),
+            Err(TemplateProblem::Member {
+                field: "profile",
+                problem: FieldProblem::Empty
+            })
+        );
         template.members[1].profile = Some("p".repeat(PROFILE_NAME_MAX + 1));
         assert!(matches!(
             template.validate(),

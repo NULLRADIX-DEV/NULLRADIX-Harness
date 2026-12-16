@@ -1,6 +1,11 @@
+use std::collections::HashSet;
+
 use super::review::ReviewFinding;
-use super::split::PART_TOUCHES_MAX;
+use super::split::SPLIT_PARTS_MAX;
 use crate::areas_overlap;
+
+/// Most fix parts of a round: one per part and one general fix, so positions 0-8.
+pub const FIX_PARTS_MAX: usize = SPLIT_PARTS_MAX + 1;
 
 /// A part of the team as routing sees it.
 #[derive(Debug, Clone, Copy)]
@@ -21,7 +26,7 @@ pub struct PartFixes {
 pub struct GeneralFix {
     pub findings: Vec<usize>,
     pub checks_failed: bool,
-    /// The union of the touches of all parts; the part runs alone.
+    /// The whole union of the touches of all parts, so the part clashes with every part fix.
     pub touches: Vec<String>,
 }
 
@@ -42,16 +47,13 @@ fn owner(parts: &[RoutePart<'_>], path: &str) -> Option<usize> {
 }
 
 fn union_of(parts: &[RoutePart<'_>]) -> Vec<String> {
-    let mut union: Vec<String> = Vec::new();
-    for path in parts.iter().flat_map(|part| part.touches) {
-        if union.len() == PART_TOUCHES_MAX {
-            break;
-        }
-        if !union.contains(path) {
-            union.push(path.clone());
-        }
-    }
-    union
+    let mut seen = HashSet::new();
+    parts
+        .iter()
+        .flat_map(|part| part.touches)
+        .filter(|path| seen.insert(path.as_str()))
+        .cloned()
+        .collect()
 }
 
 /// Sends each blocking finding to the part that owns its path, the rest to one fix part.
@@ -203,5 +205,48 @@ mod tests {
                 findings: vec![0]
             }]
         );
+    }
+
+    #[test]
+    fn the_general_fix_keeps_the_whole_union_and_never_runs_beside_a_part_fix() {
+        use crate::team::{SchedulePart, TeamPartState, parts_to_start};
+        let one: Vec<String> = (0..50).map(|n| format!("a/{n}")).collect();
+        let two: Vec<String> = (0..50).map(|n| format!("b/{n}")).collect();
+        let team = Team {
+            touches: vec![one.clone(), two],
+        };
+        let findings = [
+            finding(FindingSeverity::Must, Some("a/7/x.rs")),
+            finding(FindingSeverity::Must, None),
+        ];
+        let routing = team.route(&findings, false);
+        let general = routing.general.unwrap();
+        assert_eq!(general.touches.len(), 100);
+        let fix = [
+            SchedulePart {
+                position: 0,
+                state: TeamPartState::Waiting,
+                touches: &one,
+            },
+            SchedulePart {
+                position: 1,
+                state: TeamPartState::Waiting,
+                touches: &general.touches,
+            },
+        ];
+        assert_eq!(parts_to_start(&fix, 4), [0]);
+    }
+
+    #[test]
+    fn a_round_has_at_most_one_fix_part_per_part_plus_the_general_one() {
+        let touches: Vec<Vec<String>> = (0..8).map(|n| paths(&[&format!("p{n}")])).collect();
+        let team = Team { touches };
+        let mut findings: Vec<ReviewFinding> = (0..8)
+            .map(|n| finding(FindingSeverity::Must, Some(&format!("p{n}/f.rs"))))
+            .collect();
+        findings.push(finding(FindingSeverity::Should, None));
+        let routing = team.route(&findings, true);
+        assert_eq!(routing.parts.len() + 1, FIX_PARTS_MAX);
+        assert_eq!(FIX_PARTS_MAX, 9);
     }
 }

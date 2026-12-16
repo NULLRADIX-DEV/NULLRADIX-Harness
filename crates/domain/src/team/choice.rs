@@ -164,6 +164,22 @@ mod tests {
     }
 
     #[test]
+    fn team_single_wins_in_any_position_and_blank_labels_hide_nothing() {
+        let single = |names: &[&str]| choose_team(&labels(names), Some(EstimateMode::Team), true);
+        assert_eq!(single(&["team:fast", "team:single"]), TeamChoice::Single);
+        assert_eq!(single(&["team: ", "team:single"]), TeamChoice::Single);
+        assert_eq!(
+            choose_team(&labels(&["team: ", "team:fast"]), None, false),
+            team(Some("fast"))
+        );
+        let known = [default_template()];
+        assert_eq!(
+            template_not_ready(&labels(&["team:nope", "team:single"]), &known),
+            None
+        );
+    }
+
+    #[test]
     fn the_offered_labels_start_with_single_and_read_back() {
         let names = [
             String::from("default"),
