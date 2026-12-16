@@ -604,9 +604,10 @@ pub fn memory_invalid(error: &MemoryError) -> AppError {
         | MemoryError::TitleMultiline
         | MemoryError::TitleControl
         | MemoryError::TitleTooLong(_) => field("memory-title-invalid", "title", message),
-        MemoryError::BodyEmpty | MemoryError::BodyTooLong | MemoryError::BodyControl => {
-            field("memory-body-invalid", "body", message)
-        }
+        MemoryError::BodyEmpty
+        | MemoryError::BodyTooLong
+        | MemoryError::BodyControl
+        | MemoryError::ScriptName => field("memory-body-invalid", "body", message),
         MemoryError::TooManyTags | MemoryError::InvalidTag(_) => {
             field("memory-tags-invalid", "tags", message)
         }

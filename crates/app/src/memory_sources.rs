@@ -178,6 +178,38 @@ fn secret_files_note(paths: &[String]) -> String {
 
 /// Paths of files with a secret a sync names in its note.
 const SECRET_FILES_LISTED: usize = 5;
+/// Characters of a path a note shows at most.
+const NOTE_PATH_MAX: usize = 80;
+
+/// The note for files that are no valid entry: the first few by path, each with its reason.
+fn invalid_files_note(files: &[(String, String)]) -> String {
+    let shown: Vec<String> = files
+        .iter()
+        .take(SECRET_FILES_LISTED)
+        .map(|(path, reason)| format!("{} ({reason})", note_path(path)))
+        .collect();
+    let more = files.len() - shown.len();
+    let tail = if more > 0 {
+        format!(" and {more} more")
+    } else {
+        String::new()
+    };
+    format!("Not valid entries: {}{tail}.", shown.join(", "))
+}
+
+/// A path as a note shows it: odd characters become `?`, a long one is cut.
+fn note_path(path: &str) -> String {
+    path.chars()
+        .take(NOTE_PATH_MAX)
+        .map(|letter| {
+            if letter.is_alphanumeric() || letter.is_ascii_graphic() || letter == ' ' {
+                letter
+            } else {
+                '?'
+            }
+        })
+        .collect()
+}
 
 /// What a sync did, file by file.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -488,7 +520,7 @@ impl MemorySourceService {
         self.stored(id).await
     }
 
-    /// Entries made from the source stay as they are.
+    /// Entries stay as they are, but those of skills and scripts are archived.
     pub async fn delete(
         &self,
         actor: &MemoryActor,
@@ -498,8 +530,16 @@ impl MemorySourceService {
         actor.require_person("deleting a memory source")?;
         let id = parse_id(id)?;
         // a source that left its files is no longer found: it may go, a found one is switched off
-        let path = self.stored(id).await?.source.record().path.clone();
+        let record = self.stored(id).await?.source;
+        let (path, kind) = (record.record().path.clone(), record.record().kind);
         self.refuse_discovered(&path, true).await?;
+        if record.record().version != expected {
+            return Err(AppError::version_conflict("memory source", id));
+        }
+        if matches!(kind, MemorySourceKind::Skills | MemorySourceKind::Scripts) {
+            // without the source they would turn into plain entries, the kept ones too
+            self.archive_active(id).await?;
+        }
         let change = self
             .sources
             .delete(id, expected, self.clock.now())
@@ -736,6 +776,7 @@ impl MemorySourceService {
         // listed files that were gone when they were read
         let mut vanished = 0u64;
         let mut secret_files: Vec<String> = Vec::new();
+        let mut invalid_files: Vec<(String, String)> = Vec::new();
         for relative in &listing.files {
             match self.files.read(&record.path, rules, relative).await? {
                 FileText::Gone => vanished += 1,
@@ -748,7 +789,13 @@ impl MemorySourceService {
                 FileText::Text(text) => {
                     seen.insert(relative.as_str());
                     let held_secret = self
-                        .apply_file(source, relative, &text, known.get(relative), &mut report)
+                        .apply_file(
+                            source,
+                            relative,
+                            &text,
+                            known.get(relative),
+                            (&mut report, &mut invalid_files),
+                        )
                         .await?;
                     if held_secret {
                         secret_files.push(relative.clone());
@@ -787,6 +834,9 @@ impl MemorySourceService {
                 report.skipped
             ));
         }
+        if !invalid_files.is_empty() {
+            notes.push(invalid_files_note(&invalid_files));
+        }
         if report.skipped_secrets > 0 {
             notes.push(secret_files_note(&secret_files));
         }
@@ -801,7 +851,7 @@ impl MemorySourceService {
         relative: &str,
         text: &str,
         known: Option<&SourceFileState>,
-        report: &mut SyncReport,
+        (report, invalid): (&mut SyncReport, &mut Vec<(String, String)>),
     ) -> Result<bool, AppError> {
         let hash = content_hash(text);
         let unchanged = |state: &SourceFileState| {
@@ -812,10 +862,14 @@ impl MemorySourceService {
             return Ok(false);
         }
         let record = source.record();
-        let Ok(file) = parse_source_file_in(record.kind, &record.path, relative, text) else {
-            report.skipped += 1;
-            self.follow_again(record.id, relative, known).await?;
-            return Ok(false);
+        let file = match parse_source_file_in(record.kind, &record.path, relative, text) {
+            Ok(file) => file,
+            Err(error) => {
+                report.skipped += 1;
+                invalid.push((relative.to_owned(), error.to_string()));
+                self.follow_again(record.id, relative, known).await?;
+                return Ok(false);
+            }
         };
         let mut fields = vec![("title", file.title.clone()), ("body", file.body.clone())];
         fields.extend(details_fields(&file.details));
@@ -838,9 +892,13 @@ impl MemorySourceService {
         }
         let change = match write.source_entry(record.id, relative).await? {
             None => {
-                let Ok(draft) = draft_of(record.scope, &file) else {
-                    report.skipped += 1;
-                    return Ok(false);
+                let draft = match draft_of(record.scope, &file) {
+                    Ok(draft) => draft,
+                    Err(error) => {
+                        report.skipped += 1;
+                        invalid.push((relative.to_owned(), error.message().to_owned()));
+                        return Ok(false);
+                    }
                 };
                 let from = nullradix_domain::EntrySource {
                     source: record.id,
