@@ -16,6 +16,9 @@ pub const ROUNDS_DEFAULT: u32 = 3;
 /// Longest prompt a template member replaces the built-in one with.
 pub const TEAM_PROMPT_MAX: usize = 20_000;
 
+/// Stands in for the profile of a seat whose profile was deleted; saved templates never hold it.
+pub const PROFILE_GONE: &str = "";
+
 const DEFAULT_NAME: &str = "default";
 /// `team:single` keeps a ticket with one agent, so no template may take the name.
 const RESERVED_NAME: &str = crate::TEAM_SINGLE;
@@ -118,6 +121,8 @@ pub enum TemplateProblem {
     FocusOutsideReviewer,
     #[error("a custom reviewer needs a prompt")]
     CustomPrompt,
+    #[error("the profile of the {role} slot {slot} was deleted")]
+    ProfileGone { role: &'static str, slot: usize },
     #[error("a member {field} {problem}")]
     Member {
         field: &'static str,
@@ -178,6 +183,12 @@ impl TeamTemplate {
             });
         }
         check_focus(member)?;
+        if member.profile.as_deref() == Some(PROFILE_GONE) {
+            return Err(TemplateProblem::ProfileGone {
+                role: member.role.as_str(),
+                slot: member.slot,
+            });
+        }
         // a text that is set must not be blank; none means the default
         let named = |field, text: Option<&str>, max| {
             text.map_or(Ok(()), |text| {
@@ -400,6 +411,19 @@ mod tests {
         template.budget_cents = Some(BUDGET_CENTS_MAX);
         template.budget_tokens = Some(BUDGET_TOKENS_MAX + 1);
         assert_eq!(template.validate(), Err(TemplateProblem::Budget("tokens")));
+    }
+
+    #[test]
+    fn a_seat_of_a_deleted_profile_is_refused_by_name() {
+        let mut template = default_template();
+        template.members[0].profile = Some(PROFILE_GONE.to_owned());
+        assert_eq!(
+            template.validate(),
+            Err(TemplateProblem::ProfileGone {
+                role: "orchestrator",
+                slot: 0
+            })
+        );
     }
 
     #[test]

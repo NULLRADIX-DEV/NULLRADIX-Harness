@@ -16609,6 +16609,431 @@
         }
       }
     },
+    "/api/v1/team-settings": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "operationId": "get_team_settings",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "description": "The project; left out reads the global scope.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamSettingsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "teams"
+        ],
+        "operationId": "put_team_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutTeamSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The switch as it reads now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamSettingsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`version-conflict`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`team-settings-invalid` for the global switch without a value; `version-invalid` for a negative version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/team-templates": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "operationId": "list_team_templates",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "description": "The project; left out reads the global scope.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamTemplateList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "operationId": "create_team_template",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTeamTemplate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamTemplateDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`team-template-name-taken`: the scope has a template of this name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`team-template-invalid` with the field problems `name`, `maxRounds`, `budgetCents`, `budgetTokens`, `members`, `members[i].profile` (also for a profile that does not exist) and `members[i].prompt` (unknown variables or missing parts)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/team-templates/{id}": {
+      "delete": {
+        "tags": [
+          "teams"
+        ],
+        "operationId": "delete_team_template",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the template.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Version the deletion is based on.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted; running teams keep their snapshot"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`team-template-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`version-conflict`, or `team-template-last-default` for the global default",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`version-invalid` for a version below 1",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "teams"
+        ],
+        "operationId": "update_team_template",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Id of the template.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTeamTemplate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamTemplateDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`decision-needs-person` for a run or session of an agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`team-template-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`version-conflict`, `team-template-name-taken`, or `team-template-last-default` when the global default is told to stop being one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`team-template-invalid` with the field problems of a new template; `version-invalid` for a version below 1",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/theme-catalog/sources": {
       "get": {
         "tags": [
@@ -24863,6 +25288,60 @@
         },
         "additionalProperties": false
       },
+      "CreateTeamTemplate": {
+        "type": "object",
+        "required": [
+          "name",
+          "members"
+        ],
+        "properties": {
+          "budgetCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "budgetTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "isDefault": {
+            "type": "boolean",
+            "description": "Makes this the default of its scope; the former default stops being it."
+          },
+          "maxRounds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "1 to 5; left out takes 3.",
+            "minimum": 0
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TemplateSeatDto"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The project the template is for; left out makes a global template."
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateTicket": {
         "type": "object",
         "description": "A new ticket; left out fields take the defaults: backlog, normal, needs planning.",
@@ -26739,7 +27218,8 @@
           "budget",
           "doc",
           "team",
-          "team-message"
+          "team-message",
+          "team-template"
         ]
       },
       "EstimateDto": {
@@ -32247,6 +32727,36 @@
         },
         "additionalProperties": false
       },
+      "PutTeamSettings": {
+        "type": "object",
+        "description": "Sets or removes the switch of a scope.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "byDefault": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`null` or left out removes the override of a project; the global switch needs a value."
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The project to override the switch for; left out sets the global switch."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version read last; 0 only while the scope has no row."
+          }
+        },
+        "additionalProperties": false
+      },
       "PutTicketTemplates": {
         "type": "object",
         "description": "Replaces the whole list.",
@@ -33500,6 +34010,15 @@
             "description": "The first letter of git's status: A, M, D, R, C or T."
           }
         }
+      },
+      "ReviewFocusDto": {
+        "type": "string",
+        "description": "What a reviewer looks at; `custom` uses only the prompt of the seat.",
+        "enum": [
+          "correctness",
+          "security",
+          "custom"
+        ]
       },
       "ReviewMemory": {
         "type": "object",
@@ -36450,6 +36969,40 @@
           }
         }
       },
+      "TeamSettingsDto": {
+        "type": "object",
+        "description": "The team by default switch of one scope.",
+        "required": [
+          "effective",
+          "version"
+        ],
+        "properties": {
+          "byDefault": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The value of this scope; none for a project without an override."
+          },
+          "effective": {
+            "type": "boolean",
+            "description": "What tickets of the project get: its override, else the global switch."
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The project; none for the global switch."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "0 while the scope has no row; the version to send when saving otherwise."
+          }
+        }
+      },
       "TeamStateDto": {
         "type": "string",
         "enum": [
@@ -36464,6 +37017,105 @@
           "passed",
           "stopped"
         ]
+      },
+      "TeamTemplateDto": {
+        "type": "object",
+        "description": "A template of one scope.",
+        "required": [
+          "id",
+          "name",
+          "isDefault",
+          "maxRounds",
+          "members",
+          "createdAt",
+          "updatedAt",
+          "version"
+        ],
+        "properties": {
+          "budgetCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Budget of one team in cents; none means no cap."
+          },
+          "budgetTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Token budget of one team; none means no cap."
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "isDefault": {
+            "type": "boolean",
+            "description": "The template a ticket gets without a `team:` label; one per scope."
+          },
+          "maxRounds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 to 5.",
+            "minimum": 0
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TemplateSeatDto"
+            },
+            "description": "One orchestrator, one to four builders and up to three reviewers."
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 40 characters from a-z, 0-9 and -; never `single`; unique in the scope."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why teams cannot use the template now, such as a deleted profile; none when they can."
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The project the template belongs to; none for a global template."
+          },
+          "updatedAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "TeamTemplateList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamTemplateDto"
+            },
+            "description": "The project's templates, then the global ones."
+          }
+        }
       },
       "TelegramChatDto": {
         "type": "object",
@@ -36528,6 +37180,55 @@
             "description": "Switched on with a chat id and a token."
           }
         }
+      },
+      "TemplateSeatDto": {
+        "type": "object",
+        "description": "One seat of a template.",
+        "required": [
+          "role",
+          "slot"
+        ],
+        "properties": {
+          "focus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReviewFocusDto",
+                "description": "Reviewers only."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Name of a profile; left out follows the profile choice of the ticket."
+          },
+          "profileGone": {
+            "type": "boolean",
+            "description": "Answers only: the profile was deleted and `profile` names it as saved; saving ignores it."
+          },
+          "prompt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Replaces the built-in prompt of the seat, at most 20000 characters."
+          },
+          "role": {
+            "$ref": "#/components/schemas/TeamRoleDto"
+          },
+          "slot": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0 to 3, unique within the role.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "TestNotification": {
         "type": "object",
@@ -38403,6 +39104,66 @@
               "null"
             ],
             "description": "Replaces the name; left out keeps it."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Version the change is based on; a newer stored version fails with `version-conflict`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateTeamTemplate": {
+        "type": "object",
+        "description": "A change of a template; left out fields stay, `null` removes a budget.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "budgetCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "budgetTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "isDefault": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`true` moves the scope default here; `false` drops it, which the global one refuses."
+          },
+          "maxRounds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "members": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/TemplateSeatDto"
+            },
+            "description": "Replaces every seat."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "version": {
             "type": "integer",

@@ -55,6 +55,7 @@ pub enum EntityDto {
     Doc,
     Team,
     TeamMessage,
+    TeamTemplate,
 }
 
 impl From<Entity> for EntityDto {
@@ -86,6 +87,7 @@ impl From<Entity> for EntityDto {
             Entity::Doc => Self::Doc,
             Entity::Team => Self::Team,
             Entity::TeamMessage => Self::TeamMessage,
+            Entity::TeamTemplate => Self::TeamTemplate,
         }
     }
 }

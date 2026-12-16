@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO team_settings (project_id, by_default, updated_at)\n                     VALUES (?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "0e8673c78491693eded8b46926db0aed24ca03050409f3037b20716b138c3b86"
+}

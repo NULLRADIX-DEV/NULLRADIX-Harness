@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE team_templates\n             SET name = ?, max_rounds = ?, budget_cents = ?, budget_tokens = ?, is_default = ?,\n                 updated_at = ?, version = version + 1\n             WHERE id = ? AND version = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "9c09fe88f74b81615da2e9f9b9f0a48ca00217b21a6fc8359688b3fd92f267b6"
+}

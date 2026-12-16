@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT m.template_id AS \"template_id: Uuid\", m.role, m.slot,\n                  m.profile_id AS \"profile_id: Uuid\", p.name AS \"current_name?\",\n                  m.profile_name AS saved_name, m.focus, m.prompt\n           FROM team_template_members m\n           JOIN team_templates t ON t.id = m.template_id\n           LEFT JOIN dispatch_profiles p ON p.id = m.profile_id\n           WHERE t.project_id IS NULL OR t.project_id = ?1\n           ORDER BY m.template_id,\n                    CASE m.role WHEN 'orchestrator' THEN 0 WHEN 'builder' THEN 1 ELSE 2 END,\n                    m.slot",
+  "describe": {
+    "columns": [
+      {
+        "name": "template_id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "team_template_members",
+            "name": "template_id"
+          }
+        }
+      },
+      {
+        "name": "role",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_template_members",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "name": "slot",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_template_members",
+            "name": "slot"
+          }
+        }
+      },
+      {
+        "name": "profile_id: Uuid",
+        "ordinal": 3,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "team_template_members",
+            "name": "profile_id"
+          }
+        }
+      },
+      {
+        "name": "current_name?",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dispatch_profiles",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "saved_name",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_template_members",
+            "name": "profile_name"
+          }
+        }
+      },
+      {
+        "name": "focus",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_template_members",
+            "name": "focus"
+          }
+        }
+      },
+      {
+        "name": "prompt",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_template_members",
+            "name": "prompt"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "2291630373289f804b96026ad0e2d7be1b6e2238f81eb3ef1d6c02639071c427"
+}
