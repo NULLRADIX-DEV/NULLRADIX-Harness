@@ -37,3 +37,23 @@ test('a filter narrows the board, survives a reload and clears', async ({ page, 
   await expect(card(page, 'Write docs')).toBeVisible();
   await expect(page).not.toHaveURL(/q=/);
 });
+
+test('the filter box and the density switch do not overlap on a narrow screen', async ({
+  page,
+  daemon,
+}) => {
+  await seedProject(daemon);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto('/board');
+  const box = await page.getByRole('searchbox', { name: 'Filter tickets' }).boundingBox();
+  const density = await page.getByRole('radiogroup', { name: 'Card density' }).boundingBox();
+  expect(box).not.toBeNull();
+  expect(density).not.toBeNull();
+  if (box === null || density === null) return;
+  const separate =
+    box.x + box.width <= density.x ||
+    density.x + density.width <= box.x ||
+    box.y + box.height <= density.y ||
+    density.y + density.height <= box.y;
+  expect(separate).toBe(true);
+});
