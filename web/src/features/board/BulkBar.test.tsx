@@ -80,7 +80,9 @@ describe('bulk actions', () => {
     );
     select('Card 1', 'Card 2', 'Card 3');
     await chooseMove('Planned');
-    expect(await screen.findByRole('alert')).toHaveTextContent('Moved 2 of 3 - 1 failed: ARC-0002');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Moved 2 of 3 - 1 failed: ARC-0002. ARC-0002: This ticket changed in the meantime.',
+    );
     await waitFor(() => {
       expect(within(region('Backlog')).getByText('Card 2')).toBeVisible();
     });
