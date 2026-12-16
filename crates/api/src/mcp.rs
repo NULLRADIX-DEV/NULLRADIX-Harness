@@ -36,7 +36,6 @@ const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
-const INTERNAL_ERROR: i64 = -32603;
 
 const INSTRUCTIONS: &str = "Memory of NULLRADIX: rules, constraints, decisions, knowledge, docs \
     and experiences the person keeps. Search before you decide something the person may have \
@@ -609,18 +608,21 @@ async fn call(
 }
 
 /// The tools of the caller; the team tools are for running members of a team only.
-async fn listed(
-    state: &ApiState,
-    caller: &Caller<'_>,
-    origin: &Origin<'_>,
-) -> Result<Value, AppError> {
+async fn listed(state: &ApiState, caller: &Caller<'_>, origin: &Origin<'_>) -> Value {
     let mut listed = tools(caller);
-    if mcp_team::seat(state, origin).await?.is_some()
+    let seat = mcp_team::seat(state, origin)
+        .await
+        .unwrap_or_else(|problem| {
+            // a failed lookup leaves the base list: the memory tools still work
+            tracing::warn!(error = %problem.message(), "the team seat lookup failed");
+            None
+        });
+    if seat.is_some()
         && let (Some(list), Value::Array(team)) = (listed.as_array_mut(), mcp_team::tools())
     {
         list.extend(team);
     }
-    Ok(listed)
+    listed
 }
 
 fn initialize(caller: &Caller<'_>, id: &Value, params: &Value) -> Value {
@@ -680,10 +682,7 @@ async fn answer(
     Some(match method {
         "initialize" => initialize(caller, id, params),
         "ping" => result(id, json!({})),
-        "tools/list" => match listed(state, caller, origin).await {
-            Ok(tools) => result(id, json!({ "tools": tools })),
-            Err(problem) => error(id, INTERNAL_ERROR, problem.message()),
-        },
+        "tools/list" => result(id, json!({ "tools": listed(state, caller, origin).await })),
         "tools/call" => call(state, caller, origin, id, params).await,
         other => error(id, METHOD_NOT_FOUND, &format!("there is no method {other}")),
     })

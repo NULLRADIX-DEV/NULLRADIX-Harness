@@ -12,7 +12,7 @@ use nullradix_app::boards::{BoardService, local_person};
 use nullradix_app::dispatcher_config::DispatcherConfigRepository;
 use nullradix_app::projects::ProjectService;
 use nullradix_app::teams::{
-    AppendError, NewTeamMessage, Post, Poster, RUN_POSTS_MAX, Recipient, TeamChannel,
+    AppendError, AppendLimits, NewTeamMessage, Post, Poster, RUN_POSTS_MAX, TeamChannel,
 };
 use nullradix_app::tickets::{NewTicket, TicketService, WriteOptions};
 use nullradix_app::{
@@ -342,7 +342,7 @@ async fn a_person_posts_chat_only_and_a_member_the_kinds_of_its_role() {
             .is_empty()
     );
 
-    let to = Recipient::parse("reviewer:1").unwrap();
+    let to = "reviewer:1";
     let person = fixture
         .channel
         .post(
@@ -427,6 +427,17 @@ async fn runs_that_are_no_running_member_of_the_ticket_team_are_refused() {
     );
     let said = fixture.say("ARC-1", Poster::Run(settled), "hi").await;
     assert_eq!(refused(said), (ErrorKind::Conflict, "team-run-settled"));
+    // a settled member of another ticket is no member here, not a settled one
+    let foreign = fixture.member(&elsewhere, 5, TeamRole::Reviewer).await;
+    assert!(
+        fixture
+            .store
+            .settle_member(foreign, Timestamp::from_millis(41))
+            .await
+            .unwrap()
+    );
+    let said = fixture.say("ARC-1", Poster::Run(foreign), "hi").await;
+    assert_eq!(refused(said), not_member);
 
     // a member of a team that is over
     let last = fixture.member(&elsewhere, 4, TeamRole::Reviewer).await;
@@ -536,37 +547,56 @@ async fn the_201st_post_of_a_run_is_refused_and_other_runs_are_not_affected() {
     assert_eq!(all.len(), 202);
 }
 
-#[tokio::test]
-async fn the_write_itself_refuses_a_settled_member_and_the_limit() {
-    let fixture = fixture().await;
-    let ticket = fixture.ticket("Build teams").await;
-    let team = fixture.team(ticket, 1).await;
-    let member = fixture.member(&team, 1, TeamRole::Builder).await;
-    let message = |n: u128, run: Option<Id<Run>>| NewTeamMessage {
+fn new_message(
+    n: u128,
+    ticket: Id<Ticket>,
+    team: &TeamRecord,
+    run: Option<Id<Run>>,
+) -> NewTeamMessage {
+    NewTeamMessage {
         id: Id::<TeamMessage>::from_uuid(Uuid::from_u128(n)),
         ticket,
         team: Some(team.id),
-        author: MessageAuthor::Member,
+        author: if run.is_some() {
+            MessageAuthor::Member
+        } else {
+            MessageAuthor::Person
+        },
         run,
         actor: None,
-        role: Some(TeamRole::Builder),
+        role: run.map(|_| TeamRole::Builder),
         to_role: None,
         to_slot: None,
         kind: MessageKind::Chat,
         body: String::from("hi"),
         data: None,
         at: Timestamp::from_millis(50),
+    }
+}
+
+#[tokio::test]
+async fn the_write_itself_refuses_a_settled_member_and_the_limit() {
+    let fixture = fixture().await;
+    let ticket = fixture.ticket("Build teams").await;
+    let team = fixture.team(ticket, 1).await;
+    let member = fixture.member(&team, 1, TeamRole::Builder).await;
+    let message = |n: u128, run: Option<Id<Run>>| new_message(n, ticket, &team, run);
+    let limits = AppendLimits {
+        run: Some(2),
+        channel: 100,
     };
     let store = &fixture.store;
     store
-        .append_run_message(&message(1, Some(member)), 2)
+        .append_message(&message(1, Some(member)), limits)
         .await
         .unwrap();
     store
-        .append_run_message(&message(2, Some(member)), 2)
+        .append_message(&message(2, Some(member)), limits)
         .await
         .unwrap();
-    let capped = store.append_run_message(&message(3, Some(member)), 2).await;
+    let capped = store
+        .append_message(&message(3, Some(member)), limits)
+        .await;
     assert!(matches!(capped, Err(AppendError::Capped)));
 
     let other = fixture.member(&team, 2, TeamRole::Reviewer).await;
@@ -576,9 +606,9 @@ async fn the_write_itself_refuses_a_settled_member_and_the_limit() {
             .await
             .unwrap()
     );
-    let settled = store.append_run_message(&message(4, Some(other)), 2).await;
+    let settled = store.append_message(&message(4, Some(other)), limits).await;
     assert!(matches!(settled, Err(AppendError::Settled)));
-    let nobody = store.append_run_message(&message(5, None), 2).await;
+    let nobody = store.append_message(&message(5, None), limits).await;
     assert!(matches!(nobody, Err(AppendError::Settled)));
     // refused writes take no number
     let next = store
@@ -587,4 +617,54 @@ async fn the_write_itself_refuses_a_settled_member_and_the_limit() {
         .unwrap()
         .message;
     assert_eq!(next.seq, 3);
+}
+
+#[tokio::test]
+async fn the_write_itself_refuses_a_full_channel_and_a_team_that_is_over() {
+    let fixture = fixture().await;
+    let ticket = fixture.ticket("Build teams").await;
+    let other = fixture.ticket("Another").await;
+    let team = fixture.team(ticket, 1).await;
+    let elsewhere = fixture.team(other, 2).await;
+    let member = fixture.member(&team, 1, TeamRole::Builder).await;
+    let store = &fixture.store;
+    let limits = |run| AppendLimits { run, channel: 3 };
+
+    // person and member posts share the cap of the ticket
+    let person = new_message(1, ticket, &team, None);
+    store.append_message(&person, limits(None)).await.unwrap();
+    for n in [2, 3] {
+        let member = new_message(n, ticket, &team, Some(member));
+        store
+            .append_message(&member, limits(Some(200)))
+            .await
+            .unwrap();
+    }
+    let full = store
+        .append_message(
+            &new_message(4, ticket, &team, Some(member)),
+            limits(Some(200)),
+        )
+        .await;
+    assert!(matches!(full, Err(AppendError::Full)));
+    let full = store
+        .append_message(&new_message(5, ticket, &team, None), limits(None))
+        .await;
+    assert!(matches!(full, Err(AppendError::Full)));
+    // the cap is per ticket
+    let held = new_message(6, other, &elsewhere, None);
+    store.append_message(&held, limits(None)).await.unwrap();
+    assert_eq!(store.team_messages(ticket, 0, 10).await.unwrap().len(), 3);
+
+    // a team that is over takes no message, whoever posts
+    let alive = fixture.member(&elsewhere, 2, TeamRole::Builder).await;
+    fixture.finish(&elsewhere, TeamState::Passed).await;
+    let late = new_message(7, other, &elsewhere, Some(alive));
+    let over = store.append_message(&late, limits(Some(200))).await;
+    assert!(matches!(over, Err(AppendError::Over)));
+    let over = store
+        .append_message(&new_message(8, other, &elsewhere, None), limits(None))
+        .await;
+    assert!(matches!(over, Err(AppendError::Over)));
+    assert_eq!(store.team_messages(other, 0, 10).await.unwrap().len(), 1);
 }

@@ -1,9 +1,9 @@
 //! The append-only channel of a ticket's team.
 
-use nullradix_app::teams::{AppendError, Written};
+use nullradix_app::teams::{AppendError, AppendLimits, Written};
 pub use nullradix_app::teams::{NewTeamMessage, TeamMessageRecord};
 use nullradix_app::{AppError, ChangeOp, Entity};
-use nullradix_domain::{Id, TeamRole, Ticket, Timestamp};
+use nullradix_domain::{Id, Run, TeamRole, Ticket, Timestamp};
 use sqlx::SqliteConnection;
 use uuid::Uuid;
 
@@ -116,6 +116,38 @@ async fn insert(
     })
 }
 
+/// Refuses a run that is settled, has no member row, or posted `limit` messages already.
+async fn check_run(
+    connection: &mut SqliteConnection,
+    run: Option<Id<Run>>,
+    limit: u32,
+) -> Result<(), AppendError> {
+    let Some(run) = run.map(|run| run.as_uuid()) else {
+        return Err(AppendError::Settled);
+    };
+    let open = sqlx::query_scalar!(
+        "SELECT 1 FROM team_members WHERE run_id = ? AND settled_at IS NULL",
+        run,
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database)?;
+    if open.is_none() {
+        return Err(AppendError::Settled);
+    }
+    let posted = sqlx::query_scalar!(
+        r#"SELECT COUNT(*) AS "posted!: i64" FROM team_messages WHERE run_id = ?"#,
+        run,
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(database)?;
+    if posted >= i64::from(limit) {
+        return Err(AppendError::Capped);
+    }
+    Ok(())
+}
+
 impl Store {
     /// Appends the message under the next number of its ticket; writes never share a number.
     pub async fn append_team_message(&self, message: &NewTeamMessage) -> Result<Written, AppError> {
@@ -125,35 +157,39 @@ impl Store {
         Ok(written)
     }
 
-    /// Appends a member's message unless it is settled or the run posted `limit` already.
-    pub async fn append_run_message(
+    /// Appends the message unless its team is over or a limit is reached; one transaction.
+    pub async fn append_message(
         &self,
         message: &NewTeamMessage,
-        limit: u32,
+        limits: AppendLimits,
     ) -> Result<Written, AppendError> {
-        let Some(run) = message.run.map(|run| run.as_uuid()) else {
-            return Err(AppendError::Settled);
-        };
         let mut tx = self.begin().await.map_err(AppError::from)?;
-        let open = sqlx::query_scalar!(
-            "SELECT 1 FROM team_members WHERE run_id = ? AND settled_at IS NULL",
-            run,
-        )
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(database)?;
-        if open.is_none() {
-            return Err(AppendError::Settled);
+        if let Some(team) = message.team.map(|team| team.as_uuid()) {
+            let active = sqlx::query_scalar!(
+                r#"SELECT id AS "id: Uuid" FROM teams
+                   WHERE id = ? AND state NOT IN ('passed', 'stopped')"#,
+                team,
+            )
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(database)?;
+            if active.is_none() {
+                return Err(AppendError::Over);
+            }
         }
-        let posted = sqlx::query_scalar!(
-            r#"SELECT COUNT(*) AS "posted!: i64" FROM team_messages WHERE run_id = ?"#,
-            run,
+        if let Some(limit) = limits.run {
+            check_run(&mut tx, message.run, limit).await?;
+        }
+        let ticket = message.ticket.as_uuid();
+        let held = sqlx::query_scalar!(
+            r#"SELECT COUNT(*) AS "held!: i64" FROM team_messages WHERE ticket_id = ?"#,
+            ticket,
         )
         .fetch_one(&mut *tx)
         .await
         .map_err(database)?;
-        if posted >= i64::from(limit) {
-            return Err(AppendError::Capped);
+        if held >= i64::from(limits.channel) {
+            return Err(AppendError::Full);
         }
         let written = insert(&mut tx, message).await?;
         tx.commit().await.map_err(database)?;
