@@ -1913,6 +1913,8 @@ mod tests {
     const FAST: Duration = Duration::from_millis(500);
     // the in-process daemon of a test may start slowly on a loaded runner
     const PATIENT: Duration = Duration::from_secs(10);
+    // one hung daemon must not hang the whole test binary
+    const DAEMON_STOP: Duration = Duration::from_secs(30);
 
     struct TestDaemon {
         address: SocketAddr,
@@ -1927,10 +1929,38 @@ mod tests {
                 let _ = stop.send(());
             }
             // the daemon removes its scratch folder before the thread ends
-            if let Some(thread) = self.thread.take() {
-                let _ = thread.join();
+            if let Some(thread) = self.thread.take()
+                && !join_within(thread, DAEMON_STOP)
+            {
+                eprintln!("test daemon did not stop within {DAEMON_STOP:?}; detached it");
             }
         }
+    }
+
+    // Waits for a thread at most `limit`; a thread still running is left detached.
+    fn join_within(thread: std::thread::JoinHandle<()>, limit: Duration) -> bool {
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = thread.join();
+            let _ = done.send(());
+        });
+        finished.recv_timeout(limit).is_ok()
+    }
+
+    #[test]
+    fn join_within_waits_for_a_thread_that_ends() {
+        let thread = std::thread::spawn(|| {});
+        assert!(join_within(thread, PATIENT));
+    }
+
+    #[test]
+    fn join_within_gives_up_on_a_thread_that_hangs() {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            let _ = held.recv();
+        });
+        assert!(!join_within(thread, FAST));
+        drop(release);
     }
 
     async fn local_runner(

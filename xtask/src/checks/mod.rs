@@ -10,6 +10,7 @@ mod comments;
 mod layers;
 mod release_lock;
 mod sdk_version;
+mod temp_folders;
 mod unsafe_code;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -74,6 +75,7 @@ pub(crate) fn run(root: &Path) -> Result<Vec<Violation>> {
         let content = fs::read_to_string(&absolute)
             .with_context(|| format!("failed to read {}", path.display()))?;
         violations.extend(comments::check(&path, &content, syntax));
+        violations.extend(temp_folders::check(&path, &content));
         if path.extension().is_some_and(|extension| extension == "rs") {
             violations.extend(unsafe_code::check(&path, &content));
         }
