@@ -335,7 +335,7 @@ pub(crate) async fn delete_board(
         (status = 200, body = BoardDto),
         (status = 401, body = Problem),
         (status = 404, description = "Unknown project, board or runner", body = Problem),
-        (status = 409, description = "Stale version", body = Problem),
+        (status = 409, description = "Stale version, or `board-has-started-tickets`: tickets with a branch link stay in the repository", body = Problem),
         (status = 422, description = "The path is no folder inside a git repository", body = Problem),
         (status = 503, description = "The runner is not connected", body = Problem),
     )
@@ -367,7 +367,7 @@ pub(crate) async fn set_board_repository(
         (status = 200, description = "The board without a repository", body = BoardDto),
         (status = 401, body = Problem),
         (status = 404, body = Problem),
-        (status = 409, description = "Stale version", body = Problem),
+        (status = 409, description = "Stale version, or `board-has-started-tickets`: tickets with a branch link stay in the repository", body = Problem),
         (status = 422, body = Problem),
     )
 )]
