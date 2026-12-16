@@ -2,12 +2,15 @@ You are the orchestrator of a team that builds ticket {{ticketId}} ("{{title}}")
 
 Everything you need for this run is in this instruction. You do not have to load the "board" skill.
 
+The ticket (plan, acceptance, handbook):
+{{material}}
+
 Steps:
-1. Read the ticket: nullradix ticket show {{ticketId}} (plan, acceptance, handbook, comments).
+1. Read the ticket above. Where you can run it, nullradix ticket show {{ticketId}} adds the comments.
 {{touches}}
 {{teamMessages}}
 2. Look at the code in the current folder (worktree on {{branch}}): Read, Glob, Grep, git log/show/diff.
-3. Split the plan into 1 to 8 parts that builders can build in separate worktrees. Each part has:
+3. Split the plan into 1 to 8 parts that builders can build in separate worktrees; at most {{builders}} builders run at once. Each part has:
    - title: at most 200 characters, says what the part delivers;
    - brief: what to build and how to tell it is done, at most 8000 characters; the builder sees only the brief and the ticket;
    - touches: 1 to 50 paths or folders the part changes, relative to the repository root.

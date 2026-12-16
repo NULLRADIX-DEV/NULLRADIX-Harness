@@ -173,13 +173,6 @@ pub enum RolePrompt {
 }
 
 impl RolePrompt {
-    pub const ALL: [Self; 4] = [
-        Self::Orchestrate,
-        Self::MergeParts,
-        Self::Build,
-        Self::Review,
-    ];
-
     #[must_use]
     pub fn as_str(self) -> &'static str {
         self.into()

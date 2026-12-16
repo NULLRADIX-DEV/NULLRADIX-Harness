@@ -310,6 +310,7 @@ mod tests {
         DispatcherConfig, PromptKind, RolePrompt, TeamRole, Thinking, default_template,
         role_template,
     };
+    use strum::IntoEnumIterator;
 
     use super::*;
 
@@ -786,7 +787,7 @@ mod tests {
                 assert!(!template.contains(tool), "{kind:?} names {tool}");
             }
         }
-        for role in RolePrompt::ALL {
+        for role in RolePrompt::iter() {
             let template = role_template(role);
             for tool in ["TodoWrite", "mcp__plugin_", "mcp__"] {
                 assert!(!template.contains(tool), "{role:?} names {tool}");

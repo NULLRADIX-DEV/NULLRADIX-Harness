@@ -124,6 +124,19 @@ const PART: PlaceholderInfo = info(
     "Name of the part as in its branch: a number such as 2, or 2-r2 for a fix part of round 2",
 );
 const PART_BRIEF: PlaceholderInfo = info("partBrief", "What the part has to deliver");
+const PART_BRANCH: PlaceholderInfo = info(
+    "branch",
+    "Branch of the part itself, such as team/ARC-9/2, not the branch of the ticket",
+);
+const MATERIAL: PlaceholderInfo = info(
+    "material",
+    "Plan, acceptance and handbook of the ticket, rendered by the caller; empty when none exist",
+);
+const BUILDERS: PlaceholderInfo = info("builders", "Number of builders that may run at once");
+const PART_BRIEFS: PlaceholderInfo = info(
+    "partBriefs",
+    "The parts of the round with their briefs, as the caller renders them; empty when none exist",
+);
 const TOUCHES: PlaceholderInfo = info(
     "touches",
     "Paths the work touches, in a sentence; empty when none are named",
@@ -143,8 +156,15 @@ const CHECKS: PlaceholderInfo = info(
     "Summary of the project checks of the round; empty when none ran or failed",
 );
 
-const ORCHESTRATE_PLACEHOLDERS: [PlaceholderInfo; 5] =
-    [TICKET_ID, TITLE, BRANCH, TOUCHES, TEAM_MESSAGES];
+const ORCHESTRATE_PLACEHOLDERS: [PlaceholderInfo; 7] = [
+    TICKET_ID,
+    TITLE,
+    BRANCH,
+    MATERIAL,
+    BUILDERS,
+    TOUCHES,
+    TEAM_MESSAGES,
+];
 
 const MERGE_PARTS_PLACEHOLDERS: [PlaceholderInfo; 7] = [
     TICKET_ID,
@@ -156,12 +176,13 @@ const MERGE_PARTS_PLACEHOLDERS: [PlaceholderInfo; 7] = [
     TEAM_MESSAGES,
 ];
 
-const BUILD_PLACEHOLDERS: [PlaceholderInfo; 11] = [
+const BUILD_PLACEHOLDERS: [PlaceholderInfo; 12] = [
     TICKET_ID,
     TITLE,
-    BRANCH,
+    PART_BRANCH,
     PART,
     PART_BRIEF,
+    MATERIAL,
     TOUCHES,
     ROUND,
     MAX_ROUNDS,
@@ -170,10 +191,12 @@ const BUILD_PLACEHOLDERS: [PlaceholderInfo; 11] = [
     TEAM_MESSAGES,
 ];
 
-const REVIEW_PLACEHOLDERS: [PlaceholderInfo; 11] = [
+const REVIEW_PLACEHOLDERS: [PlaceholderInfo; 13] = [
     TICKET_ID,
     TITLE,
     BRANCH,
+    MATERIAL,
+    PART_BRIEFS,
     ROUND,
     MAX_ROUNDS,
     info("focus", "What this reviewer looks at"),
@@ -287,6 +310,9 @@ mod tests {
             "part",
             "partBrief",
             "touches",
+            "material",
+            "partBriefs",
+            "builders",
             "round",
             "maxRounds",
             "findings",
@@ -303,6 +329,22 @@ mod tests {
                     .any(|placeholder| placeholder.name == name)
             });
             assert!(known, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_branch_of_a_builder_is_the_branch_of_its_part() {
+        let describe = |role| {
+            let branch = role_placeholders(role).iter().find(|p| p.name == "branch");
+            branch.map(|placeholder| placeholder.description)
+        };
+        assert!(describe(RolePrompt::Build).is_some_and(|text| text.contains("part itself")));
+        for role in [
+            RolePrompt::Orchestrate,
+            RolePrompt::MergeParts,
+            RolePrompt::Review,
+        ] {
+            assert_eq!(describe(role), Some("Branch of the ticket"), "{role:?}");
         }
     }
 

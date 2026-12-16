@@ -60,11 +60,12 @@ pub const RESEARCH_DENIED_TOOLS: [&str; 22] = [
 ];
 
 /// The tools of an orchestrator or reviewer run, besides the one that carries its answer.
-pub const TEAM_READ_TOOLS: [&str; 8] = [
+pub const TEAM_READ_TOOLS: [&str; 9] = [
     "Read",
     "Glob",
     "Grep",
     "Bash(nullradix ticket show:*)",
+    "Bash(nullradix question show:*)",
     "Bash(nullradix ticket list:*)",
     "Bash(git log:*)",
     "Bash(git show:*)",
@@ -82,16 +83,34 @@ pub const TEAM_REVIEW_TOOL: &str = "Bash(nullradix team review:*)";
 /// The command that carries the answer of a builder run.
 pub const TEAM_REPORT_TOOL: &str = "Bash(nullradix team report:*)";
 
-/// Denied to orchestrator and reviewer runs on top of the plan denials: no file or ticket writes.
-pub const TEAM_READ_DENIED_TOOLS: [&str; 8] = [
+/// Denied to orchestrator and reviewer runs on top of the work and plan denials.
+pub const TEAM_READ_DENIED_TOOLS: [&str; 26] = [
     "Edit",
     "Write",
     "Bash(nullradix ticket comment:*)",
     "Bash(nullradix plan import:*)",
     "Bash(nullradix question add:*)",
+    "Bash(nullradix question comment:*)",
     "Bash(nullradix research submit:*)",
     "Bash(nullradix note add:*)",
     "Bash(nullradix note seen:*)",
+    "Bash(nullradix step:*)",
+    "Bash(nullradix stop:*)",
+    "Bash(nullradix doc:*)",
+    "Bash(nullradix budget:*)",
+    "Bash(nullradix project:*)",
+    "Bash(nullradix backup:*)",
+    "Bash(nullradix team stop:*)",
+    "Bash(nullradix team resume:*)",
+    "Bash(git restore:*)",
+    "Bash(git stash:*)",
+    "Bash(git clean:*)",
+    "Bash(git branch -D:*)",
+    "Bash(git branch -d:*)",
+    "Bash(git update-ref:*)",
+    "Bash(git apply:*)",
+    "Bash(git cherry-pick:*)",
+    "Bash(git config:*)",
 ];
 
 /// Denied in work and merge runs: what changes the machine, the app or a decision of the person.
@@ -310,42 +329,76 @@ fn denied_tools(input: &InvocationInput<'_>) -> Vec<String> {
             denied.extend(strings(&PLANNING_ONLY_DENIED_TOOLS));
             denied
         }
-        RunKind::Orchestrate | RunKind::Review => team_read_denied(input.kind),
+        RunKind::Orchestrate | RunKind::Review => team_read_denied(input.kind, input.memory_plugin),
     };
     denied.extend(memory_denied_tools(input.memory_plugin, input.kind));
     denied
 }
 
-/// What an orchestrator or reviewer never does: write files or tickets, or answer as another role.
-fn team_read_denied(kind: RunKind) -> Vec<String> {
-    let mut denied = strings(&RESEARCH_DENIED_TOOLS);
-    denied.extend(strings(&PLANNING_ONLY_DENIED_TOOLS));
-    denied.extend(strings(&TEAM_READ_DENIED_TOOLS));
-    let others = if kind == RunKind::Orchestrate {
-        [TEAM_REVIEW_TOOL, TEAM_REPORT_TOOL]
+/// The MCP tool that carries the answer of a role.
+fn mcp_answer(plugin: &str, role: TeamRole) -> Option<String> {
+    team_tools(plugin, role).pop()
+}
+
+/// What an orchestrator or reviewer never does: change the app, the repository or its files.
+fn team_read_denied(kind: RunKind, plugin: &str) -> Vec<String> {
+    let mut denied = Vec::new();
+    for tool in WORK_DENIED_TOOLS
+        .iter()
+        .chain(&RESEARCH_DENIED_TOOLS)
+        .chain(&PLANNING_ONLY_DENIED_TOOLS)
+        .chain(&TEAM_READ_DENIED_TOOLS)
+    {
+        if !denied.iter().any(|known| known == tool) {
+            denied.push((*tool).to_owned());
+        }
+    }
+    let (others, commands) = if kind == RunKind::Orchestrate {
+        (
+            [TeamRole::Reviewer, TeamRole::Builder],
+            [TEAM_REVIEW_TOOL, TEAM_REPORT_TOOL],
+        )
     } else {
-        [TEAM_SPLIT_TOOL, TEAM_REPORT_TOOL]
+        (
+            [TeamRole::Orchestrator, TeamRole::Builder],
+            [TEAM_SPLIT_TOOL, TEAM_REPORT_TOOL],
+        )
     };
-    denied.extend(strings(&others));
+    denied.extend(strings(&commands));
+    denied.extend(
+        others
+            .into_iter()
+            .filter_map(|role| mcp_answer(plugin, role)),
+    );
     denied
 }
 
-/// The tools of an orchestrator or reviewer run: the reading ones and its answer.
-fn team_read_allowed(kind: RunKind) -> Vec<String> {
+/// The tools of an orchestrator or reviewer run: reading ones, and its answer for a fitting seat.
+fn team_read_allowed(kind: RunKind, fits: bool) -> Vec<String> {
     let mut tools = strings(&TEAM_READ_TOOLS);
-    let answer = if kind == RunKind::Orchestrate {
-        TEAM_SPLIT_TOOL
-    } else {
-        TEAM_REVIEW_TOOL
-    };
-    tools.push(answer.to_owned());
+    if fits {
+        let answer = if kind == RunKind::Orchestrate {
+            TEAM_SPLIT_TOOL
+        } else {
+            TEAM_REVIEW_TOOL
+        };
+        tools.push(answer.to_owned());
+    }
     tools
 }
 
 fn allowed_tools(input: &InvocationInput<'_>) -> Vec<String> {
+    let fits = input
+        .team
+        .is_none_or(|seat| seat_fits(seat.role, input.kind));
+    debug_assert!(
+        fits,
+        "the team seat {:?} does not fit a {:?} run",
+        input.team, input.kind
+    );
     let mut tools = match input.kind {
         RunKind::Research | RunKind::Manage => strings(&RESEARCH_TOOLS),
-        RunKind::Orchestrate | RunKind::Review => team_read_allowed(input.kind),
+        RunKind::Orchestrate | RunKind::Review => team_read_allowed(input.kind, fits),
         RunKind::Plan => strings(&PLANNING_TOOLS),
         RunKind::Work => input.claude.allowed_tools.clone(),
         RunKind::Merge => {
@@ -355,7 +408,7 @@ fn allowed_tools(input: &InvocationInput<'_>) -> Vec<String> {
         }
     };
     let memory = memory_tools(input.memory_plugin, input.kind, &input.claude.allowed_tools);
-    let team = member_tools(input);
+    let team = member_tools(input, fits);
     for tool in input.extra_tools.iter().chain(&memory).chain(&team) {
         if !tools.contains(tool) {
             tools.push(tool.clone());
@@ -365,7 +418,7 @@ fn allowed_tools(input: &InvocationInput<'_>) -> Vec<String> {
 }
 
 /// The team tools a member run takes besides its kind's own: the MCP tools of its role.
-fn member_tools(input: &InvocationInput<'_>) -> Vec<String> {
+fn member_tools(input: &InvocationInput<'_>, fits: bool) -> Vec<String> {
     let by_kind = match input.kind {
         RunKind::Orchestrate => Some(TeamRole::Orchestrator),
         RunKind::Review => Some(TeamRole::Reviewer),
@@ -374,10 +427,36 @@ fn member_tools(input: &InvocationInput<'_>) -> Vec<String> {
     let Some(role) = input.team.map(|seat| seat.role).or(by_kind) else {
         return Vec::new();
     };
-    let mut tools = team_tools(input.memory_plugin, role);
+    // a conflict merge of the orchestrator answers nowhere
+    seat_tools(
+        input.memory_plugin,
+        role,
+        fits && input.kind != RunKind::Merge,
+    )
+}
+
+/// Whether a seat of `role` belongs in a run of `kind`.
+fn seat_fits(role: TeamRole, kind: RunKind) -> bool {
+    matches!(
+        (role, kind),
+        (
+            TeamRole::Orchestrator,
+            RunKind::Orchestrate | RunKind::Merge
+        ) | (TeamRole::Reviewer, RunKind::Review)
+            | (TeamRole::Builder, RunKind::Work)
+    )
+}
+
+/// The channel tools of a seat, and its answer tools when the run is one that answers.
+fn seat_tools(plugin: &str, role: TeamRole, answers: bool) -> Vec<String> {
+    let mut tools = team_tools(plugin, role);
+    let answer = tools.pop();
     tools.extend(strings(&TEAM_CHANNEL_TOOLS));
-    if role == TeamRole::Builder {
-        tools.push(TEAM_REPORT_TOOL.to_owned());
+    if answers {
+        tools.extend(answer);
+        if role == TeamRole::Builder {
+            tools.push(TEAM_REPORT_TOOL.to_owned());
+        }
     }
     tools
 }
@@ -1309,6 +1388,219 @@ mod tests {
         assert!(allowed.contains(&String::from("Edit")));
         assert!(allowed.contains(&String::from("Bash(git merge:*)")));
         assert!(allowed.contains(&mcp("team_post")));
+        assert!(allowed.contains(&mcp("team_read")));
+        // the conflict merge answers nowhere
+        for tool in [
+            mcp("team_split"),
+            mcp("team_review"),
+            mcp("team_report"),
+            TEAM_SPLIT_TOOL.to_owned(),
+            TEAM_REVIEW_TOOL.to_owned(),
+            TEAM_REPORT_TOOL.to_owned(),
+        ] {
+            assert!(!allowed.contains(&tool), "{tool}");
+        }
+    }
+
+    #[test]
+    fn orchestrate_and_review_runs_deny_what_changes_the_app_or_the_repository() {
+        let config = DispatcherConfig::default();
+        for (kind, role) in [
+            (RunKind::Orchestrate, TeamRole::Orchestrator),
+            (RunKind::Review, TeamRole::Reviewer),
+        ] {
+            let call = team_call(kind, &config, Some(seat(role, None)));
+            let denied = listed(&call, "--disallowedTools");
+            let allowed = listed(&call, "--allowedTools");
+            let has = |tool: &str| denied.contains(&tool.to_owned());
+            // everything a work run is denied
+            for tool in WORK_DENIED_TOOLS {
+                assert!(has(tool), "{kind:?} {tool}");
+            }
+            // commands of the app that change a ticket, a question, the team or the machine
+            for command in [
+                "step",
+                "question comment",
+                "ticket merge",
+                "stop",
+                "doc",
+                "budget",
+                "project",
+                "backup",
+                "team stop",
+                "team resume",
+            ] {
+                let tool = format!("Bash(nullradix {command}:*)");
+                assert!(has(&tool), "{kind:?} {tool}");
+            }
+            // global flags before or after the subcommand
+            for tool in [
+                "Bash(nullradix --home:*)",
+                "Bash(nullradix --home=*)",
+                "Bash(nullradix --profile:*)",
+                "Bash(nullradix --profile=*)",
+                "Bash(nullradix * --home*)",
+                "Bash(nullradix * --profile*)",
+            ] {
+                assert!(has(tool), "{kind:?} {tool}");
+            }
+            // git commands that change the repository, its refs or its configuration
+            for command in [
+                "restore",
+                "stash",
+                "clean",
+                "branch -D",
+                "branch -d",
+                "update-ref",
+                "apply",
+                "cherry-pick",
+                "config",
+                "checkout",
+                "switch",
+                "reset",
+                "commit",
+                "push",
+                "merge",
+                "rebase",
+            ] {
+                let tool = format!("Bash(git {command}:*)");
+                assert!(has(&tool), "{kind:?} {tool}");
+            }
+            // no rule is listed twice
+            let mut sorted = denied.to_vec();
+            sorted.sort();
+            sorted.dedup();
+            assert_eq!(sorted.len(), denied.len(), "{kind:?}");
+            // the reading commands stay open
+            for tool in [
+                "Bash(nullradix question show:*)",
+                "Bash(nullradix ticket show:*)",
+                "Bash(nullradix team say:*)",
+            ] {
+                assert!(allowed.contains(&tool.to_owned()), "{kind:?} {tool}");
+                assert!(!has(tool), "{kind:?} {tool}");
+            }
+        }
+    }
+
+    #[test]
+    fn orchestrate_and_review_runs_deny_the_mcp_answers_of_the_other_roles() {
+        let config = DispatcherConfig::default();
+        let cases = [
+            (
+                RunKind::Orchestrate,
+                TeamRole::Orchestrator,
+                ["team_split"],
+                ["team_review", "team_report"],
+            ),
+            (
+                RunKind::Review,
+                TeamRole::Reviewer,
+                ["team_review"],
+                ["team_split", "team_report"],
+            ),
+        ];
+        for (kind, role, own, others) in cases {
+            let call = team_call(kind, &config, Some(seat(role, None)));
+            let denied = listed(&call, "--disallowedTools");
+            let allowed = listed(&call, "--allowedTools");
+            for tool in own {
+                assert!(allowed.contains(&mcp(tool)), "{kind:?} {tool}");
+                assert!(!denied.contains(&mcp(tool)), "{kind:?} {tool}");
+            }
+            for tool in others {
+                assert!(denied.contains(&mcp(tool)), "{kind:?} {tool}");
+                assert!(!allowed.contains(&mcp(tool)), "{kind:?} {tool}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_seat_fits_its_kind_of_run() {
+        let fits = [
+            (TeamRole::Orchestrator, RunKind::Orchestrate),
+            (TeamRole::Orchestrator, RunKind::Merge),
+            (TeamRole::Reviewer, RunKind::Review),
+            (TeamRole::Builder, RunKind::Work),
+        ];
+        let roles = [
+            TeamRole::Orchestrator,
+            TeamRole::Builder,
+            TeamRole::Reviewer,
+        ];
+        let kinds = [
+            RunKind::Work,
+            RunKind::Merge,
+            RunKind::Research,
+            RunKind::Plan,
+            RunKind::Orchestrate,
+            RunKind::Review,
+            RunKind::Manage,
+        ];
+        for role in roles {
+            for kind in kinds {
+                assert_eq!(
+                    seat_fits(role, kind),
+                    fits.contains(&(role, kind)),
+                    "{role:?} {kind:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_seat_that_does_not_fit_gets_the_channel_and_no_answer() {
+        for role in [
+            TeamRole::Orchestrator,
+            TeamRole::Builder,
+            TeamRole::Reviewer,
+        ] {
+            let tools = seat_tools("nullradix", role, false);
+            assert_eq!(tools.len(), 4, "{role:?}");
+            for tool in [mcp("team_read"), mcp("team_post")] {
+                assert!(tools.contains(&tool), "{role:?} {tool}");
+            }
+            for tool in [mcp("team_split"), mcp("team_review"), mcp("team_report")] {
+                assert!(!tools.contains(&tool), "{role:?} {tool}");
+            }
+            assert!(!tools.contains(&TEAM_REPORT_TOOL.to_owned()), "{role:?}");
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "does not fit")]
+    fn a_seat_that_does_not_fit_is_a_programming_error() {
+        let config = DispatcherConfig::default();
+        let _ = team_call(
+            RunKind::Review,
+            &config,
+            Some(seat(TeamRole::Orchestrator, None)),
+        );
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn a_seat_that_does_not_fit_leaves_a_run_without_its_answer_tool() {
+        let config = DispatcherConfig::default();
+        for (kind, role) in [
+            (RunKind::Review, TeamRole::Orchestrator),
+            (RunKind::Orchestrate, TeamRole::Builder),
+            (RunKind::Work, TeamRole::Reviewer),
+        ] {
+            let call = team_call(kind, &config, Some(seat(role, None)));
+            let allowed = listed(&call, "--allowedTools");
+            for tool in [
+                mcp("team_split"),
+                mcp("team_review"),
+                mcp("team_report"),
+                TEAM_SPLIT_TOOL.to_owned(),
+                TEAM_REVIEW_TOOL.to_owned(),
+                TEAM_REPORT_TOOL.to_owned(),
+            ] {
+                assert!(!allowed.contains(&tool), "{kind:?} {role:?} {tool}");
+            }
+        }
     }
 
     #[test]

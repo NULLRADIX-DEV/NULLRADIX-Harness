@@ -6,9 +6,13 @@ Your part, and only this part:
 {{partBrief}}
 {{touches}}
 
+The ticket (plan, acceptance, handbook):
+{{material}}
+
 Important:
-- Read first: nullradix ticket show {{ticketId}} (plan, handbook, comments). Other builders build the other parts at the same time.
-- You work in the current folder (your own worktree) on branch {{branch}}. Existing commits come from an
+- Read the ticket above first; where you can run it, nullradix ticket show {{ticketId}} adds the comments.
+  Other builders build the other parts at the same time.
+- You work in the current folder (your own worktree) on the branch {{branch}} of your part. Existing commits come from an
   earlier run - continue there instead of starting over. Do not push, do not merge, do not switch branches.
 - Do not touch the ticket: it is not assigned to you, so do not claim it, do not change its status, do not comment on it.
 - Do not create links, junctions or symlinks to the main folder or other worktrees. Install missing dependencies in the worktree itself.
