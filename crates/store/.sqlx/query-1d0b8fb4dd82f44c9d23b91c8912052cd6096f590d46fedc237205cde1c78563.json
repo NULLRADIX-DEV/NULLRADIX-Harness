@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT t.ticket_id AS \"ticket_id: Uuid\" FROM team_members m\n           JOIN teams t ON t.id = m.team_id WHERE m.run_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "ticket_id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "ticket_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1d0b8fb4dd82f44c9d23b91c8912052cd6096f590d46fedc237205cde1c78563"
+}

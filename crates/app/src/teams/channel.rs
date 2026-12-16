@@ -1,0 +1,481 @@
+//! The channel of a ticket's team: people and member runs read and post its messages.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use nullradix_domain::{
+    Actor, Id, MessageAuthor, MessageKind, Run, SLOTS_MAX, Team, TeamMessage, TeamRole, Ticket,
+    TicketKey, required_text,
+};
+
+use super::records::{
+    AppendError, AppendLimits, NewTeamMessage, TeamMemberRecord, TeamMessageRecord, TeamPartRecord,
+    TeamRecord, TeamRoundRecord, Written,
+};
+use crate::runs::RunRepository;
+use crate::tickets;
+use crate::{AppError, ChangeSignal, Clock, IdGenerator};
+
+/// Most characters in a message.
+pub const BODY_MAX: usize = 8000;
+/// Messages one run may post; the next one is refused.
+pub const RUN_POSTS_MAX: u32 = 200;
+/// Messages the channel of a ticket holds; the oldest status messages make room.
+pub const CHANNEL_MAX: u32 = 5000;
+/// Messages a page holds when the caller names no limit.
+pub const PAGE_DEFAULT: u32 = 50;
+/// Most messages a page holds.
+pub const PAGE_MAX: u32 = 200;
+
+/// The kinds a person posts.
+pub const PERSON_KINDS: &[MessageKind] = &[MessageKind::Chat];
+
+/// The kinds a member of `role` posts; findings and reports have their own tools later.
+#[must_use]
+pub const fn member_kinds(role: TeamRole) -> &'static [MessageKind] {
+    match role {
+        TeamRole::Orchestrator | TeamRole::Builder | TeamRole::Reviewer => &[MessageKind::Chat],
+    }
+}
+
+/// Who a message is for: a role, or one seat of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Recipient {
+    pub role: TeamRole,
+    pub slot: Option<u32>,
+}
+
+impl Recipient {
+    /// Reads `builder` or `builder:2`.
+    pub fn parse(text: &str) -> Result<Self, AppError> {
+        let refused = || {
+            AppError::invalid(
+                "team-recipient-invalid",
+                "name a role such as `builder`, with a slot such as `builder:1` if needed",
+            )
+        };
+        let (role, slot) = match text.trim().split_once(':') {
+            Some((role, slot)) => (role, Some(slot)),
+            None => (text.trim(), None),
+        };
+        let role = role.trim().parse::<TeamRole>().map_err(|_| refused())?;
+        let slot = match slot {
+            None => None,
+            Some(slot) => {
+                let slot = slot.trim().parse::<u32>().ok();
+                let in_range = |slot: &u32| usize::try_from(*slot).is_ok_and(|s| s < SLOTS_MAX);
+                Some(slot.filter(in_range).ok_or_else(refused)?)
+            }
+        };
+        Ok(Self { role, slot })
+    }
+}
+
+/// A message to post; the kind is checked against who posts.
+#[derive(Debug, Clone, Copy)]
+pub struct Post<'a> {
+    pub kind: MessageKind,
+    pub body: &'a str,
+    /// The recipient as written; read once the poster is let in.
+    pub to: Option<&'a str>,
+}
+
+impl<'a> Post<'a> {
+    #[must_use]
+    pub const fn chat(body: &'a str, to: Option<&'a str>) -> Self {
+        Self {
+            kind: MessageKind::Chat,
+            body,
+            to,
+        }
+    }
+}
+
+/// Who posts.
+#[derive(Debug, Clone, Copy)]
+pub enum Poster<'a> {
+    Person(&'a Actor),
+    Run(Id<Run>),
+}
+
+/// A running member run with its team.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seat {
+    pub team: TeamRecord,
+    pub member: TeamMemberRecord,
+}
+
+/// A team with everything the ticket panel shows of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamDetail {
+    pub key: TicketKey,
+    pub team: TeamRecord,
+    /// The parts of the current round.
+    pub parts: Vec<TeamPartRecord>,
+    pub members: Vec<TeamMemberRecord>,
+    pub rounds: Vec<TeamRoundRecord>,
+}
+
+/// Messages after a number, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessagePage {
+    pub items: Vec<TeamMessageRecord>,
+    /// More messages follow the last one.
+    pub more: bool,
+}
+
+#[async_trait]
+pub trait TeamChannelRepository: Send + Sync {
+    async fn ticket(&self, key: &TicketKey) -> Result<Option<Id<Ticket>>, AppError>;
+    /// The newest team of the ticket, over or not.
+    async fn latest_team(&self, ticket: Id<Ticket>) -> Result<Option<TeamRecord>, AppError>;
+    async fn team(&self, id: Id<Team>) -> Result<Option<TeamRecord>, AppError>;
+    async fn parts(&self, team: Id<Team>, round: u32) -> Result<Vec<TeamPartRecord>, AppError>;
+    async fn members(&self, team: Id<Team>) -> Result<Vec<TeamMemberRecord>, AppError>;
+    async fn rounds(&self, team: Id<Team>) -> Result<Vec<TeamRoundRecord>, AppError>;
+    async fn member(&self, run: Id<Run>) -> Result<Option<TeamMemberRecord>, AppError>;
+    /// Messages of the ticket after `after_seq` in order, at most `limit`.
+    async fn messages(
+        &self,
+        ticket: Id<Ticket>,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<TeamMessageRecord>, AppError>;
+    /// Appends the message unless the limits, an over team or a settled member forbid it.
+    async fn append(
+        &self,
+        message: &NewTeamMessage,
+        limits: AppendLimits,
+    ) -> Result<Written, AppendError>;
+}
+
+#[must_use]
+pub fn team_not_found() -> AppError {
+    AppError::not_found("team-not-found", "the ticket has no team")
+}
+
+/// The caller is no running member of the team of the ticket.
+#[must_use]
+pub fn not_member() -> AppError {
+    AppError::forbidden(
+        "team-not-member",
+        "only running members of the team of this ticket take part in its channel",
+    )
+}
+
+fn team_over() -> AppError {
+    AppError::conflict("team-not-active", "the team of this ticket is over")
+}
+
+/// The error of an append that was refused.
+#[must_use]
+pub fn append_refusal(error: AppendError) -> AppError {
+    match error {
+        AppendError::Capped => AppError::invalid(
+            "team-post-limit",
+            format!("a run posts at most {RUN_POSTS_MAX} messages"),
+        ),
+        AppendError::Full => AppError::invalid(
+            "team-channel-full",
+            format!("the channel holds {CHANNEL_MAX} messages and none of them can go"),
+        ),
+        AppendError::Settled => run_settled(),
+        AppendError::Over => team_over(),
+        AppendError::Store(error) => error,
+    }
+}
+
+fn run_settled() -> AppError {
+    AppError::conflict(
+        "team-run-settled",
+        "the run of this member is settled and posts no more",
+    )
+}
+
+fn kind_refused(kind: MessageKind) -> AppError {
+    AppError::forbidden(
+        "team-kind-refused",
+        format!(
+            "this poster may not post messages of kind {}",
+            kind.as_str()
+        ),
+    )
+}
+
+fn body_invalid(error: nullradix_domain::TextError) -> AppError {
+    AppError::text(
+        error,
+        "team-message-empty",
+        format!("a message {error}, and has at most {BODY_MAX} characters"),
+    )
+}
+
+/// Why a run has no seat.
+enum Refusal {
+    NotMember,
+    Settled,
+}
+
+pub struct TeamChannel {
+    repository: Arc<dyn TeamChannelRepository>,
+    runs: Arc<dyn RunRepository>,
+    clock: Arc<dyn Clock>,
+    ids: Arc<dyn IdGenerator>,
+    signal: ChangeSignal,
+}
+
+impl std::fmt::Debug for TeamChannel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TeamChannel").finish_non_exhaustive()
+    }
+}
+
+impl TeamChannel {
+    #[must_use]
+    pub fn new(
+        repository: Arc<dyn TeamChannelRepository>,
+        runs: Arc<dyn RunRepository>,
+        clock: Arc<dyn Clock>,
+        ids: Arc<dyn IdGenerator>,
+        signal: ChangeSignal,
+    ) -> Self {
+        Self {
+            repository,
+            runs,
+            clock,
+            ids,
+            signal,
+        }
+    }
+
+    async fn ticket(&self, key: &str) -> Result<(TicketKey, Id<Ticket>), AppError> {
+        let key = TicketKey::parse(key).map_err(|error| tickets::invalid(&error))?;
+        match self.repository.ticket(&key).await? {
+            Some(ticket) => Ok((key, ticket)),
+            None => Err(tickets::not_found(&key)),
+        }
+    }
+
+    /// The newest team of the ticket with its parts, members and rounds.
+    pub async fn team(&self, key: &str) -> Result<TeamDetail, AppError> {
+        let (key, ticket) = self.ticket(key).await?;
+        let team = self
+            .repository
+            .latest_team(ticket)
+            .await?
+            .ok_or_else(team_not_found)?;
+        Ok(TeamDetail {
+            key,
+            parts: self.repository.parts(team.id, team.round).await?,
+            members: self.repository.members(team.id).await?,
+            rounds: self.repository.rounds(team.id).await?,
+            team,
+        })
+    }
+
+    /// Messages of the ticket after number `after`; an empty channel is no error.
+    pub async fn messages(
+        &self,
+        key: &str,
+        after: i64,
+        limit: Option<u32>,
+    ) -> Result<MessagePage, AppError> {
+        let (_, ticket) = self.ticket(key).await?;
+        self.page(ticket, after, limit).await
+    }
+
+    async fn page(
+        &self,
+        ticket: Id<Ticket>,
+        after: i64,
+        limit: Option<u32>,
+    ) -> Result<MessagePage, AppError> {
+        let limit = limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
+        let mut items = self
+            .repository
+            .messages(ticket, after.max(0), limit + 1)
+            .await?;
+        let cap = usize::try_from(limit).unwrap_or(usize::MAX);
+        let more = items.len() > cap;
+        items.truncate(cap);
+        Ok(MessagePage { items, more })
+    }
+
+    async fn find_seat(
+        &self,
+        run: Id<Run>,
+        ticket: Option<Id<Ticket>>,
+    ) -> Result<Result<Seat, Refusal>, AppError> {
+        let Some(member) = self.repository.member(run).await? else {
+            return Ok(Err(Refusal::NotMember));
+        };
+        let Some(team) = self.repository.team(member.team).await? else {
+            return Ok(Err(Refusal::NotMember));
+        };
+        if ticket.is_some_and(|ticket| ticket != team.ticket) {
+            return Ok(Err(Refusal::NotMember));
+        }
+        if member.settled_at.is_some() {
+            return Ok(Err(Refusal::Settled));
+        }
+        if !team.state.is_active() {
+            return Ok(Err(Refusal::NotMember));
+        }
+        let running = self.runs.get(run).await?;
+        if running.is_some_and(|run| run.status().is_active()) {
+            Ok(Ok(Seat { team, member }))
+        } else {
+            Ok(Err(Refusal::NotMember))
+        }
+    }
+
+    /// The seat of a running member run; none for any other run.
+    pub async fn seat(&self, run: Id<Run>) -> Result<Option<Seat>, AppError> {
+        Ok(self.find_seat(run, None).await?.ok())
+    }
+
+    async fn run_seat(&self, run: Id<Run>, ticket: Option<Id<Ticket>>) -> Result<Seat, AppError> {
+        self.find_seat(run, ticket)
+            .await?
+            .map_err(|refusal| match refusal {
+                Refusal::NotMember => not_member(),
+                Refusal::Settled => run_settled(),
+            })
+    }
+
+    /// Messages of the channel a running member run sits in.
+    pub async fn read_as(
+        &self,
+        run: Id<Run>,
+        after: i64,
+        limit: Option<u32>,
+    ) -> Result<MessagePage, AppError> {
+        let seat = self.run_seat(run, None).await?;
+        self.page(seat.team.ticket, after, limit).await
+    }
+
+    /// Posts into the channel of the member's team.
+    pub async fn post_as(
+        &self,
+        run: Id<Run>,
+        post: &Post<'_>,
+    ) -> Result<TeamMessageRecord, AppError> {
+        let seat = self.run_seat(run, None).await?;
+        self.append(&seat.team, Poster::Run(run), Some(seat.member.role), post)
+            .await
+    }
+
+    /// Posts into the channel of the ticket; a person posts chat, a member the kinds of its role.
+    pub async fn post(
+        &self,
+        key: &str,
+        poster: Poster<'_>,
+        post: &Post<'_>,
+    ) -> Result<TeamMessageRecord, AppError> {
+        let (_, ticket) = self.ticket(key).await?;
+        match poster {
+            Poster::Run(run) => {
+                let seat = self.run_seat(run, Some(ticket)).await?;
+                self.append(&seat.team, poster, Some(seat.member.role), post)
+                    .await
+            }
+            Poster::Person(_) => {
+                let team = self
+                    .repository
+                    .latest_team(ticket)
+                    .await?
+                    .ok_or_else(team_not_found)?;
+                if !team.state.is_active() {
+                    return Err(team_over());
+                }
+                self.append(&team, poster, None, post).await
+            }
+        }
+    }
+
+    async fn append(
+        &self,
+        team: &TeamRecord,
+        poster: Poster<'_>,
+        role: Option<TeamRole>,
+        post: &Post<'_>,
+    ) -> Result<TeamMessageRecord, AppError> {
+        let allowed = role.map_or(PERSON_KINDS, member_kinds);
+        if !allowed.contains(&post.kind) {
+            return Err(kind_refused(post.kind));
+        }
+        let body = required_text(post.body, BODY_MAX).map_err(body_invalid)?;
+        let to = post.to.map(Recipient::parse).transpose()?;
+        let (author, run, actor, run_limit) = match poster {
+            Poster::Person(person) => (MessageAuthor::Person, None, Some(person.id()), None),
+            Poster::Run(run) => (MessageAuthor::Member, Some(run), None, Some(RUN_POSTS_MAX)),
+        };
+        let limits = AppendLimits {
+            run: run_limit,
+            channel: CHANNEL_MAX,
+        };
+        let message = NewTeamMessage {
+            id: self.ids.next::<TeamMessage>(),
+            ticket: team.ticket,
+            team: Some(team.id),
+            author,
+            run,
+            actor,
+            role,
+            to_role: to.map(|to| to.role),
+            to_slot: to.and_then(|to| to.slot),
+            kind: post.kind,
+            body: body.to_owned(),
+            data: None,
+            at: self.clock.now(),
+        };
+        match self.repository.append(&message, limits).await {
+            Ok(written) => {
+                self.signal.notify(&written.change);
+                Ok(written.message)
+            }
+            Err(error) => Err(append_refusal(error)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recipient_is_a_role_with_an_optional_slot() {
+        let parsed = |text: &str| Recipient::parse(text).map(|to| (to.role, to.slot));
+        assert_eq!(parsed("builder").unwrap(), (TeamRole::Builder, None));
+        assert_eq!(parsed(" Reviewer ").ok(), None);
+        assert_eq!(parsed("reviewer:3").unwrap(), (TeamRole::Reviewer, Some(3)));
+        assert_eq!(
+            parsed("orchestrator : 0").unwrap(),
+            (TeamRole::Orchestrator, Some(0))
+        );
+        for bad in [
+            "",
+            "boss",
+            "builder:",
+            "builder:4",
+            "builder:-1",
+            ":1",
+            "builder:x",
+        ] {
+            let error = parsed(bad).unwrap_err();
+            assert_eq!(error.code(), "team-recipient-invalid", "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn everyone_posts_chat_for_now() {
+        assert_eq!(PERSON_KINDS, [MessageKind::Chat]);
+        for role in [
+            TeamRole::Orchestrator,
+            TeamRole::Builder,
+            TeamRole::Reviewer,
+        ] {
+            assert_eq!(member_kinds(role), [MessageKind::Chat]);
+        }
+    }
+}

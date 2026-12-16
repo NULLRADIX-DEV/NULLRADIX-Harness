@@ -1,53 +1,15 @@
-//! The append-only channel of a ticket's team.
+//! The channel of a ticket's team: appends, and drops of old status messages when full.
 
-use nullradix_app::AppError;
-use nullradix_domain::{
-    Actor, Id, MessageAuthor, MessageKind, Run, Team, TeamMessage, TeamRole, Ticket, Timestamp,
-};
+use nullradix_app::teams::{AppendError, AppendLimits, CHANNEL_MAX, Written, append_refusal};
+pub use nullradix_app::teams::{NewTeamMessage, TeamMessageRecord};
+use nullradix_app::{AppError, ChangeOp, Entity};
+use nullradix_domain::{Id, MessageAuthor, Run, TeamRole, Ticket, Timestamp};
+use sqlx::SqliteConnection;
 use uuid::Uuid;
 
-use crate::Store;
 use crate::error::database;
 use crate::teams::{parsed, small};
-
-/// A message to append; the store gives it the next number of its ticket.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewTeamMessage {
-    pub id: Id<TeamMessage>,
-    pub ticket: Id<Ticket>,
-    pub team: Option<Id<Team>>,
-    pub author: MessageAuthor,
-    pub run: Option<Id<Run>>,
-    pub actor: Option<Id<Actor>>,
-    pub role: Option<TeamRole>,
-    pub to_role: Option<TeamRole>,
-    pub to_slot: Option<u32>,
-    pub kind: MessageKind,
-    pub body: String,
-    /// Structured content of the message, as JSON.
-    pub data: Option<String>,
-    pub at: Timestamp,
-}
-
-/// A message of the channel.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TeamMessageRecord {
-    pub id: Id<TeamMessage>,
-    pub ticket: Id<Ticket>,
-    pub team: Option<Id<Team>>,
-    /// Counts from 1 per ticket, in the order of the writes.
-    pub seq: i64,
-    pub author: MessageAuthor,
-    pub run: Option<Id<Run>>,
-    pub actor: Option<Id<Actor>>,
-    pub role: Option<TeamRole>,
-    pub to_role: Option<TeamRole>,
-    pub to_slot: Option<u32>,
-    pub kind: MessageKind,
-    pub body: String,
-    pub data: Option<String>,
-    pub created_at: Timestamp,
-}
+use crate::{Store, change_feed};
 
 struct Row {
     id: Uuid,
@@ -93,56 +55,180 @@ impl Row {
     }
 }
 
+/// Inserts the message under the next number of its ticket and records the change.
+async fn insert(
+    connection: &mut SqliteConnection,
+    message: &NewTeamMessage,
+) -> Result<Written, AppError> {
+    let id = message.id.as_uuid();
+    let ticket = message.ticket.as_uuid();
+    let team = message.team.map(|team| team.as_uuid());
+    let author = message.author.as_str();
+    let run = message.run.map(|run| run.as_uuid());
+    let actor = message.actor.map(|actor| actor.as_uuid());
+    let role = message.role.map(TeamRole::as_str);
+    let to_role = message.to_role.map(TeamRole::as_str);
+    let to_slot = message.to_slot.map(i64::from);
+    let kind = message.kind.as_str();
+    let at = message.at.as_millis();
+    // the caller's transaction holds the write lock, so a number is never taken twice
+    let row = sqlx::query_as!(
+        Row,
+        r#"INSERT INTO team_messages (id, ticket_id, team_id, seq, author_kind, run_id,
+                                      actor_id, role, to_role, to_slot, kind, body, data,
+                                      created_at)
+           VALUES (?1, ?2, ?3,
+                   (SELECT COALESCE(MAX(seq), 0) + 1 FROM team_messages WHERE ticket_id = ?2),
+                   ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+           RETURNING id AS "id: Uuid", ticket_id AS "ticket_id: Uuid",
+                     team_id AS "team_id: Uuid", seq, author_kind,
+                     run_id AS "run_id: Uuid", actor_id AS "actor_id: Uuid", role, to_role,
+                     to_slot, kind, body, data, created_at"#,
+        id,
+        ticket,
+        team,
+        author,
+        run,
+        actor,
+        role,
+        to_role,
+        to_slot,
+        kind,
+        message.body,
+        message.data,
+        at,
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(database)?;
+    // the change is keyed by the ticket: the channel is what the ticket panel watches
+    let change = change_feed::record(
+        connection,
+        Entity::TeamMessage,
+        ticket,
+        ChangeOp::Insert,
+        message.at,
+    )
+    .await?;
+    Ok(Written {
+        message: row.into_message()?,
+        change,
+    })
+}
+
+/// Refuses a run that is settled or over, has no member row, or posted `limit` messages already.
+async fn check_run(
+    connection: &mut SqliteConnection,
+    run: Option<Id<Run>>,
+    limit: u32,
+) -> Result<(), AppendError> {
+    let Some(run) = run.map(|run| run.as_uuid()) else {
+        return Err(AppendError::Settled);
+    };
+    let open = sqlx::query_scalar!(
+        "SELECT 1 FROM team_members m JOIN runs r ON r.id = m.run_id
+         WHERE m.run_id = ? AND m.settled_at IS NULL AND r.status IN ('starting', 'running')",
+        run,
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database)?;
+    if open.is_none() {
+        return Err(AppendError::Settled);
+    }
+    let posted = sqlx::query_scalar!(
+        r#"SELECT COUNT(*) AS "posted!: i64" FROM team_messages WHERE run_id = ?"#,
+        run,
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(database)?;
+    if posted >= i64::from(limit) {
+        return Err(AppendError::Capped);
+    }
+    Ok(())
+}
+
+/// Drops the oldest status messages beyond `channel`; the insert change covers the drops.
+async fn make_room(
+    connection: &mut SqliteConnection,
+    message: &NewTeamMessage,
+    channel: u32,
+) -> Result<(), AppendError> {
+    let ticket = message.ticket.as_uuid();
+    let held = sqlx::query_scalar!(
+        r#"SELECT COUNT(*) AS "held!: i64" FROM team_messages WHERE ticket_id = ?"#,
+        ticket,
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(database)?;
+    let excess = held - i64::from(channel);
+    if excess <= 0 {
+        return Ok(());
+    }
+    let keep = message.id.as_uuid();
+    let dropped = sqlx::query!(
+        "DELETE FROM team_messages WHERE id IN
+           (SELECT id FROM team_messages WHERE ticket_id = ? AND kind = 'status' AND id != ?
+            ORDER BY seq LIMIT ?)",
+        ticket,
+        keep,
+        excess,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(database)?;
+    // the caller drops its transaction on a refusal, which takes the insert back
+    if i64::try_from(dropped.rows_affected()).unwrap_or(0) < excess {
+        return Err(AppendError::Full);
+    }
+    Ok(())
+}
+
 impl Store {
-    /// Appends the message under the next number of its ticket; writes never share a number.
-    pub async fn append_team_message(
+    /// Appends a message with the standard limits; system messages and tests go this way.
+    pub async fn append_team_message(&self, message: &NewTeamMessage) -> Result<Written, AppError> {
+        let limits = AppendLimits {
+            run: None,
+            channel: CHANNEL_MAX,
+        };
+        self.append_message(message, limits)
+            .await
+            .map_err(append_refusal)
+    }
+
+    /// Appends in one transaction; a full channel drops its oldest status messages or refuses.
+    pub async fn append_message(
         &self,
         message: &NewTeamMessage,
-    ) -> Result<TeamMessageRecord, AppError> {
-        let id = message.id.as_uuid();
-        let ticket = message.ticket.as_uuid();
-        let team = message.team.map(|team| team.as_uuid());
-        let author = message.author.as_str();
-        let run = message.run.map(|run| run.as_uuid());
-        let actor = message.actor.map(|actor| actor.as_uuid());
-        let role = message.role.map(TeamRole::as_str);
-        let to_role = message.to_role.map(TeamRole::as_str);
-        let to_slot = message.to_slot.map(i64::from);
-        let kind = message.kind.as_str();
-        let at = message.at.as_millis();
-        let mut tx = self.begin().await?;
-        // the write lock is held since the begin, so the number cannot be taken twice
-        let row = sqlx::query_as!(
-            Row,
-            r#"INSERT INTO team_messages (id, ticket_id, team_id, seq, author_kind, run_id,
-                                          actor_id, role, to_role, to_slot, kind, body, data,
-                                          created_at)
-               VALUES (?1, ?2, ?3,
-                       (SELECT COALESCE(MAX(seq), 0) + 1 FROM team_messages WHERE ticket_id = ?2),
-                       ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-               RETURNING id AS "id: Uuid", ticket_id AS "ticket_id: Uuid",
-                         team_id AS "team_id: Uuid", seq, author_kind,
-                         run_id AS "run_id: Uuid", actor_id AS "actor_id: Uuid", role, to_role,
-                         to_slot, kind, body, data, created_at"#,
-            id,
-            ticket,
-            team,
-            author,
-            run,
-            actor,
-            role,
-            to_role,
-            to_slot,
-            kind,
-            message.body,
-            message.data,
-            at,
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(database)?;
+        limits: AppendLimits,
+    ) -> Result<Written, AppendError> {
+        let mut tx = self.begin().await.map_err(AppError::from)?;
+        // a system message may still tell that the team is over
+        if let Some(team) = message.team.map(|team| team.as_uuid())
+            && message.author != MessageAuthor::System
+        {
+            let active = sqlx::query_scalar!(
+                r#"SELECT id AS "id: Uuid" FROM teams
+                   WHERE id = ? AND state NOT IN ('passed', 'stopped')"#,
+                team,
+            )
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(database)?;
+            if active.is_none() {
+                return Err(AppendError::Over);
+            }
+        }
+        if let Some(limit) = limits.run {
+            check_run(&mut tx, message.run, limit).await?;
+        }
+        // inserted first, so the number of a dropped message is never taken again
+        let written = insert(&mut tx, message).await?;
+        make_room(&mut tx, message, limits.channel).await?;
         tx.commit().await.map_err(database)?;
-        row.into_message()
+        Ok(written)
     }
 
     /// Messages of the ticket after `after_seq` in order, at most `limit`.

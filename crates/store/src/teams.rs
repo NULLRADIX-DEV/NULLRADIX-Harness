@@ -2,39 +2,17 @@
 
 use std::str::FromStr;
 
-use nullradix_app::{AppError, Change};
+pub use nullradix_app::teams::{TeamMemberRecord, TeamPartRecord, TeamRecord, TeamRoundRecord};
+use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
-    Id, MemberStep, RoundVerdict, Run, Team, TeamOrigin, TeamPartState, TeamRole, TeamState,
-    Ticket, Timestamp, Version,
+    Id, MemberStep, RoundVerdict, Run, Team, TeamOrigin, TeamRole, TeamState, Ticket, Timestamp,
+    Version,
 };
 use sqlx::SqliteConnection;
 use uuid::Uuid;
 
 use crate::error::{database, foreign_key_violation};
-use crate::{Store, StoreError, runs};
-
-/// A team as stored.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TeamRecord {
-    pub id: Id<Team>,
-    pub ticket: Id<Ticket>,
-    pub template_id: Option<Uuid>,
-    /// The template as it was when the team started, as JSON.
-    pub template: String,
-    pub origin: TeamOrigin,
-    pub state: TeamState,
-    pub round: u32,
-    pub max_rounds: u32,
-    pub base_commit: Option<String>,
-    pub hold_reason: Option<String>,
-    pub budget_cents: Option<i64>,
-    pub budget_tokens: Option<i64>,
-    pub budget_warned_at: Option<Timestamp>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-    pub finished_at: Option<Timestamp>,
-    pub version: Version,
-}
+use crate::{Store, StoreError, change_feed, runs};
 
 /// A team that starts in round 1 with its split.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,22 +41,6 @@ pub enum TeamInsertError {
     Store(#[from] AppError),
 }
 
-/// One part of the work of a team in a round.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TeamPartRecord {
-    pub team: Id<Team>,
-    pub round: u32,
-    pub position: u32,
-    pub title: String,
-    pub brief: String,
-    pub touches: Vec<String>,
-    pub state: TeamPartState,
-    pub branch: Option<String>,
-    pub tip: Option<String>,
-    pub attempts: u32,
-    pub version: Version,
-}
-
 /// A member run to record with its run row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewMember {
@@ -88,33 +50,6 @@ pub struct NewMember {
     pub part: Option<u32>,
     pub round: u32,
     pub step: MemberStep,
-}
-
-/// A member run of a team.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TeamMemberRecord {
-    pub run: Id<Run>,
-    pub team: Id<Team>,
-    pub role: TeamRole,
-    pub slot: u32,
-    pub part: Option<u32>,
-    pub round: u32,
-    pub step: MemberStep,
-    /// What the member reported, as JSON.
-    pub report: Option<String>,
-    pub reported_at: Option<Timestamp>,
-    pub settled_at: Option<Timestamp>,
-}
-
-/// What one round of a team stands at.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TeamRoundRecord {
-    pub team: Id<Team>,
-    pub round: u32,
-    pub tip: Option<String>,
-    /// The run the checks of the round are filed under.
-    pub anchor_run: Option<Id<Run>>,
-    pub verdict: Option<RoundVerdict>,
 }
 
 /// What became of a report to a member row.
@@ -297,6 +232,69 @@ async fn active_id(
     .await
 }
 
+/// A written value with the team change the write recorded; none when it changed nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recorded<T> {
+    pub value: T,
+    pub change: Option<Change>,
+}
+
+/// The two changes of a started member: its run and its team.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberStarted {
+    pub run: Change,
+    pub team: Option<Change>,
+}
+
+/// Records that the team of `ticket` changed, keyed by the ticket the panel shows it on.
+async fn touch(
+    connection: &mut SqliteConnection,
+    ticket: Uuid,
+    op: ChangeOp,
+    at: Timestamp,
+) -> Result<Change, AppError> {
+    Ok(change_feed::record(connection, Entity::Team, ticket, op, at).await?)
+}
+
+/// Records a change of the team `team`; a team that is gone leaves no change.
+async fn touch_team(
+    connection: &mut SqliteConnection,
+    team: Uuid,
+    at: Timestamp,
+) -> Result<Option<Change>, AppError> {
+    let ticket = sqlx::query_scalar!(
+        r#"SELECT ticket_id AS "ticket_id: Uuid" FROM teams WHERE id = ?"#,
+        team,
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database)?;
+    match ticket {
+        Some(ticket) => Ok(Some(touch(connection, ticket, ChangeOp::Update, at).await?)),
+        None => Ok(None),
+    }
+}
+
+/// Records a change of the team a member run belongs to.
+async fn touch_member(
+    connection: &mut SqliteConnection,
+    run: Uuid,
+    at: Timestamp,
+) -> Result<Option<Change>, AppError> {
+    let ticket = sqlx::query_scalar!(
+        r#"SELECT t.ticket_id AS "ticket_id: Uuid" FROM team_members m
+           JOIN teams t ON t.id = m.team_id WHERE m.run_id = ?"#,
+        run,
+    )
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(database)?;
+    match ticket {
+        Some(ticket) => Ok(Some(touch(connection, ticket, ChangeOp::Update, at).await?)),
+        None => Ok(None),
+    }
+}
+
 /// A guarded write that matched no row: a stale version, or `None` when the row is gone.
 fn missed<T>(
     exists: Result<Option<i64>, sqlx::Error>,
@@ -312,7 +310,10 @@ fn missed<T>(
 
 impl Store {
     /// Inserts the team in its first round, refused while the ticket has another active team.
-    pub async fn insert_team(&self, new: &NewTeam) -> Result<TeamRecord, TeamInsertError> {
+    pub async fn insert_team(
+        &self,
+        new: &NewTeam,
+    ) -> Result<Recorded<TeamRecord>, TeamInsertError> {
         let id = new.id.as_uuid();
         let ticket = new.ticket.as_uuid();
         let template_id = new.template_id;
@@ -354,8 +355,12 @@ impl Store {
             }
             Err(error) => return Err(database(error).into()),
         };
+        let change = touch(&mut tx, ticket, ChangeOp::Insert, new.at).await?;
         tx.commit().await.map_err(database)?;
-        Ok(row.into_team().map_err(AppError::from)?)
+        Ok(Recorded {
+            value: row.into_team().map_err(AppError::from)?,
+            change: Some(change),
+        })
     }
 
     pub async fn team(&self, id: Id<Team>) -> Result<Option<TeamRecord>, AppError> {
@@ -433,7 +438,7 @@ impl Store {
         &self,
         team: &TeamRecord,
         at: Timestamp,
-    ) -> Result<Option<TeamRecord>, AppError> {
+    ) -> Result<Option<Recorded<TeamRecord>>, AppError> {
         let id = team.id.as_uuid();
         let state = team.state.as_str();
         let round = i64::from(team.round);
@@ -475,14 +480,24 @@ impl Store {
                 .await;
             return missed(exists, "team", team.id);
         };
+        let moment = Timestamp::from_millis(at);
+        let change = touch(&mut tx, row.ticket_id, ChangeOp::Update, moment).await?;
         tx.commit().await.map_err(database)?;
-        Ok(Some(row.into_team()?))
+        Ok(Some(Recorded {
+            value: row.into_team()?,
+            change: Some(change),
+        }))
     }
 
     /// Inserts the parts of a round together; an existing part counts as given. Returns new ones.
-    pub async fn insert_parts(&self, parts: &[TeamPartRecord]) -> Result<u32, AppError> {
+    pub async fn insert_parts(
+        &self,
+        parts: &[TeamPartRecord],
+        at: Timestamp,
+    ) -> Result<Recorded<u32>, AppError> {
         let mut tx = self.begin().await?;
         let mut added = 0_u64;
+        let mut teams = Vec::new();
         for part in parts {
             let team = part.team.as_uuid();
             let round = i64::from(part.round);
@@ -513,9 +528,19 @@ impl Store {
             .await
             .map_err(database)?;
             added += written.rows_affected();
+            if written.rows_affected() > 0 && !teams.contains(&team) {
+                teams.push(team);
+            }
+        }
+        let mut change = None;
+        for team in teams {
+            change = touch_team(&mut tx, team, at).await?;
         }
         tx.commit().await.map_err(database)?;
-        Ok(u32::try_from(added).unwrap_or(u32::MAX))
+        Ok(Recorded {
+            value: u32::try_from(added).unwrap_or(u32::MAX),
+            change,
+        })
     }
 
     /// The parts of a round by position.
@@ -540,7 +565,8 @@ impl Store {
     pub async fn update_part(
         &self,
         part: &TeamPartRecord,
-    ) -> Result<Option<TeamPartRecord>, AppError> {
+        at: Timestamp,
+    ) -> Result<Option<Recorded<TeamPartRecord>>, AppError> {
         let team = part.team.as_uuid();
         let round = i64::from(part.round);
         let position = i64::from(part.position);
@@ -579,8 +605,12 @@ impl Store {
             let name = format!("{}/{}/{}", part.team, part.round, part.position);
             return missed(exists, "team part", name);
         };
+        let change = touch_team(&mut tx, team, at).await?;
         tx.commit().await.map_err(database)?;
-        Ok(Some(row.into_part()?))
+        Ok(Some(Recorded {
+            value: row.into_part()?,
+            change,
+        }))
     }
 
     /// Inserts the run and its member row together; neither stays when one fails.
@@ -588,7 +618,7 @@ impl Store {
         &self,
         run: &Run,
         member: &NewMember,
-    ) -> Result<Change, AppError> {
+    ) -> Result<MemberStarted, AppError> {
         let id = run.id().as_uuid();
         let team = member.team.as_uuid();
         let role = member.role.as_str();
@@ -597,7 +627,7 @@ impl Store {
         let round = i64::from(member.round);
         let step = member.step.as_str();
         let mut tx = self.begin().await?;
-        let change = runs::insert_run(&mut tx, run).await?;
+        let started = runs::insert_run(&mut tx, run).await?;
         sqlx::query!(
             "INSERT INTO team_members (run_id, team_id, role, slot, part, round, step)
              VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -612,8 +642,12 @@ impl Store {
         .execute(&mut *tx)
         .await
         .map_err(database)?;
+        let change = touch_team(&mut tx, team, started.at).await?;
         tx.commit().await.map_err(database)?;
-        Ok(change)
+        Ok(MemberStarted {
+            run: started,
+            team: change,
+        })
     }
 
     /// The member runs of a team in the order they started.
@@ -688,8 +722,9 @@ impl Store {
         run: Id<Run>,
         report: &str,
         at: Timestamp,
-    ) -> Result<MemberReport, AppError> {
+    ) -> Result<Recorded<MemberReport>, AppError> {
         let run = run.as_uuid();
+        let moment = at;
         let at = at.as_millis();
         let mut tx = self.begin().await?;
         let written = sqlx::query!(
@@ -702,7 +737,9 @@ impl Store {
         .execute(&mut *tx)
         .await
         .map_err(database)?;
+        let mut change = None;
         let result = if written.rows_affected() > 0 {
+            change = touch_member(&mut tx, run, moment).await?;
             MemberReport::Recorded
         } else {
             let exists = sqlx::query_scalar!("SELECT 1 FROM team_members WHERE run_id = ?", run)
@@ -716,12 +753,20 @@ impl Store {
             }
         };
         tx.commit().await.map_err(database)?;
-        Ok(result)
+        Ok(Recorded {
+            value: result,
+            change,
+        })
     }
 
     /// Settles a member run; whether it was not settled before.
-    pub async fn settle_member(&self, run: Id<Run>, at: Timestamp) -> Result<bool, AppError> {
+    pub async fn settle_member(
+        &self,
+        run: Id<Run>,
+        at: Timestamp,
+    ) -> Result<Recorded<bool>, AppError> {
         let run = run.as_uuid();
+        let moment = at;
         let at = at.as_millis();
         let mut tx = self.begin().await?;
         let written = sqlx::query!(
@@ -732,12 +777,23 @@ impl Store {
         .execute(&mut *tx)
         .await
         .map_err(database)?;
+        let mut change = None;
+        if written.rows_affected() > 0 {
+            change = touch_member(&mut tx, run, moment).await?;
+        }
         tx.commit().await.map_err(database)?;
-        Ok(written.rows_affected() > 0)
+        Ok(Recorded {
+            value: written.rows_affected() > 0,
+            change,
+        })
     }
 
     /// Opens a round; whether it was new, so a repeated step changes nothing.
-    pub async fn insert_round(&self, round: &TeamRoundRecord) -> Result<bool, AppError> {
+    pub async fn insert_round(
+        &self,
+        round: &TeamRoundRecord,
+        at: Timestamp,
+    ) -> Result<Recorded<bool>, AppError> {
         let team = round.team.as_uuid();
         let number = i64::from(round.round);
         let anchor = round.anchor_run.map(|run| run.as_uuid());
@@ -755,12 +811,23 @@ impl Store {
         .execute(&mut *tx)
         .await
         .map_err(database)?;
+        let mut change = None;
+        if written.rows_affected() > 0 {
+            change = touch_team(&mut tx, team, at).await?;
+        }
         tx.commit().await.map_err(database)?;
-        Ok(written.rows_affected() > 0)
+        Ok(Recorded {
+            value: written.rows_affected() > 0,
+            change,
+        })
     }
 
     /// Writes the tip, anchor run and verdict of a round; whether the round exists.
-    pub async fn update_round(&self, round: &TeamRoundRecord) -> Result<bool, AppError> {
+    pub async fn update_round(
+        &self,
+        round: &TeamRoundRecord,
+        at: Timestamp,
+    ) -> Result<Recorded<bool>, AppError> {
         let team = round.team.as_uuid();
         let number = i64::from(round.round);
         let anchor = round.anchor_run.map(|run| run.as_uuid());
@@ -778,8 +845,15 @@ impl Store {
         .execute(&mut *tx)
         .await
         .map_err(database)?;
+        let mut change = None;
+        if written.rows_affected() > 0 {
+            change = touch_team(&mut tx, team, at).await?;
+        }
         tx.commit().await.map_err(database)?;
-        Ok(written.rows_affected() > 0)
+        Ok(Recorded {
+            value: written.rows_affected() > 0,
+            change,
+        })
     }
 
     /// The rounds of a team in order.

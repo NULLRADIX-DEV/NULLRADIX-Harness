@@ -20539,6 +20539,231 @@
         }
       }
     },
+    "/api/v1/tickets/{ticketKey}/team": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "operationId": "get_team",
+        "parameters": [
+          {
+            "name": "ticketKey",
+            "in": "path",
+            "description": "Ticket key such as `ARC-0007`; case and padding do not matter.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The newest team of the ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`ticket-not-found` or `team-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tickets/{ticketKey}/team-messages": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "operationId": "list_team_messages",
+        "parameters": [
+          {
+            "name": "ticketKey",
+            "in": "path",
+            "description": "Ticket key such as `ARC-0007`; case and padding do not matter.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Messages after this number; 0 reads from the start.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many; 50 when left out, 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Messages after `after`, oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamMessageList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "operationId": "post_team_message",
+        "parameters": [
+          {
+            "name": "ticketKey",
+            "in": "path",
+            "description": "Ticket key such as `ARC-0007`; case and padding do not matter.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostTeamMessage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamMessageDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`team-not-member` or `team-kind-refused`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`ticket-not-found` or `team-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`team-run-settled` or `team-not-active`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A message of 0 or over 8000 characters, 200 posts of a run, a bad recipient or `team-channel-full`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tickets/{ticketKey}/work-runs": {
       "post": {
         "tags": [
@@ -26512,7 +26737,9 @@
           "dispatcher-config",
           "dispatcher-state",
           "budget",
-          "doc"
+          "doc",
+          "team",
+          "team-message"
         ]
       },
       "EstimateDto": {
@@ -28247,6 +28474,16 @@
             "$ref": "#/components/schemas/PrincipalKind"
           }
         }
+      },
+      "MemberStepDto": {
+        "type": "string",
+        "enum": [
+          "split",
+          "build",
+          "fix",
+          "merge",
+          "review"
+        ]
       },
       "MemoryActorDto": {
         "type": "object",
@@ -30317,6 +30554,23 @@
           "squash"
         ]
       },
+      "MessageAuthorDto": {
+        "type": "string",
+        "enum": [
+          "member",
+          "person",
+          "system"
+        ]
+      },
+      "MessageKindDto": {
+        "type": "string",
+        "enum": [
+          "chat",
+          "finding",
+          "report",
+          "status"
+        ]
+      },
       "ModelUsageDto": {
         "type": "object",
         "required": [
@@ -31423,6 +31677,38 @@
           "up-to-date",
           "failed"
         ]
+      },
+      "PostTeamMessage": {
+        "type": "object",
+        "description": "A message for the channel.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "At most 8000 characters; surrounding whitespace is dropped."
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageKindDto",
+                "description": "`chat` when left out; a person may post nothing else."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A role such as `builder`, or one seat of it such as `builder:1`; everyone when left out."
+          }
+        },
+        "additionalProperties": false
       },
       "PreviewPrompt": {
         "type": "object",
@@ -33265,6 +33551,14 @@
           "pending",
           "approved",
           "returned"
+        ]
+      },
+      "RoundVerdictDto": {
+        "type": "string",
+        "enum": [
+          "pass",
+          "changes",
+          "failed-checks"
         ]
       },
       "RuleConditionDto": {
@@ -35772,6 +36066,404 @@
             "description": "Such as `origin/release`, or the branch or commit of the main checkout."
           }
         }
+      },
+      "TeamDto": {
+        "type": "object",
+        "description": "The team of a ticket with its parts, members and rounds.",
+        "required": [
+          "id",
+          "ticketKey",
+          "origin",
+          "state",
+          "round",
+          "maxRounds",
+          "createdAt",
+          "updatedAt",
+          "version",
+          "parts",
+          "members",
+          "rounds"
+        ],
+        "properties": {
+          "baseCommit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "budgetCents": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "budgetTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "finishedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "holdReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a held or blocked team waits."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "maxRounds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamMemberDto"
+            },
+            "description": "Member runs in the order they started."
+          },
+          "origin": {
+            "$ref": "#/components/schemas/TeamOriginDto"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamPartDto"
+            },
+            "description": "The parts of the current round."
+          },
+          "round": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "rounds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamRoundDto"
+            }
+          },
+          "state": {
+            "$ref": "#/components/schemas/TeamStateDto"
+          },
+          "ticketKey": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "TeamMemberDto": {
+        "type": "object",
+        "description": "A member run of the team.",
+        "required": [
+          "runId",
+          "role",
+          "slot",
+          "round",
+          "step"
+        ],
+        "properties": {
+          "part": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "reportedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "role": {
+            "$ref": "#/components/schemas/TeamRoleDto"
+          },
+          "round": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "settledAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Set once the run is over and counted."
+          },
+          "slot": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "step": {
+            "$ref": "#/components/schemas/MemberStepDto"
+          }
+        }
+      },
+      "TeamMessageDto": {
+        "type": "object",
+        "description": "A message of the channel of a ticket's team.",
+        "required": [
+          "id",
+          "seq",
+          "authorKind",
+          "kind",
+          "body",
+          "createdAt"
+        ],
+        "properties": {
+          "actorId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "authorKind": {
+            "$ref": "#/components/schemas/MessageAuthorDto"
+          },
+          "body": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MessageKindDto"
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TeamRoleDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Counts from 1 per ticket; `after` of the list takes it."
+          },
+          "toRole": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TeamRoleDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "toSlot": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "TeamMessageList": {
+        "type": "object",
+        "description": "Messages after a number, oldest first.",
+        "required": [
+          "items",
+          "more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamMessageDto"
+            }
+          },
+          "more": {
+            "type": "boolean",
+            "description": "More messages follow the last one: ask again with its `seq`."
+          }
+        }
+      },
+      "TeamOriginDto": {
+        "type": "string",
+        "enum": [
+          "dispatcher",
+          "person",
+          "goal"
+        ]
+      },
+      "TeamPartDto": {
+        "type": "object",
+        "description": "One part of the work of a team in a round.",
+        "required": [
+          "round",
+          "position",
+          "title",
+          "brief",
+          "touches",
+          "state",
+          "attempts"
+        ],
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "brief": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "round": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "state": {
+            "$ref": "#/components/schemas/TeamPartStateDto"
+          },
+          "tip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "touches": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "TeamPartStateDto": {
+        "type": "string",
+        "enum": [
+          "waiting",
+          "building",
+          "built",
+          "merged",
+          "failed"
+        ]
+      },
+      "TeamRoleDto": {
+        "type": "string",
+        "enum": [
+          "orchestrator",
+          "builder",
+          "reviewer"
+        ]
+      },
+      "TeamRoundDto": {
+        "type": "object",
+        "description": "What one round came to.",
+        "required": [
+          "round"
+        ],
+        "properties": {
+          "anchorRunId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "round": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "tip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verdict": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoundVerdictDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "TeamStateDto": {
+        "type": "string",
+        "enum": [
+          "splitting",
+          "building",
+          "integrating",
+          "checking",
+          "reviewing",
+          "waiting",
+          "held",
+          "blocked",
+          "passed",
+          "stopped"
+        ]
       },
       "TelegramChatDto": {
         "type": "object",

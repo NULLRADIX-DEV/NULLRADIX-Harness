@@ -538,6 +538,13 @@ async fn serve(
         dependency_graph: Arc::new(DependencyGraphService::new(Arc::new(store.clone()))),
         spec_progress: Arc::new(SpecProgressService::new(Arc::new(store.clone()))),
         comments: board.comments,
+        team_channel: Arc::new(nullradix_app::teams::TeamChannel::new(
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        )),
         questions: board.questions,
         worktrees: board.worktrees,
         reviews: board.reviews,
