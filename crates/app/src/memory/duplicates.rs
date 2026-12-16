@@ -399,14 +399,19 @@ async fn current(
 }
 
 impl MemoryService {
-    /// The near-duplicates among the active entries; only the person reads them.
-    pub async fn duplicates(&self, actor: &MemoryActor) -> Result<DuplicateReport, AppError> {
+    /// The near-duplicates of active entries, person only; `force` scans though nothing changed.
+    pub async fn duplicates(
+        &self,
+        actor: &MemoryActor,
+        force: bool,
+    ) -> Result<DuplicateReport, AppError> {
         actor.require_person("reading the duplicate memory entries")?;
         // one scan at a time; a caller that waited finds the report of the one before it
         let mut last = self.scan.lock().await;
         let stamp = self.repository.duplicate_stamp().await?;
         if let (Some(now), Some((then, report))) = (&stamp, last.as_ref())
             && now == then
+            && !force
         {
             return Ok(report.clone());
         }

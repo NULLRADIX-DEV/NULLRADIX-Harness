@@ -8,12 +8,12 @@ use nullradix_app::memory::{
     DuplicateCandidate, DuplicateCluster, DuplicateOutcome, DuplicateRef, DuplicateReport, parse_id,
 };
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::auth::AgentContext;
 use crate::memory::{MemoryKindDto, MemoryScopeDto, actor};
-use crate::{ApiError, ApiJson, ApiState, Problem};
+use crate::{ApiError, ApiJson, ApiQuery, ApiState, Problem};
 
 /// An active entry that has near-duplicates.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -166,10 +166,18 @@ fn refs(list: &[MemoryDuplicateRef]) -> Result<Vec<DuplicateRef>, AppError> {
     list.iter().map(MemoryDuplicateRef::parse).collect()
 }
 
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct MemoryDuplicatesQuery {
+    /// Scans again though no entry changed; the last scan is reused when left out.
+    force: Option<bool>,
+}
+
 #[utoipa::path(
     get,
     path = "/memory/duplicates",
     tag = "memory",
+    params(MemoryDuplicatesQuery),
     responses(
         (status = 200, description = "Clusters of near-duplicate active entries, found by trigram similarity of title and text; only the person reads them", body = MemoryDuplicateList),
         (status = 401, body = Problem),
@@ -180,9 +188,11 @@ pub(crate) async fn list_memory_duplicates(
     State(state): State<ApiState>,
     Extension(context): Extension<AgentContext>,
     headers: HeaderMap,
+    ApiQuery(query): ApiQuery<MemoryDuplicatesQuery>,
 ) -> Result<Json<MemoryDuplicateList>, ApiError> {
     let person = actor(&state, context, &headers).await?;
-    Ok(Json(state.memory.duplicates(&person).await?.into()))
+    let force = query.force.unwrap_or(false);
+    Ok(Json(state.memory.duplicates(&person, force).await?.into()))
 }
 
 #[utoipa::path(

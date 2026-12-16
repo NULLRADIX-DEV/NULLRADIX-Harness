@@ -190,6 +190,8 @@ pub enum MemoryError {
         "the body holds control, invisible or text direction characters besides tabs and line ends"
     )]
     BodyControl,
+    #[error("the file name may hold only letters, digits and ._/ -, and no name starts with -")]
+    ScriptName,
     #[error("a write needs the run or session it comes from")]
     WriterUnknown,
     #[error("the why has more than {MEMORY_WHY_MAX} bytes")]

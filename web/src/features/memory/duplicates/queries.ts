@@ -1,4 +1,4 @@
-import { queryOptions, useMutation } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type components } from '../../../shared/api/client';
 import { unwrap, unwrapEmpty } from '../../../shared/api/errors';
 import { useInvalidate } from '../../../shared/query/useInvalidate';
@@ -20,6 +20,18 @@ export function duplicatesQuery() {
     queryFn: async () => unwrap(await api.GET('/api/v1/memory/duplicates')),
     staleTime: Infinity,
     refetchOnWindowFocus: false,
+  });
+}
+
+// Scans again though no entry changed; the plain read repeats a scan that was cut short.
+export function useScanDuplicates() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async () =>
+      unwrap(await api.GET('/api/v1/memory/duplicates', { params: { query: { force: true } } })),
+    onSuccess: (data) => {
+      client.setQueryData(duplicateKeys.list(), data);
+    },
   });
 }
 

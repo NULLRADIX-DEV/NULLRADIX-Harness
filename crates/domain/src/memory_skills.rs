@@ -74,7 +74,7 @@ pub(crate) fn parse_script(
         return Err(MemoryError::BodyTooLong);
     }
     if !safe_path(relative) {
-        return Err(MemoryError::BodyControl);
+        return Err(MemoryError::ScriptName);
     }
     let comment = comment_block(text);
     let usage = comment
