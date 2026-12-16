@@ -167,6 +167,24 @@ fn team_over() -> AppError {
     AppError::conflict("team-not-active", "the team of this ticket is over")
 }
 
+/// The error of an append that was refused.
+#[must_use]
+pub fn append_refusal(error: AppendError) -> AppError {
+    match error {
+        AppendError::Capped => AppError::invalid(
+            "team-post-limit",
+            format!("a run posts at most {RUN_POSTS_MAX} messages"),
+        ),
+        AppendError::Full => AppError::invalid(
+            "team-channel-full",
+            format!("the channel holds {CHANNEL_MAX} messages and none of them can go"),
+        ),
+        AppendError::Settled => run_settled(),
+        AppendError::Over => team_over(),
+        AppendError::Store(error) => error,
+    }
+}
+
 fn run_settled() -> AppError {
     AppError::conflict(
         "team-run-settled",
@@ -416,17 +434,7 @@ impl TeamChannel {
                 self.signal.notify(&written.change);
                 Ok(written.message)
             }
-            Err(AppendError::Capped) => Err(AppError::invalid(
-                "team-post-limit",
-                format!("a run posts at most {RUN_POSTS_MAX} messages"),
-            )),
-            Err(AppendError::Full) => Err(AppError::invalid(
-                "team-channel-full",
-                format!("the channel of a ticket holds at most {CHANNEL_MAX} messages"),
-            )),
-            Err(AppendError::Settled) => Err(run_settled()),
-            Err(AppendError::Over) => Err(team_over()),
-            Err(AppendError::Store(error)) => Err(error),
+            Err(error) => Err(append_refusal(error)),
         }
     }
 }

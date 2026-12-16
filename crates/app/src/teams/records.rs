@@ -135,10 +135,10 @@ pub enum AppendError {
     /// The run posted its share already.
     #[error("the run has posted its limit")]
     Capped,
-    /// The channel of the ticket holds all it may.
+    /// The channel of the ticket holds all it may, with no status message left to drop.
     #[error("the channel is full")]
     Full,
-    /// The member row is settled, or there is none.
+    /// The member row is settled or there is none, or its run is over.
     #[error("the member run is settled")]
     Settled,
     /// The team is over.

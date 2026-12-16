@@ -1036,22 +1036,24 @@ mod tests {
             .unwrap();
         let team = match api.store.latest_team(ticket).await.unwrap() {
             Some(team) => team,
-            None => api
-                .store
-                .insert_team(&nullradix_store::teams::NewTeam {
-                    id: Id::from_uuid(uuid::Uuid::now_v7()),
-                    ticket,
-                    template_id: None,
-                    template: String::from("{}"),
-                    origin: nullradix_domain::TeamOrigin::Person,
-                    max_rounds: 3,
-                    base_commit: None,
-                    budget_cents: None,
-                    budget_tokens: None,
-                    at: Timestamp::from_millis(10),
-                })
-                .await
-                .unwrap(),
+            None => {
+                api.store
+                    .insert_team(&nullradix_store::teams::NewTeam {
+                        id: Id::from_uuid(uuid::Uuid::now_v7()),
+                        ticket,
+                        template_id: None,
+                        template: String::from("{}"),
+                        origin: nullradix_domain::TeamOrigin::Person,
+                        max_rounds: 3,
+                        base_commit: None,
+                        budget_cents: None,
+                        budget_tokens: None,
+                        at: Timestamp::from_millis(10),
+                    })
+                    .await
+                    .unwrap()
+                    .value
+            }
         };
         let now = Timestamp::from_millis(1_764_000_000_000);
         let run = Run::new(
@@ -1184,7 +1186,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(settled);
+        assert!(settled.value);
         let names = names_for(&api, Some(&builder)).await;
         assert!(
             names
