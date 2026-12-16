@@ -862,7 +862,9 @@
           "effort:medium",
           "effort:strong",
           "account:default",
-          "account:max"
+          "account:max",
+          "team:single",
+          "team:default"
         ],
         "labels": [
           "api",

@@ -593,6 +593,13 @@ async fn serve(
             Arc::new(SystemClock),
             signal.clone(),
         )),
+        team_templates: Arc::new(nullradix_app::teams::TeamCatalog::new(
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        )),
         backups: backups.clone(),
         memory: memory.clone(),
         memory_sources,

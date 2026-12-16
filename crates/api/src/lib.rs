@@ -71,6 +71,7 @@ mod session_detail;
 mod sessions;
 mod snippets;
 mod spec_progress;
+mod team_templates;
 mod teams;
 mod theme_catalog;
 mod theme_fetch;
@@ -130,6 +131,7 @@ use nullradix_app::runs::RunService;
 use nullradix_app::search::SearchService;
 use nullradix_app::sessions::SessionService;
 use nullradix_app::snippets::SnippetService;
+use nullradix_app::teams::TeamCatalog;
 use nullradix_app::teams::TeamChannel;
 use nullradix_app::theme_catalog::CatalogService;
 use nullradix_app::theme_fetch::ThemeAssets;
@@ -353,6 +355,10 @@ pub use sessions::{
 };
 pub use snippets::{CreateSnippet, SnippetDto, SnippetList, UpdateSnippet};
 pub use spec_progress::{SpecProgressDto, SpecProgressListDto};
+pub use team_templates::{
+    CreateTeamTemplate, PutTeamSettings, ReviewFocusDto, TeamSettingsDto, TeamTemplateDto,
+    TeamTemplateList, TemplateSeatDto, UpdateTeamTemplate,
+};
 pub use teams::{
     MemberStepDto, MessageAuthorDto, MessageKindDto, PostTeamMessage, RoundVerdictDto, TeamDto,
     TeamMemberDto, TeamMessageDto, TeamMessageList, TeamOriginDto, TeamPartDto, TeamPartStateDto,
@@ -499,6 +505,7 @@ pub struct ApiState {
     pub customizations: Arc<CustomizationService>,
     pub snippets: Arc<SnippetService>,
     pub ticket_templates: Arc<TicketTemplateService>,
+    pub team_templates: Arc<TeamCatalog>,
     pub memory: Arc<nullradix_app::memory::MemoryService>,
     pub memory_sources: Arc<nullradix_app::memory_sources::MemorySourceService>,
     pub memory_backup: Arc<nullradix_app::memory::MemoryBackupService>,
@@ -787,6 +794,23 @@ fn project_routes() -> OpenApiRouter<ApiState> {
             ticket_templates::ticket_templates,
             ticket_templates::put_ticket_templates,
             ticket_templates::delete_ticket_templates
+        ))
+        .merge(team_template_routes())
+}
+
+fn team_template_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(
+            team_templates::list_team_templates,
+            team_templates::create_team_template
+        ))
+        .routes(routes!(
+            team_templates::update_team_template,
+            team_templates::delete_team_template
+        ))
+        .routes(routes!(
+            team_templates::get_team_settings,
+            team_templates::put_team_settings
         ))
 }
 
@@ -2037,6 +2061,13 @@ pub(crate) mod tests {
                 store.clone(),
                 store.clone(),
                 Arc::new(SystemClock),
+                signal.clone(),
+            )),
+            team_templates: Arc::new(TeamCatalog::new(
+                store.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                Arc::new(UuidV7Generator),
                 signal.clone(),
             )),
             memory,

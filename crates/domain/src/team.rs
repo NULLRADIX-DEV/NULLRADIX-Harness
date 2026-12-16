@@ -36,7 +36,7 @@ pub use step::{
     SPLIT_ATTEMPTS_MAX, SplitFact, StepPart, TeamAction, TeamFacts, team_step,
 };
 pub use template::{
-    BUILDERS_MAX, BUILDERS_MIN, REVIEWERS_MAX, ROUNDS_DEFAULT, ROUNDS_MAX, ROUNDS_MIN, ReviewFocus,
-    SLOTS_MAX, TEAM_PROMPT_MAX, TEAM_TEMPLATE_NAME_MAX, TeamMember, TeamRole, TeamTemplate,
-    TemplateProblem, default_template,
+    BUILDERS_MAX, BUILDERS_MIN, PROFILE_GONE, REVIEWERS_MAX, ROUNDS_DEFAULT, ROUNDS_MAX,
+    ROUNDS_MIN, ReviewFocus, SLOTS_MAX, TEAM_PROMPT_MAX, TEAM_TEMPLATE_NAME_MAX, TeamMember,
+    TeamRole, TeamTemplate, TemplateProblem, default_template,
 };

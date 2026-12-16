@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE team_templates\n           SET is_default = 0, updated_at = ?3, version = version + 1\n           WHERE is_default = 1 AND id <> ?2 AND project_id IS ?1\n           RETURNING id AS \"id: Uuid\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "team_templates",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3472330481e8f986851ae579b941c8383e316e1a6077b285ce9cef1aa5e72f73"
+}

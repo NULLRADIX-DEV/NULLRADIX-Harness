@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT project_id AS \"project_id: Uuid\", by_default, version\n               FROM team_settings WHERE project_id IS NULL OR project_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "project_id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "team_settings",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "by_default",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_settings",
+            "name": "by_default"
+          }
+        }
+      },
+      {
+        "name": "version",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_settings",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "c9101394a3114ae07d6563280a0605dd4f9d7347e652139b39649b40835ca085"
+}

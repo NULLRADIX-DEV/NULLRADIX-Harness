@@ -2994,6 +2994,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/team-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_team_settings"];
+        put: operations["put_team_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/team-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_team_templates"];
+        put?: never;
+        post: operations["create_team_template"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/team-templates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_team_template"];
+        options?: never;
+        head?: never;
+        patch: operations["update_team_template"];
+        trace?: never;
+    };
     "/api/v1/theme-catalog/sources": {
         parameters: {
             query?: never;
@@ -5061,6 +5109,26 @@ export interface components {
             id: string;
             name: string;
         };
+        CreateTeamTemplate: {
+            /** Format: int64 */
+            budgetCents?: number | null;
+            /** Format: int64 */
+            budgetTokens?: number | null;
+            /** @description Makes this the default of its scope; the former default stops being it. */
+            isDefault?: boolean;
+            /**
+             * Format: int32
+             * @description 1 to 5; left out takes 3.
+             */
+            maxRounds?: number | null;
+            members: components["schemas"]["TemplateSeatDto"][];
+            name: string;
+            /**
+             * Format: uuid
+             * @description The project the template is for; left out makes a global template.
+             */
+            projectId?: string | null;
+        };
         /** @description A new ticket; left out fields take the defaults: backlog, normal, needs planning. */
         CreateTicket: {
             acceptance?: string | null;
@@ -5662,7 +5730,7 @@ export interface components {
             elevatedUntil: number;
         };
         /** @enum {string} */
-        EntityDto: "project" | "board" | "ticket" | "run" | "runner" | "repository" | "worktree" | "comment" | "note" | "question" | "session" | "inbox-order" | "favorite" | "account" | "theme" | "setting" | "customization" | "snippet" | "memory" | "memory-source" | "dispatcher-config" | "dispatcher-state" | "budget" | "doc" | "team" | "team-message";
+        EntityDto: "project" | "board" | "ticket" | "run" | "runner" | "repository" | "worktree" | "comment" | "note" | "question" | "session" | "inbox-order" | "favorite" | "account" | "theme" | "setting" | "customization" | "snippet" | "memory" | "memory-source" | "dispatcher-config" | "dispatcher-state" | "budget" | "doc" | "team" | "team-message" | "team-template";
         /** @description The estimate of a ticket for its current plan. */
         EstimateDto: {
             /**
@@ -7525,6 +7593,21 @@ export interface components {
             research?: string | null;
             work?: string | null;
         };
+        /** @description Sets or removes the switch of a scope. */
+        PutTeamSettings: {
+            /** @description `null` or left out removes the override of a project; the global switch needs a value. */
+            byDefault?: boolean | null;
+            /**
+             * Format: uuid
+             * @description The project to override the switch for; left out sets the global switch.
+             */
+            projectId?: string | null;
+            /**
+             * Format: int64
+             * @description The version read last; 0 only while the scope has no row.
+             */
+            version: number;
+        };
         /** @description Replaces the whole list. */
         PutTicketTemplates: {
             items: components["schemas"]["TicketTemplateDto"][];
@@ -7937,6 +8020,11 @@ export interface components {
             /** @description The first letter of git's status: A, M, D, R, C or T. */
             status: string;
         };
+        /**
+         * @description What a reviewer looks at; `custom` uses only the prompt of the seat.
+         * @enum {string}
+         */
+        ReviewFocusDto: "correctness" | "security" | "custom";
         /** @description The new review date of an entry. */
         ReviewMemory: {
             /**
@@ -8920,8 +9008,68 @@ export interface components {
             tip?: string | null;
             verdict?: components["schemas"]["RoundVerdictDto"] | null;
         };
+        /** @description The team by default switch of one scope. */
+        TeamSettingsDto: {
+            /** @description The value of this scope; none for a project without an override. */
+            byDefault?: boolean | null;
+            /** @description What tickets of the project get: its override, else the global switch. */
+            effective: boolean;
+            /**
+             * Format: uuid
+             * @description The project; none for the global switch.
+             */
+            projectId?: string | null;
+            /**
+             * Format: int64
+             * @description 0 while the scope has no row; the version to send when saving otherwise.
+             */
+            version: number;
+        };
         /** @enum {string} */
         TeamStateDto: "splitting" | "building" | "integrating" | "checking" | "reviewing" | "waiting" | "held" | "blocked" | "passed" | "stopped";
+        /** @description A template of one scope. */
+        TeamTemplateDto: {
+            /**
+             * Format: int64
+             * @description Budget of one team in cents; none means no cap.
+             */
+            budgetCents?: number | null;
+            /**
+             * Format: int64
+             * @description Token budget of one team; none means no cap.
+             */
+            budgetTokens?: number | null;
+            /** Format: int64 */
+            createdAt: number;
+            /** Format: uuid */
+            id: string;
+            /** @description The template a ticket gets without a `team:` label; one per scope. */
+            isDefault: boolean;
+            /**
+             * Format: int32
+             * @description 1 to 5.
+             */
+            maxRounds: number;
+            /** @description One orchestrator, one to four builders and up to three reviewers. */
+            members: components["schemas"]["TemplateSeatDto"][];
+            /** @description 1 to 40 characters from a-z, 0-9 and -; never `single`; unique in the scope. */
+            name: string;
+            /** @description Why teams cannot use the template now, such as a deleted profile; none when they can. */
+            problem?: string | null;
+            /**
+             * Format: uuid
+             * @description The project the template belongs to; none for a global template.
+             */
+            projectId?: string | null;
+            /** Format: int64 */
+            updatedAt: number;
+            /** Format: int64 */
+            version: number;
+        };
+        TeamTemplateList: {
+            /** @description The project's templates, then the global ones. */
+            items: components["schemas"]["TeamTemplateDto"][];
+        };
         /** @description A chat the Telegram bot saw lately. */
         TelegramChatDto: {
             /** @description The chat id as text: group ids are negative. */
@@ -8940,6 +9088,22 @@ export interface components {
             hasToken: boolean;
             /** @description Switched on with a chat id and a token. */
             ready: boolean;
+        };
+        /** @description One seat of a template. */
+        TemplateSeatDto: {
+            focus?: components["schemas"]["ReviewFocusDto"] | null;
+            /** @description Name of a profile; left out follows the profile choice of the ticket. */
+            profile?: string | null;
+            /** @description Answers only: the profile was deleted and `profile` names it as saved; saving ignores it. */
+            profileGone: boolean;
+            /** @description Replaces the built-in prompt of the seat, at most 20000 characters; blank means built-in. */
+            prompt?: string | null;
+            role: components["schemas"]["TeamRoleDto"];
+            /**
+             * Format: int32
+             * @description 0 to 3, unique within the role.
+             */
+            slot: number;
         };
         /** @description The channel a test notice goes to. */
         TestNotification: {
@@ -9473,6 +9637,25 @@ export interface components {
             /** @description Switches the snippet on or off; left out keeps it. */
             enabled?: boolean | null;
             /** @description Replaces the name; left out keeps it. */
+            name?: string | null;
+            /**
+             * Format: int64
+             * @description Version the change is based on; a newer stored version fails with `version-conflict`.
+             */
+            version: number;
+        };
+        /** @description A change of a template; left out fields stay, `null` removes a budget. */
+        UpdateTeamTemplate: {
+            /** Format: int64 */
+            budgetCents?: number | null;
+            /** Format: int64 */
+            budgetTokens?: number | null;
+            /** @description `true` moves the scope default here; `false` drops it, which the global one refuses. */
+            isDefault?: boolean | null;
+            /** Format: int32 */
+            maxRounds?: number | null;
+            /** @description Replaces every seat. */
+            members?: components["schemas"]["TemplateSeatDto"][] | null;
             name?: string | null;
             /**
              * Format: int64
@@ -22327,6 +22510,357 @@ export interface operations {
                 };
             };
             /** @description Bad range or kind, or too many runs in the range */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_team_settings: {
+        parameters: {
+            query?: {
+                /** @description The project; left out reads the global scope. */
+                projectId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamSettingsDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_team_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutTeamSettings"];
+            };
+        };
+        responses: {
+            /** @description The switch as it reads now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamSettingsDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version-conflict` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-settings-invalid` for the global switch without a value; `version-invalid` for a negative version */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_team_templates: {
+        parameters: {
+            query?: {
+                /** @description The project; left out reads the global scope. */
+                projectId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamTemplateList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_team_template: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTeamTemplate"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamTemplateDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `project-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-template-name-taken`: the scope has a template of this name */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-template-invalid` with the field problems `name`, `maxRounds`, `budgetCents`, `budgetTokens`, `members`, `members[i].profile` (also for a profile that does not exist) and `members[i].prompt` (unknown variables or missing parts); `team-template-limit` when the scope holds 50 templates already */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_team_template: {
+        parameters: {
+            query: {
+                /** @description Version the deletion is based on. */
+                version: number;
+            };
+            header?: never;
+            path: {
+                /** @description Id of the template. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted; running teams keep their snapshot */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-template-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version-conflict`, or `team-template-last-default` for the global default */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `query-invalid` without a version; `version-invalid` for one below 1 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_team_template: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Id of the template. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTeamTemplate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamTemplateDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `decision-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-template-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version-conflict`, `team-template-name-taken`, or `team-template-last-default` when the global default is told to stop being one */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-template-invalid` with the field problems of a new template; `version-invalid` for a version below 1 */
             422: {
                 headers: {
                     [name: string]: unknown;

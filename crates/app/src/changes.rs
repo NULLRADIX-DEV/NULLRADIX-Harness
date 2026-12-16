@@ -38,6 +38,8 @@ pub enum Entity {
     Doc,
     Team,
     TeamMessage,
+    /// Team templates; switch changes use the project id as key, the nil uuid for global.
+    TeamTemplate,
 }
 
 impl Entity {
@@ -171,6 +173,8 @@ mod tests {
         assert_eq!(Entity::Team.as_str(), "team");
         assert_eq!(Entity::TeamMessage.as_str(), "team-message");
         assert_eq!("team-message".parse::<Entity>(), Ok(Entity::TeamMessage));
+        assert_eq!(Entity::TeamTemplate.as_str(), "team-template");
+        assert_eq!("team-template".parse::<Entity>(), Ok(Entity::TeamTemplate));
         assert_eq!(
             "dispatcher-config".parse::<Entity>(),
             Ok(Entity::DispatcherConfig)

@@ -2527,6 +2527,13 @@ mod tests {
                     signal.clone(),
                 ),
             ),
+            team_templates: Arc::new(nullradix_app::teams::TeamCatalog::new(
+                store.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                Arc::new(UuidV7Generator),
+                signal.clone(),
+            )),
             memory,
             memory_sources,
             memory_backup,
