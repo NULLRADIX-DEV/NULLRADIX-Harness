@@ -1,0 +1,232 @@
+use std::process::ExitCode;
+
+use clap::{Args, Subcommand};
+use nullradix_api::{PostTeamMessage, TeamDto, TeamMessageDto};
+use nullradix_client::Client;
+use serde::Serialize;
+
+use crate::ticket::canonical;
+
+#[derive(Subcommand)]
+pub(crate) enum TeamCommand {
+    /// Show the team of a ticket and the messages of its channel
+    Show(ShowArgs),
+    /// Say something in the channel of the team
+    #[command(
+        after_help = "Example:\n  nullradix team say \"The API shape is settled\" --to builder"
+    )]
+    Say(SayArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct TicketArgs {
+    /// Ticket key such as ARC-7; a run of a team has it set
+    #[arg(long, env = "NULLRADIX_TICKET")]
+    ticket: String,
+}
+
+#[derive(Args)]
+pub(crate) struct ShowArgs {
+    #[command(flatten)]
+    ticket: TicketArgs,
+    /// Show only messages after this number
+    #[arg(long, default_value_t = 0)]
+    after: i64,
+}
+
+#[derive(Args)]
+pub(crate) struct SayArgs {
+    #[command(flatten)]
+    ticket: TicketArgs,
+    /// The message, 1 to 8000 characters
+    text: String,
+    /// A role such as builder, or one seat such as builder:1; everyone when left out
+    #[arg(long)]
+    to: Option<String>,
+}
+
+/// The wire word of an enum such as `failed-checks`.
+fn word(value: &impl Serialize) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+fn team_lines(team: &TeamDto) -> Vec<String> {
+    let mut lines = vec![format!(
+        "{} team {}, round {}/{}",
+        team.ticket_key,
+        word(&team.state),
+        team.round,
+        team.max_rounds
+    )];
+    if let Some(reason) = &team.hold_reason {
+        lines.push(format!("  waiting: {reason}"));
+    }
+    for part in &team.parts {
+        lines.push(format!(
+            "  part {} {}: {}",
+            part.position + 1,
+            word(&part.state),
+            part.title
+        ));
+    }
+    for member in &team.members {
+        let seat = format!("{}:{}", word(&member.role), member.slot);
+        let state = if member.settled_at.is_some() {
+            "settled"
+        } else {
+            "running"
+        };
+        lines.push(format!(
+            "  member {seat} round {} {} ({state})",
+            member.round,
+            word(&member.step)
+        ));
+    }
+    lines
+}
+
+fn message_line(message: &TeamMessageDto) -> String {
+    let who = message
+        .role
+        .as_ref()
+        .map_or_else(|| word(&message.author_kind), word);
+    let to = message.to_role.as_ref().map_or_else(String::new, |role| {
+        let slot = message
+            .to_slot
+            .map_or_else(String::new, |slot| format!(":{slot}"));
+        format!(" -> {}{slot}", word(role))
+    });
+    format!("#{} {who}{to}: {}", message.seq, message.body)
+}
+
+pub(crate) fn run(command: TeamCommand, client: &Client) -> anyhow::Result<ExitCode> {
+    match command {
+        TeamCommand::Show(args) => {
+            let key = canonical(&args.ticket.ticket)?;
+            for line in team_lines(&client.team(&key)?) {
+                println!("{line}");
+            }
+            let page = client.team_messages(&key, args.after)?;
+            for message in &page.items {
+                println!("{}", message_line(message));
+            }
+            if let (true, Some(last)) = (page.more, page.items.last()) {
+                println!("More messages follow: --after {}", last.seq);
+            }
+        }
+        TeamCommand::Say(args) => {
+            let key = canonical(&args.ticket.ticket)?;
+            let input = PostTeamMessage {
+                body: args.text,
+                kind: None,
+                to: args.to,
+            };
+            let message = client.post_team_message(&key, &input)?;
+            println!("Message #{} posted to {key}.", message.seq);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+    use nullradix_api::{
+        MemberStepDto, MessageAuthorDto, MessageKindDto, TeamMemberDto, TeamOriginDto, TeamRoleDto,
+        TeamStateDto,
+    };
+    use uuid::Uuid;
+
+    use super::*;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(subcommand)]
+        command: TeamCommand,
+    }
+
+    fn message(role: Option<TeamRoleDto>, to_slot: Option<u32>) -> TeamMessageDto {
+        TeamMessageDto {
+            id: Uuid::nil(),
+            seq: 7,
+            author_kind: MessageAuthorDto::Member,
+            run_id: None,
+            actor_id: None,
+            role,
+            to_role: Some(TeamRoleDto::Builder),
+            to_slot,
+            kind: MessageKindDto::Chat,
+            body: String::from("hello"),
+            created_at: 0,
+        }
+    }
+
+    #[test]
+    fn say_takes_the_text_and_a_ticket() {
+        let cli =
+            Cli::try_parse_from(["team", "say", "hi", "--ticket", "ARC-7", "--to", "builder"])
+                .unwrap();
+        let TeamCommand::Say(args) = cli.command else {
+            panic!("say expected");
+        };
+        assert_eq!(
+            (args.text.as_str(), args.to.as_deref()),
+            ("hi", Some("builder"))
+        );
+        assert_eq!(args.ticket.ticket, "ARC-7");
+    }
+
+    #[test]
+    fn messages_name_who_wrote_and_to_whom() {
+        assert_eq!(
+            message_line(&message(Some(TeamRoleDto::Reviewer), Some(1))),
+            "#7 reviewer -> builder:1: hello"
+        );
+        assert_eq!(
+            message_line(&message(None, None)),
+            "#7 member -> builder: hello"
+        );
+    }
+
+    #[test]
+    fn the_team_shows_its_state_and_members() {
+        let team = TeamDto {
+            id: Uuid::nil(),
+            ticket_key: String::from("ARC-0007"),
+            origin: TeamOriginDto::Person,
+            state: TeamStateDto::Building,
+            round: 1,
+            max_rounds: 3,
+            base_commit: None,
+            hold_reason: None,
+            budget_cents: None,
+            budget_tokens: None,
+            created_at: 0,
+            updated_at: 0,
+            finished_at: None,
+            version: 1,
+            parts: Vec::new(),
+            members: vec![TeamMemberDto {
+                run_id: Uuid::nil(),
+                role: TeamRoleDto::Builder,
+                slot: 0,
+                part: Some(0),
+                round: 1,
+                step: MemberStepDto::Build,
+                reported_at: None,
+                settled_at: None,
+            }],
+            rounds: Vec::new(),
+        };
+        assert_eq!(
+            team_lines(&team),
+            [
+                "ARC-0007 team building, round 1/3",
+                "  member builder:0 round 1 build (running)"
+            ]
+        );
+    }
+}

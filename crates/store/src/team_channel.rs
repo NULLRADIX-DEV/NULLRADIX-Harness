@@ -1,0 +1,65 @@
+//! The store side of the team channel service.
+
+use async_trait::async_trait;
+use nullradix_app::AppError;
+use nullradix_app::teams::{
+    AppendError, NewTeamMessage, TeamChannelRepository, TeamMemberRecord, TeamMessageRecord,
+    TeamPartRecord, TeamRecord, TeamRoundRecord, Written,
+};
+use nullradix_domain::{Id, Run, Team, Ticket, TicketKey};
+
+use crate::Store;
+use crate::error::database;
+use crate::tickets::ticket_id;
+
+#[async_trait]
+impl TeamChannelRepository for Store {
+    async fn ticket(&self, key: &TicketKey) -> Result<Option<Id<Ticket>>, AppError> {
+        let mut read = self.reader.acquire().await.map_err(database)?;
+        Ok(ticket_id(&mut read, key).await?.map(Id::from_uuid))
+    }
+
+    async fn latest_team(&self, ticket: Id<Ticket>) -> Result<Option<TeamRecord>, AppError> {
+        Store::latest_team(self, ticket).await
+    }
+
+    async fn team(&self, id: Id<Team>) -> Result<Option<TeamRecord>, AppError> {
+        Store::team(self, id).await
+    }
+
+    async fn parts(&self, team: Id<Team>, round: u32) -> Result<Vec<TeamPartRecord>, AppError> {
+        Store::parts(self, team, round).await
+    }
+
+    async fn members(&self, team: Id<Team>) -> Result<Vec<TeamMemberRecord>, AppError> {
+        Store::members(self, team).await
+    }
+
+    async fn rounds(&self, team: Id<Team>) -> Result<Vec<TeamRoundRecord>, AppError> {
+        Store::rounds(self, team).await
+    }
+
+    async fn member(&self, run: Id<Run>) -> Result<Option<TeamMemberRecord>, AppError> {
+        Store::member(self, run).await
+    }
+
+    async fn messages(
+        &self,
+        ticket: Id<Ticket>,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<TeamMessageRecord>, AppError> {
+        self.team_messages(ticket, after_seq, limit).await
+    }
+
+    async fn append(
+        &self,
+        message: &NewTeamMessage,
+        run_limit: Option<u32>,
+    ) -> Result<Written, AppendError> {
+        match run_limit {
+            None => Ok(self.append_team_message(message).await?),
+            Some(limit) => self.append_run_message(message, limit).await,
+        }
+    }
+}

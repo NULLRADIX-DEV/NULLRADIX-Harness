@@ -54,6 +54,7 @@ pub mod session_detail;
 pub mod sessions;
 mod settings_problems;
 pub mod snippets;
+pub mod teams;
 #[cfg(test)]
 mod test_signing;
 pub mod theme_catalog;

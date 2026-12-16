@@ -53,6 +53,7 @@ mod sessions;
 mod snippets;
 mod spec_progress;
 pub mod swap;
+mod team_channel;
 pub mod team_messages;
 pub mod teams;
 #[cfg(any(test, feature = "test-support"))]

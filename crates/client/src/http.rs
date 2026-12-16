@@ -14,18 +14,18 @@ use nullradix_api::{
     FavoriteDto, FavoriteList, FileDiffDto, FinishTicket, FinishedTicket, Handoff, Health,
     HookEventDto, HookEventList, HookKindDto, HookReplyDto, InboxList, LoginCode, LoginDto,
     MarkFavorite, MergeRetryDto, MoveStep, MoveTicket, NextPlanning, NextPlanningClaim, NoteDto,
-    NoteList, PassReportDto, PauseDispatcher, PreviewPrompt, Problem, ProjectDto, ProjectList,
-    PromoteNote, PromotedNote, PromptDetail, PromptKindDto, PromptListDto, PromptPreviewDto,
-    QuestionCommentDto, QuestionDetailDto, QuestionList, RUN_HEADER, RebaseCustomization,
-    ReleaseBudget, ReleaseTicket, RenameBoard, RepositoryList, ResolveDocComment, RestoreBackup,
-    RestoreStarted, RetryMerge, ReturnReview, RunDto, RunList, RunOutput, RunnerList,
-    SESSION_HEADER, SaveThemeSettings, SecretsHealth, SeenNote, SessionChangesDto,
-    SessionDetailDto, SessionDto, SessionList, SetBoardRepository, SetPrompt,
+    NoteList, PassReportDto, PauseDispatcher, PostTeamMessage, PreviewPrompt, Problem, ProjectDto,
+    ProjectList, PromoteNote, PromotedNote, PromptDetail, PromptKindDto, PromptListDto,
+    PromptPreviewDto, QuestionCommentDto, QuestionDetailDto, QuestionList, RUN_HEADER,
+    RebaseCustomization, ReleaseBudget, ReleaseTicket, RenameBoard, RepositoryList,
+    ResolveDocComment, RestoreBackup, RestoreStarted, RetryMerge, ReturnReview, RunDto, RunList,
+    RunOutput, RunnerList, SESSION_HEADER, SaveThemeSettings, SecretsHealth, SeenNote,
+    SessionChangesDto, SessionDetailDto, SessionDto, SessionList, SetBoardRepository, SetPrompt,
     SetQuestionDependencies, SetQuestionTickets, SetRunToken, StartLogin, StartRun, StartTicket,
-    StartedTicket, StepUpCode, SubmitResearch, ThemeDto, ThemeListDto, ThemeSettingsDto,
-    TicketDetailDto, TicketDto, TicketList, TranscriptPageDto, TurnOffCode, UpdateAccount,
-    UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig, UpdateProject, UpdateTicket,
-    WritePlan, cwd_header_value,
+    StartedTicket, StepUpCode, SubmitResearch, TeamDto, TeamMessageDto, TeamMessageList, ThemeDto,
+    ThemeListDto, ThemeSettingsDto, TicketDetailDto, TicketDto, TicketList, TranscriptPageDto,
+    TurnOffCode, UpdateAccount, UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig,
+    UpdateProject, UpdateTicket, WritePlan, cwd_header_value,
 };
 use nullradix_app::auth::Secret;
 use serde::de::DeserializeOwned;
@@ -1226,6 +1226,30 @@ impl Client {
         decode(&mut response, 201)
     }
 
+    /// The newest team of the ticket; `key` as for [`Client::get_ticket`].
+    pub fn team(&self, key: &str) -> Result<TeamDto, ClientError> {
+        self.get_json(&format!("/tickets/{key}/team"))
+    }
+
+    /// Channel messages of the ticket's team after number `after`, oldest first.
+    pub fn team_messages(&self, key: &str, after: i64) -> Result<TeamMessageList, ClientError> {
+        self.get_json(&format!("/tickets/{key}/team-messages?after={after}"))
+    }
+
+    pub fn post_team_message(
+        &self,
+        key: &str,
+        input: &PostTeamMessage,
+    ) -> Result<TeamMessageDto, ClientError> {
+        let mut response = self
+            .agent
+            .post(&self.url(&format!("/tickets/{key}/team-messages")))
+            .header("Authorization", &self.authorization()?)
+            .send_json(input)
+            .map_err(|source| self.unreachable(source))?;
+        decode(&mut response, 201)
+    }
+
     /// Questions of the project matching `query`, such as `("state", "open")`.
     pub fn list_questions(
         &self,
@@ -2407,6 +2431,13 @@ mod tests {
                 store.clone(),
             )),
             comments,
+            team_channel: Arc::new(nullradix_app::teams::TeamChannel::new(
+                store.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                Arc::new(UuidV7Generator),
+                signal.clone(),
+            )),
             questions,
             worktrees,
             reviews,
