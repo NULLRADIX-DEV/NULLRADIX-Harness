@@ -270,15 +270,18 @@ async fn entry_ids(cwd: &Path, commit: &str) -> Result<HashSet<String>, AppError
         .collect())
 }
 
-/// The newest commit both have; none when their histories are unrelated.
+/// The newest commit both have; none when unrelated; any other git failure is an error.
 async fn merge_base(cwd: &Path, a: &str, b: &str) -> Result<Option<String>, AppError> {
     let args = ["merge-base", a, b];
     let output = git_output(cwd, &args, LOCAL_LIMIT, &[]).await?;
-    Ok(output
-        .status
-        .success()
-        .then(|| text_of(&output.stdout))
-        .filter(|text| !text.is_empty()))
+    if output.status.success() {
+        return Ok(Some(text_of(&output.stdout)).filter(|text| !text.is_empty()));
+    }
+    // git says "no common ancestor" with exit code 1 and no message
+    if output.status.code() == Some(1) && output.stderr.is_empty() {
+        return Ok(None);
+    }
+    Err(failure(&args, &output))
 }
 
 /// Refuses a tree over a remote tip with entries the memory does not know; none without `known`.
@@ -1453,6 +1456,32 @@ mod tests {
             .await
             .unwrap();
         assert!(healed.merged.is_some());
+    }
+
+    #[tokio::test]
+    async fn merge_base_tells_unrelated_histories_from_a_git_failure() {
+        let temp = nullradix_testkit::tempdir();
+        let dir = temp.path();
+        person_repo(dir);
+        git_ok(dir, &["checkout", "--orphan", "other"]);
+        fs::write(dir.join("b.txt"), "b").unwrap();
+        git_ok(dir, &["add", "b.txt"]);
+        git_ok(dir, &["commit", "-m", "other"]);
+        let mine = git_ok(dir, &["rev-parse", "work"]);
+        let other = git_ok(dir, &["rev-parse", "other"]);
+        assert_eq!(
+            merge_base(dir, &mine, &mine).await.unwrap(),
+            Some(mine.clone())
+        );
+        assert_eq!(merge_base(dir, &mine, &other).await.unwrap(), None);
+        let broken = merge_base(dir, &mine, "refs/heads/missing")
+            .await
+            .unwrap_err();
+        assert!(
+            broken.message().contains("merge-base"),
+            "{}",
+            broken.message()
+        );
     }
 
     #[tokio::test]
