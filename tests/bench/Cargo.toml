@@ -15,7 +15,7 @@ ureq.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
-tempfile.workspace = true
+nullradix-testkit.workspace = true
 
 [[bench]]
 name = "hot_paths"
