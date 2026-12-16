@@ -1,13 +1,14 @@
 //! The prompt templates of the dispatcher: shipped defaults, own overrides and previews.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use nullradix_domain::{
     AgentKind, AnsweredQuestion, Board, DispatcherConfig, Id, MergeRun, PlaceholderInfo, PlanRun,
-    Project, PromptKind, PromptRun, QuestionState, ResearchRun, RunKind, TicketKey, Version,
-    WorkRun, check_feedback, default_template, describe, missing_parts, pending_feedback,
-    placeholders, render_prompt, required_parts, runs_aborted_since_start, size_problem,
-    ticket_branch, unknown_placeholders,
+    Project, PromptKind, PromptRun, PromptValues, QuestionState, ResearchRun, RolePrompt, RunKind,
+    TicketKey, Version, WorkRun, check_feedback, default_template, describe, missing_parts,
+    pending_feedback, placeholders, render_prompt, render_role_prompt, required_parts,
+    runs_aborted_since_start, size_problem, ticket_branch, unknown_placeholders,
 };
 
 use crate::dispatch::codex_rules;
@@ -144,6 +145,32 @@ pub struct PromptPreview {
     pub prompt: String,
     /// Placeholders showing a stand-in text because their data does not exist yet.
     pub stand_ins: Vec<&'static str>,
+}
+
+/// The plan, acceptance and handbook a team role reads in place of `nullradix ticket show`.
+fn ticket_material(record: &nullradix_domain::TicketRecord) -> String {
+    let mut text = String::new();
+    for (name, value) in [
+        ("Plan", &record.plan),
+        ("Acceptance", &record.acceptance),
+        ("Handbook", &record.handbook),
+    ] {
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        let cut: String = value.chars().take(MATERIAL_PART_MAX).collect();
+        let mark = if cut.len() < value.len() {
+            " [cut]"
+        } else {
+            ""
+        };
+        let _ = writeln!(text, "{name}:\n{cut}{mark}");
+    }
+    if text.is_empty() {
+        return text;
+    }
+    format!("The ticket:\n{text}")
 }
 
 /// `prompt` followed by the memory section when there is one.
@@ -427,6 +454,41 @@ impl DispatcherPromptService {
             ticket,
         });
         let prompt = render_prompt(&run, &config, config.prompts.get(PromptKind::Plan))
+            .map_err(AppError::internal)?;
+        self.with_section(prompt, Some(record.project), Some(record.board))
+            .await
+    }
+
+    /// The instruction of the orchestrator splitting a ticket; `own` replaces the built-in text.
+    pub async fn orchestrate_prompt(
+        &self,
+        key: &str,
+        branch: &str,
+        builders: usize,
+        own: Option<&str>,
+    ) -> Result<String, AppError> {
+        let detail = self.tickets.get(key).await?;
+        let record = detail.view.ticket.record();
+        let touches = if record.touches.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "The ticket touches these paths: {}.",
+                record.touches.join(", ")
+            )
+        };
+        let values: PromptValues = [
+            ("ticketId", record.key.to_string()),
+            ("title", record.title.as_str().to_owned()),
+            ("branch", branch.to_owned()),
+            ("builders", builders.to_string()),
+            ("touches", touches),
+            ("material", ticket_material(record)),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect();
+        let prompt = render_role_prompt(RolePrompt::Orchestrate, own, &values)
             .map_err(AppError::internal)?;
         self.with_section(prompt, Some(record.project), Some(record.board))
             .await

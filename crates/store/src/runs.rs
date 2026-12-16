@@ -504,6 +504,15 @@ impl RunRepository for Store {
         Ok(change)
     }
 
+    async fn insert_member(
+        &self,
+        run: &Run,
+        seating: &nullradix_app::teams::Seating,
+    ) -> Result<nullradix_app::teams::MemberStarted, AppError> {
+        self.insert_member_run_at(run, &seating.member, seating.expected)
+            .await
+    }
+
     async fn update_with(
         &self,
         run: &Run,

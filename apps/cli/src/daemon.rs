@@ -887,6 +887,15 @@ fn start_dispatcher(
         estimates: Arc::new(store.clone()),
         drafts_dir: parts.drafts_dir,
         cli_probe: Arc::new(LocalCliProbe::new()),
+        teams: Arc::new(store.clone()),
+        team_channel: Arc::new(nullradix_app::teams::TeamChannel::new(
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        )),
+        team_templates: Arc::new(nullradix_app::teams::CodeTemplates),
     });
     spawn_codex_check(dispatcher.codex_cli.clone(), shutdown.clone());
     let scheduler = spawn_scheduler(

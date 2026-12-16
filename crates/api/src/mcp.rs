@@ -617,8 +617,11 @@ async fn listed(state: &ApiState, caller: &Caller<'_>, origin: &Origin<'_>) -> V
             tracing::warn!(error = %problem.message(), "the team seat lookup failed");
             None
         });
-    if seat.is_some()
-        && let (Some(list), Value::Array(team)) = (listed.as_array_mut(), mcp_team::tools())
+    if let Some(seat) = seat
+        && let (Some(list), Value::Array(team)) = (
+            listed.as_array_mut(),
+            mcp_team::tools(seat.member.role, seat.member.step),
+        )
     {
         list.extend(team);
     }
@@ -1043,9 +1046,18 @@ mod tests {
 
     /// A running member of a new team of ticket RUN-1, if it has none; its run id.
     async fn team_member(api: &McpApi, role: nullradix_domain::TeamRole) -> String {
+        team_member_at(api, role, nullradix_domain::MemberStep::Review, 0).await
+    }
+
+    async fn team_member_at(
+        api: &McpApi,
+        role: nullradix_domain::TeamRole,
+        step: nullradix_domain::MemberStep,
+        slot: u32,
+    ) -> String {
         use nullradix_app::runs::RunRepository as _;
         use nullradix_app::teams::TeamChannelRepository as _;
-        use nullradix_domain::{Id, MemberStep, Run, RunLabel, TicketKey, Timestamp};
+        use nullradix_domain::{Id, Run, RunLabel, TicketKey, Timestamp};
         let recorded = api
             .store
             .get(api.run.parse().unwrap())
@@ -1091,10 +1103,10 @@ mod tests {
         let seat = nullradix_store::teams::NewMember {
             team: team.id,
             role,
-            slot: 0,
+            slot,
             part: None,
             round: 1,
-            step: MemberStep::Review,
+            step,
         };
         api.store.insert_member_run(&run, &seat).await.unwrap();
         run.id().to_string()
@@ -1219,6 +1231,54 @@ mod tests {
         );
         let refused = tool_as(&api, Some(&builder), "team_read", json!({})).await;
         assert_eq!(refused["structuredContent"]["code"], "team-run-settled");
+    }
+
+    #[tokio::test]
+    async fn only_the_orchestrator_of_a_split_has_and_may_use_team_split() {
+        use nullradix_domain::{MemberStep, TeamRole};
+        let api = mcp_api().await;
+        let parts = json!({ "parts": [{
+            "title": "The whole ticket", "brief": "Build it.", "touches": ["src/"]
+        }] });
+        // builders and reviewers neither see the tool nor get an answer through it
+        let builder = team_member(&api, TeamRole::Builder).await;
+        let reviewer = team_member(&api, TeamRole::Reviewer).await;
+        for run in [&builder, &reviewer] {
+            let names = names_for(&api, Some(run)).await;
+            assert!(!names.contains(&String::from("team_split")));
+            let refused = tool_as(&api, Some(run), "team_split", parts.clone()).await;
+            assert_eq!(refused["isError"], true);
+            assert_eq!(refused["structuredContent"]["code"], "team-not-member");
+        }
+        // an orchestrator of a merge is no splitter
+        let merger = team_member_at(&api, TeamRole::Orchestrator, MemberStep::Merge, 1).await;
+        assert!(
+            !names_for(&api, Some(&merger))
+                .await
+                .contains(&String::from("team_split"))
+        );
+        let refused = tool_as(&api, Some(&merger), "team_split", parts.clone()).await;
+        assert_eq!(refused["structuredContent"]["code"], "team-not-member");
+
+        let splitter = team_member_at(&api, TeamRole::Orchestrator, MemberStep::Split, 0).await;
+        let names = names_for(&api, Some(&splitter)).await;
+        assert!(names.contains(&String::from("team_split")));
+        let listed = rpc_tools_with(&api, &splitter).await;
+        for tool in listed.as_array().unwrap() {
+            assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
+        }
+        for bad in [
+            json!({ "parts": [] }),
+            json!({ "parts": [{ "title": "", "brief": "x", "touches": ["a"] }] }),
+            json!({ "parts": [{ "title": "t", "brief": "x", "touches": [] }] }),
+        ] {
+            let refused = tool_as(&api, Some(&splitter), "team_split", bad).await;
+            assert_eq!(refused["isError"], true, "{refused}");
+            assert_eq!(refused["structuredContent"]["code"], "team-split-invalid");
+        }
+        let taken = tool_as(&api, Some(&splitter), "team_split", parts).await;
+        assert_eq!(taken["isError"], false, "{taken}");
+        assert_eq!(taken["structuredContent"]["parts"], 1);
     }
 
     async fn rpc_tools_with(api: &McpApi, run: &str) -> Value {

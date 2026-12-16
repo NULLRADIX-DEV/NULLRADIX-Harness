@@ -19,7 +19,7 @@ use super::codex_cli::{CodexCli, CodexCliState};
 use super::estimates::{ConfirmInput, EstimateService, SplitInput};
 use super::local_time::LocalTime;
 use super::merge_jobs::MergeJobRepository;
-use super::pass::{DispatchPass, PassReport, counts_for_wip, idle_message};
+use super::pass::{DispatchPass, PassReport, idle_message};
 use super::planning::PlanningRuns;
 use super::research::{ResearchAutomation, ResearchRuns};
 use super::start::{StartOutcome, TicketStarter};
@@ -609,7 +609,7 @@ impl DispatcherService {
             .into_iter()
             .filter(|run| run.dispatch().is_some())
             .collect();
-        let working = runs.iter().filter(|run| counts_for_wip(run)).count();
+        let working = self.starter.busy_places(&runs).await?;
         let active = working + launching;
         let planning = runs
             .iter()

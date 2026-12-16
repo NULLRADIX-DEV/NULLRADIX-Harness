@@ -184,7 +184,8 @@ impl EstimateRepository for Store {
             r#"SELECT e.ticket_id AS "ticket_id: Uuid", e.state AS "state!: String",
                       e.plan_hash AS "plan_hash!: String",
                       COALESCE(e.level, e.proposed_level) AS "level?: String",
-                      e.minutes AS "minutes?: i64", e.budget_minutes AS "budget_minutes?: i64"
+                      e.minutes AS "minutes?: i64", e.budget_minutes AS "budget_minutes?: i64",
+                      CASE WHEN e.state = 'confirmed' THEN e.mode END AS "mode?: String"
                FROM ticket_estimates e JOIN tickets t ON t.id = e.ticket_id
                WHERE t.status = 'planned'"#,
         )
@@ -200,6 +201,7 @@ impl EstimateRepository for Store {
                     level: optional(row.level.as_deref(), "level")?,
                     minutes: row.minutes,
                     budget_minutes: row.budget_minutes,
+                    mode: optional(row.mode.as_deref(), "mode")?,
                 })
             })
             .collect()

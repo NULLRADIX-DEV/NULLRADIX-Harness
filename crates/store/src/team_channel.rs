@@ -3,10 +3,10 @@
 use async_trait::async_trait;
 use nullradix_app::AppError;
 use nullradix_app::teams::{
-    AppendError, AppendLimits, NewTeamMessage, TeamChannelRepository, TeamMemberRecord,
-    TeamMessageRecord, TeamPartRecord, TeamRecord, TeamRoundRecord, Written,
+    AppendError, AppendLimits, MemberReport, NewTeamMessage, Recorded, TeamChannelRepository,
+    TeamMemberRecord, TeamMessageRecord, TeamPartRecord, TeamRecord, TeamRoundRecord, Written,
 };
-use nullradix_domain::{Id, Run, Team, Ticket, TicketKey};
+use nullradix_domain::{Id, Run, Team, Ticket, TicketKey, Timestamp};
 
 use crate::Store;
 use crate::error::database;
@@ -50,6 +50,15 @@ impl TeamChannelRepository for Store {
         limit: u32,
     ) -> Result<Vec<TeamMessageRecord>, AppError> {
         self.team_messages(ticket, after_seq, limit).await
+    }
+
+    async fn report_member(
+        &self,
+        run: Id<Run>,
+        report: &str,
+        at: Timestamp,
+    ) -> Result<Recorded<MemberReport>, AppError> {
+        Store::report_member(self, run, report, at).await
     }
 
     async fn append(

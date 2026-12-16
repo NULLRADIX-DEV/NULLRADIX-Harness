@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use nullradix_domain::estimate;
 use nullradix_domain::{
-    AgentKind, Board, BuildEstimate, DispatcherConfig, EstimateFacts, EstimateState, Id, Level,
-    NotReady, Project, ReadinessFacts, ReadinessMode, RepositoryFact, Ticket, TicketKey,
-    TicketStatus, choose_profile, label_agent, not_ready, run_agent,
+    AgentKind, Board, BuildEstimate, DispatcherConfig, EstimateFacts, EstimateMode, EstimateState,
+    Id, Level, NotReady, Project, ReadinessFacts, ReadinessMode, RepositoryFact, TeamChoice,
+    TeamTemplate, Ticket, TicketKey, TicketStatus, choose_profile, choose_team, label_agent,
+    not_ready, run_agent,
 };
 
 use super::agent_holds::{AgentHolds, agent_command};
@@ -16,6 +17,7 @@ use crate::boards::BoardRepository;
 use crate::budgets::BudgetService;
 use crate::projects::ProjectRepository;
 use crate::repositories::RunnerService;
+use crate::teams::{CodeTemplates, TeamTemplateSource};
 use crate::tickets::{TicketFilter, TicketService, TicketView};
 use crate::{AppError, Clock};
 
@@ -31,6 +33,8 @@ pub struct Candidate {
     pub estimate: Option<EstimateState>,
     /// The level and budget the build takes from a proposed or confirmed estimate.
     pub build: Option<BuildEstimate>,
+    /// The template a team starts from; none keeps the ticket with one agent.
+    pub team: Option<TeamTemplate>,
 }
 
 impl Candidate {
@@ -112,6 +116,7 @@ pub struct Candidates {
     estimates: Arc<dyn EstimateRepository>,
     projects: Arc<dyn ProjectRepository>,
     watch: HeldAgents,
+    teams: Arc<dyn TeamTemplateSource>,
 }
 
 impl std::fmt::Debug for Candidates {
@@ -145,6 +150,39 @@ fn held_agent<'a>(
         .map(|(_, text)| text.as_str())
 }
 
+/// Which tickets are done with a branch, so their dependents wait for the merge.
+fn merged_of(views: &[TicketView]) -> HashMap<&TicketKey, bool> {
+    views
+        .iter()
+        .map(|view| {
+            let record = view.ticket.record();
+            (
+                &record.key,
+                record.status == TicketStatus::Done && record.branch.is_some(),
+            )
+        })
+        .collect()
+}
+
+/// The template a ticket starts a team from; none for a ticket worked on alone.
+fn team_of(
+    labels: &[String],
+    confirmed: Option<EstimateMode>,
+    by_default: bool,
+    templates: &[TeamTemplate],
+) -> Option<TeamTemplate> {
+    match choose_team(labels, confirmed, by_default) {
+        TeamChoice::Single => None,
+        TeamChoice::Team {
+            template: Some(name),
+        } => templates
+            .iter()
+            .find(|template| template.name == name)
+            .cloned(),
+        TeamChoice::Team { template: None } => templates.first().cloned(),
+    }
+}
+
 impl Candidates {
     #[must_use]
     pub fn new(
@@ -164,7 +202,15 @@ impl Candidates {
             estimates,
             projects,
             watch,
+            teams: Arc::new(CodeTemplates),
         }
+    }
+
+    /// Takes the team templates and the by-default switch from `source`.
+    #[must_use]
+    pub fn with_team_source(mut self, source: Arc<dyn TeamTemplateSource>) -> Self {
+        self.teams = source;
+        self
     }
 
     /// Where a board's repository stands on the local runner, with its main checkout.
@@ -212,16 +258,7 @@ impl Candidates {
         let agent_holds = self.watch.active(config);
         let boards = self.boards.list(None).await?;
         let views = self.tickets.list(&TicketFilter::default()).await?;
-        let merged: HashMap<&TicketKey, bool> = views
-            .iter()
-            .map(|view| {
-                let record = view.ticket.record();
-                (
-                    &record.key,
-                    record.status == TicketStatus::Done && record.branch.is_some(),
-                )
-            })
-            .collect();
+        let merged = merged_of(&views);
         let mut found = Vec::new();
         for summary in &boards {
             let board = &summary.board;
@@ -229,6 +266,8 @@ impl Candidates {
                 continue;
             }
             let (fact, root) = self.repository(board).await?;
+            let templates = self.teams.templates(board.project()).await?;
+            let by_default = self.teams.by_default(board.project()).await?;
             let mut planned: Vec<&TicketView> = views
                 .iter()
                 .filter(|view| {
@@ -257,6 +296,10 @@ impl Candidates {
                 let stored = states.get(&record.id);
                 let state = stored.map(|found| current_state(found, &view.ticket));
                 let build = stored.zip(state).and_then(|pair| build_of(pair, mode));
+                let confirmed_mode = stored
+                    .zip(state)
+                    .filter(|(_, state)| *state == EstimateState::Confirmed)
+                    .and_then(|(stored, _)| stored.mode);
                 let facts = ReadinessFacts {
                     status: record.status,
                     assignee: record.assignee.as_deref(),
@@ -281,6 +324,7 @@ impl Candidates {
                         &agent_holds,
                         build.map(|found| found.level),
                     ),
+                    team_templates: &templates,
                 };
                 let held = || {
                     holds
@@ -295,6 +339,7 @@ impl Candidates {
                 } else {
                     reason
                 };
+                let team = team_of(&record.labels, confirmed_mode, by_default, &templates);
                 found.push(Candidate {
                     not_ready: reason,
                     view: view.clone(),
@@ -302,6 +347,7 @@ impl Candidates {
                     root: root.clone(),
                     estimate: facts.estimate.state,
                     build,
+                    team,
                 });
             }
         }
@@ -368,6 +414,7 @@ mod tests {
             level,
             minutes: Some(25),
             budget_minutes: Some(40),
+            mode: None,
         }
     }
 

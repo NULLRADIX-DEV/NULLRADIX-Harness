@@ -1133,7 +1133,37 @@ impl CodexAccounts for Rules {
     }
 }
 
+/// The team templates of the tests: the built-in one until a test changes them.
+struct Templates {
+    list: Mutex<Vec<nullradix_domain::TeamTemplate>>,
+    by_default: std::sync::atomic::AtomicBool,
+}
+
+impl Templates {
+    fn new() -> Self {
+        Self {
+            list: Mutex::new(vec![nullradix_domain::team::default_template()]),
+            by_default: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+}
+
+#[async_trait]
+impl nullradix_app::teams::TeamTemplateSource for Templates {
+    async fn templates(
+        &self,
+        _project: Id<nullradix_domain::Project>,
+    ) -> Result<Vec<nullradix_domain::TeamTemplate>, AppError> {
+        Ok(self.list.lock().unwrap().clone())
+    }
+
+    async fn by_default(&self, _project: Id<nullradix_domain::Project>) -> Result<bool, AppError> {
+        Ok(self.by_default.load(Ordering::SeqCst))
+    }
+}
+
 struct Fixture {
+    templates: Arc<Templates>,
     rules: Arc<Rules>,
     notices: Arc<Notices>,
     hook: Arc<Hooked>,
@@ -1374,6 +1404,7 @@ async fn fixture() -> Fixture {
         )),
         calls: AtomicUsize::new(0),
     });
+    let templates = Arc::new(Templates::new());
     let dispatcher = assemble(DispatcherDeps {
         config: config.clone(),
         states: store.clone(),
@@ -1404,7 +1435,7 @@ async fn fixture() -> Fixture {
         budgets: budgets.clone(),
         clock: clock.clone(),
         ids,
-        signal,
+        signal: signal.clone(),
         local_time: clock.clone(),
         notifier: notices.clone(),
         interval: None,
@@ -1412,8 +1443,18 @@ async fn fixture() -> Fixture {
         estimates: estimates.clone(),
         drafts_dir: std::env::temp_dir(),
         cli_probe: cli.clone(),
+        teams: store.clone(),
+        team_channel: Arc::new(nullradix_app::teams::TeamChannel::new(
+            store.clone(),
+            store.clone(),
+            clock.clone(),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        )),
+        team_templates: templates.clone(),
     });
     Fixture {
+        templates,
         rules,
         notices,
         hook,
@@ -13681,4 +13722,417 @@ async fn a_missing_codex_cli_adds_no_note_to_a_ticket() {
     let status = f.dispatcher.service.status(None).await.unwrap();
     let row = status.tickets.iter().find(|row| row.key == codex).unwrap();
     assert_eq!((row.reason.as_str(), row.note.as_deref()), ("ready", None));
+}
+
+static MEMBER_RUNS: AtomicUsize = AtomicUsize::new(0);
+
+impl Fixture {
+    fn team_channel(&self) -> nullradix_app::teams::TeamChannel {
+        nullradix_app::teams::TeamChannel::new(
+            self.store.clone(),
+            self.store.clone(),
+            self.clock.clone(),
+            Arc::new(UuidV7Generator),
+            ChangeSignal::new(),
+        )
+    }
+
+    /// The newest team of the ticket.
+    async fn team_of(&self, key: &str) -> Option<nullradix_app::teams::TeamRecord> {
+        let ticket = self.record(key).await.id;
+        self.store.latest_team(ticket).await.unwrap()
+    }
+
+    async fn parts_of(
+        &self,
+        team: &nullradix_app::teams::TeamRecord,
+    ) -> Vec<nullradix_app::teams::TeamPartRecord> {
+        nullradix_app::teams::TeamRepository::parts(self.store.as_ref(), team.id, team.round)
+            .await
+            .unwrap()
+    }
+
+    async fn members_of(
+        &self,
+        team: &nullradix_app::teams::TeamRecord,
+    ) -> Vec<nullradix_app::teams::TeamMemberRecord> {
+        nullradix_app::teams::TeamRepository::members(self.store.as_ref(), team.id)
+            .await
+            .unwrap()
+    }
+
+    /// The run of the newest member of the team that splits.
+    async fn orchestrator_of(&self, team: &nullradix_app::teams::TeamRecord) -> Id<Run> {
+        self.members_of(team)
+            .await
+            .iter()
+            .rev()
+            .find(|member| member.step == nullradix_domain::MemberStep::Split)
+            .unwrap()
+            .run
+    }
+
+    /// Starts a team ticket and runs the pass that starts its orchestrator.
+    async fn team_started(&self, labels: &[&str]) -> (String, nullradix_app::teams::TeamRecord) {
+        self.enable().await;
+        let key = self.ready("Build the team part", labels).await;
+        let report = self.dispatcher.pass.run().await;
+        assert_eq!(report.started, [key.clone()], "{report:?}");
+        let team = self.team_of(&key).await.unwrap();
+        (key, team)
+    }
+}
+
+fn one_part() -> Vec<nullradix_app::teams::PartInput> {
+    vec![nullradix_app::teams::PartInput {
+        title: Some(String::from("Everything")),
+        brief: Some(String::from("Build it.")),
+        touches: vec![String::from("src/")],
+    }]
+}
+
+#[tokio::test]
+async fn a_team_label_starts_an_orchestrator_run_instead_of_a_work_run() {
+    use nullradix_domain::{MemberStep, RunKind, TeamRole, TeamState};
+    let f = fixture().await;
+    let (key, team) = f.team_started(&["auto", "team:default"]).await;
+    assert_eq!(team.state, TeamState::Splitting);
+    assert_eq!(team.round, 1);
+    assert_eq!(team.base_commit.as_deref(), Some("tip0001"));
+    let record = f.record(&key).await;
+    assert_eq!(record.assignee.as_deref(), Some("worker-ARC-0001-team"));
+    let runs = f.active_runs().await;
+    assert_eq!(runs.len(), 1);
+    let kind = runs[0].dispatch().unwrap().kind;
+    assert_eq!(kind, RunKind::Orchestrate);
+    let members = f.members_of(&team).await;
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].run, runs[0].id());
+    assert_eq!(
+        (members[0].role, members[0].step, members[0].part),
+        (TeamRole::Orchestrator, MemberStep::Split, None)
+    );
+    // a status message tells the channel who started
+    let page = f.team_channel().messages(&key, 0, None).await.unwrap();
+    assert!(page.items[0].body.contains("started on ARC-0001"));
+    // the next pass leaves it alone: the orchestrator is running
+    let again = f.dispatcher.pass.run().await;
+    assert!(
+        again.started.is_empty() && again.errors.is_empty(),
+        "{again:?}"
+    );
+    assert_eq!(f.active_runs().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_confirmed_team_estimate_starts_a_team_without_a_label() {
+    use nullradix_domain::TeamState;
+    let f = fixture().await;
+    f.estimator(|settings| settings.enabled = true).await;
+    let (key, proposed) = f.proposed("Estimate me", &["auto"]).await;
+    let change = ConfirmInput {
+        mode: Some(EstimateMode::Team),
+        ..confirm_input(proposed.version)
+    };
+    f.dispatcher
+        .service
+        .confirm_estimate(&key, change, "Tester")
+        .await
+        .unwrap();
+    f.enable().await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [key.clone()], "{report:?}");
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(team.state, TeamState::Splitting);
+}
+
+#[tokio::test]
+async fn team_single_starts_a_work_run_even_when_teams_are_the_default() {
+    let f = fixture().await;
+    f.templates.by_default.store(true, Ordering::SeqCst);
+    f.enable().await;
+    let key = f.ready("Alone", &["auto", "team:single"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [key.clone()], "{report:?}");
+    assert!(f.team_of(&key).await.is_none());
+    let runs = f.active_runs().await;
+    assert_eq!(
+        runs[0].dispatch().unwrap().kind,
+        nullradix_domain::RunKind::Work
+    );
+}
+
+#[tokio::test]
+async fn the_by_default_switch_starts_a_team_without_a_label() {
+    let f = fixture().await;
+    f.templates.by_default.store(true, Ordering::SeqCst);
+    let (key, team) = f.team_started(&["auto"]).await;
+    assert_eq!(team.state, nullradix_domain::TeamState::Splitting);
+    assert_eq!(
+        f.active_runs().await[0].dispatch().unwrap().kind,
+        nullradix_domain::RunKind::Orchestrate
+    );
+    assert_eq!(
+        f.record(&key).await.assignee.as_deref(),
+        Some("worker-ARC-0001-team")
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_team_template_keeps_the_ticket_back_and_says_why() {
+    let f = fixture().await;
+    f.enable().await;
+    f.ready("Named", &["auto", "team:nobody"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.started.is_empty(), "{report:?}");
+    let status = f.dispatcher.service.status(None).await.unwrap();
+    assert!(
+        status.tickets[0].reason.contains("nobody"),
+        "{}",
+        status.tickets[0].reason
+    );
+    assert!(f.started_cwds().is_empty());
+}
+
+#[tokio::test]
+async fn a_team_holds_one_place_of_the_limit_and_keeps_its_ticket_alive() {
+    let f = fixture().await;
+    f.enable().await;
+    f.configure(|config| config.wip = 2).await;
+    let team_key = f.ready("The team", &["auto", "team:default"]).await;
+    let first = f.ready("First", &["auto"]).await;
+    let second = f.ready("Second", &["auto"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [team_key.clone(), first], "{report:?}");
+    assert_eq!(report.queued, [second]);
+    let status = f.dispatcher.service.status(None).await.unwrap();
+    assert_eq!((status.active, status.wip), (2, 2));
+    // an old claim is not stale while the team works
+    f.advance(24 * 60 * 30);
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    let record = f.record(&team_key).await;
+    assert_eq!(record.assignee.as_deref(), Some("worker-ARC-0001-team"));
+    assert!(f.team_of(&team_key).await.unwrap().finished_at.is_none());
+}
+
+#[tokio::test]
+async fn a_valid_split_creates_the_parts_and_moves_the_team_to_building() {
+    use nullradix_domain::{TeamPartState, TeamState};
+    let f = fixture().await;
+    let (key, team) = f.team_started(&["auto", "team:default"]).await;
+    let run = f.orchestrator_of(&team).await;
+    let parts = [
+        nullradix_app::teams::PartInput {
+            title: Some(String::from("The model")),
+            brief: Some(String::from("Add the model.")),
+            touches: vec![String::from("src/model/")],
+        },
+        nullradix_app::teams::PartInput {
+            title: Some(String::from("The view")),
+            brief: Some(String::from("Add the view.")),
+            touches: vec![String::from("src/view/")],
+        },
+    ];
+    f.team_channel()
+        .report_split(run, None, &parts)
+        .await
+        .unwrap();
+    // the orchestrator ends; its report stays
+    f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    let after = f.team_of(&key).await.unwrap();
+    assert_eq!(after.state, TeamState::Building);
+    let given = f.parts_of(&after).await;
+    let titles: Vec<&str> = given.iter().map(|part| part.title.as_str()).collect();
+    assert_eq!(titles, ["The model", "The view"]);
+    assert!(
+        given
+            .iter()
+            .all(|part| part.state == TeamPartState::Waiting)
+    );
+    // the member row of the orchestrator settled and no new run started
+    assert!(f.members_of(&after).await[0].settled_at.is_some());
+    assert!(f.active_runs().await.is_empty());
+    // a second pass changes nothing: later phases are not run in this slice
+    let version = after.version;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    let again = f.team_of(&key).await.unwrap();
+    assert_eq!((again.state, again.version), (TeamState::Building, version));
+    assert_eq!(f.parts_of(&again).await.len(), 2);
+    assert!(f.active_runs().await.is_empty());
+}
+
+#[tokio::test]
+async fn two_missed_splits_fall_back_to_one_part_once() {
+    use nullradix_domain::TeamState;
+    let f = fixture().await;
+    let (key, team) = f.team_started(&["auto", "team:default"]).await;
+    // the first orchestrator ends without a split: it is asked again
+    f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    let asked = f.team_of(&key).await.unwrap();
+    assert_eq!(asked.state, TeamState::Splitting);
+    assert_eq!(f.members_of(&asked).await.len(), 2);
+    assert_eq!(f.active_runs().await.len(), 1);
+    // the second misses too: one part with the whole ticket
+    f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    let fallen = f.team_of(&key).await.unwrap();
+    assert_eq!(fallen.state, TeamState::Building);
+    let parts = f.parts_of(&fallen).await;
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].title, "Build the team part");
+    assert!(f.active_runs().await.is_empty());
+    // another pass neither adds a part nor a run nor a version
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    let again = f.team_of(&key).await.unwrap();
+    assert_eq!(again.version, fallen.version);
+    assert_eq!(f.parts_of(&again).await.len(), 1);
+    assert_eq!(f.members_of(&again).await.len(), 2);
+    assert_eq!(team.id, again.id);
+}
+
+#[tokio::test]
+async fn only_the_orchestrator_of_a_split_may_answer_it() {
+    use nullradix_domain::{MemberStep, TeamRole};
+    let f = fixture().await;
+    let (key, team) = f.team_started(&["auto", "team:default"]).await;
+    let channel = f.team_channel();
+    // a run that is no member of any team
+    let stranger = Id::<Run>::from_uuid(uuid::Uuid::from_u128(0xdead));
+    let error = channel
+        .report_split(stranger, None, &one_part())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "team-not-member");
+    // a reviewer and a merge run sit in the team but may not split
+    for (role, step) in [
+        (TeamRole::Reviewer, MemberStep::Review),
+        (TeamRole::Orchestrator, MemberStep::Merge),
+    ] {
+        let run = f.insert_member_run(&team, role, step).await;
+        let error = channel
+            .report_split(run, None, &one_part())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.kind(), error.code()),
+            (nullradix_app::ErrorKind::Forbidden, "team-not-member"),
+            "{role:?} {step:?}"
+        );
+    }
+    // a bad split of the right run is refused as invalid
+    let run = f.orchestrator_of(&team).await;
+    let error = channel.report_split(run, None, &[]).await.unwrap_err();
+    assert_eq!(error.code(), "team-split-invalid");
+    // and a key of another ticket does not match the seat
+    let other = f.ready("Other", &["auto"]).await;
+    let error = channel
+        .report_split(run, Some(&other), &one_part())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "team-not-member");
+    channel
+        .report_split(run, Some(&key), &one_part())
+        .await
+        .unwrap();
+}
+
+impl Fixture {
+    /// A running member run of the team in the given seat, for refusal tests.
+    async fn insert_member_run(
+        &self,
+        team: &nullradix_app::teams::TeamRecord,
+        role: nullradix_domain::TeamRole,
+        step: nullradix_domain::MemberStep,
+    ) -> Id<Run> {
+        self.insert_member_run_of(team, role, step, nullradix_domain::RunKind::Review)
+            .await
+    }
+
+    async fn insert_member_run_of(
+        &self,
+        team: &nullradix_app::teams::TeamRecord,
+        role: nullradix_domain::TeamRole,
+        step: nullradix_domain::MemberStep,
+        kind: nullradix_domain::RunKind,
+    ) -> Id<Run> {
+        let key = self.record_by_id(team.ticket).await;
+        let template = self.active_runs().await.remove(0);
+        let mut dispatch = template.dispatch().unwrap().clone();
+        dispatch.subject_key = Some(key);
+        dispatch.kind = kind;
+        let n = MEMBER_RUNS.fetch_add(1, Ordering::SeqCst) as u128;
+        let row = Run::new(
+            Id::from_uuid(uuid::Uuid::from_u128(0xbeef_0000 + n)),
+            nullradix_domain::RunLabel::parse("team member").unwrap(),
+            Timestamp::from_millis(START),
+        )
+        .with_dispatch(dispatch);
+        let seat = nullradix_app::teams::NewMember {
+            team: team.id,
+            role,
+            slot: 3,
+            part: None,
+            round: team.round,
+            step,
+        };
+        self.store.insert_member_run(&row, &seat).await.unwrap();
+        row.id()
+    }
+
+    async fn record_by_id(&self, ticket: Id<nullradix_domain::Ticket>) -> String {
+        nullradix_app::teams::TeamRepository::ticket_key(self.store.as_ref(), ticket)
+            .await
+            .unwrap()
+            .unwrap()
+            .to_string()
+    }
+}
+
+#[tokio::test]
+async fn a_finished_member_run_is_not_settled_by_the_state_of_the_ticket() {
+    use nullradix_domain::{MemberStep, RunKind, TeamRole};
+    let f = fixture().await;
+    let (key, team) = f.team_started(&["auto", "team:default"]).await;
+    let run = f
+        .insert_member_run_of(&team, TeamRole::Builder, MemberStep::Build, RunKind::Work)
+        .await;
+    // the builder ends and leaves the ticket as it was: no work-run rule applies to it
+    let row = f.run_of(run).await;
+    let end = RunEnd {
+        exit_code: Some(0),
+        error: None,
+    };
+    let next = row
+        .finished(
+            RunOutcome::Succeeded,
+            end,
+            Timestamp::from_millis(START + 1),
+        )
+        .unwrap();
+    nullradix_app::runs::RunRepository::update(f.store.as_ref(), &next, row.version())
+        .await
+        .unwrap();
+    let before = f.record(&key).await;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    let after = f.record(&key).await;
+    assert_eq!(
+        (after.status, after.assignee.clone(), after.version),
+        (before.status, before.assignee.clone(), before.version)
+    );
+    assert!(f.comments.list(&key).await.unwrap().iter().all(|line| {
+        line.comment.record().system_marker != Some(nullradix_domain::SystemMarker::Abort)
+    }));
+    // the team step settled the member row of the ended run
+    let members = f.members_of(&team).await;
+    let member = members.iter().find(|member| member.run == run).unwrap();
+    assert!(member.settled_at.is_some());
 }

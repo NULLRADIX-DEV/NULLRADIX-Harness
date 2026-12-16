@@ -3,8 +3,8 @@ use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, StatusCode};
 use nullradix_app::AppError;
 use nullradix_app::teams::{
-    Post, Poster, TeamDetail, TeamMemberRecord, TeamMessageRecord, TeamPartRecord, TeamRoundRecord,
-    not_member,
+    PartInput, Post, Poster, TeamDetail, TeamMemberRecord, TeamMessageRecord, TeamPartRecord,
+    TeamRoundRecord, not_member,
 };
 use nullradix_domain::{
     Actor, Id, MemberStep, MessageAuthor, MessageKind, RoundVerdict, Run, TeamOrigin,
@@ -406,6 +406,54 @@ pub struct PostTeamMessage {
     pub to: Option<String>,
 }
 
+/// One part of a split as the orchestrator sends it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SplitPartDto {
+    /// 1 to 200 characters.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// At most 8000 characters: what to build and how to tell it is done.
+    #[serde(default)]
+    pub brief: Option<String>,
+    /// 1 to 50 paths or folders the part changes, relative to the repository root.
+    #[serde(default)]
+    pub touches: Vec<String>,
+}
+
+/// The answer of an orchestrator: the ticket as 1 to 8 parts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SplitTeam {
+    #[serde(default)]
+    pub parts: Vec<SplitPartDto>,
+}
+
+/// A split that was taken.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitTaken {
+    /// The parts the team will build.
+    pub parts: u32,
+}
+
+impl From<SplitPartDto> for PartInput {
+    fn from(part: SplitPartDto) -> Self {
+        Self {
+            title: part.title,
+            brief: part.brief,
+            touches: part.touches,
+        }
+    }
+}
+
+impl SplitTeam {
+    #[must_use]
+    pub fn into_parts(self) -> Vec<PartInput> {
+        self.parts.into_iter().map(Into::into).collect()
+    }
+}
+
 #[derive(Debug, Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query, rename_all = "camelCase")]
@@ -433,6 +481,42 @@ fn poster_of<'a>(
         None if context.is_agent() => Err(not_member()),
         None => Ok(Poster::Person(person)),
     }
+}
+
+#[utoipa::path(
+    post,
+    path = "/tickets/{ticketKey}/team/split",
+    tag = "teams",
+    params(TicketPath),
+    request_body = SplitTeam,
+    responses(
+        (status = 200, body = SplitTaken),
+        (status = 401, body = Problem),
+        (status = 403, description = "`team-not-member`: only the running orchestrator of the split may answer", body = Problem),
+        (status = 404, description = "`ticket-not-found`", body = Problem),
+        (status = 409, description = "`team-run-settled`, `team-not-active` or `team-not-splitting`", body = Problem),
+        (status = 422, description = "`team-split-invalid`: 1 to 8 parts, each with a title, a brief and 1 to 50 touches", body = Problem),
+    )
+)]
+pub(crate) async fn split_team(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    ApiPath(path): ApiPath<TicketPath>,
+    ApiJson(input): ApiJson<SplitTeam>,
+) -> Result<Json<SplitTaken>, ApiError> {
+    // a person has no seat; only the run named in the header answers a split
+    let run = headers
+        .get(RUN_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|text| text.trim().parse::<Id<Run>>().ok())
+        .ok_or_else(not_member)?;
+    let parts = state
+        .team_channel
+        .report_split(run, Some(&path.ticket_key), &input.into_parts())
+        .await?;
+    Ok(Json(SplitTaken {
+        parts: u32::try_from(parts.len()).unwrap_or(u32::MAX),
+    }))
 }
 
 #[utoipa::path(

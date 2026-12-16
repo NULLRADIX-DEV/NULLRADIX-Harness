@@ -360,9 +360,9 @@ pub use team_templates::{
     TeamTemplateList, TemplateSeatDto, UpdateTeamTemplate,
 };
 pub use teams::{
-    MemberStepDto, MessageAuthorDto, MessageKindDto, PostTeamMessage, RoundVerdictDto, TeamDto,
-    TeamMemberDto, TeamMessageDto, TeamMessageList, TeamOriginDto, TeamPartDto, TeamPartStateDto,
-    TeamRoleDto, TeamRoundDto, TeamStateDto,
+    MemberStepDto, MessageAuthorDto, MessageKindDto, PostTeamMessage, RoundVerdictDto,
+    SplitPartDto, SplitTaken, SplitTeam, TeamDto, TeamMemberDto, TeamMessageDto, TeamMessageList,
+    TeamOriginDto, TeamPartDto, TeamPartStateDto, TeamRoleDto, TeamRoundDto, TeamStateDto,
 };
 pub use theme_catalog::{
     AddCatalogSource, CatalogDto, CatalogProblemDto, CatalogSourceDto, CatalogSourceListDto,
@@ -709,6 +709,7 @@ fn memory_source_routes() -> OpenApiRouter<ApiState> {
 fn team_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(teams::get_team))
+        .routes(routes!(teams::split_team))
         .routes(routes!(teams::list_team_messages, teams::post_team_message))
 }
 
@@ -1926,6 +1927,15 @@ pub(crate) mod tests {
                 estimates: store.clone(),
                 drafts_dir: runs_dir.path().join("drafts"),
                 cli_probe: cli.clone(),
+                teams: store.clone(),
+                team_channel: Arc::new(nullradix_app::teams::TeamChannel::new(
+                    store.clone(),
+                    store.clone(),
+                    Arc::new(SystemClock),
+                    Arc::new(UuidV7Generator),
+                    signal.clone(),
+                )),
+                team_templates: Arc::new(nullradix_app::teams::CodeTemplates),
             },
         );
         let pauses = assembled.pauses.clone();

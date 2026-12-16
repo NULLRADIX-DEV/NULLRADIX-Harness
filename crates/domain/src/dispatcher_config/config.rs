@@ -378,6 +378,12 @@ impl DispatcherConfig {
         format!("{}{ticket_key}", self.agent_prefix)
     }
 
+    /// Name of the agent holding a ticket while its team works.
+    #[must_use]
+    pub fn team_agent(&self, ticket_key: &str) -> String {
+        format!("{}{ticket_key}-team", self.agent_prefix)
+    }
+
     /// Whether an agent of the dispatcher asked: not a person, and named as a work or plan agent.
     #[must_use]
     pub fn asked_by_dispatch_agent(&self, kind: ActorKind, name: &str) -> bool {
@@ -513,5 +519,6 @@ mod tests {
     fn agents_are_named_after_their_run() {
         let config = DispatcherConfig::default();
         assert_eq!(config.work_agent("ARC-9"), "worker-ARC-9");
+        assert_eq!(config.team_agent("ARC-9"), "worker-ARC-9-team");
     }
 }

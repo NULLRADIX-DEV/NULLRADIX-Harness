@@ -26,6 +26,7 @@ use super::start::TicketStarter;
 use crate::comments::CommentService;
 use crate::notifier::{NoNotifier, Notice, NoticeKind, NoticeSubject, Notifier};
 use crate::runs::{RunFilter, RunService};
+use crate::teams::TeamRepository;
 use crate::tickets::{TicketDetail, TicketPatch, TicketService, WriteOptions};
 use crate::{AppError, ErrorKind};
 
@@ -77,6 +78,8 @@ pub struct EvaluateRuns {
     planning: Option<Arc<PlanningRuns>>,
     merge: Option<Arc<MergeAll>>,
     estimates: Option<Arc<EstimateService>>,
+    /// The runs of a team are settled by its step, not by the state of the ticket.
+    teams: Option<Arc<dyn TeamRepository>>,
     pauses: RwLock<Arc<dyn PauseHook>>,
     notifier: Arc<dyn Notifier>,
 }
@@ -116,6 +119,7 @@ impl EvaluateRuns {
             planning: None,
             merge: None,
             estimates: None,
+            teams: None,
             pauses: RwLock::new(Arc::new(NoPauseHook)),
             notifier: Arc::new(NoNotifier),
         }
@@ -184,6 +188,21 @@ impl EvaluateRuns {
     pub fn with_estimates(mut self, estimates: Arc<EstimateService>) -> Self {
         self.estimates = Some(estimates);
         self
+    }
+
+    /// Leaves the member runs of teams to the step of the team.
+    #[must_use]
+    pub fn with_teams(mut self, teams: Arc<dyn TeamRepository>) -> Self {
+        self.teams = Some(teams);
+        self
+    }
+
+    /// Whether the run belongs to a team.
+    async fn is_member(&self, run: &Run) -> Result<bool, AppError> {
+        match &self.teams {
+            Some(teams) => Ok(teams.member(run.id()).await?.is_some()),
+            None => Ok(false),
+        }
     }
 
     /// Notes the builds over their budget: one comment and one warning each, ever.
@@ -759,6 +778,14 @@ impl PassStep for EvaluateRuns {
             // a ticket with a live run waits
             if dispatch.kind != RunKind::Work || working.contains(key) || launching.contains(key) {
                 continue;
+            }
+            match self.is_member(run).await {
+                Ok(false) => {}
+                Ok(true) => continue,
+                Err(error) => {
+                    report.errors.push(format!("{key}: {}", error.message()));
+                    continue;
+                }
             }
             match self.settle(run, key, &context.config).await {
                 Ok(Settled::Yes(outcome)) => {

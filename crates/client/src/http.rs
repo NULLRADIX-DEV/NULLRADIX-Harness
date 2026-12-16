@@ -21,11 +21,12 @@ use nullradix_api::{
     ResolveDocComment, RestoreBackup, RestoreStarted, RetryMerge, ReturnReview, RunDto, RunList,
     RunOutput, RunnerList, SESSION_HEADER, SaveThemeSettings, SecretsHealth, SeenNote,
     SessionChangesDto, SessionDetailDto, SessionDto, SessionList, SetBoardRepository, SetPrompt,
-    SetQuestionDependencies, SetQuestionTickets, SetRunToken, StartLogin, StartRun, StartTicket,
-    StartedTicket, StepUpCode, SubmitResearch, TeamDto, TeamMessageDto, TeamMessageList, ThemeDto,
-    ThemeListDto, ThemeSettingsDto, TicketDetailDto, TicketDto, TicketList, TranscriptPageDto,
-    TurnOffCode, UpdateAccount, UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig,
-    UpdateProject, UpdateTicket, WritePlan, cwd_header_value,
+    SetQuestionDependencies, SetQuestionTickets, SetRunToken, SplitTaken, SplitTeam, StartLogin,
+    StartRun, StartTicket, StartedTicket, StepUpCode, SubmitResearch, TeamDto, TeamMessageDto,
+    TeamMessageList, ThemeDto, ThemeListDto, ThemeSettingsDto, TicketDetailDto, TicketDto,
+    TicketList, TranscriptPageDto, TurnOffCode, UpdateAccount, UpdateCustomization,
+    UpdateDispatcher, UpdateDispatcherConfig, UpdateProject, UpdateTicket, WritePlan,
+    cwd_header_value,
 };
 use nullradix_app::auth::Secret;
 use serde::de::DeserializeOwned;
@@ -1236,6 +1237,11 @@ impl Client {
         self.get_json(&format!("/tickets/{key}/team-messages?after={after}"))
     }
 
+    /// The split of the orchestrator run named by `NULLRADIX_RUN`; the daemon checks it.
+    pub fn split_team(&self, key: &str, input: &SplitTeam) -> Result<SplitTaken, ClientError> {
+        self.post_json(&format!("/tickets/{key}/team/split"), input, 200)
+    }
+
     pub fn post_team_message(
         &self,
         key: &str,
@@ -2323,6 +2329,15 @@ mod tests {
                 estimates: store.clone(),
                 drafts_dir: scratch.join("drafts"),
                 cli_probe: Arc::new(nullradix_app::dispatch::codex_cli::NoCli),
+                teams: store.clone(),
+                team_channel: Arc::new(nullradix_app::teams::TeamChannel::new(
+                    store.clone(),
+                    store.clone(),
+                    Arc::new(SystemClock),
+                    Arc::new(UuidV7Generator),
+                    signal.clone(),
+                )),
+                team_templates: Arc::new(nullradix_app::teams::CodeTemplates),
             },
         );
         let themes = theme_service(&store, &signal);

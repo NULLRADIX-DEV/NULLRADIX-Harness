@@ -1,7 +1,7 @@
 //! Starting a ticket in its own worktree or in one it joins, as legacy `board start` did.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use parking_lot::Mutex;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
@@ -19,6 +19,7 @@ use super::{
 };
 use crate::boards::{self, BoardRepository};
 use crate::repositories::RunnerService;
+use crate::teams::TeamRepository;
 use crate::tickets::{self, TicketService, TicketView, TicketWrite, locked};
 use crate::{AppError, ChangeSignal, Clock, IdGenerator};
 
@@ -104,6 +105,8 @@ pub struct WorktreeService {
     pub(super) signal: ChangeSignal,
     /// Resume, ensure and cleanup of one worktree never run side by side.
     locks: Mutex<HashMap<Id<Worktree>, Arc<AsyncMutex<()>>>>,
+    /// Tells which tickets have an active team; their worktrees take no other ticket.
+    teams: OnceLock<Arc<dyn TeamRepository>>,
 }
 
 impl std::fmt::Debug for WorktreeService {
@@ -164,7 +167,14 @@ impl WorktreeService {
             ids,
             signal,
             locks: Mutex::default(),
+            teams: OnceLock::new(),
         }
+    }
+
+    /// Sets where active teams are read; the worktree of a team is never joined.
+    pub fn set_teams(&self, teams: Arc<dyn TeamRepository>) {
+        // the first one stays: the composition root sets it once
+        let _ = self.teams.set(teams);
     }
 
     /// Waits for the worktree's turn; the lock is held across the runner call on purpose.
@@ -336,6 +346,10 @@ impl WorktreeService {
             .map(|entry| entry.worktree.path().as_str().to_owned())
             .collect();
         let exists = self.runners.folders_exist(place.runner, &paths).await?;
+        let with_team = match self.teams.get() {
+            Some(teams) => teams.active_ticket_keys().await?,
+            None => std::collections::HashSet::new(),
+        };
         let mut candidates = Vec::with_capacity(entries.len());
         for (entry, folder_exists) in entries.iter().zip(exists) {
             let worktree = &entry.worktree;
@@ -357,6 +371,10 @@ impl WorktreeService {
                     .map(|other| other.record().spec.clone())
                     .collect(),
                 overlap: overlapping(ticket, &list).is_some(),
+                team: entry
+                    .tickets
+                    .iter()
+                    .any(|link| with_team.contains(&link.key.to_string())),
             });
         }
         let record = ticket.record();

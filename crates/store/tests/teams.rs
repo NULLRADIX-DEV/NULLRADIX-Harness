@@ -543,6 +543,82 @@ async fn a_stale_version_write_fails_and_a_missing_row_gives_none() {
 }
 
 #[tokio::test]
+async fn giving_parts_is_guarded_by_the_version_and_leaves_nothing_when_stale() {
+    let fixture = fixture().await;
+    let ticket = fixture.ticket("Build teams").await;
+    let team = fixture.team(ticket, 1).await.unwrap();
+    let store = &fixture.store;
+    let mut next = team.clone();
+    next.state = TeamState::Building;
+    let parts = [part(team.id, 1, 0), part(team.id, 1, 1)];
+
+    // another writer moved the team after this one read it
+    let mut moved = team.clone();
+    moved.hold_reason = Some(String::from("moved"));
+    store
+        .update_team(&moved, Timestamp::from_millis(20))
+        .await
+        .unwrap();
+    let error = store
+        .give_parts(&team, &parts, &next, Timestamp::from_millis(30))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.kind(), error.code()),
+        (ErrorKind::Conflict, "version-conflict")
+    );
+    assert!(store.parts(team.id, 1).await.unwrap().is_empty());
+    assert_eq!(
+        store.team(team.id).await.unwrap().unwrap().state,
+        TeamState::Splitting
+    );
+
+    // at the current version the parts and the state go in together, once
+    let current = store.team(team.id).await.unwrap().unwrap();
+    let mut next = current.clone();
+    next.state = TeamState::Building;
+    let given = store
+        .give_parts(&current, &parts, &next, Timestamp::from_millis(31))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(given.value.state, TeamState::Building);
+    assert_eq!(store.parts(team.id, 1).await.unwrap().len(), 2);
+    let error = store
+        .give_parts(&current, &parts, &next, Timestamp::from_millis(32))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "version-conflict");
+    assert_eq!(store.parts(team.id, 1).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn an_orchestrator_run_is_seated_only_at_the_version_the_team_was_read() {
+    let fixture = fixture().await;
+    let ticket = fixture.ticket("Build teams").await;
+    let team = fixture.team(ticket, 1).await.unwrap();
+    let store = &fixture.store;
+    with_config(store).await;
+    let mut seat = member(team.id);
+    seat.role = TeamRole::Orchestrator;
+    seat.step = MemberStep::Split;
+    let first = run(11, RunKind::Orchestrate);
+    store
+        .insert_member_run_at(&first, &seat, Some(team.version))
+        .await
+        .unwrap();
+    // the seating moved the version: a second writer holding the old one is refused whole
+    let second = run(12, RunKind::Orchestrate);
+    let error = store
+        .insert_member_run_at(&second, &seat, Some(team.version))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "version-conflict");
+    assert!(store.get(second.id()).await.unwrap().is_none());
+    assert_eq!(store.members(team.id).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn parts_take_positions_0_to_8_by_round() {
     let fixture = fixture().await;
     let ticket = fixture.ticket("Build teams").await;

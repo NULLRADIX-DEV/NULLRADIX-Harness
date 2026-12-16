@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use nullradix_domain::{Run, RunKind};
 
 use super::candidates::Candidates;
-use super::pass::{PassContext, PassReport, PassStep, counts_for_wip};
+use super::pass::{PassContext, PassReport, PassStep};
 use super::start::{StartOutcome, TicketStarter};
 use crate::AppError;
 use crate::runs::RunService;
@@ -57,7 +57,7 @@ impl PassStep for StartReady {
         let active = self.runs.active().await?;
         let mut free = free_places(
             context.config.wip,
-            active.iter().filter(|run| counts_for_wip(run)).count(),
+            self.starter.busy_places(&active).await?,
             launching,
         );
         // a ticket being planned must wait: its plan still changes

@@ -8,9 +8,9 @@ use std::time::Duration;
 use nullradix_domain::{
     Actor, ActorKind, ActorName, AgentKind, BuildEstimate, DispatcherConfig, Id, LabelOverrides,
     Level, NotReady, ProfileChoice, ReadinessMode, Run, RunAgent, RunKind, RunTrigger,
-    SETUP_REASON, SetupState, StartText, SystemMarker, TicketKey, TicketRecord, TicketStatus,
-    Timestamp, Version, choose_profile, escalate, failed_attempts, label_overrides, run_agent,
-    start_comment,
+    SETUP_REASON, SetupState, StartText, SystemMarker, TeamOrigin, TeamRole, TeamTemplate,
+    TicketKey, TicketRecord, TicketStatus, Timestamp, Version, choose_profile, escalate,
+    failed_attempts, label_overrides, run_agent, start_comment,
 };
 use parking_lot::Mutex;
 use tokio::sync::OnceCell;
@@ -31,6 +31,7 @@ use crate::dispatcher_prompts::DispatcherPromptService;
 use crate::notifier::{Notice, Notifier};
 use crate::repositories::RunnerService;
 use crate::runs::RunService;
+use crate::teams::{TeamRequest, TeamService, TeamStarted};
 use crate::tickets::{TicketPatch, TicketService, WriteOptions};
 use crate::worktrees::{Resumed, StartMode, WorktreeService};
 use crate::{AppError, Clock, ErrorKind, IdGenerator};
@@ -102,6 +103,10 @@ struct Launch {
     notes: Vec<String>,
     /// The version of the ticket after the last write of this start.
     version: Version,
+    /// The template of the team that takes the ticket; none starts a work run.
+    team: Option<TeamTemplate>,
+    /// Main checkout of the repository.
+    root: String,
 }
 
 pub struct TicketStarter {
@@ -114,6 +119,7 @@ pub struct TicketStarter {
     pub(super) dispatch: Arc<DispatchRuns>,
     accounts: Arc<AccountPicker>,
     prompts: Arc<DispatcherPromptService>,
+    teams: Arc<TeamService>,
     setup: Arc<dyn WorktreeSetupPort>,
     pub(super) checks: Arc<dyn CheckPort>,
     actors: Arc<dyn ActorRepository>,
@@ -148,6 +154,7 @@ pub struct StarterParts {
     pub dispatch: Arc<DispatchRuns>,
     pub accounts: Arc<AccountPicker>,
     pub prompts: Arc<DispatcherPromptService>,
+    pub teams: Arc<TeamService>,
     pub setup: Arc<dyn WorktreeSetupPort>,
     pub checks: Arc<dyn CheckPort>,
     pub actors: Arc<dyn ActorRepository>,
@@ -156,6 +163,12 @@ pub struct StarterParts {
     pub notifier: Arc<dyn Notifier>,
     pub clock: Arc<dyn Clock>,
     pub ids: Arc<dyn IdGenerator>,
+}
+
+/// Whether the assignee is the agent of a work run or of a team on the ticket.
+fn is_ours(config: &DispatcherConfig, key: &str, assignee: Option<&str>) -> bool {
+    let name = assignee;
+    name == Some(config.work_agent(key).as_str()) || name == Some(config.team_agent(key).as_str())
 }
 
 pub(super) fn same_folder(left: &str, right: &str) -> bool {
@@ -169,9 +182,19 @@ fn lifted_choice(
     record: &TicketRecord,
     attempt: usize,
     level: Option<Level>,
+    team: Option<&TeamTemplate>,
 ) -> (ProfileChoice, RunAgent, LabelOverrides) {
     let base = choose_profile(config, &record.labels, record.priority, &record.plan, level);
     let mut choice = escalate(config, base, attempt);
+    // a team starts with its orchestrator, which may run on a profile of its own
+    let own = team
+        .and_then(|template| template.members_of(TeamRole::Orchestrator).first().copied())
+        .and_then(|member| member.profile.as_deref())
+        .filter(|name| config.profile(name).is_some());
+    if let Some(name) = own {
+        name.clone_into(&mut choice.profile);
+        choice.why = format!("team profile {name}");
+    }
     let resolved = run_agent(config, &choice.profile, &record.labels);
     let overrides = label_overrides(config, &record.labels, resolved.agent);
     choice.why.push_str(&overrides.note());
@@ -215,6 +238,7 @@ impl TicketStarter {
             dispatch: parts.dispatch,
             accounts: parts.accounts,
             prompts: parts.prompts,
+            teams: parts.teams,
             setup: parts.setup,
             checks: parts.checks,
             actors: parts.actors,
@@ -233,6 +257,12 @@ impl TicketStarter {
     /// Keeps the tickets of an agent from starting until `until`; the text says why.
     pub fn hold_agent(&self, agent: AgentKind, until: Timestamp, command: &str, text: String) {
         self.accounts.holds().hold(agent, until, command, text);
+    }
+
+    /// The places of the ticket limit the runs and the teams use.
+    pub async fn busy_places(&self, runs: &[Run]) -> Result<usize, AppError> {
+        let keys = self.teams.active_keys().await?;
+        Ok(super::pass::busy_places(runs, &keys))
     }
 
     /// Tickets being set up or checked right now.
@@ -435,13 +465,24 @@ impl TicketStarter {
             actor.id(),
         );
         let picked = match self
-            .pick_account(config, record, earlier + 1, trigger, fresh.build)
+            .pick_account(
+                config,
+                record,
+                earlier + 1,
+                trigger,
+                fresh.build,
+                fresh.team.as_ref(),
+            )
             .await?
         {
             Ok(picked) => picked,
             Err(outcome) => return Ok(outcome),
         };
-        let agent = config.work_agent(&text);
+        let agent = if fresh.team.is_some() {
+            config.team_agent(&text)
+        } else {
+            config.work_agent(&text)
+        };
         let claimed = self
             .tickets
             .claim(
@@ -481,10 +522,11 @@ impl TicketStarter {
         attempt: usize,
         trigger: RunTrigger,
         estimate: Option<BuildEstimate>,
+        team: Option<&TeamTemplate>,
     ) -> Result<Result<Picked, StartOutcome>, AppError> {
         let level = estimate.map(|found| found.level);
         let (mut choice, mut resolved, mut overrides) =
-            lifted_choice(config, record, attempt, level);
+            lifted_choice(config, record, attempt, level, team);
         let plain_why = choice
             .why
             .strip_suffix(overrides.note().as_str())
@@ -646,6 +688,7 @@ impl TicketStarter {
         let text = key.to_string();
         let mut notes = Vec::new();
         let mut placed = None;
+        let team = candidate.team.clone();
         if candidate.ticket().record().branch.is_some() {
             match self.worktrees.resume(&text, actor).await? {
                 Resumed::Ready(worktree) => {
@@ -673,7 +716,9 @@ impl TicketStarter {
         let (branch, cwd, created) = if let Some(placed) = placed {
             placed
         } else {
+            // a team builds in worktrees of its own, so it never joins another ticket's
             let mode = match config.join_worktrees {
+                _ if team.is_some() => StartMode::New,
                 nullradix_domain::JoinWorktrees::SameSpec => StartMode::AutoJoinSameSpec,
                 nullradix_domain::JoinWorktrees::None => StartMode::New,
             };
@@ -708,6 +753,8 @@ impl TicketStarter {
             picked,
             notes,
             version: *version,
+            team,
+            root: root.to_owned(),
         };
         if self.sets_up_in(&launch.cwd) {
             return Ok(StartOutcome::FolderBusy(String::from(
@@ -871,7 +918,7 @@ impl TicketStarter {
         let detail = self.tickets.get(&text).await?;
         let record = detail.view.ticket.record();
         Ok(record.status == TicketStatus::InProgress
-            && record.assignee.as_deref() == Some(config.work_agent(&text).as_str()))
+            && is_ours(config, &text, record.assignee.as_deref()))
     }
 
     /// A failed setup blocks the ticket for a person; it is no attempt of the agent.
@@ -939,6 +986,9 @@ impl TicketStarter {
                 return Ok(Begun::WaitsForAccount(reason));
             }
         };
+        if let Some(template) = &launch.team {
+            return Box::pin(self.begin_team(launch, template, &account)).await;
+        }
         let prompt = self.prompts.work_prompt(&text, &launch.branch).await?;
         let run = self
             .dispatch
@@ -1013,6 +1063,63 @@ impl TicketStarter {
         Ok(Begun::Started(Box::new(run)))
     }
 
+    /// Starts the team of the ticket: its orchestrator run is the run of the start.
+    async fn begin_team(
+        &self,
+        launch: &Launch,
+        template: &TeamTemplate,
+        account: &Chosen,
+    ) -> Result<Begun, AppError> {
+        let text = launch.key.to_string();
+        let origin = if launch.picked.trigger == RunTrigger::Manual {
+            TeamOrigin::Person
+        } else {
+            TeamOrigin::Dispatcher
+        };
+        let request = TeamRequest {
+            ticket: launch.key.clone(),
+            template: template.clone(),
+            origin,
+            trigger: launch.picked.trigger,
+            root: launch.root.clone(),
+        };
+        let run = match self.teams.start(&request).await? {
+            TeamStarted::WaitsForAccount(reason) => return Ok(Begun::WaitsForAccount(reason)),
+            TeamStarted::Started { run, .. } => run,
+        };
+        self.accounts.release(&text);
+        let profile = run.dispatch().map(|dispatch| &dispatch.profile);
+        let estimate = launch.picked.estimate.and_then(estimate_text);
+        let body = start_comment(&StartText {
+            agent: &launch.agent,
+            branch: &launch.branch,
+            profile: &launch.picked.choice.profile,
+            model: profile.and_then(|p| p.model.as_deref()),
+            effort: profile.and_then(|p| p.effort.as_deref()),
+            max_turns: profile.map_or(0, |p| p.max_turns),
+            timeout_minutes: profile.map_or(0, |p| p.timeout_minutes),
+            why: &launch.picked.choice.why,
+            account: account.slug.as_str(),
+            account_why: &account.why,
+            estimate: estimate.as_deref(),
+            notes: &launch.notes,
+        });
+        self.note(&launch.key, &body, SystemMarker::Start, Some(run.id()))
+            .await;
+        self.log
+            .write(
+                super::log::LogLevel::Info,
+                &format!(
+                    "started team {} of {text} as {} in {}",
+                    template.name, launch.agent, launch.cwd
+                ),
+                Some(&text),
+                Some(run.id()),
+            )
+            .await;
+        Ok(Begun::Started(run))
+    }
+
     /// A comment on the ticket; failing to write it never undoes a started run.
     async fn note(&self, key: &TicketKey, body: &str, marker: SystemMarker, run: Option<Id<Run>>) {
         let Ok(actor) = self.actor().await else {
@@ -1040,8 +1147,7 @@ impl TicketStarter {
         let text = key.to_string();
         let ours = self.tickets.get(&text).await.is_ok_and(|detail| {
             let record = detail.view.ticket.record();
-            record.version == version
-                && record.assignee.as_deref() == Some(config.work_agent(&text).as_str())
+            record.version == version && is_ours(config, &text, record.assignee.as_deref())
         });
         if !ours {
             return;

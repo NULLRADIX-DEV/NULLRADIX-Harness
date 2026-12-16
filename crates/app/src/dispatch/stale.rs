@@ -10,6 +10,7 @@ use super::abort::{AbortAttempts, AbortRequest, Aborted, Standing};
 use super::pass::{PassContext, PassReport, PassStep};
 use super::start::TicketStarter;
 use crate::runs::RunService;
+use crate::teams::TeamRepository;
 use crate::tickets::{TicketFilter, TicketService, WriteOptions};
 use crate::{AppError, ErrorKind};
 
@@ -22,6 +23,8 @@ pub struct ReleaseStale {
     aborts: Arc<AbortAttempts>,
     runs: Arc<RunService>,
     starter: Arc<TicketStarter>,
+    /// Tickets with an active team are alive whatever their runs show.
+    teams: Option<Arc<dyn TeamRepository>>,
 }
 
 impl std::fmt::Debug for ReleaseStale {
@@ -43,7 +46,15 @@ impl ReleaseStale {
             aborts,
             runs,
             starter,
+            teams: None,
         }
+    }
+
+    /// Keeps the tickets of active teams, which hold a claim between their member runs.
+    #[must_use]
+    pub fn with_teams(mut self, teams: Arc<dyn TeamRepository>) -> Self {
+        self.teams = Some(teams);
+        self
     }
 }
 
@@ -70,6 +81,10 @@ impl PassStep for ReleaseStale {
             .filter_map(Run::dispatch)
             .filter_map(|dispatch| dispatch.subject_key.as_deref())
             .collect();
+        let with_team = match &self.teams {
+            Some(teams) => teams.active_ticket_keys().await?,
+            None => HashSet::new(),
+        };
         for view in self.tickets.list(&TicketFilter::default()).await? {
             let record = view.ticket.record();
             let key = record.key.to_string();
@@ -80,6 +95,7 @@ impl PassStep for ReleaseStale {
                 || !assignee.starts_with(&config.agent_prefix)
                 || with_run.contains(key.as_str())
                 || launching.contains(&key)
+                || with_team.contains(&key)
             {
                 continue;
             }

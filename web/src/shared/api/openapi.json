@@ -21189,6 +21189,95 @@
         }
       }
     },
+    "/api/v1/tickets/{ticketKey}/team/split": {
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "operationId": "split_team",
+        "parameters": [
+          {
+            "name": "ticketKey",
+            "in": "path",
+            "description": "Ticket key such as `ARC-0007`; case and padding do not matter.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitTeam"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitTaken"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`team-not-member`: only the running orchestrator of the split may answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`ticket-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`team-run-settled`, `team-not-active` or `team-not-splitting`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`team-split-invalid`: 1 to 8 parts, each with a title, a brief and 1 to 50 touches",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tickets/{ticketKey}/work-runs": {
       "post": {
         "tags": [
@@ -35773,6 +35862,62 @@
             "type": "integer",
             "format": "int64",
             "description": "The version of the estimate that was read."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SplitPartDto": {
+        "type": "object",
+        "description": "One part of a split as the orchestrator sends it.",
+        "properties": {
+          "brief": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "At most 8000 characters: what to build and how to tell it is done."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "1 to 200 characters."
+          },
+          "touches": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "1 to 50 paths or folders the part changes, relative to the repository root."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SplitTaken": {
+        "type": "object",
+        "description": "A split that was taken.",
+        "required": [
+          "parts"
+        ],
+        "properties": {
+          "parts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The parts the team will build.",
+            "minimum": 0
+          }
+        }
+      },
+      "SplitTeam": {
+        "type": "object",
+        "description": "The answer of an orchestrator: the ticket as 1 to 8 parts.",
+        "properties": {
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SplitPartDto"
+            }
           }
         },
         "additionalProperties": false
