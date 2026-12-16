@@ -352,6 +352,7 @@ async fn graph_seqs(
 ) -> Result<(Vec<i64>, bool), AppError> {
     let conditions = MemoryFilter {
         kind: filter.kind,
+        kind_not: filter.kind_not,
         tag: filter.tag.clone(),
         scope: filter.scope,
         in_force_at: filter.in_force_at,
