@@ -63,7 +63,7 @@ function isTextEntry(target: EventTarget | null): boolean {
 }
 
 export function MemoryPage() {
-  const { view, setView, filter, setFilter, entryId, openEntry } = useMemoryRoute();
+  const { view, setView, filter, setFilter, entryId, openEntry, openCode } = useMemoryRoute();
   const [creating, setCreating] = useState(false);
   const projects = useQuery(projectsQuery());
   // the proposals of the area the tabs list
@@ -255,7 +255,12 @@ export function MemoryPage() {
                       panelClassName="mem-list-panel"
                     >
                       {view === 'graph' ? (
-                        <MemoryGraph filter={filter} selectedId={entryId} onOpen={openEntry} />
+                        <MemoryGraph
+                          filter={filter}
+                          selectedId={entryId}
+                          onOpen={openEntry}
+                          onOpenCode={openCode}
+                        />
                       ) : (
                         <MemoryList filter={filter} selectedId={entryId} onOpen={openEntry} />
                       )}
