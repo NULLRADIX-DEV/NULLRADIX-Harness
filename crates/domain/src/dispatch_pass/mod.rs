@@ -8,6 +8,7 @@ mod label_keywords;
 mod profile_choice;
 mod readiness;
 mod state;
+mod team_label;
 mod usage_estimate;
 mod window;
 
@@ -36,6 +37,7 @@ pub use readiness::{
 pub use state::{
     DispatcherPhase, DispatcherState, DispatcherStateRecord, IdleReason, idle_reason, phase,
 };
+pub use team_label::{TEAM_LABEL_PREFIX, TEAM_SINGLE, team_label};
 pub use usage_estimate::{
     EstimatedReserve, MAX_SAMPLES, MIN_SAMPLES, ReserveFor, RunningWork, UsageSample,
     estimate_reserve, pending_reserve,
