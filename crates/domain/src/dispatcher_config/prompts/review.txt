@@ -5,12 +5,8 @@ Everything you need for this run is in this instruction. You do not have to load
 Your focus:
 {{focus}}
 
-The ticket (plan, acceptance, handbook):
 {{material}}
-
-The parts of the round and what each had to deliver:
 {{partBriefs}}
-
 Steps:
 1. Read the ticket and the part briefs above. Where you can run it, nullradix ticket show {{ticketId}} adds the comments.
 2. Read the change: git diff {{diffBase}}..HEAD in the current folder (worktree on {{branch}} at the tip of the round).

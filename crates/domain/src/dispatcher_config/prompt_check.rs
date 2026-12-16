@@ -204,8 +204,9 @@ const MERGE: [RequiredPart; 5] = [
     },
 ];
 
-const ORCHESTRATE: [RequiredPart; 2] = [
+const ORCHESTRATE: [RequiredPart; 3] = [
     placeholder_part!("ticketId"),
+    placeholder_part!("material"),
     RequiredPart {
         id: "team-split",
         label: "Answer: the tool team_split",
@@ -224,9 +225,10 @@ const MERGE_PARTS: [RequiredPart; 4] = [
     },
 ];
 
-const BUILD: [RequiredPart; 3] = [
+const BUILD: [RequiredPart; 4] = [
     placeholder_part!("ticketId"),
     placeholder_part!("part"),
+    placeholder_part!("material"),
     RequiredPart {
         id: "team-report",
         label: "Outcome: the tool team_report",
@@ -234,9 +236,11 @@ const BUILD: [RequiredPart; 3] = [
     },
 ];
 
-const REVIEW: [RequiredPart; 3] = [
+const REVIEW: [RequiredPart; 5] = [
     placeholder_part!("ticketId"),
     placeholder_part!("diffBase"),
+    placeholder_part!("material"),
+    placeholder_part!("partBriefs"),
     RequiredPart {
         id: "team-review",
         label: "Answer: the tool team_review",
@@ -497,10 +501,12 @@ mod tests {
     #[test]
     fn role_templates_miss_what_is_removed_and_refuse_unknown_variables() {
         let sample = |role: RolePrompt| match role {
-            RolePrompt::Orchestrate => "{{ticketId}} split with team_split",
+            RolePrompt::Orchestrate => "{{ticketId}} {{material}} split with team_split",
             RolePrompt::MergeParts => "{{ticketId}} {{branch}} {{part}} git merge --abort",
-            RolePrompt::Build => "{{ticketId}} {{part}} end with team_report",
-            RolePrompt::Review => "{{ticketId}} {{diffBase}} answer with team_review",
+            RolePrompt::Build => "{{ticketId}} {{part}} {{material}} end with team_report",
+            RolePrompt::Review => {
+                "{{ticketId}} {{diffBase}} {{material}} {{partBriefs}} answer with team_review"
+            }
         };
         for role in RolePrompt::iter() {
             let template = sample(role);
@@ -523,10 +529,13 @@ mod tests {
             ["diffBase", "focus"]
         );
         assert_eq!(
-            missing_role_parts(RolePrompt::Review, "{{ticketId}} {{diffBase}}")
-                .iter()
-                .map(|part| part.id)
-                .collect::<Vec<_>>(),
+            missing_role_parts(
+                RolePrompt::Review,
+                "{{ticketId}} {{diffBase}} {{material}} {{partBriefs}}"
+            )
+            .iter()
+            .map(|part| part.id)
+            .collect::<Vec<_>>(),
             ["team-review"]
         );
     }

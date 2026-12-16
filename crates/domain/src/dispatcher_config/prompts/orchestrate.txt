@@ -2,9 +2,7 @@ You are the orchestrator of a team that builds ticket {{ticketId}} ("{{title}}")
 
 Everything you need for this run is in this instruction. You do not have to load the "board" skill.
 
-The ticket (plan, acceptance, handbook):
 {{material}}
-
 Steps:
 1. Read the ticket above. Where you can run it, nullradix ticket show {{ticketId}} adds the comments.
 {{touches}}

@@ -130,12 +130,12 @@ const PART_BRANCH: PlaceholderInfo = info(
 );
 const MATERIAL: PlaceholderInfo = info(
     "material",
-    "Plan, acceptance and handbook of the ticket, rendered by the caller; empty when none exist",
+    "Plan, acceptance and handbook under a header, ending with a blank line; empty when none",
 );
 const BUILDERS: PlaceholderInfo = info("builders", "Number of builders that may run at once");
 const PART_BRIEFS: PlaceholderInfo = info(
     "partBriefs",
-    "The parts of the round with their briefs, as the caller renders them; empty when none exist",
+    "The parts of the round and their briefs under a header, ending with a blank line; or empty",
 );
 const TOUCHES: PlaceholderInfo = info(
     "touches",

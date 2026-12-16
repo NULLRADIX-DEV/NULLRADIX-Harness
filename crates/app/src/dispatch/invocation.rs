@@ -84,7 +84,7 @@ pub const TEAM_REVIEW_TOOL: &str = "Bash(nullradix team review:*)";
 pub const TEAM_REPORT_TOOL: &str = "Bash(nullradix team report:*)";
 
 /// Denied to orchestrator and reviewer runs on top of the work and plan denials.
-pub const TEAM_READ_DENIED_TOOLS: [&str; 26] = [
+pub const TEAM_READ_DENIED_TOOLS: [&str; 72] = [
     "Edit",
     "Write",
     "Bash(nullradix ticket comment:*)",
@@ -111,6 +111,55 @@ pub const TEAM_READ_DENIED_TOOLS: [&str; 26] = [
     "Bash(git apply:*)",
     "Bash(git cherry-pick:*)",
     "Bash(git config:*)",
+    // writes of the app that no other rule names
+    "Bash(nullradix ticket create:*)",
+    "Bash(nullradix note promote:*)",
+    "Bash(nullradix note drop:*)",
+    "Bash(nullradix question link:*)",
+    "Bash(nullradix question depends:*)",
+    "Bash(nullradix board create:*)",
+    "Bash(nullradix board rename:*)",
+    "Bash(nullradix board use:*)",
+    "Bash(nullradix board repo:*)",
+    "Bash(nullradix session favorite:*)",
+    "Bash(nullradix session unfavorite:*)",
+    // raw JSON-RPC would get past the MCP rules
+    "Bash(nullradix mcp:*)",
+    // global options of git hide the subcommand from every rule above
+    "Bash(git -C:*)",
+    "Bash(git -C*)",
+    "Bash(git -c:*)",
+    "Bash(git -c*)",
+    "Bash(git --git-dir:*)",
+    "Bash(git --git-dir=*)",
+    "Bash(git --work-tree:*)",
+    "Bash(git --work-tree=*)",
+    "Bash(git --exec-path:*)",
+    "Bash(git --exec-path=*)",
+    "Bash(git --namespace:*)",
+    "Bash(git --namespace=*)",
+    "Bash(git branch -f:*)",
+    "Bash(git branch -m:*)",
+    "Bash(git branch -M:*)",
+    "Bash(git branch --delete:*)",
+    "Bash(git branch --force:*)",
+    "Bash(git branch --move:*)",
+    "Bash(git add:*)",
+    "Bash(git rm:*)",
+    "Bash(git mv:*)",
+    "Bash(git tag:*)",
+    "Bash(git worktree:*)",
+    "Bash(git revert:*)",
+    "Bash(git am:*)",
+    "Bash(git pull:*)",
+    "Bash(git fetch:*)",
+    "Bash(git notes:*)",
+    "Bash(git symbolic-ref:*)",
+    "Bash(git gc:*)",
+    "Bash(git reflog:*)",
+    "Bash(git replace:*)",
+    "Bash(git filter-branch:*)",
+    "Bash(git prune:*)",
 ];
 
 /// Denied in work and merge runs: what changes the machine, the app or a decision of the person.
@@ -322,7 +371,7 @@ fn strings(tools: &[&str]) -> Vec<String> {
 
 fn denied_tools(input: &InvocationInput<'_>) -> Vec<String> {
     let mut denied = match input.kind {
-        RunKind::Work | RunKind::Merge => strings(&WORK_DENIED_TOOLS),
+        RunKind::Work | RunKind::Merge => work_denied(input),
         RunKind::Research | RunKind::Manage => strings(&RESEARCH_DENIED_TOOLS),
         RunKind::Plan => {
             let mut denied = strings(&RESEARCH_DENIED_TOOLS);
@@ -332,6 +381,20 @@ fn denied_tools(input: &InvocationInput<'_>) -> Vec<String> {
         RunKind::Orchestrate | RunKind::Review => team_read_denied(input.kind, input.memory_plugin),
     };
     denied.extend(memory_denied_tools(input.memory_plugin, input.kind));
+    denied
+}
+
+/// The denials of a work or merge run; a seated builder never answers as another role.
+fn work_denied(input: &InvocationInput<'_>) -> Vec<String> {
+    let mut denied = strings(&WORK_DENIED_TOOLS);
+    if input.kind == RunKind::Work && input.team.is_some() {
+        denied.extend(strings(&[TEAM_SPLIT_TOOL, TEAM_REVIEW_TOOL]));
+        denied.extend(
+            [TeamRole::Orchestrator, TeamRole::Reviewer]
+                .into_iter()
+                .filter_map(|role| mcp_answer(input.memory_plugin, role)),
+        );
+    }
     denied
 }
 
@@ -387,15 +450,25 @@ fn team_read_allowed(kind: RunKind, fits: bool) -> Vec<String> {
     tools
 }
 
-fn allowed_tools(input: &InvocationInput<'_>) -> Vec<String> {
-    let fits = input
+/// Whether the seat of a run, if it has one, fits the kind of the run.
+fn seat_ok(input: &InvocationInput<'_>) -> bool {
+    input
         .team
-        .is_none_or(|seat| seat_fits(seat.role, input.kind));
+        .is_none_or(|seat| seat_fits(seat.role, input.kind))
+}
+
+fn allowed_tools(input: &InvocationInput<'_>) -> Vec<String> {
+    let fits = seat_ok(input);
     debug_assert!(
         fits,
         "the team seat {:?} does not fit a {:?} run",
         input.team, input.kind
     );
+    allowed_tools_with(input, fits)
+}
+
+/// The allowed tools when the seat fits the run or not; a misfit seat has no answer tool.
+fn allowed_tools_with(input: &InvocationInput<'_>, fits: bool) -> Vec<String> {
     let mut tools = match input.kind {
         RunKind::Research | RunKind::Manage => strings(&RESEARCH_TOOLS),
         RunKind::Orchestrate | RunKind::Review => team_read_allowed(input.kind, fits),
@@ -588,7 +661,8 @@ fn env(input: &InvocationInput<'_>) -> RunEnv {
     run_env(&EnvInput {
         claude: input.claude,
         ticket_key: input.ticket_key.filter(|_| input.kind != RunKind::Research),
-        team: input.team,
+        // a seat that does not fit is as good as none
+        team: input.team.filter(|_| seat_ok(input)),
         run_id: input.run_id,
         config_dir: input.config_dir,
         git_bash: input.git_bash,
@@ -1235,16 +1309,15 @@ mod tests {
         assert_eq!(draft, work);
     }
 
-    fn team_call(
+    fn team_input<'a>(
         kind: RunKind,
-        config: &DispatcherConfig,
-        team: Option<TeamSeat<'_>>,
-    ) -> Invocation {
-        let profile = config.profile("medium").unwrap();
-        build(&InvocationInput {
+        config: &'a DispatcherConfig,
+        team: Option<TeamSeat<'a>>,
+    ) -> InvocationInput<'a> {
+        InvocationInput {
             kind,
             claude: &config.claude,
-            profile,
+            profile: config.profile("medium").unwrap(),
             extra_tools: &[],
             memory_plugin: "nullradix",
             ticket_key: Some("ARC-0001"),
@@ -1252,7 +1325,15 @@ mod tests {
             config_dir: None,
             git_bash: None,
             team,
-        })
+        }
+    }
+
+    fn team_call(
+        kind: RunKind,
+        config: &DispatcherConfig,
+        team: Option<TeamSeat<'_>>,
+    ) -> Invocation {
+        build(&team_input(kind, config, team))
     }
 
     fn seat(role: TeamRole, part: Option<&str>) -> TeamSeat<'_> {
@@ -1345,7 +1426,19 @@ mod tests {
             Some(seat(TeamRole::Builder, Some("2"))),
         );
         let denied = listed(&builder, "--disallowedTools");
-        assert_eq!(denied, WORK_DENIED_TOOLS);
+        // the denials of a work run, and the answers of the other roles on top
+        assert_eq!(denied[..WORK_DENIED_TOOLS.len()], WORK_DENIED_TOOLS);
+        for tool in [
+            TEAM_SPLIT_TOOL.to_owned(),
+            TEAM_REVIEW_TOOL.to_owned(),
+            mcp("team_split"),
+            mcp("team_review"),
+        ] {
+            assert!(denied.contains(&tool), "{tool}");
+        }
+        assert!(!denied.contains(&TEAM_REPORT_TOOL.to_owned()));
+        assert!(!denied.contains(&mcp("team_report")));
+        assert_eq!(listed(&plain, "--disallowedTools"), WORK_DENIED_TOOLS);
         assert!(!denied.contains(&String::from("Edit")));
         assert!(!denied.contains(&String::from("Write")));
         let allowed = listed(&builder, "--allowedTools");
@@ -1402,36 +1495,32 @@ mod tests {
         }
     }
 
-    #[test]
-    fn orchestrate_and_review_runs_deny_what_changes_the_app_or_the_repository() {
+    const TEAM_READ_RUNS: [(RunKind, TeamRole); 2] = [
+        (RunKind::Orchestrate, TeamRole::Orchestrator),
+        (RunKind::Review, TeamRole::Reviewer),
+    ];
+
+    /// Every rule `Bash(<program> <command>:*)` is denied to the orchestrate and review runs.
+    fn assert_team_read_denies(program: &str, commands: &[&str]) {
         let config = DispatcherConfig::default();
-        for (kind, role) in [
-            (RunKind::Orchestrate, TeamRole::Orchestrator),
-            (RunKind::Review, TeamRole::Reviewer),
-        ] {
+        for (kind, role) in TEAM_READ_RUNS {
             let call = team_call(kind, &config, Some(seat(role, None)));
             let denied = listed(&call, "--disallowedTools");
-            let allowed = listed(&call, "--allowedTools");
-            let has = |tool: &str| denied.contains(&tool.to_owned());
-            // everything a work run is denied
-            for tool in WORK_DENIED_TOOLS {
-                assert!(has(tool), "{kind:?} {tool}");
+            for command in commands {
+                let tool = format!("Bash({program} {command}:*)");
+                assert!(denied.contains(&tool), "{kind:?} {tool}");
             }
-            // commands of the app that change a ticket, a question, the team or the machine
-            for command in [
-                "step",
-                "question comment",
-                "ticket merge",
-                "stop",
-                "doc",
-                "budget",
-                "project",
-                "backup",
-                "team stop",
-                "team resume",
-            ] {
-                let tool = format!("Bash(nullradix {command}:*)");
-                assert!(has(&tool), "{kind:?} {tool}");
+        }
+    }
+
+    #[test]
+    fn orchestrate_and_review_runs_deny_the_work_run_denials() {
+        let config = DispatcherConfig::default();
+        for (kind, role) in TEAM_READ_RUNS {
+            let call = team_call(kind, &config, Some(seat(role, None)));
+            let denied = listed(&call, "--disallowedTools");
+            for tool in WORK_DENIED_TOOLS {
+                assert!(denied.contains(&tool.to_owned()), "{kind:?} {tool}");
             }
             // global flags before or after the subcommand
             for tool in [
@@ -1442,10 +1531,54 @@ mod tests {
                 "Bash(nullradix * --home*)",
                 "Bash(nullradix * --profile*)",
             ] {
-                assert!(has(tool), "{kind:?} {tool}");
+                assert!(denied.contains(&tool.to_owned()), "{kind:?} {tool}");
             }
-            // git commands that change the repository, its refs or its configuration
-            for command in [
+        }
+    }
+
+    #[test]
+    fn orchestrate_and_review_runs_deny_the_commands_of_the_app_that_write() {
+        assert_team_read_denies(
+            "nullradix",
+            &[
+                "step",
+                "question comment",
+                "ticket merge",
+                "stop",
+                "doc",
+                "budget",
+                "project",
+                "backup",
+                "team stop",
+                "team resume",
+            ],
+        );
+        // writes of the subcommand families that are no family of their own
+        assert_team_read_denies(
+            "nullradix",
+            &[
+                "ticket create",
+                "note promote",
+                "note drop",
+                "question link",
+                "question depends",
+                "board create",
+                "board rename",
+                "board use",
+                "board repo",
+                "session favorite",
+                "session unfavorite",
+                "mcp",
+            ],
+        );
+    }
+
+    #[test]
+    fn orchestrate_and_review_runs_deny_the_git_commands_that_write() {
+        // what changes the repository, its refs or its configuration
+        assert_team_read_denies(
+            "git",
+            &[
                 "restore",
                 "stash",
                 "clean",
@@ -1462,23 +1595,89 @@ mod tests {
                 "push",
                 "merge",
                 "rebase",
+            ],
+        );
+        // what moves refs, the index, the tree or the remote state
+        assert_team_read_denies(
+            "git",
+            &[
+                "branch -f",
+                "branch -m",
+                "branch -M",
+                "branch --delete",
+                "branch --force",
+                "branch --move",
+                "add",
+                "rm",
+                "mv",
+                "tag",
+                "worktree",
+                "revert",
+                "am",
+                "pull",
+                "fetch",
+                "notes",
+                "symbolic-ref",
+                "gc",
+                "reflog",
+                "replace",
+                "filter-branch",
+                "prune",
+            ],
+        );
+    }
+
+    #[test]
+    fn orchestrate_and_review_runs_deny_the_global_options_of_git() {
+        assert_team_read_denies(
+            "git",
+            &[
+                "-C",
+                "-c",
+                "--git-dir",
+                "--work-tree",
+                "--exec-path",
+                "--namespace",
+            ],
+        );
+        let config = DispatcherConfig::default();
+        for (kind, role) in TEAM_READ_RUNS {
+            let call = team_call(kind, &config, Some(seat(role, None)));
+            let denied = listed(&call, "--disallowedTools");
+            for tool in [
+                "Bash(git -C*)",
+                "Bash(git -c*)",
+                "Bash(git --git-dir=*)",
+                "Bash(git --work-tree=*)",
+                "Bash(git --exec-path=*)",
+                "Bash(git --namespace=*)",
             ] {
-                let tool = format!("Bash(git {command}:*)");
-                assert!(has(&tool), "{kind:?} {tool}");
+                assert!(denied.contains(&tool.to_owned()), "{kind:?} {tool}");
             }
-            // no rule is listed twice
+        }
+    }
+
+    #[test]
+    fn orchestrate_and_review_runs_list_no_rule_twice_and_keep_the_reads_open() {
+        let config = DispatcherConfig::default();
+        for (kind, role) in TEAM_READ_RUNS {
+            let call = team_call(kind, &config, Some(seat(role, None)));
+            let denied = listed(&call, "--disallowedTools");
+            let allowed = listed(&call, "--allowedTools");
             let mut sorted = denied.to_vec();
             sorted.sort();
             sorted.dedup();
             assert_eq!(sorted.len(), denied.len(), "{kind:?}");
-            // the reading commands stay open
             for tool in [
                 "Bash(nullradix question show:*)",
                 "Bash(nullradix ticket show:*)",
                 "Bash(nullradix team say:*)",
+                "Bash(git log:*)",
+                "Bash(git show:*)",
+                "Bash(git diff:*)",
             ] {
                 assert!(allowed.contains(&tool.to_owned()), "{kind:?} {tool}");
-                assert!(!has(tool), "{kind:?} {tool}");
+                assert!(!denied.contains(&tool.to_owned()), "{kind:?} {tool}");
             }
         }
     }
@@ -1577,6 +1776,52 @@ mod tests {
             &config,
             Some(seat(TeamRole::Orchestrator, None)),
         );
+    }
+
+    #[test]
+    fn a_seat_that_does_not_fit_leaves_a_run_without_its_answer_tool_in_any_build() {
+        let config = DispatcherConfig::default();
+        for (kind, role) in [
+            (RunKind::Review, TeamRole::Orchestrator),
+            (RunKind::Orchestrate, TeamRole::Builder),
+            (RunKind::Work, TeamRole::Reviewer),
+            (RunKind::Merge, TeamRole::Builder),
+        ] {
+            let input = team_input(kind, &config, Some(seat(role, None)));
+            assert!(!seat_ok(&input), "{kind:?} {role:?}");
+            let allowed = allowed_tools_with(&input, false);
+            for tool in [
+                mcp("team_split"),
+                mcp("team_review"),
+                mcp("team_report"),
+                TEAM_SPLIT_TOOL.to_owned(),
+                TEAM_REVIEW_TOOL.to_owned(),
+                TEAM_REPORT_TOOL.to_owned(),
+            ] {
+                assert!(!allowed.contains(&tool), "{kind:?} {role:?} {tool}");
+            }
+            // the same run with a fitting seat does answer
+            let fitting = allowed_tools_with(&team_input(kind, &config, None), true);
+            assert_eq!(
+                fitting.contains(&mcp("team_split")),
+                kind == RunKind::Orchestrate
+            );
+        }
+    }
+
+    #[test]
+    fn a_seat_that_does_not_fit_exports_no_team_variables() {
+        let config = DispatcherConfig::default();
+        let input = team_input(
+            RunKind::Review,
+            &config,
+            Some(seat(TeamRole::Builder, Some("2"))),
+        );
+        let env = env(&input);
+        assert!(!env.set.contains_key("NULLRADIX_TEAM_ROLE"));
+        assert!(!env.set.contains_key("NULLRADIX_TEAM_PART"));
+        assert!(env.remove.contains(&String::from("NULLRADIX_TEAM_ROLE")));
+        assert!(env.remove.contains(&String::from("NULLRADIX_TEAM_PART")));
     }
 
     #[cfg(not(debug_assertions))]

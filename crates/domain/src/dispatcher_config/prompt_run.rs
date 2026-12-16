@@ -525,9 +525,9 @@ mod tests {
             ("ticketId", "ARC-9"),
             (
                 "material",
-                "Plan:\nRound the price.\nAcceptance:\nTwo decimals.",
+                "The ticket:\nPlan:\nRound the price.\nAcceptance:\nTwo decimals.\n",
             ),
-            ("partBriefs", "Part 1: build the rounding"),
+            ("partBriefs", "The parts:\nPart 1: build the rounding\n"),
             ("builders", "3"),
             ("branch", "team/ARC-9/2"),
         ]);
@@ -551,6 +551,22 @@ mod tests {
         // the command stays a hint; the text above carries the material
         for text in [&split, &build, &review] {
             assert!(text.contains("nullradix ticket show ARC-9 adds the comments"));
+            assert!(text.contains("The ticket:\nPlan:\nRound"));
+            assert!(text.contains("Two decimals.\n\n"));
+        }
+    }
+
+    #[test]
+    fn an_empty_material_leaves_no_header_and_no_gap_behind() {
+        for role in [
+            RolePrompt::Orchestrate,
+            RolePrompt::Build,
+            RolePrompt::Review,
+        ] {
+            let text = render_role_prompt(role, None, &PromptValues::new()).unwrap();
+            assert!(!text.contains("\n\n\n"), "{role:?}");
+            assert!(!text.contains("The ticket (plan"), "{role:?}");
+            assert!(!text.contains("The parts of the round"), "{role:?}");
         }
     }
 

@@ -6,9 +6,7 @@ Your part, and only this part:
 {{partBrief}}
 {{touches}}
 
-The ticket (plan, acceptance, handbook):
 {{material}}
-
 Important:
 - Read the ticket above first; where you can run it, nullradix ticket show {{ticketId}} adds the comments.
   Other builders build the other parts at the same time.
