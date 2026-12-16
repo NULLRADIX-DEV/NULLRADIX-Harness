@@ -61,9 +61,11 @@ export interface TicketActions {
 }
 
 // Every change of an open ticket, based on the version of the last read.
+// Without `choices` a newer version fails the change, as no view shows the choice.
 export function useTicketActions(
   ticket: Ticket,
   pendingSaveRef: RefObject<Promise<boolean> | null>,
+  choices = true,
 ): TicketActions {
   const queryClient = useQueryClient();
   const update = useUpdateTicket();
@@ -114,7 +116,7 @@ export function useTicketActions(
       return true;
     } catch (error) {
       lastFailure.current = error;
-      if (conflict !== undefined && isVersionConflict(error)) openChoice(conflict);
+      if (choices && conflict !== undefined && isVersionConflict(error)) openChoice(conflict);
       else setFailed({ error });
       return false;
     }
