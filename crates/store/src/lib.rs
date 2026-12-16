@@ -53,6 +53,8 @@ mod sessions;
 mod snippets;
 mod spec_progress;
 pub mod swap;
+pub mod team_messages;
+pub mod teams;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 mod theme_catalog;

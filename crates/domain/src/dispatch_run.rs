@@ -13,6 +13,9 @@ pub enum RunKind {
     Merge,
     Research,
     Plan,
+    Orchestrate,
+    Review,
+    Manage,
 }
 
 impl RunKind {

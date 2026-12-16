@@ -402,7 +402,7 @@ pub fn claude_code_writer(project_key: Option<&str>) -> String {
 
 /// Memory tools every run may use: they only read.
 const READ_TOOLS: [&str; 2] = ["memory_search", "memory_get"];
-/// Tools that write: work and merge runs may use them, plan and research runs never.
+/// Tools that write: work and merge runs may use them, every other kind never.
 const WRITE_TOOLS: [&str; 2] = ["memory_propose", "memory_journal_append"];
 
 /// The full name Claude Code gives `tool` of the memory server of the plugin named `plugin`.
@@ -424,7 +424,11 @@ fn memory_tool(plugin: &str, tool: &str) -> String {
 #[must_use]
 pub fn memory_tools(plugin: &str, kind: RunKind, allowed: &[String]) -> Vec<String> {
     let names: Vec<&str> = match kind {
-        RunKind::Plan | RunKind::Research => READ_TOOLS.to_vec(),
+        RunKind::Plan
+        | RunKind::Research
+        | RunKind::Orchestrate
+        | RunKind::Review
+        | RunKind::Manage => READ_TOOLS.to_vec(),
         RunKind::Work | RunKind::Merge => {
             let own: BTreeSet<&str> = allowed.iter().map(String::as_str).collect();
             if own != BTreeSet::from(DEFAULT_ALLOWED_TOOLS) {
@@ -443,7 +447,11 @@ pub fn memory_tools(plugin: &str, kind: RunKind, allowed: &[String]) -> Vec<Stri
 #[must_use]
 pub fn memory_denied_tools(plugin: &str, kind: RunKind) -> Vec<String> {
     match kind {
-        RunKind::Plan | RunKind::Research => WRITE_TOOLS
+        RunKind::Plan
+        | RunKind::Research
+        | RunKind::Orchestrate
+        | RunKind::Review
+        | RunKind::Manage => WRITE_TOOLS
             .into_iter()
             .map(|tool| memory_tool(plugin, tool))
             .collect(),

@@ -1,0 +1,134 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT run_id AS \"run_id: Uuid\", team_id AS \"team_id: Uuid\", role, slot, part,\n                      round, step, report, reported_at, settled_at\n               FROM team_members WHERE run_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "run_id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "team_members",
+            "name": "run_id"
+          }
+        }
+      },
+      {
+        "name": "team_id: Uuid",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "team_members",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "name": "role",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_members",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "name": "slot",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_members",
+            "name": "slot"
+          }
+        }
+      },
+      {
+        "name": "part",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_members",
+            "name": "part"
+          }
+        }
+      },
+      {
+        "name": "round",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_members",
+            "name": "round"
+          }
+        }
+      },
+      {
+        "name": "step",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_members",
+            "name": "step"
+          }
+        }
+      },
+      {
+        "name": "report",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_members",
+            "name": "report"
+          }
+        }
+      },
+      {
+        "name": "reported_at",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_members",
+            "name": "reported_at"
+          }
+        }
+      },
+      {
+        "name": "settled_at",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_members",
+            "name": "settled_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "77be7db5260dc66d5f9b2af0232f6dde5d411841bf872c72753196003ec4b2d3"
+}
