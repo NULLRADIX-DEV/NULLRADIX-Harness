@@ -1742,6 +1742,15 @@ impl MemoryRepository for Counting {
         MemoryRepository::prompt_entries(self.inner.as_ref(), project, board, now).await
     }
 
+    async fn prompt_unlisted(
+        &self,
+        project: Option<Id<Project>>,
+        board: Option<Id<Board>>,
+        now: Timestamp,
+    ) -> Result<usize, AppError> {
+        MemoryRepository::prompt_unlisted(self.inner.as_ref(), project, board, now).await
+    }
+
     async fn context_budget(&self, project: Id<Project>) -> Result<Option<usize>, AppError> {
         MemoryRepository::context_budget(self.inner.as_ref(), project).await
     }

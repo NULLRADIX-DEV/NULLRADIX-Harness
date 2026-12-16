@@ -248,6 +248,28 @@ async fn kind_tag_and_scope_narrow_the_graph() {
 }
 
 #[tokio::test]
+async fn journal_days_stay_out_of_the_graph_unless_the_kind_is_asked() {
+    let fx = fixture().await;
+    create(&fx, "Fact", "Plain.").await;
+    let mut day = entry("journal", "2026-12-12", "- 13:05 run:r1: started");
+    day.scope = ScopeInput {
+        scope: String::from("project"),
+        project: Some(String::from("ARC")),
+        board: None,
+    };
+    fx.memory.create(&PERSON, &day).await.unwrap();
+    let titles = |graph: MemoryGraph| -> Vec<String> {
+        graph.nodes.into_iter().map(|node| node.title).collect()
+    };
+    assert_eq!(titles(graph(&fx, &actives()).await), ["Fact"]);
+    let journal = GraphFilter {
+        kind: Some(nullradix_domain::MemoryKind::Journal),
+        ..actives()
+    };
+    assert_eq!(titles(graph(&fx, &journal).await), ["2026-12-12"]);
+}
+
+#[tokio::test]
 async fn an_agent_sees_only_entries_in_force_whatever_the_filter_asks_for() {
     let fx = fixture().await;
     create(&fx, "Active", "Plain.").await;
@@ -554,6 +576,15 @@ impl MemoryRepository for Racing {
         now: Timestamp,
     ) -> Result<Vec<MemoryView>, AppError> {
         MemoryRepository::prompt_entries(self.inner.as_ref(), project, board, now).await
+    }
+
+    async fn prompt_unlisted(
+        &self,
+        project: Option<Id<Project>>,
+        board: Option<Id<Board>>,
+        now: Timestamp,
+    ) -> Result<usize, AppError> {
+        MemoryRepository::prompt_unlisted(self.inner.as_ref(), project, board, now).await
     }
 
     async fn context_budget(&self, project: Id<Project>) -> Result<Option<usize>, AppError> {
