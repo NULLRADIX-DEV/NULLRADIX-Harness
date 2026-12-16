@@ -36,7 +36,7 @@ impl CodexSandbox {
         }
     }
 
-    /// Work and merge runs change the checkout; research and plan runs only read it.
+    /// Work and merge runs change the checkout; every other kind only reads it.
     #[must_use]
     pub const fn of_kind(kind: RunKind) -> Self {
         if kind.is_restricted() {
