@@ -3,8 +3,8 @@
 use async_trait::async_trait;
 use nullradix_domain::estimate::PastTicket;
 use nullradix_domain::{
-    EstimateState, EstimateValues, Id, Level, Run, Ticket, TicketEstimate, TicketKey, Timestamp,
-    Version,
+    EstimateMode, EstimateState, EstimateValues, Id, Level, Run, Ticket, TicketEstimate, TicketKey,
+    Timestamp, Version,
 };
 
 use crate::{AppError, Change};
@@ -49,6 +49,8 @@ pub struct PlannedState {
     pub level: Option<Level>,
     pub minutes: Option<i64>,
     pub budget_minutes: Option<i64>,
+    /// The mode of a confirmed estimate; a proposed one decides nothing.
+    pub mode: Option<EstimateMode>,
 }
 
 /// A confirmed estimate of a ticket being built whose budget has not been passed yet.

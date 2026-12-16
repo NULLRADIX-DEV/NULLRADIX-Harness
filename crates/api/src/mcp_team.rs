@@ -4,16 +4,16 @@ use std::fmt::Write as _;
 
 use nullradix_app::AppError;
 use nullradix_app::teams::{BODY_MAX, PAGE_MAX, Post, Seat, TeamMessageRecord, not_member};
-use nullradix_domain::{Id, MessageAuthor, Run};
+use nullradix_domain::{Id, MemberStep, MessageAuthor, Run, TeamRole};
 use serde_json::{Map, Value, json};
 
-use crate::TeamMessageDto;
 use crate::mcp::{arguments_problem, number_argument, string_schema, text_argument};
 use crate::mcp_code::{Answer, Origin};
 use crate::{ApiState, MessageKindDto};
+use crate::{SplitTeam, TeamMessageDto};
 
 pub(crate) fn is_team_tool(name: &str) -> bool {
-    matches!(name, "team_read" | "team_post")
+    matches!(name, "team_read" | "team_post" | "team_split")
 }
 
 /// The seat of the run the origin names; none unless it is a running member of a team.
@@ -28,8 +28,56 @@ fn run_of(origin: &Origin<'_>) -> Option<Id<Run>> {
     origin.run?.trim().parse().ok()
 }
 
+/// The tools of a member: the channel for all, the answer of a split for its orchestrator.
+pub(crate) fn tools(role: TeamRole, step: MemberStep) -> Value {
+    let mut list = channel_tools();
+    if role == TeamRole::Orchestrator
+        && step == MemberStep::Split
+        && let Some(list) = list.as_array_mut()
+    {
+        list.push(split_tool());
+    }
+    list
+}
+
+fn split_tool() -> Value {
+    json!({
+        "name": "team_split",
+        "title": "Answer with the split",
+        "description": "Answers the run: the ticket split into 1 to 8 parts that builders build \
+            in separate worktrees. Call it once; if it refuses the split, fix what it names and \
+            call it again.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "parts": {
+                    "type": "array", "minItems": 1, "maxItems": 8,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "title": string_schema("What the part delivers, 1 to 200 characters"),
+                            "brief": string_schema("What to build and how to tell it is done, at most 8000 characters"),
+                            "touches": {
+                                "type": "array", "minItems": 1, "maxItems": 50,
+                                "items": { "type": "string" },
+                                "description": "Paths or folders the part changes, relative to the repository root"
+                            }
+                        },
+                        "required": ["title", "brief", "touches"],
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "required": ["parts"],
+            "additionalProperties": false
+        },
+        "annotations": { "readOnlyHint": false, "destructiveHint": false,
+            "idempotentHint": true, "openWorldHint": false }
+    })
+}
+
 /// The input schemas of the tools every member has.
-pub(crate) fn tools() -> Value {
+fn channel_tools() -> Value {
     json!([
         {
             "name": "team_read",
@@ -143,6 +191,23 @@ async fn post(
     })
 }
 
+async fn split(
+    state: &ApiState,
+    run: Id<Run>,
+    arguments: &Map<String, Value>,
+) -> Result<Answer, AppError> {
+    let input: SplitTeam = serde_json::from_value(Value::Object(arguments.clone()))
+        .map_err(|error| arguments_problem(&error.to_string()))?;
+    let parts = state
+        .team_channel
+        .report_split(run, None, &input.into_parts())
+        .await?;
+    Ok(Answer {
+        text: format!("The split of {} part(s) is taken.", parts.len()),
+        data: json!({ "parts": parts.len() }),
+    })
+}
+
 /// Runs a team tool for the run the origin names.
 pub(crate) async fn call(
     state: &ApiState,
@@ -155,6 +220,7 @@ pub(crate) async fn call(
     };
     match name {
         "team_read" => read(state, run, arguments).await,
+        "team_split" => split(state, run, arguments).await,
         _ => post(state, run, arguments).await,
     }
 }

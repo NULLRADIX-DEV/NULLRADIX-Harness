@@ -1,10 +1,11 @@
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use nullradix_api::{PostTeamMessage, TeamDto, TeamMessageDto};
+use nullradix_api::{PostTeamMessage, SplitTeam, TeamDto, TeamMessageDto};
 use nullradix_client::Client;
 use serde::Serialize;
 
+use crate::research::read_limited;
 use crate::ticket::canonical;
 
 #[derive(Subcommand)]
@@ -16,6 +17,22 @@ pub(crate) enum TeamCommand {
         after_help = "Example:\n  nullradix team say \"The API shape is settled\" --to builder"
     )]
     Say(SayArgs),
+    /// Answer the split of a ticket as the orchestrator: 1 to 8 parts
+    #[command(after_help = SPLIT_FORMAT)]
+    Split(SplitArgs),
+}
+
+const SPLIT_FORMAT: &str = r#"File: {"parts": [{"title": "...", "brief": "...", "touches": ["src/"]}]}
+Example:
+  nullradix team split --from split.json"#;
+
+#[derive(Args)]
+pub(crate) struct SplitArgs {
+    #[command(flatten)]
+    ticket: TicketArgs,
+    /// JSON file with the parts; `-` reads standard input
+    #[arg(long, default_value = "-")]
+    from: std::path::PathBuf,
 }
 
 #[derive(Args)]
@@ -127,6 +144,15 @@ pub(crate) fn run(command: TeamCommand, client: &Client) -> anyhow::Result<ExitC
             let message = client.post_team_message(&key, &input)?;
             println!("Message #{} posted to {key}.", message.seq);
         }
+        TeamCommand::Split(args) => {
+            let key = canonical(&args.ticket.ticket)?;
+            let text = read_limited(&args.from, "split")?;
+            let input: SplitTeam = serde_json::from_str(&text).map_err(|error| {
+                anyhow::anyhow!("the split is not valid JSON of the shape: {error}")
+            })?;
+            let taken = client.split_team(&key, &input)?;
+            println!("Split of {key} taken: {} part(s).", taken.parts);
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -177,6 +203,21 @@ mod tests {
             ("hi", Some("builder"))
         );
         assert_eq!(args.ticket.ticket, "ARC-7");
+    }
+
+    #[test]
+    fn split_reads_a_file_or_standard_input() {
+        let cli = Cli::try_parse_from(["team", "split", "--ticket", "ARC-7"]).unwrap();
+        let TeamCommand::Split(args) = cli.command else {
+            panic!("split expected");
+        };
+        assert_eq!(args.from, std::path::PathBuf::from("-"));
+        let cli = Cli::try_parse_from(["team", "split", "--ticket", "ARC-7", "--from", "s.json"])
+            .unwrap();
+        let TeamCommand::Split(args) = cli.command else {
+            panic!("split expected");
+        };
+        assert_eq!(args.from, std::path::PathBuf::from("s.json"));
     }
 
     #[test]

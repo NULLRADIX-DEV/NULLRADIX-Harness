@@ -2,7 +2,7 @@
 
 use std::env;
 use std::io::{self, Read, Write};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 use std::thread;
 use std::time::Duration;
 
@@ -406,6 +406,14 @@ fn team() -> ExitCode {
         return ExitCode::from(2);
     };
     let name = format!("mcp__plugin_nullradix_memory__{tool}");
+    // a run of the daemon answers for real; without a run there is nobody to tell
+    if tool == "team_split"
+        && env::var_os("NULLRADIX_RUN").is_some()
+        && let Err(problem) = answer_split(&input)
+    {
+        let _ = io::stderr().write_all(problem.as_bytes());
+        return ExitCode::from(3);
+    }
     let mut events = working_events(&ticket());
     events.push(json!({
         "type": "assistant", "session_id": "fake-session-1",
@@ -422,6 +430,37 @@ fn team() -> ExitCode {
     events.push(last);
     write(lines(&events).as_bytes());
     ExitCode::SUCCESS
+}
+
+/// Sends the split to the daemon with `nullradix team split`, as a model would.
+fn answer_split(input: &Value) -> Result<(), String> {
+    let program = env::var_os("FAKE_CLAUDE_NULLRADIX")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            let dir = env::current_exe().ok()?.parent()?.to_path_buf();
+            Some(dir.join(format!("nullradix{}", env::consts::EXE_SUFFIX)))
+        })
+        .ok_or_else(|| String::from("no nullradix program found"))?;
+    let mut child = Command::new(&program)
+        .args(["team", "split", "--from", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("cannot run {}: {error}", program.display()))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(input.to_string().as_bytes())
+            .map_err(|error| error.to_string())?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).into_owned())
+    }
 }
 
 /// The tool a role calls and its input; none for a name that is no role.

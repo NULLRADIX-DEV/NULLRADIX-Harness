@@ -3731,6 +3731,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tickets/{ticketKey}/team/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The run header is self-reported, not proved; the seat of the run decides (design, section 6). */
+        post: operations["split_team"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tickets/{ticketKey}/work-runs": {
         parameters: {
             query?: never;
@@ -8622,6 +8639,27 @@ export interface components {
              * @description The version of the estimate that was read.
              */
             version: number;
+        };
+        /** @description One part of a split as the orchestrator sends it. */
+        SplitPartDto: {
+            /** @description At most 8000 characters: what to build and how to tell it is done. */
+            brief?: string | null;
+            /** @description 1 to 200 characters. */
+            title?: string | null;
+            /** @description 1 to 50 paths or folders the part changes, relative to the repository root. */
+            touches?: string[];
+        };
+        /** @description A split that was taken. */
+        SplitTaken: {
+            /**
+             * Format: int32
+             * @description The parts the team will build.
+             */
+            parts: number;
+        };
+        /** @description The answer of an orchestrator: the ticket as 1 to 8 parts. */
+        SplitTeam: {
+            parts?: components["schemas"]["SplitPartDto"][];
         };
         /** @description A run to start from the dispatcher configuration; the scheduler uses the same use case. */
         StartDispatchRunBody: {
@@ -26044,6 +26082,76 @@ export interface operations {
                 };
             };
             /** @description A message of 0 or over 8000 characters, 200 posts of a run, a bad recipient or `team-channel-full` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    split_team: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ticket key such as `ARC-0007`; case and padding do not matter. */
+                ticketKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SplitTeam"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SplitTaken"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-not-member`: only the running orchestrator of the split may answer */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-run-settled`, `team-not-active` or `team-not-splitting` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-split-invalid`: 1 to 8 parts, each with a title, a brief and 1 to 50 touches */
             422: {
                 headers: {
                     [name: string]: unknown;

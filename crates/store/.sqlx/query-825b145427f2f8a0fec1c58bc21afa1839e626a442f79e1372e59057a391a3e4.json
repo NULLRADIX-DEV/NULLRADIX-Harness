@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT e.ticket_id AS \"ticket_id: Uuid\", e.state AS \"state!: String\",\n                      e.plan_hash AS \"plan_hash!: String\",\n                      COALESCE(e.level, e.proposed_level) AS \"level?: String\",\n                      e.minutes AS \"minutes?: i64\", e.budget_minutes AS \"budget_minutes?: i64\"\n               FROM ticket_estimates e JOIN tickets t ON t.id = e.ticket_id\n               WHERE t.status = 'planned'",
+  "query": "SELECT e.ticket_id AS \"ticket_id: Uuid\", e.state AS \"state!: String\",\n                      e.plan_hash AS \"plan_hash!: String\",\n                      COALESCE(e.level, e.proposed_level) AS \"level?: String\",\n                      e.minutes AS \"minutes?: i64\", e.budget_minutes AS \"budget_minutes?: i64\",\n                      CASE WHEN e.state = 'confirmed' THEN e.mode END AS \"mode?: String\"\n               FROM ticket_estimates e JOIN tickets t ON t.id = e.ticket_id\n               WHERE t.status = 'planned'",
   "describe": {
     "columns": [
       {
@@ -63,6 +63,12 @@
             "name": "budget_minutes"
           }
         }
+      },
+      {
+        "name": "mode?: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -74,8 +80,9 @@
       false,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "60ef04dc510a4851126632197823802892e82f5c016b0eb660d7d7f37f2fb7d0"
+  "hash": "825b145427f2f8a0fec1c58bc21afa1839e626a442f79e1372e59057a391a3e4"
 }

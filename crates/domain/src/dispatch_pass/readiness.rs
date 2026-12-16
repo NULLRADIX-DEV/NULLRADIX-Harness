@@ -1,7 +1,10 @@
 use std::fmt;
 
 use crate::dispatcher_config::{opt_in_missing, opted_out};
-use crate::{AccountSlug, DispatcherConfig, EstimateState, Level, TicketKey, TicketStatus};
+use crate::{
+    AccountSlug, DispatcherConfig, EstimateState, Level, TeamTemplate, TicketKey, TicketStatus,
+    template_not_ready,
+};
 
 use super::account_choice::{ACCOUNT_LABEL_PREFIX, account_label};
 use super::escalation::label_level;
@@ -58,6 +61,8 @@ pub struct ReadinessFacts<'a> {
     pub estimate: EstimateFacts,
     /// Why the agent of the build cannot start now, e.g. its program is missing.
     pub agent_held: Option<&'a str>,
+    /// The templates a `team:<name>` label may name.
+    pub team_templates: &'a [TeamTemplate],
 }
 
 /// The first thing keeping the dispatcher from taking a ticket.
@@ -99,6 +104,8 @@ pub enum NotReady {
     TeamTemplateUnknown(String),
     /// The template of the team is refused; the text says why.
     TeamTemplateInvalid(String),
+    /// The ticket has a team that is not over; it is never taken a second time.
+    TeamActive,
 }
 
 impl NotReady {
@@ -167,6 +174,7 @@ impl fmt::Display for NotReady {
             Self::TeamTemplateInvalid(reason) => {
                 write!(f, "the team template is invalid: {reason}")
             }
+            Self::TeamActive => f.write_str("the ticket has an active team"),
         }
     }
 }
@@ -230,6 +238,9 @@ pub fn not_ready(
     }
     if let Some(problem) = super::escalation::label_problem(config, facts.labels) {
         return Some(NotReady::BadLabel(problem));
+    }
+    if let Some(reason) = template_not_ready(facts.labels, facts.team_templates) {
+        return Some(reason);
     }
     if let Some(slug) = account_label(facts.labels)
         && AccountSlug::parse(slug).is_err()
@@ -360,6 +371,7 @@ mod tests {
                 build: None,
             },
             agent_held: None,
+            team_templates: &[],
         }
     }
 
@@ -606,6 +618,31 @@ mod tests {
             budget_minutes: Some(45),
         });
         assert_eq!(not_ready(&config, &ticket, ReadinessMode::Dispatcher), None);
+    }
+
+    #[test]
+    fn a_team_label_naming_no_template_keeps_the_ticket_back() {
+        let mut parts = parts();
+        parts.labels.push(String::from("team:ghost"));
+        let known = [crate::team::default_template()];
+        let mut ticket = facts(&parts);
+        assert_eq!(
+            not_ready(&config(), &ticket, ReadinessMode::Dispatcher),
+            Some(NotReady::TeamTemplateUnknown(String::from("ghost")))
+        );
+        ticket.team_templates = &known;
+        assert_eq!(
+            not_ready(&config(), &ticket, ReadinessMode::Dispatcher),
+            Some(NotReady::TeamTemplateUnknown(String::from("ghost")))
+        );
+        let mut named = self::parts();
+        named.labels.push(String::from("team:default"));
+        let mut ticket = facts(&named);
+        ticket.team_templates = &known;
+        assert_eq!(
+            not_ready(&config(), &ticket, ReadinessMode::Dispatcher),
+            None
+        );
     }
 
     #[test]

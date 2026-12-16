@@ -15,7 +15,8 @@ use nullradix_app::projects::ProjectService;
 use nullradix_app::runs::RunRepository;
 use nullradix_app::tickets::{NewTicket, TicketService, WriteOptions};
 use nullradix_app::{
-    Change, ChangeFeed, ChangeOp, ChangeSignal, Entity, ErrorKind, SystemClock, UuidV7Generator,
+    AppError, Change, ChangeFeed, ChangeOp, ChangeSignal, Entity, ErrorKind, SystemClock,
+    UuidV7Generator,
 };
 use nullradix_domain::{
     AgentKind, DispatchRun, DispatcherConfig, Id, MemberStep, MessageAuthor, MessageKind,
@@ -540,6 +541,161 @@ async fn a_stale_version_write_fails_and_a_missing_row_gives_none() {
             .unwrap()
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn giving_parts_is_guarded_by_the_version_and_leaves_nothing_when_stale() {
+    let fixture = fixture().await;
+    let ticket = fixture.ticket("Build teams").await;
+    let team = fixture.team(ticket, 1).await.unwrap();
+    let store = &fixture.store;
+    let mut next = team.clone();
+    next.state = TeamState::Building;
+    let parts = [part(team.id, 1, 0), part(team.id, 1, 1)];
+
+    // another writer moved the team after this one read it
+    let mut moved = team.clone();
+    moved.hold_reason = Some(String::from("moved"));
+    store
+        .update_team(&moved, Timestamp::from_millis(20))
+        .await
+        .unwrap();
+    let error = store
+        .give_parts(&team, &parts, &next, Timestamp::from_millis(30))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.kind(), error.code()),
+        (ErrorKind::Conflict, "version-conflict")
+    );
+    assert!(store.parts(team.id, 1).await.unwrap().is_empty());
+    assert_eq!(
+        store.team(team.id).await.unwrap().unwrap().state,
+        TeamState::Splitting
+    );
+
+    // at the current version the parts and the state go in together, once
+    let current = store.team(team.id).await.unwrap().unwrap();
+    let mut next = current.clone();
+    next.state = TeamState::Building;
+    let given = store
+        .give_parts(&current, &parts, &next, Timestamp::from_millis(31))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(given.value.state, TeamState::Building);
+    assert_eq!(store.parts(team.id, 1).await.unwrap().len(), 2);
+    let error = store
+        .give_parts(&current, &parts, &next, Timestamp::from_millis(32))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "version-conflict");
+    assert_eq!(store.parts(team.id, 1).await.unwrap().len(), 2);
+}
+
+fn new_team(ticket: Id<Ticket>, n: u128) -> NewTeam {
+    NewTeam {
+        id: Id::from_uuid(Uuid::from_u128(n)),
+        ticket,
+        template_id: None,
+        template: String::from("{}"),
+        origin: TeamOrigin::Dispatcher,
+        max_rounds: 3,
+        base_commit: Some(String::from("tip0001")),
+        budget_cents: None,
+        budget_tokens: None,
+        at: Timestamp::from_millis(10),
+    }
+}
+
+#[tokio::test]
+async fn a_new_team_and_its_orchestrator_are_one_write() {
+    let fixture = fixture().await;
+    let ticket = fixture.ticket("Build teams").await;
+    let store = &fixture.store;
+    with_config(store).await;
+    let new = new_team(ticket, 41);
+    let mut seat = member(new.id);
+    seat.role = TeamRole::Orchestrator;
+    seat.step = MemberStep::Split;
+
+    // a member row that breaks a rule rolls the new team back with it
+    let mut crowded = seat.clone();
+    crowded.slot = 9;
+    let error = store
+        .insert_member_run_at(&run(21, RunKind::Orchestrate), &crowded, None, Some(&new))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        nullradix_app::teams::TeamInsertError::Store(_)
+    ));
+    assert!(store.team(new.id).await.unwrap().is_none());
+    assert!(store.active_team(ticket).await.unwrap().is_none());
+    assert!(
+        store
+            .get(run(21, RunKind::Orchestrate).id())
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let started = store
+        .insert_member_run_at(&run(22, RunKind::Orchestrate), &seat, None, Some(&new))
+        .await
+        .unwrap();
+    let seated = started.team_record.unwrap();
+    assert_eq!((seated.id, seated.state), (new.id, TeamState::Splitting));
+    assert_eq!(seated.base_commit.as_deref(), Some("tip0001"));
+    assert_eq!(store.members(new.id).await.unwrap().len(), 1);
+    // another start for the ticket meets the active team and writes nothing
+    let other = new_team(ticket, 42);
+    let mut other_seat = seat.clone();
+    other_seat.team = other.id;
+    let error = store
+        .insert_member_run_at(
+            &run(23, RunKind::Orchestrate),
+            &other_seat,
+            None,
+            Some(&other),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, nullradix_app::teams::TeamInsertError::ActiveTeam(id) if id == new.id));
+    assert!(
+        store
+            .get(run(23, RunKind::Orchestrate).id())
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn an_orchestrator_run_is_seated_only_at_the_version_the_team_was_read() {
+    let fixture = fixture().await;
+    let ticket = fixture.ticket("Build teams").await;
+    let team = fixture.team(ticket, 1).await.unwrap();
+    let store = &fixture.store;
+    with_config(store).await;
+    let mut seat = member(team.id);
+    seat.role = TeamRole::Orchestrator;
+    seat.step = MemberStep::Split;
+    let first = run(11, RunKind::Orchestrate);
+    store
+        .insert_member_run_at(&first, &seat, Some(team.version), None)
+        .await
+        .unwrap();
+    // the seating moved the version: a second writer holding the old one is refused whole
+    let second = run(12, RunKind::Orchestrate);
+    let error = store
+        .insert_member_run_at(&second, &seat, Some(team.version), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, nullradix_app::teams::TeamInsertError::Stale(id) if id == team.id));
+    assert_eq!(AppError::from(error).code(), "version-conflict");
+    assert!(store.get(second.id()).await.unwrap().is_none());
+    assert_eq!(store.members(team.id).await.unwrap().len(), 1);
 }
 
 #[tokio::test]

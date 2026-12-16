@@ -4,14 +4,16 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    Actor, Id, MessageAuthor, MessageKind, Run, SLOTS_MAX, Team, TeamMessage, TeamRole, Ticket,
-    TicketKey, required_text,
+    Actor, Id, MemberStep, MessageAuthor, MessageKind, Run, SLOTS_MAX, Team, TeamMessage, TeamPart,
+    TeamRole, TeamState, Ticket, TicketKey, Timestamp, required_text,
 };
 
 use super::records::{
     AppendError, AppendLimits, NewTeamMessage, TeamMemberRecord, TeamMessageRecord, TeamPartRecord,
     TeamRecord, TeamRoundRecord, Written,
 };
+use super::split::{PartInput, check_split, split_invalid, split_report};
+use super::writes::{MemberReport, Recorded};
 use crate::runs::RunRepository;
 use crate::tickets;
 use crate::{AppError, ChangeSignal, Clock, IdGenerator};
@@ -141,6 +143,13 @@ pub trait TeamChannelRepository: Send + Sync {
         after_seq: i64,
         limit: u32,
     ) -> Result<Vec<TeamMessageRecord>, AppError>;
+    /// Stores the report of a member that is not settled; says why nothing was stored.
+    async fn report_member(
+        &self,
+        run: Id<Run>,
+        report: &str,
+        at: Timestamp,
+    ) -> Result<Recorded<MemberReport>, AppError>;
     /// Appends the message unless the limits, an over team or a settled member forbid it.
     async fn append(
         &self,
@@ -352,6 +361,76 @@ impl TeamChannel {
     ) -> Result<MessagePage, AppError> {
         let seat = self.run_seat(run, None).await?;
         self.page(seat.team.ticket, after, limit).await
+    }
+
+    /// Takes the split of the orchestrator run as the report of its seat; a key must match.
+    pub async fn report_split(
+        &self,
+        run: Id<Run>,
+        ticket: Option<&str>,
+        parts: &[PartInput],
+    ) -> Result<Vec<TeamPart>, AppError> {
+        let ticket = match ticket {
+            Some(key) => Some(self.ticket(key).await?.1),
+            None => None,
+        };
+        let seat = self.run_seat(run, ticket).await?;
+        if seat.member.role != TeamRole::Orchestrator || seat.member.step != MemberStep::Split {
+            return Err(not_member());
+        }
+        if seat.team.state != TeamState::Splitting {
+            return Err(AppError::conflict(
+                "team-not-splitting",
+                "the team of this ticket splits no more",
+            ));
+        }
+        let checked = check_split(parts).map_err(|error| split_invalid(&error))?;
+        let stored = self
+            .repository
+            .report_member(run, &split_report(&checked), self.clock.now())
+            .await?;
+        if let Some(change) = &stored.change {
+            self.signal.notify(change);
+        }
+        match stored.value {
+            MemberReport::Recorded => Ok(checked),
+            MemberReport::Settled => Err(run_settled()),
+            MemberReport::NotMember => Err(not_member()),
+        }
+    }
+
+    /// A status message of the system in the channel of the team.
+    pub async fn status(
+        &self,
+        team: &TeamRecord,
+        body: &str,
+    ) -> Result<TeamMessageRecord, AppError> {
+        let message = NewTeamMessage {
+            id: self.ids.next::<TeamMessage>(),
+            ticket: team.ticket,
+            team: Some(team.id),
+            author: MessageAuthor::System,
+            run: None,
+            actor: None,
+            role: None,
+            to_role: None,
+            to_slot: None,
+            kind: MessageKind::Status,
+            body: body.to_owned(),
+            data: None,
+            at: self.clock.now(),
+        };
+        let limits = AppendLimits {
+            run: None,
+            channel: CHANNEL_MAX,
+        };
+        let written = self
+            .repository
+            .append(&message, limits)
+            .await
+            .map_err(append_refusal)?;
+        self.signal.notify(&written.change);
+        Ok(written.message)
     }
 
     /// Posts into the channel of the member's team.

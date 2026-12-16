@@ -424,6 +424,13 @@ async fn serve(
         Arc::new(UuidV7Generator),
         signal.clone(),
     ));
+    let team_catalog = Arc::new(nullradix_app::teams::TeamCatalog::new(
+        Arc::new(store.clone()),
+        Arc::new(store.clone()),
+        Arc::new(SystemClock),
+        Arc::new(UuidV7Generator),
+        signal.clone(),
+    ));
     let (dispatcher, account_pauses, deciding, dispatching) = start_dispatcher(
         &store,
         &signal,
@@ -436,6 +443,7 @@ async fn serve(
             runs: runs.clone(),
             dispatch: dispatch_runs.clone(),
             prompts: dispatcher_prompts.clone(),
+            team_templates: team_catalog.clone(),
             board: &board,
             budgets: budgets.clone(),
             notifier: notifications.clone(),
@@ -593,13 +601,7 @@ async fn serve(
             Arc::new(SystemClock),
             signal.clone(),
         )),
-        team_templates: Arc::new(nullradix_app::teams::TeamCatalog::new(
-            Arc::new(store.clone()),
-            Arc::new(store.clone()),
-            Arc::new(SystemClock),
-            Arc::new(UuidV7Generator),
-            signal.clone(),
-        )),
+        team_templates: team_catalog.clone(),
         backups: backups.clone(),
         memory: memory.clone(),
         memory_sources,
@@ -787,6 +789,7 @@ struct DispatcherParts<'a> {
     runs: Arc<RunService>,
     dispatch: Arc<DispatchRuns>,
     prompts: Arc<DispatcherPromptService>,
+    team_templates: Arc<nullradix_app::teams::TeamCatalog>,
     board: &'a BoardServices,
     budgets: Arc<BudgetService>,
     notifier: Arc<dyn Notifier>,
@@ -887,6 +890,17 @@ fn start_dispatcher(
         estimates: Arc::new(store.clone()),
         drafts_dir: parts.drafts_dir,
         cli_probe: Arc::new(LocalCliProbe::new()),
+        teams: Arc::new(store.clone()),
+        team_channel: Arc::new(nullradix_app::teams::TeamChannel::new(
+            Arc::new(store.clone()),
+            Arc::new(store.clone()),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        )),
+        team_templates: parts.team_templates,
+        // T9 turns automatic team starts on
+        team_policy: nullradix_app::teams::TeamStartPolicy::default(),
     });
     spawn_codex_check(dispatcher.codex_cli.clone(), shutdown.clone());
     let scheduler = spawn_scheduler(

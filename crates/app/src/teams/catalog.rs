@@ -9,7 +9,9 @@ use nullradix_domain::{
     TemplateProblem, Timestamp, Version, missing_role_parts, size_problem,
     unknown_role_placeholders,
 };
+use uuid::Uuid;
 
+use super::source::TeamTemplateSource;
 use crate::projects::{self, ProjectRepository};
 use crate::{AppError, Change, ChangeSignal, Clock, FieldProblem, IdGenerator};
 
@@ -346,6 +348,25 @@ pub fn resolve(rows: &[StoredTemplate]) -> Vec<TeamTemplate> {
     found
 }
 
+#[async_trait]
+impl TeamTemplateSource for TeamCatalog {
+    async fn templates(&self, project: Id<Project>) -> Result<Vec<TeamTemplate>, AppError> {
+        Self::templates(self, project).await
+    }
+
+    async fn by_default(&self, project: Id<Project>) -> Result<bool, AppError> {
+        Self::by_default(self, project).await
+    }
+
+    async fn template_id(
+        &self,
+        project: Id<Project>,
+        template: &TeamTemplate,
+    ) -> Result<Option<Uuid>, AppError> {
+        self.template_id_of(project, template).await
+    }
+}
+
 pub struct TeamCatalog {
     repository: Arc<dyn TeamTemplateRepository>,
     projects: Arc<dyn ProjectRepository>,
@@ -387,6 +408,24 @@ impl TeamCatalog {
     pub async fn by_default(&self, project: Id<Project>) -> Result<bool, AppError> {
         let rows = self.repository.settings(Some(project)).await?;
         Ok(effective(rows))
+    }
+
+    /// The id of the stored template the snapshot is, by name and content; none once it changed.
+    pub async fn template_id_of(
+        &self,
+        project: Id<Project>,
+        template: &TeamTemplate,
+    ) -> Result<Option<Uuid>, AppError> {
+        let rows = self.repository.list(Some(project)).await?;
+        let own = |row: &&StoredTemplate| row.template.name == template.name;
+        let found = rows
+            .iter()
+            .filter(own)
+            .find(|row| row.project.is_some())
+            .or_else(|| rows.iter().find(own));
+        Ok(found
+            .filter(|row| row.effective() == *template)
+            .map(|row| row.id.as_uuid()))
     }
 
     async fn project_exists(&self, project: Option<Id<Project>>) -> Result<(), AppError> {
