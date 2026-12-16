@@ -9096,7 +9096,7 @@ export interface components {
             profile?: string | null;
             /** @description Answers only: the profile was deleted and `profile` names it as saved; saving ignores it. */
             profileGone: boolean;
-            /** @description Replaces the built-in prompt of the seat, at most 20000 characters. */
+            /** @description Replaces the built-in prompt of the seat, at most 20000 characters; blank means built-in. */
             prompt?: string | null;
             role: components["schemas"]["TeamRoleDto"];
             /**

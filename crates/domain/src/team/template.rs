@@ -201,7 +201,19 @@ impl TeamTemplate {
             })
         };
         named("profile", member.profile.as_deref(), PROFILE_NAME_MAX)?;
-        named("prompt", member.prompt.as_deref(), TEAM_PROMPT_MAX)
+        named("prompt", member.prompt.as_deref(), TEAM_PROMPT_MAX)?;
+        // the store counts characters only up to a NUL, so control characters stay out
+        let stray = |text: &str| {
+            text.chars()
+                .any(|letter| letter.is_control() && !matches!(letter, '\n' | '\r' | '\t'))
+        };
+        if member.prompt.as_deref().is_some_and(stray) {
+            return Err(TemplateProblem::Member {
+                field: "prompt",
+                problem: FieldProblem::Invalid("holds a control character"),
+            });
+        }
+        Ok(())
     }
 
     fn check_limits(&self) -> Result<(), TemplateProblem> {
@@ -358,6 +370,16 @@ mod tests {
         assert_eq!(template.validate(), Err(TemplateProblem::CustomPrompt));
         template.members[3].prompt = Some(String::from("Look at the docs."));
         assert_eq!(template.validate(), Ok(()));
+        template.members[3].prompt = Some(String::from("Look\tat the\r\ndocs."));
+        assert_eq!(template.validate(), Ok(()));
+        template.members[3].prompt = Some(String::from("\u{0}Look at the docs."));
+        assert_eq!(
+            template.validate(),
+            Err(TemplateProblem::Member {
+                field: "prompt",
+                problem: FieldProblem::Invalid("holds a control character"),
+            })
+        );
     }
 
     #[test]

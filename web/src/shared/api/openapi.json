@@ -37217,7 +37217,7 @@
               "string",
               "null"
             ],
-            "description": "Replaces the built-in prompt of the seat, at most 20000 characters."
+            "description": "Replaces the built-in prompt of the seat, at most 20000 characters; blank means built-in."
           },
           "role": {
             "$ref": "#/components/schemas/TeamRoleDto"

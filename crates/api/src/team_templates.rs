@@ -71,7 +71,7 @@ pub struct TemplateSeatDto {
     /// Reviewers only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<ReviewFocusDto>,
-    /// Replaces the built-in prompt of the seat, at most 20000 characters.
+    /// Replaces the built-in prompt of the seat, at most 20000 characters; blank means built-in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
     /// Answers only: the profile was deleted and `profile` names it as saved; saving ignores it.
