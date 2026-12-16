@@ -57,6 +57,8 @@ fn budget_of(text: &str, project: Id<Project>) -> Option<usize> {
 pub(crate) const PROMPT_LINES_MAX: i64 = 400;
 /// Characters of a body a prompt index line is read from.
 const PROMPT_BODY_HEAD: i64 = 400;
+/// Characters read from a body that opens with front matter, so the block can close.
+const PROMPT_FRONT_HEAD: i64 = SUMMARY_HEAD_CHARS;
 /// Characters of a body a list shows.
 const EXCERPT_CHARS: i64 = 300;
 /// Characters of a body the summary is read from.
@@ -1247,7 +1249,8 @@ impl MemoryRepository for Store {
             Row,
             r#"SELECT m.id AS "id: Uuid", m.scope, m.project_id AS "project_id: Uuid",
                    m.board_id AS "board_id: Uuid", m.kind, m.state, m.title,
-                   substr(m.body, 1, ?5) AS "body!: String", m.tags,
+                   substr(m.body, 1, CASE WHEN substr(m.body, 1, 3) = '---' THEN ?6 ELSE ?5 END)
+                       AS "body!: String", m.tags,
                    m.always, m.origin, m.proposed_by, m.source_id AS "source_id: Uuid",
                    m.source_path, m.source_hash, m.valid_from, m.valid_until, m.decided_at,
                    m.decision_note, m.created_at, m.updated_at, m.version, m.why,
@@ -1273,6 +1276,7 @@ impl MemoryRepository for Store {
             at,
             PROMPT_LINES_MAX,
             PROMPT_BODY_HEAD,
+            PROMPT_FRONT_HEAD,
         )
         .fetch_all(&mut *read)
         .await
@@ -1294,6 +1298,36 @@ impl MemoryRepository for Store {
                 place && record.kind.in_prompts() && view.entry.in_force(now)
             })
             .collect())
+    }
+
+    async fn prompt_unlisted(
+        &self,
+        project: Option<Id<Project>>,
+        board: Option<Id<Board>>,
+        now: Timestamp,
+    ) -> Result<usize, AppError> {
+        let mut read = self.reader.acquire().await.map_err(database)?;
+        let total = sqlx::query_scalar!(
+            r#"SELECT COUNT(*) AS "total!: i64" FROM memory_entries m
+               WHERE m.state = 'active' AND m.always = 0 AND m.kind <> 'journal'
+                 AND (m.review_at IS NULL OR m.review_at > ?3)
+                 AND NOT EXISTS (SELECT 1 FROM memory_sources s
+                     WHERE s.id = m.source_id AND s.kind IN ('skills', 'scripts'))
+                 AND (m.valid_from IS NULL OR m.valid_from <= ?3)
+                 AND (m.valid_until IS NULL OR m.valid_until > ?3)
+                 AND (m.scope = 'global'
+                   OR (m.scope = 'project' AND m.project_id = ?1)
+                   OR (m.scope = 'board' AND m.board_id = ?2))"#,
+            project.map(|id| id.as_uuid()),
+            board.map(|id| id.as_uuid()),
+            now.as_millis(),
+        )
+        .fetch_one(&mut *read)
+        .await
+        .map_err(database)?;
+        Ok(usize::try_from(total)
+            .unwrap_or(0)
+            .saturating_sub(usize::try_from(PROMPT_LINES_MAX).unwrap_or(0)))
     }
 
     async fn context_budget(&self, project: Id<Project>) -> Result<Option<usize>, AppError> {

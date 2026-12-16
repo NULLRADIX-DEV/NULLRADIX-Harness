@@ -1402,3 +1402,47 @@ async fn the_index_load_is_bounded_ordered_and_leaves_out_journals_and_long_bodi
     assert!(views[1].entry.record().body.len() <= 400);
     assert!(views[1].entry.record().body.starts_with("rrr"));
 }
+
+#[tokio::test]
+async fn the_index_counts_every_entry_past_its_load_cap_as_left_out() {
+    let fx = fixture().await;
+    let total = INDEX_LIMIT + 50;
+    for n in 0..total {
+        remember(&fx, "global", &format!("Note {n:03}"), "x", false).await;
+    }
+    let preview = fx
+        .memory
+        .context_preview(&MemoryActor::Person, fx.project)
+        .await
+        .unwrap();
+    assert!(preview.run.left_out > 0);
+    assert_eq!(preview.run.lines + preview.run.left_out, total);
+    let left_out = preview.run.left_out;
+    assert!(
+        preview
+            .run
+            .text
+            .contains(&format!("- and {left_out} more,")),
+        "{}",
+        preview.run.text
+    );
+}
+
+#[tokio::test]
+async fn a_front_matter_that_closes_after_the_first_400_characters_still_gives_the_line() {
+    let fx = fixture().await;
+    let filler = "tag-line: padding padding padding\n".repeat(20);
+    let body = format!("---\nname: Late\n{filler}description: Closes late\n---\nBody.\n");
+    assert!(body.find("description").unwrap() > 400);
+    remember(&fx, "global", "Late close", &body, false).await;
+    // an entry stored before descriptions were kept has none of its own
+    sqlx::query("UPDATE memory_entries SET description = NULL WHERE title = 'Late close'")
+        .execute(&fx.raw)
+        .await
+        .unwrap();
+    let text = fx.memory.prompt_section(None, None).await.unwrap().unwrap();
+    assert!(
+        text.contains("[knowledge] Late close: Closes late\n"),
+        "{text}"
+    );
+}
