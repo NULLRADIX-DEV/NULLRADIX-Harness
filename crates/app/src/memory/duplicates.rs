@@ -399,9 +399,7 @@ async fn current(
 }
 
 impl MemoryService {
-    /// The near-duplicates among the active entries; only the person reads them.
-    ///
-    /// `force` scans again though no entry changed, as a scan cut short would repeat otherwise.
+    /// The near-duplicates of active entries, person only; `force` scans though nothing changed.
     pub async fn duplicates(
         &self,
         actor: &MemoryActor,
