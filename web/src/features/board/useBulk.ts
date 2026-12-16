@@ -15,7 +15,7 @@ import {
 } from '../tickets/queries';
 import { movable, listKeys, partialMessage, tickets, type Tally } from './bulkRules';
 import { cardCache } from './cardCache';
-import { runOf, startsRun, undoable } from '../tickets/runColumns';
+import { runOf, undoable } from '../tickets/runColumns';
 import { statusOf } from './dragRules';
 import { holdOf, holdReason } from './hold';
 import { undoBlock } from './lateUndo';
@@ -82,7 +82,7 @@ export function useBulk(boardId: string) {
   const { shown } = useActiveWork();
 
   const moveOp = (status: NonNullable<ReturnType<typeof statusOf>>, column: Column): Op => ({
-    explain: startsRun(status),
+    explain: true,
     patch: (card) => ({ ...card, status, column }),
     call: async (card) =>
       (await move.mutateAsync({ key: card.key, version: card.version, status })).version,
