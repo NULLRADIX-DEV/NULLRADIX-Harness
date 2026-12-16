@@ -37,7 +37,7 @@ pub enum BoardMoveError {
     #[error("board {0} belongs to another project; tickets move only within one")]
     OtherProject(Id<Board>),
     #[error(
-        "{key} runs on branch {branch} in another repository; finish or remove its worktree first"
+        "{key} runs on branch {branch} in another repository; merge it or clear its branch link first"
     )]
     WorktreeElsewhere { key: TicketKey, branch: String },
 }
@@ -293,6 +293,28 @@ mod tests {
 
     fn key(text: &str) -> TicketKey {
         TicketKey::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_started_ticket_stays_in_its_repository_and_the_refusal_names_the_way_out() {
+        let at = Timestamp::from_millis(6);
+        let source = board(1, 2, "Main")
+            .with_repository(Some(id(10)), at)
+            .unwrap();
+        let other = board(5, 2, "Other")
+            .with_repository(Some(id(11)), at)
+            .unwrap();
+        let mut record = ticket(TicketStatus::Backlog).record().clone();
+        record.branch = Some(String::from("ticket/ARC-7"));
+        let error = record.on_board(&source, &other).unwrap_err();
+        assert!(matches!(error, BoardMoveError::WorktreeElsewhere { .. }));
+        assert_eq!(
+            error.to_string(),
+            "ARC-0007 runs on branch ticket/ARC-7 in another repository; \
+             merge it or clear its branch link first"
+        );
+        record.clear_link();
+        assert_eq!(record.on_board(&source, &other).unwrap().board, other.id());
     }
 
     #[test]
