@@ -1,9 +1,9 @@
 //! The append-only channel of a ticket's team.
 
-use nullradix_app::teams::{AppendError, AppendLimits, Written};
+use nullradix_app::teams::{AppendError, AppendLimits, CHANNEL_MAX, Written, append_refusal};
 pub use nullradix_app::teams::{NewTeamMessage, TeamMessageRecord};
 use nullradix_app::{AppError, ChangeOp, Entity};
-use nullradix_domain::{Id, Run, TeamRole, Ticket, Timestamp};
+use nullradix_domain::{Id, MessageAuthor, Run, TeamRole, Ticket, Timestamp};
 use sqlx::SqliteConnection;
 use uuid::Uuid;
 
@@ -116,7 +116,7 @@ async fn insert(
     })
 }
 
-/// Refuses a run that is settled, has no member row, or posted `limit` messages already.
+/// Refuses a run that is settled or over, has no member row, or posted `limit` messages already.
 async fn check_run(
     connection: &mut SqliteConnection,
     run: Option<Id<Run>>,
@@ -126,7 +126,8 @@ async fn check_run(
         return Err(AppendError::Settled);
     };
     let open = sqlx::query_scalar!(
-        "SELECT 1 FROM team_members WHERE run_id = ? AND settled_at IS NULL",
+        "SELECT 1 FROM team_members m JOIN runs r ON r.id = m.run_id
+         WHERE m.run_id = ? AND m.settled_at IS NULL AND r.status IN ('starting', 'running')",
         run,
     )
     .fetch_optional(&mut *connection)
@@ -148,23 +149,66 @@ async fn check_run(
     Ok(())
 }
 
+/// Drops the oldest status messages beyond `channel`; the insert change covers the drops.
+async fn make_room(
+    connection: &mut SqliteConnection,
+    message: &NewTeamMessage,
+    channel: u32,
+) -> Result<(), AppendError> {
+    let ticket = message.ticket.as_uuid();
+    let held = sqlx::query_scalar!(
+        r#"SELECT COUNT(*) AS "held!: i64" FROM team_messages WHERE ticket_id = ?"#,
+        ticket,
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(database)?;
+    let excess = held - i64::from(channel);
+    if excess <= 0 {
+        return Ok(());
+    }
+    let keep = message.id.as_uuid();
+    let dropped = sqlx::query!(
+        "DELETE FROM team_messages WHERE id IN
+           (SELECT id FROM team_messages WHERE ticket_id = ? AND kind = 'status' AND id != ?
+            ORDER BY seq LIMIT ?)",
+        ticket,
+        keep,
+        excess,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(database)?;
+    // the caller drops its transaction on a refusal, which takes the insert back
+    if i64::try_from(dropped.rows_affected()).unwrap_or(0) < excess {
+        return Err(AppendError::Full);
+    }
+    Ok(())
+}
+
 impl Store {
-    /// Appends the message under the next number of its ticket; writes never share a number.
+    /// Appends a message with the standard limits; system messages and tests go this way.
     pub async fn append_team_message(&self, message: &NewTeamMessage) -> Result<Written, AppError> {
-        let mut tx = self.begin().await?;
-        let written = insert(&mut tx, message).await?;
-        tx.commit().await.map_err(database)?;
-        Ok(written)
+        let limits = AppendLimits {
+            run: None,
+            channel: CHANNEL_MAX,
+        };
+        self.append_message(message, limits)
+            .await
+            .map_err(append_refusal)
     }
 
-    /// Appends the message unless its team is over or a limit is reached; one transaction.
+    /// Appends in one transaction; a full channel drops its oldest status messages or refuses.
     pub async fn append_message(
         &self,
         message: &NewTeamMessage,
         limits: AppendLimits,
     ) -> Result<Written, AppendError> {
         let mut tx = self.begin().await.map_err(AppError::from)?;
-        if let Some(team) = message.team.map(|team| team.as_uuid()) {
+        // a system message may still tell that the team is over
+        if let Some(team) = message.team.map(|team| team.as_uuid())
+            && message.author != MessageAuthor::System
+        {
             let active = sqlx::query_scalar!(
                 r#"SELECT id AS "id: Uuid" FROM teams
                    WHERE id = ? AND state NOT IN ('passed', 'stopped')"#,
@@ -180,18 +224,9 @@ impl Store {
         if let Some(limit) = limits.run {
             check_run(&mut tx, message.run, limit).await?;
         }
-        let ticket = message.ticket.as_uuid();
-        let held = sqlx::query_scalar!(
-            r#"SELECT COUNT(*) AS "held!: i64" FROM team_messages WHERE ticket_id = ?"#,
-            ticket,
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(database)?;
-        if held >= i64::from(limits.channel) {
-            return Err(AppendError::Full);
-        }
+        // inserted first, so the number of a dropped message is never taken again
         let written = insert(&mut tx, message).await?;
+        make_room(&mut tx, message, limits.channel).await?;
         tx.commit().await.map_err(database)?;
         Ok(written)
     }

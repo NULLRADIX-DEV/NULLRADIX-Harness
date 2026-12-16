@@ -15,7 +15,7 @@ use nullradix_app::projects::ProjectService;
 use nullradix_app::runs::RunRepository;
 use nullradix_app::tickets::{NewTicket, TicketService, WriteOptions};
 use nullradix_app::{
-    ChangeFeed, ChangeOp, ChangeSignal, Entity, ErrorKind, SystemClock, UuidV7Generator,
+    Change, ChangeFeed, ChangeOp, ChangeSignal, Entity, ErrorKind, SystemClock, UuidV7Generator,
 };
 use nullradix_domain::{
     AgentKind, DispatchRun, DispatcherConfig, Id, MemberStep, MessageAuthor, MessageKind,
@@ -25,7 +25,8 @@ use nullradix_domain::{
 use nullradix_store::Store;
 use nullradix_store::team_messages::NewTeamMessage;
 use nullradix_store::teams::{
-    MemberReport, NewMember, NewTeam, TeamInsertError, TeamPartRecord, TeamRecord, TeamRoundRecord,
+    MemberReport, NewMember, NewTeam, Recorded, TeamInsertError, TeamPartRecord, TeamRecord,
+    TeamRoundRecord,
 };
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -308,6 +309,14 @@ impl Fixture {
     }
 
     async fn team(&self, ticket: Id<Ticket>, n: u128) -> Result<TeamRecord, TeamInsertError> {
+        self.team_written(ticket, n).await.map(|team| team.value)
+    }
+
+    async fn team_written(
+        &self,
+        ticket: Id<Ticket>,
+        n: u128,
+    ) -> Result<Recorded<TeamRecord>, TeamInsertError> {
         self.store
             .insert_team(&NewTeam {
                 id: Id::from_uuid(Uuid::from_u128(n)),
@@ -333,6 +342,7 @@ impl Fixture {
             .await
             .unwrap()
             .unwrap()
+            .value
     }
 }
 
@@ -468,10 +478,10 @@ async fn a_stale_version_write_fails_and_a_missing_row_gives_none() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(written.version, Version::from_stored(2));
-    assert_eq!(written.state, TeamState::Building);
-    assert_eq!(written.updated_at, Timestamp::from_millis(30));
-    assert_eq!(written.hold_reason.as_deref(), Some("waiting"));
+    assert_eq!(written.value.version, Version::from_stored(2));
+    assert_eq!(written.value.state, TeamState::Building);
+    assert_eq!(written.value.updated_at, Timestamp::from_millis(30));
+    assert_eq!(written.value.hold_reason.as_deref(), Some("waiting"));
 
     // the second writer still holds version 1
     let mut late = team.clone();
@@ -501,7 +511,8 @@ async fn a_stale_version_write_fails_and_a_missing_row_gives_none() {
         store
             .insert_parts(&[part(team.id, 1, 0)], Timestamp::from_millis(60))
             .await
-            .unwrap(),
+            .unwrap()
+            .value,
         1
     );
     let mut first = store.parts(team.id, 1).await.unwrap().remove(0);
@@ -513,8 +524,8 @@ async fn a_stale_version_write_fails_and_a_missing_row_gives_none() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(built.version, Version::from_stored(2));
-    assert_eq!(built.branch.as_deref(), Some("team/ARC-1/1"));
+    assert_eq!(built.value.version, Version::from_stored(2));
+    assert_eq!(built.value.branch.as_deref(), Some("team/ARC-1/1"));
     let error = store
         .update_part(&first, Timestamp::from_millis(60))
         .await
@@ -546,7 +557,8 @@ async fn parts_take_positions_0_to_8_by_round() {
         store
             .insert_parts(&nine, Timestamp::from_millis(60))
             .await
-            .unwrap(),
+            .unwrap()
+            .value,
         9
     );
     let positions: Vec<u32> = store
@@ -571,14 +583,16 @@ async fn parts_take_positions_0_to_8_by_round() {
         store
             .insert_parts(&mixed, Timestamp::from_millis(60))
             .await
-            .unwrap(),
+            .unwrap()
+            .value,
         1
     );
     assert_eq!(
         store
             .insert_parts(&nine, Timestamp::from_millis(60))
             .await
-            .unwrap(),
+            .unwrap()
+            .value,
         0
     );
     assert_eq!(store.parts(team.id, 1).await.unwrap()[0].title, "part 0");
@@ -666,12 +680,12 @@ async fn a_report_after_the_member_settled_updates_nothing() {
     let at = Timestamp::from_millis(40);
     let report = |json: &'static str, at: Timestamp| store.report_member(reviewer.id(), json, at);
     assert_eq!(
-        report(r#"{"verdict":"pass"}"#, at).await.unwrap(),
+        report(r#"{"verdict":"pass"}"#, at).await.unwrap().value,
         MemberReport::Recorded
     );
     // an open member may report again
     assert_eq!(
-        report(r#"{"verdict":"changes"}"#, at).await.unwrap(),
+        report(r#"{"verdict":"changes"}"#, at).await.unwrap().value,
         MemberReport::Recorded
     );
     assert!(
@@ -679,17 +693,20 @@ async fn a_report_after_the_member_settled_updates_nothing() {
             .settle_member(reviewer.id(), Timestamp::from_millis(50))
             .await
             .unwrap()
+            .value
     );
     assert!(
         !store
             .settle_member(reviewer.id(), Timestamp::from_millis(60))
             .await
             .unwrap()
+            .value
     );
     assert_eq!(
         report(r#"{"verdict":"pass"}"#, Timestamp::from_millis(70))
             .await
-            .unwrap(),
+            .unwrap()
+            .value,
         MemberReport::Settled
     );
     let row = store.member(reviewer.id()).await.unwrap().unwrap();
@@ -698,7 +715,7 @@ async fn a_report_after_the_member_settled_updates_nothing() {
     assert_eq!(row.settled_at, Some(Timestamp::from_millis(50)));
     let unknown = Id::from_uuid(Uuid::from_u128(5));
     assert_eq!(
-        store.report_member(unknown, "{}", at).await.unwrap(),
+        store.report_member(unknown, "{}", at).await.unwrap().value,
         MemberReport::NotMember
     );
 }
@@ -804,6 +821,7 @@ async fn rounds_keep_their_tip_anchor_and_verdict() {
             .insert_round(&round, Timestamp::from_millis(60))
             .await
             .unwrap()
+            .value
     );
     // a repeated step opens nothing twice
     assert!(
@@ -811,6 +829,7 @@ async fn rounds_keep_their_tip_anchor_and_verdict() {
             .insert_round(&round, Timestamp::from_millis(60))
             .await
             .unwrap()
+            .value
     );
     round.anchor_run = Some(anchor.id());
     round.verdict = Some(RoundVerdict::FailedChecks);
@@ -820,6 +839,7 @@ async fn rounds_keep_their_tip_anchor_and_verdict() {
             .update_round(&round, Timestamp::from_millis(60))
             .await
             .unwrap()
+            .value
     );
     assert_eq!(store.rounds(team.id).await.unwrap(), vec![round.clone()]);
     round.round = 2;
@@ -828,6 +848,7 @@ async fn rounds_keep_their_tip_anchor_and_verdict() {
             .update_round(&round, Timestamp::from_millis(60))
             .await
             .unwrap()
+            .value
     );
     round.round = 11;
     assert!(
@@ -948,74 +969,127 @@ async fn messages_list_after_a_number_with_a_limit_and_keep_their_fields() {
     assert_eq!(next.message.seq, 6);
 }
 
-/// Asserts the writes since `head` left exactly one team change of `ticket`, then moves `head`.
-async fn moved(store: &Store, head: &mut i64, ticket: Id<Ticket>, op: ChangeOp, what: &str) {
+/// Asserts the writes since `head` left one team change of `ticket`, the `returned` one.
+async fn moved(
+    store: &Store,
+    head: &mut i64,
+    ticket: Id<Ticket>,
+    op: ChangeOp,
+    returned: Option<Change>,
+    what: &str,
+) {
     let changes = store.changes_since(*head, 100).await.unwrap();
     let teams = changes
-        .iter()
+        .into_iter()
         .filter(|change| change.entity == Entity::Team)
-        .map(|change| (change.entity_id, change.op))
         .collect::<Vec<_>>();
-    assert_eq!(teams, [(ticket.as_uuid(), op)], "{what}");
+    assert_eq!(teams.len(), 1, "{what}");
+    assert_eq!(teams[0].entity_id, ticket.as_uuid(), "{what}");
+    assert_eq!(teams[0].op, op, "{what}");
+    assert_eq!(returned.as_ref(), teams.first(), "{what}");
     *head = store.head().await.unwrap();
 }
 
-/// Asserts the writes since `head` left no team change.
-async fn unmoved(store: &Store, head: i64, what: &str) {
+/// Asserts the writes since `head` left no team change and returned none.
+async fn unmoved(store: &Store, head: i64, returned: Option<Change>, what: &str) {
     let changes = store.changes_since(head, 100).await.unwrap();
     assert!(
         changes.iter().all(|change| change.entity != Entity::Team),
         "{what}"
     );
+    assert!(returned.is_none(), "{what}");
 }
 
 #[tokio::test]
-async fn every_team_write_records_a_change_of_the_ticket() {
+async fn every_team_write_records_and_returns_a_change_of_the_ticket() {
     let fixture = fixture().await;
     let ticket = fixture.ticket("Build teams").await;
     let store = &fixture.store;
     with_config(store).await;
     let at = Timestamp::from_millis(60);
+    let update = ChangeOp::Update;
     let mut head = store.head().await.unwrap();
 
-    let team = fixture.team(ticket, 1).await.unwrap();
-    moved(store, &mut head, ticket, ChangeOp::Insert, "insert_team").await;
+    let team = fixture.team_written(ticket, 1).await.unwrap();
+    moved(
+        store,
+        &mut head,
+        ticket,
+        ChangeOp::Insert,
+        team.change,
+        "insert_team",
+    )
+    .await;
+    let team = team.value;
     // a refused second team changes nothing
     fixture.team(ticket, 2).await.unwrap_err();
-    unmoved(store, head, "a refused team").await;
+    unmoved(store, head, None, "a refused team").await;
 
     let mut building = team.clone();
     building.state = TeamState::Building;
-    let team = store.update_team(&building, at).await.unwrap().unwrap();
-    moved(store, &mut head, ticket, ChangeOp::Update, "update_team").await;
+    let written = store.update_team(&building, at).await.unwrap().unwrap();
+    moved(
+        store,
+        &mut head,
+        ticket,
+        update,
+        written.change,
+        "update_team",
+    )
+    .await;
+    let team = written.value;
     // a stale write changes nothing
     store.update_team(&building, at).await.unwrap_err();
-    unmoved(store, head, "a stale team").await;
+    unmoved(store, head, None, "a stale team").await;
 
-    assert_eq!(
-        store
-            .insert_parts(&[part(team.id, 1, 0)], at)
-            .await
-            .unwrap(),
-        1
-    );
-    moved(store, &mut head, ticket, ChangeOp::Update, "insert_parts").await;
-    assert_eq!(
-        store
-            .insert_parts(&[part(team.id, 1, 0)], at)
-            .await
-            .unwrap(),
-        0
-    );
-    unmoved(store, head, "parts already there").await;
+    let parts = store
+        .insert_parts(&[part(team.id, 1, 0)], at)
+        .await
+        .unwrap();
+    assert_eq!(parts.value, 1);
+    moved(
+        store,
+        &mut head,
+        ticket,
+        update,
+        parts.change,
+        "insert_parts",
+    )
+    .await;
+    let again = store
+        .insert_parts(&[part(team.id, 1, 0)], at)
+        .await
+        .unwrap();
+    assert_eq!(again.value, 0);
+    unmoved(store, head, again.change, "parts already there").await;
 
     let mut first = store.parts(team.id, 1).await.unwrap().remove(0);
     first.state = TeamPartState::Building;
-    store.update_part(&first, at).await.unwrap().unwrap();
-    moved(store, &mut head, ticket, ChangeOp::Update, "update_part").await;
+    let built = store.update_part(&first, at).await.unwrap().unwrap();
+    moved(
+        store,
+        &mut head,
+        ticket,
+        update,
+        built.change,
+        "update_part",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn member_and_round_writes_record_and_return_a_change_of_the_ticket() {
+    let fixture = fixture().await;
+    let ticket = fixture.ticket("Build teams").await;
+    let store = &fixture.store;
+    with_config(store).await;
+    let team = fixture.team(ticket, 1).await.unwrap();
+    let at = Timestamp::from_millis(60);
+    let update = ChangeOp::Update;
+    let mut head = store.head().await.unwrap();
 
     let reviewer = run(1, RunKind::Review);
-    store
+    let started = store
         .insert_member_run(&reviewer, &member(team.id))
         .await
         .unwrap();
@@ -1023,24 +1097,46 @@ async fn every_team_write_records_a_change_of_the_ticket() {
         store,
         &mut head,
         ticket,
-        ChangeOp::Update,
+        update,
+        started.team,
         "insert_member_run",
     )
     .await;
     let report = r#"{"verdict":"pass"}"#;
-    store
+    let reported = store
         .report_member(reviewer.id(), report, at)
         .await
         .unwrap();
-    moved(store, &mut head, ticket, ChangeOp::Update, "report_member").await;
-    assert!(store.settle_member(reviewer.id(), at).await.unwrap());
-    moved(store, &mut head, ticket, ChangeOp::Update, "settle_member").await;
-    assert!(!store.settle_member(reviewer.id(), at).await.unwrap());
-    store
+    assert_eq!(reported.value, MemberReport::Recorded);
+    moved(
+        store,
+        &mut head,
+        ticket,
+        update,
+        reported.change,
+        "report_member",
+    )
+    .await;
+    let settled = store.settle_member(reviewer.id(), at).await.unwrap();
+    assert!(settled.value);
+    moved(
+        store,
+        &mut head,
+        ticket,
+        update,
+        settled.change,
+        "settle_member",
+    )
+    .await;
+    let twice = store.settle_member(reviewer.id(), at).await.unwrap();
+    assert!(!twice.value);
+    unmoved(store, head, twice.change, "a member settled twice").await;
+    let late = store
         .report_member(reviewer.id(), report, at)
         .await
         .unwrap();
-    unmoved(store, head, "a settled member").await;
+    assert_eq!(late.value, MemberReport::Settled);
+    unmoved(store, head, late.change, "a settled member").await;
 
     let round = TeamRoundRecord {
         team: team.id,
@@ -1049,16 +1145,37 @@ async fn every_team_write_records_a_change_of_the_ticket() {
         anchor_run: None,
         verdict: None,
     };
-    assert!(store.insert_round(&round, at).await.unwrap());
-    moved(store, &mut head, ticket, ChangeOp::Update, "insert_round").await;
-    assert!(!store.insert_round(&round, at).await.unwrap());
+    let opened = store.insert_round(&round, at).await.unwrap();
+    assert!(opened.value);
+    moved(
+        store,
+        &mut head,
+        ticket,
+        update,
+        opened.change,
+        "insert_round",
+    )
+    .await;
+    let reopened = store.insert_round(&round, at).await.unwrap();
+    assert!(!reopened.value);
+    unmoved(store, head, reopened.change, "a round opened twice").await;
     let verdict = TeamRoundRecord {
         verdict: Some(RoundVerdict::Pass),
         ..round.clone()
     };
-    assert!(store.update_round(&verdict, at).await.unwrap());
-    moved(store, &mut head, ticket, ChangeOp::Update, "update_round").await;
+    let closed = store.update_round(&verdict, at).await.unwrap();
+    assert!(closed.value);
+    moved(
+        store,
+        &mut head,
+        ticket,
+        update,
+        closed.change,
+        "update_round",
+    )
+    .await;
     let gone = TeamRoundRecord { round: 9, ..round };
-    assert!(!store.update_round(&gone, at).await.unwrap());
-    unmoved(store, head, "a round that is not there").await;
+    let missing = store.update_round(&gone, at).await.unwrap();
+    assert!(!missing.value);
+    unmoved(store, head, missing.change, "a round that is not there").await;
 }

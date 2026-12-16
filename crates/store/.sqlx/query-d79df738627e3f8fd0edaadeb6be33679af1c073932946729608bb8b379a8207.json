@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT 1 FROM team_members WHERE run_id = ? AND settled_at IS NULL",
+  "query": "SELECT 1 FROM team_members m JOIN runs r ON r.id = m.run_id\n         WHERE m.run_id = ? AND m.settled_at IS NULL AND r.status IN ('starting', 'running')",
   "describe": {
     "columns": [
       {
@@ -17,5 +17,5 @@
       false
     ]
   },
-  "hash": "df2859db443214f22d4ca954ce2e02bb55d4a6a88a40c7024057889cde44b654"
+  "hash": "d79df738627e3f8fd0edaadeb6be33679af1c073932946729608bb8b379a8207"
 }

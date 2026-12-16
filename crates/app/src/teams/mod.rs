@@ -5,8 +5,8 @@ pub mod records;
 
 pub use channel::{
     BODY_MAX, CHANNEL_MAX, MessagePage, PAGE_DEFAULT, PAGE_MAX, PERSON_KINDS, Post, Poster,
-    RUN_POSTS_MAX, Recipient, Seat, TeamChannel, TeamChannelRepository, TeamDetail, member_kinds,
-    not_member, team_not_found,
+    RUN_POSTS_MAX, Recipient, Seat, TeamChannel, TeamChannelRepository, TeamDetail, append_refusal,
+    member_kinds, not_member, team_not_found,
 };
 pub use records::{
     AppendError, AppendLimits, NewTeamMessage, TeamMemberRecord, TeamMessageRecord, TeamPartRecord,

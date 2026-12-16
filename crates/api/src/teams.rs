@@ -585,6 +585,7 @@ mod tests {
             })
             .await
             .unwrap()
+            .value
             .id
     }
 
@@ -798,6 +799,7 @@ mod tests {
                 .settle_member(run.parse().unwrap(), Timestamp::from_millis(50))
                 .await
                 .unwrap()
+                .value
         );
         let (status, problem) = call(
             &api,

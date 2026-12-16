@@ -139,6 +139,7 @@ impl Fixture {
             })
             .await
             .unwrap()
+            .value
     }
 
     /// A running run that is a member of `team`.
@@ -165,6 +166,33 @@ impl Fixture {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    /// Finishes the run without settling its member row.
+    async fn end_run(&self, run: Id<Run>) {
+        let running = nullradix_app::runs::RunRepository::get(self.store.as_ref(), run)
+            .await
+            .unwrap()
+            .unwrap();
+        let end = nullradix_domain::RunEnd {
+            exit_code: Some(0),
+            error: None,
+        };
+        let finished = running
+            .finished(
+                nullradix_domain::RunOutcome::Succeeded,
+                end,
+                Timestamp::from_millis(30),
+            )
+            .unwrap();
+        nullradix_app::runs::RunRepository::update(
+            self.store.as_ref(),
+            &finished,
+            running.version(),
+        )
+        .await
+        .unwrap();
+        assert!(!finished.status().is_active());
     }
 
     async fn say(&self, key: &str, poster: Poster<'_>, text: &str) -> Result<i64, AppError> {
@@ -391,28 +419,7 @@ async fn runs_that_are_no_running_member_of_the_ticket_team_are_refused() {
         assert_eq!(refused(said), not_member);
     }
     // a member whose run is over, but not yet settled by the team
-    let running = nullradix_app::runs::RunRepository::get(fixture.store.as_ref(), member)
-        .await
-        .unwrap()
-        .unwrap();
-    let finished = running
-        .finished(
-            nullradix_domain::RunOutcome::Succeeded,
-            nullradix_domain::RunEnd {
-                exit_code: Some(0),
-                error: None,
-            },
-            Timestamp::from_millis(30),
-        )
-        .unwrap();
-    nullradix_app::runs::RunRepository::update(
-        fixture.store.as_ref(),
-        &finished,
-        running.version(),
-    )
-    .await
-    .unwrap();
-    assert!(!finished.status().is_active());
+    fixture.end_run(member).await;
     let said = fixture.say("ARC-1", Poster::Run(member), "hi").await;
     assert_eq!(refused(said), not_member);
 
@@ -424,6 +431,7 @@ async fn runs_that_are_no_running_member_of_the_ticket_team_are_refused() {
             .settle_member(settled, Timestamp::from_millis(40))
             .await
             .unwrap()
+            .value
     );
     let said = fixture.say("ARC-1", Poster::Run(settled), "hi").await;
     assert_eq!(refused(said), (ErrorKind::Conflict, "team-run-settled"));
@@ -435,6 +443,7 @@ async fn runs_that_are_no_running_member_of_the_ticket_team_are_refused() {
             .settle_member(foreign, Timestamp::from_millis(41))
             .await
             .unwrap()
+            .value
     );
     let said = fixture.say("ARC-1", Poster::Run(foreign), "hi").await;
     assert_eq!(refused(said), not_member);
@@ -605,11 +614,17 @@ async fn the_write_itself_refuses_a_settled_member_and_the_limit() {
             .settle_member(other, Timestamp::from_millis(60))
             .await
             .unwrap()
+            .value
     );
     let settled = store.append_message(&message(4, Some(other)), limits).await;
     assert!(matches!(settled, Err(AppendError::Settled)));
     let nobody = store.append_message(&message(5, None), limits).await;
     assert!(matches!(nobody, Err(AppendError::Settled)));
+    // a run that ended is refused even before its member row is settled
+    let ended = fixture.member(&team, 3, TeamRole::Reviewer).await;
+    fixture.end_run(ended).await;
+    let late = store.append_message(&message(7, Some(ended)), limits).await;
+    assert!(matches!(late, Err(AppendError::Settled)));
     // refused writes take no number
     let next = store
         .append_team_message(&message(6, None))
@@ -667,4 +682,60 @@ async fn the_write_itself_refuses_a_full_channel_and_a_team_that_is_over() {
         .await;
     assert!(matches!(over, Err(AppendError::Over)));
     assert_eq!(store.team_messages(other, 0, 10).await.unwrap().len(), 1);
+}
+
+fn status_message(n: u128, ticket: Id<Ticket>, team: &TeamRecord) -> NewTeamMessage {
+    let mut status = new_message(n, ticket, team, None);
+    status.author = MessageAuthor::System;
+    status.kind = MessageKind::Status;
+    status
+}
+
+#[tokio::test]
+async fn a_full_channel_drops_its_oldest_status_messages_and_refuses_without_any() {
+    let fixture = fixture().await;
+    let ticket = fixture.ticket("Build teams").await;
+    let team = fixture.team(ticket, 1).await;
+    let store = &fixture.store;
+    let limits = AppendLimits {
+        run: None,
+        channel: 3,
+    };
+    let seqs = || async { store.team_messages(ticket, 0, 10).await.unwrap() };
+    let numbers = |messages: Vec<nullradix_store::team_messages::TeamMessageRecord>| {
+        messages
+            .iter()
+            .map(|message| message.seq)
+            .collect::<Vec<_>>()
+    };
+    let append =
+        |message: NewTeamMessage| async move { store.append_message(&message, limits).await };
+
+    append(status_message(1, ticket, &team)).await.unwrap();
+    append(new_message(2, ticket, &team, None)).await.unwrap();
+    append(status_message(3, ticket, &team)).await.unwrap();
+    assert_eq!(numbers(seqs().await), [1, 2, 3]);
+
+    // a chat post into the full channel pushes out the oldest status message
+    let chat = append(new_message(4, ticket, &team, None)).await.unwrap();
+    assert_eq!(chat.message.seq, 4);
+    assert_eq!(numbers(seqs().await), [2, 3, 4]);
+    // a status post drops an older status message, never itself
+    let status = append(status_message(5, ticket, &team)).await.unwrap();
+    assert_eq!(status.message.seq, 5);
+    assert_eq!(numbers(seqs().await), [2, 4, 5]);
+    append(new_message(6, ticket, &team, None)).await.unwrap();
+    assert_eq!(numbers(seqs().await), [2, 4, 6]);
+
+    // only chat is left: nothing goes, nothing is written, no number is taken
+    let head = store.head().await.unwrap();
+    for refused in [
+        new_message(7, ticket, &team, None),
+        status_message(8, ticket, &team),
+    ] {
+        let result = append(refused).await;
+        assert!(matches!(result, Err(AppendError::Full)));
+    }
+    assert_eq!(numbers(seqs().await), [2, 4, 6]);
+    assert_eq!(store.head().await.unwrap(), head);
 }

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM team_messages WHERE id IN\n           (SELECT id FROM team_messages WHERE ticket_id = ? AND kind = 'status' AND id != ?\n            ORDER BY seq LIMIT ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "4d265054e760e482d521b9da2783cb5a604965ef7e8f154f33afcb986a897c9f"
+}
