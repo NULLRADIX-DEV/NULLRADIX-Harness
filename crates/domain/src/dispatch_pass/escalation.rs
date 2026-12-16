@@ -18,7 +18,7 @@ pub struct LabelOverrides {
     pub ignored: Vec<String>,
 }
 
-fn first_value<'a>(labels: &'a [String], prefix: &str) -> Option<&'a str> {
+pub(super) fn first_value<'a>(labels: &'a [String], prefix: &str) -> Option<&'a str> {
     labels
         .iter()
         .find_map(|label| label.strip_prefix(prefix))

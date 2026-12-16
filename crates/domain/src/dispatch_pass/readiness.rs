@@ -6,6 +6,7 @@ use crate::{AccountSlug, DispatcherConfig, EstimateState, Level, TicketKey, Tick
 use super::account_choice::{ACCOUNT_LABEL_PREFIX, account_label};
 use super::escalation::label_level;
 use super::profile_choice::PROFILE_LABEL_PREFIX;
+use super::team_label::TEAM_LABEL_PREFIX;
 
 /// Where the board's repository stands on the machine the run would start on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +95,10 @@ pub enum NotReady {
     EstimateRunning,
     /// The estimate is made and a person has to confirm it.
     EstimateAwaitsPerson,
+    /// The template named by the `team:` label does not exist.
+    TeamTemplateUnknown(String),
+    /// The template of the team is refused; the text says why.
+    TeamTemplateInvalid(String),
 }
 
 impl NotReady {
@@ -155,6 +160,13 @@ impl fmt::Display for NotReady {
             Self::EstimateMissing => f.write_str("no estimate yet"),
             Self::EstimateRunning => f.write_str("estimate running"),
             Self::EstimateAwaitsPerson => f.write_str("estimate waits for confirmation"),
+            Self::TeamTemplateUnknown(name) => write!(
+                f,
+                "label {TEAM_LABEL_PREFIX}{name} - there is no such team template"
+            ),
+            Self::TeamTemplateInvalid(reason) => {
+                write!(f, "the team template is invalid: {reason}")
+            }
         }
     }
 }

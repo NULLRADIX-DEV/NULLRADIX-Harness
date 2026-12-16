@@ -62,6 +62,7 @@ mod session;
 mod snippet;
 mod spec_progress;
 pub mod step;
+pub mod team;
 mod text;
 mod theme;
 mod theme_catalog;
@@ -153,12 +154,12 @@ pub use dispatch_pass::{
     DispatcherStateRecord, EstimateFacts, EstimatedReserve, FallbackProfile, FallbackUsed,
     IdleReason, LabelOverrides, MAX_SAMPLES, MIN_SAMPLES, NotReady, PROFILE_LABEL_PREFIX,
     Placement, ProfileChoice, ProfileReason, ReadinessFacts, ReadinessMode, RepositoryFact,
-    ReserveFor, RunAgent, RunningWork, UsageSample, UsageSnapshot, account_label, allowed_accounts,
-    choose_account, choose_profile, choose_with_fallback, clock_text, escalate, estimate_reserve,
-    estimator_runs, failed_attempts, fallback_for, idle_reason, is_abort, is_abort_of, known_tools,
-    label_agent, label_keywords, label_level, label_overrides, label_problem, level_fixed,
-    minutes_of_day, not_ready, pending_reserve, phase, place_fallback, plan_estimate,
-    plan_file_count, run_agent,
+    ReserveFor, RunAgent, RunningWork, TEAM_LABEL_PREFIX, TEAM_SINGLE, UsageSample, UsageSnapshot,
+    account_label, allowed_accounts, choose_account, choose_profile, choose_with_fallback,
+    clock_text, escalate, estimate_reserve, estimator_runs, failed_attempts, fallback_for,
+    idle_reason, is_abort, is_abort_of, known_tools, label_agent, label_keywords, label_level,
+    label_overrides, label_problem, level_fixed, minutes_of_day, not_ready, pending_reserve, phase,
+    place_fallback, plan_estimate, plan_file_count, run_agent, team_label,
 };
 pub use dispatch_run::{
     Abort, AbortCategory, DeniedTool, DispatchOutcome, DispatchRun, ModelUsage, RunKind,
@@ -319,6 +320,19 @@ pub use snippet::{
 };
 pub use spec_progress::{Bucket, SpecProgress, SpecedTicket, bucket, spec_progress};
 pub use step::{STEP_MAX, Step, StepEdit, StepError};
+pub use team::{
+    BUILDERS_MAX, BUILDERS_MIN, ChecksFact, FINDING_PATH_MAX, FINDING_TEXT_MAX, FINDINGS_MAX,
+    FieldProblem, FindingFields, FindingSeverity, FixRouting, GeneralFix, MemberStep,
+    PART_BRIEF_MAX, PART_TITLE_MAX, PART_TOUCHES_MAX, PartFields, PartFixes, REVIEWERS_MAX,
+    ROUNDS_DEFAULT, ROUNDS_MAX, ROUNDS_MIN, ReviewError, ReviewFinding, ReviewFocus, ReviewReport,
+    ReviewVerdict, ReviewsFact, RoundDecision, RoundVerdict, RoutePart, SLOTS_MAX,
+    SPLIT_ATTEMPTS_MAX, SPLIT_PARTS_MAX, SchedulePart, SplitError, SplitFact, StepPart,
+    TEAM_PROMPT_MAX, TEAM_TEMPLATE_NAME_MAX, TeamAction, TeamBudget, TeamBudgetCheck, TeamChoice,
+    TeamFacts, TeamMember, TeamOrigin, TeamPart, TeamPartState, TeamRole, TeamState, TeamTemplate,
+    TemplateProblem, VerdictFields, check_budget, choose_team, decide_round, fallback_part,
+    hold_text, parts_to_start, read_split, read_verdict, rounds_used_up_text, route_findings,
+    spend_percent, team_label_keywords, team_step, template_not_ready, warning_text,
+};
 pub use text::{TextError, optional_text, required_text, utf16_len, utf16_prefix};
 pub use theme::{
     BUILTIN_THEMES, CLAUDE_DIR, CLAUDE_HOOKS_FILE, CODE_FILE, ColorScheme, DEFAULT_THEME,
