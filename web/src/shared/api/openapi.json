@@ -11605,7 +11605,7 @@
             }
           },
           "409": {
-            "description": "Stale version",
+            "description": "Stale version, or `board-has-started-tickets`: tickets with a branch link stay in the repository",
             "content": {
               "application/json": {
                 "schema": {
@@ -11703,7 +11703,7 @@
             }
           },
           "409": {
-            "description": "Stale version",
+            "description": "Stale version, or `board-has-started-tickets`: tickets with a branch link stay in the repository",
             "content": {
               "application/json": {
                 "schema": {

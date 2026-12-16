@@ -18412,7 +18412,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Stale version */
+            /** @description Stale version, or `board-has-started-tickets`: tickets with a branch link stay in the repository */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18483,7 +18483,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Stale version */
+            /** @description Stale version, or `board-has-started-tickets`: tickets with a branch link stay in the repository */
             409: {
                 headers: {
                     [name: string]: unknown;
