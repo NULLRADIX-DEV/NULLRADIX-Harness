@@ -242,6 +242,31 @@ describe('palette ticket actions', () => {
     expect(screen.getByText(/Set the repository of the board of this ticket/)).toBeVisible();
   });
 
+  it('keeps no choice open after a move met a newer version, so the next one goes out', async () => {
+    const { api } = server();
+    let calls = 0;
+    api.set('POST /api/v1/tickets/ARC-0042/move', () => {
+      calls += 1;
+      return calls === 1
+        ? problem(409, 'version-conflict', 'the ticket changed')
+        : json(200, { ticket: ticket({ number: 42, status: 'planned', column: 'planned' }) });
+    });
+    renderApp('/board?ticket=ARC-0042');
+    await screen.findByRole('textbox', { name: 'Title' });
+    await open();
+    await userEvent.type(field(), 'move planned');
+    await userEvent.click(await results().findByRole('option', { name: /Move to Planned/ }));
+    expect(await screen.findByText(/This ticket changed in the meantime/)).toBeVisible();
+
+    await open();
+    await userEvent.type(field(), 'move planned');
+    await userEvent.click(await results().findByRole('option', { name: /Move to Planned/ }));
+    await waitFor(() => {
+      expect(api.requests('POST /api/v1/tickets/ARC-0042/move')).toHaveLength(2);
+    });
+    expect(screen.queryByText('Resolve the conflict first.')).toBeNull();
+  });
+
   it('offers none without an open ticket', async () => {
     server();
     renderApp('/board');

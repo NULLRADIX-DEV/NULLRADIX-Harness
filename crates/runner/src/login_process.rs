@@ -182,11 +182,18 @@ impl LocalLoginRunner {
         command
     }
 
+    /// The settings command, but a plain `claude` stays the path command or `NULLRADIX_CLAUDE`.
+    fn claude_launcher(&self, spec: &LoginSpec) -> (String, Vec<String>) {
+        match &spec.command {
+            Some(command) if command != "claude" => launcher(cfg!(windows), command),
+            _ => (self.program.clone(), self.prefix.clone()),
+        }
+    }
+
     fn build_claude(&self, spec: &LoginSpec) -> Command {
-        let mut command = ProcessTree::command(&self.program);
-        command
-            .args(&self.prefix)
-            .args(["auth", "login", "--claudeai"]);
+        let (program, prefix) = self.claude_launcher(spec);
+        let mut command = ProcessTree::command(&program);
+        command.args(&prefix).args(["auth", "login", "--claudeai"]);
         if let Some(email) = &spec.email {
             command.args(["--email", email]);
         }
@@ -244,7 +251,7 @@ impl LoginRunner for LocalLoginRunner {
                 } else if spec.kind == AccountKind::Codex {
                     codex_not_found(spec.command.as_deref().unwrap_or(&self.codex_program))
                 } else {
-                    claude_not_found(&self.program)
+                    claude_not_found(&self.claude_launcher(spec).0)
                 }
             })?;
         let (output, lines_in) = mpsc::channel::<String>(64);
@@ -419,6 +426,36 @@ mod tests {
             .unwrap();
         assert_ne!(result, Some(0));
         assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
+    fn the_claude_command_of_the_settings_replaces_the_default_program() {
+        let runner = LocalLoginRunner::with_launcher(String::from("claude"), Vec::new());
+        let own = LoginSpec {
+            command: Some(String::from("/opt/claude.exe")),
+            ..spec()
+        };
+        assert_eq!(runner.build(&own).get_program(), "/opt/claude.exe");
+        // a plain `claude` keeps the program of the path or of NULLRADIX_CLAUDE
+        let plain = LoginSpec {
+            command: Some(String::from("claude")),
+            ..spec()
+        };
+        let named = LocalLoginRunner::with_launcher(String::from("/test/fake-claude"), Vec::new());
+        assert_eq!(named.build(&plain).get_program(), "/test/fake-claude");
+        assert_eq!(named.build(&spec()).get_program(), "/test/fake-claude");
+    }
+
+    #[tokio::test]
+    async fn a_missing_settings_command_is_claude_not_found_with_its_name() {
+        let runner = LocalLoginRunner::with_launcher(String::from("claude"), Vec::new());
+        let own = LoginSpec {
+            command: Some(String::from("nullradix-no-such-claude.exe")),
+            ..spec()
+        };
+        let error = runner.start(&own).await.err().unwrap();
+        assert_eq!(error.code(), "claude-not-found");
+        assert!(error.message().contains("nullradix-no-such-claude.exe"));
     }
 
     #[tokio::test]
