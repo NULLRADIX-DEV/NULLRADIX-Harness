@@ -415,6 +415,7 @@ impl DispatchRuns {
                     run_id,
                     config_dir,
                     git_bash: config.claude.git_bash_path.as_deref(),
+                    team: None,
                 });
                 (invocation, request.prompt.clone())
             }
@@ -432,6 +433,7 @@ impl DispatchRuns {
                     cwd: &request.cwd,
                     codex_home: config_dir,
                     session_context: Some(&hint),
+                    team: None,
                     prompt: &for_agent(request.prompt.clone(), profile.agent, request.kind),
                 });
                 (call.invocation, call.stdin)

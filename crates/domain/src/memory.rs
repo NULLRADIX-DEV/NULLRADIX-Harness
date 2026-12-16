@@ -17,7 +17,7 @@ use crate::search::{
 };
 use crate::{
     Board, CODE_PATH_MAX, DEFAULT_ALLOWED_TOOLS, Id, Project, QUALIFIED_NAME_MAX, RunKind,
-    Timestamp, Version, utf16_len,
+    TeamRole, Timestamp, Version, utf16_len,
 };
 
 const MEMORY_TITLE_MAX: usize = 200;
@@ -459,6 +459,20 @@ pub fn memory_denied_tools(plugin: &str, kind: RunKind) -> Vec<String> {
             .collect(),
         RunKind::Work | RunKind::Merge => Vec::new(),
     }
+}
+
+/// Team tools of `plugin` for a member of `role`: all read and post, each answers its own way.
+#[must_use]
+pub fn team_tools(plugin: &str, role: TeamRole) -> Vec<String> {
+    let answer = match role {
+        TeamRole::Orchestrator => "team_split",
+        TeamRole::Builder => "team_report",
+        TeamRole::Reviewer => "team_review",
+    };
+    ["team_read", "team_post", answer]
+        .into_iter()
+        .map(|tool| memory_tool(plugin, tool))
+        .collect()
 }
 
 /// When an entry is in force; either end may be open.
@@ -1637,7 +1651,13 @@ mod tests {
             "mcp__plugin_nullradix-dev_memory__memory_search",
             "mcp__plugin_nullradix-dev_memory__memory_get",
         ];
-        for kind in [RunKind::Plan, RunKind::Research] {
+        for kind in [
+            RunKind::Plan,
+            RunKind::Research,
+            RunKind::Orchestrate,
+            RunKind::Review,
+            RunKind::Manage,
+        ] {
             assert_eq!(
                 memory_tools("nullradix-dev", kind, &shipped),
                 read,
@@ -1666,7 +1686,13 @@ mod tests {
             assert_eq!(memory_tools("nullradix", kind, &shuffled).len(), 4);
             assert_eq!(memory_denied_tools("nullradix", kind), Vec::<String>::new());
         }
-        for kind in [RunKind::Plan, RunKind::Research] {
+        for kind in [
+            RunKind::Plan,
+            RunKind::Research,
+            RunKind::Orchestrate,
+            RunKind::Review,
+            RunKind::Manage,
+        ] {
             assert_eq!(
                 memory_denied_tools("nullradix", kind),
                 [
@@ -1679,6 +1705,20 @@ mod tests {
             memory_tools("a b@c", RunKind::Plan, &[])[0],
             "mcp__plugin_a_b_c_memory__memory_search"
         );
+    }
+
+    #[test]
+    fn team_members_get_the_team_tools_of_their_role() {
+        assert_eq!(
+            team_tools("nullradix", TeamRole::Reviewer),
+            [
+                "mcp__plugin_nullradix_memory__team_read",
+                "mcp__plugin_nullradix_memory__team_post",
+                "mcp__plugin_nullradix_memory__team_review",
+            ]
+        );
+        assert!(team_tools("x", TeamRole::Orchestrator)[2].ends_with("__team_split"));
+        assert!(team_tools("x", TeamRole::Builder)[2].ends_with("__team_report"));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use super::values::PromptKind;
+use super::values::{PromptKind, RolePrompt};
 
 pub(super) const LINK_RULE: &str = include_str!("prompts/link_rule.txt");
 pub(super) const TOOL_RULE: &str = include_str!("prompts/tool_rule.txt");
@@ -12,6 +12,10 @@ const WORK_TEMPLATE: &str = include_str!("prompts/work.txt");
 const PLAN_TEMPLATE: &str = include_str!("prompts/plan.txt");
 const RESEARCH_TEMPLATE: &str = include_str!("prompts/research.txt");
 const MERGE_TEMPLATE: &str = include_str!("prompts/merge.txt");
+const ORCHESTRATE_TEMPLATE: &str = include_str!("prompts/orchestrate.txt");
+const MERGE_PARTS_TEMPLATE: &str = include_str!("prompts/merge_parts.txt");
+const BUILD_TEMPLATE: &str = include_str!("prompts/build.txt");
+const REVIEW_TEMPLATE: &str = include_str!("prompts/review.txt");
 
 /// The template a kind of run uses without an own one.
 #[must_use]
@@ -21,6 +25,17 @@ pub const fn default_template(kind: PromptKind) -> &'static str {
         PromptKind::Plan => PLAN_TEMPLATE,
         PromptKind::Research => RESEARCH_TEMPLATE,
         PromptKind::Merge => MERGE_TEMPLATE,
+    }
+}
+
+/// The template a role of a team run uses without an own one.
+#[must_use]
+pub const fn role_template(role: RolePrompt) -> &'static str {
+    match role {
+        RolePrompt::Orchestrate => ORCHESTRATE_TEMPLATE,
+        RolePrompt::MergeParts => MERGE_PARTS_TEMPLATE,
+        RolePrompt::Build => BUILD_TEMPLATE,
+        RolePrompt::Review => REVIEW_TEMPLATE,
     }
 }
 
@@ -104,6 +119,85 @@ const MERGE_PLACEHOLDERS: [PlaceholderInfo; 9] = [
     PROMPT_EXTRA,
 ];
 
+const PART: PlaceholderInfo = info(
+    "part",
+    "Name of the part as in its branch: a number such as 2, or 2-r2 for a fix part of round 2",
+);
+const PART_BRIEF: PlaceholderInfo = info("partBrief", "What the part has to deliver");
+const TOUCHES: PlaceholderInfo = info(
+    "touches",
+    "Paths the work touches, in a sentence; empty when none are named",
+);
+const ROUND: PlaceholderInfo = info("round", "Number of the round, from 1");
+const MAX_ROUNDS: PlaceholderInfo = info("maxRounds", "Most rounds the team may use");
+const FINDINGS: PlaceholderInfo = info(
+    "findings",
+    "Review findings to take into account, with replies; empty when there are none",
+);
+const TEAM_MESSAGES: PlaceholderInfo = info(
+    "teamMessages",
+    "The newest messages of the team channel; empty when there are none",
+);
+const CHECKS: PlaceholderInfo = info(
+    "checks",
+    "Summary of the project checks of the round; empty when none ran or failed",
+);
+
+const ORCHESTRATE_PLACEHOLDERS: [PlaceholderInfo; 5] =
+    [TICKET_ID, TITLE, BRANCH, TOUCHES, TEAM_MESSAGES];
+
+const MERGE_PARTS_PLACEHOLDERS: [PlaceholderInfo; 7] = [
+    TICKET_ID,
+    TITLE,
+    BRANCH,
+    PART,
+    PART_BRIEF,
+    TOUCHES,
+    TEAM_MESSAGES,
+];
+
+const BUILD_PLACEHOLDERS: [PlaceholderInfo; 11] = [
+    TICKET_ID,
+    TITLE,
+    BRANCH,
+    PART,
+    PART_BRIEF,
+    TOUCHES,
+    ROUND,
+    MAX_ROUNDS,
+    FINDINGS,
+    CHECKS,
+    TEAM_MESSAGES,
+];
+
+const REVIEW_PLACEHOLDERS: [PlaceholderInfo; 11] = [
+    TICKET_ID,
+    TITLE,
+    BRANCH,
+    ROUND,
+    MAX_ROUNDS,
+    info("focus", "What this reviewer looks at"),
+    info("diffBase", "Commit the diff of the review starts from"),
+    CHECKS,
+    info(
+        "outcomes",
+        "What the builders of the round reported; empty when nothing was reported",
+    ),
+    FINDINGS,
+    TEAM_MESSAGES,
+];
+
+/// The placeholders a role of a team knows, in the order the editor lists them.
+#[must_use]
+pub fn role_placeholders(role: RolePrompt) -> &'static [PlaceholderInfo] {
+    match role {
+        RolePrompt::Orchestrate => &ORCHESTRATE_PLACEHOLDERS,
+        RolePrompt::MergeParts => &MERGE_PARTS_PLACEHOLDERS,
+        RolePrompt::Build => &BUILD_PLACEHOLDERS,
+        RolePrompt::Review => &REVIEW_PLACEHOLDERS,
+    }
+}
+
 /// The placeholders a kind of run knows, in the order the editor lists them.
 #[must_use]
 pub fn placeholders(kind: PromptKind) -> &'static [PlaceholderInfo] {
@@ -119,7 +213,9 @@ pub fn placeholders(kind: PromptKind) -> &'static [PlaceholderInfo] {
 mod tests {
     use strum::IntoEnumIterator;
 
-    use super::super::prompt_check::{missing_parts, unknown_placeholders};
+    use super::super::prompt_check::{
+        missing_parts, missing_role_parts, unknown_placeholders, unknown_role_placeholders,
+    };
     use super::super::prompt_template::placeholder_names;
     use super::*;
 
@@ -161,6 +257,52 @@ mod tests {
                     placeholder.name
                 );
             }
+        }
+    }
+
+    #[test]
+    fn role_defaults_are_ascii_known_and_complete() {
+        for role in RolePrompt::iter() {
+            let text = role_template(role);
+            assert!(text.is_ascii() && !text.contains('\r'), "{role:?}");
+            assert_eq!(unknown_role_placeholders(role, text), Vec::<String>::new());
+            assert!(missing_role_parts(role, text).is_empty(), "{role:?}");
+            let used = placeholder_names(text);
+            for placeholder in role_placeholders(role) {
+                assert!(
+                    used.iter().any(|name| name == placeholder.name),
+                    "{role:?} {}",
+                    placeholder.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_roles_know_the_variables_of_the_design() {
+        let wanted = [
+            "ticketId",
+            "title",
+            "branch",
+            "part",
+            "partBrief",
+            "touches",
+            "round",
+            "maxRounds",
+            "findings",
+            "teamMessages",
+            "focus",
+            "diffBase",
+            "checks",
+            "outcomes",
+        ];
+        for name in wanted {
+            let known = RolePrompt::iter().any(|role| {
+                role_placeholders(role)
+                    .iter()
+                    .any(|placeholder| placeholder.name == name)
+            });
+            assert!(known, "{name}");
         }
     }
 

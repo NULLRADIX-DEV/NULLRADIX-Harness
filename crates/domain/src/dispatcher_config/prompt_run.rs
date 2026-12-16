@@ -1,9 +1,11 @@
 use super::config::DispatcherConfig;
+use super::prompt_check::unknown_role_placeholders;
 use super::prompt_defaults::{
     ACCEPTANCE_RULE, LINK_RULE, OUTCOMES, OUTCOMES_AUTOPILOT, TOOL_RULE, default_template,
+    role_placeholders, role_template,
 };
 use super::prompt_template::{PromptValues, UnknownPlaceholders, render_template};
-use super::values::PromptKind;
+use super::values::{PromptKind, RolePrompt};
 
 /// A decided question of the ticket the next run must know.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -256,6 +258,27 @@ pub fn render_prompt(
     render_template(default_template(run.kind()), &all)
 }
 
+/// Renders the instruction of a team role; a placeholder the role lacks refuses the template.
+pub fn render_role_prompt(
+    role: RolePrompt,
+    template: Option<&str>,
+    given: &PromptValues,
+) -> Result<String, UnknownPlaceholders> {
+    let template = template.unwrap_or_else(|| role_template(role));
+    let unknown = unknown_role_placeholders(role, template);
+    if !unknown.is_empty() {
+        return Err(UnknownPlaceholders(unknown));
+    }
+    let all: PromptValues = role_placeholders(role)
+        .iter()
+        .map(|known| {
+            let value = given.get(known.name).cloned().unwrap_or_default();
+            (known.name.to_owned(), value)
+        })
+        .collect();
+    render_template(template, &all)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -441,6 +464,56 @@ mod tests {
         for run in runs {
             let text = render_prompt(&run, &config, None).unwrap();
             assert!(!text.contains("{{"), "{:?}", run.kind());
+        }
+    }
+
+    fn role_values(pairs: &[(&str, &str)]) -> PromptValues {
+        values(pairs)
+    }
+
+    #[test]
+    fn a_role_prompt_fills_its_variables_and_drops_empty_blocks() {
+        let given = role_values(&[
+            ("ticketId", "ARC-9"),
+            ("title", "Discounts"),
+            ("branch", "ticket/ARC-0009-discounts"),
+            ("round", "2"),
+            ("maxRounds", "3"),
+            ("focus", "Look for logic errors."),
+            ("diffBase", "abc123"),
+            ("findings", "- must: src/price.ts:3 wrong rounding"),
+        ]);
+        let text = render_role_prompt(RolePrompt::Review, None, &given).unwrap();
+        assert!(
+            text.contains("ticket ARC-9 (\"Discounts\"), round 2 of 3"),
+            "{text}"
+        );
+        assert!(text.contains("git diff abc123..HEAD"), "{text}");
+        assert!(
+            text.contains("- must: src/price.ts:3 wrong rounding"),
+            "{text}"
+        );
+        assert!(text.contains("team_review"), "{text}");
+        assert!(!text.contains("{{"), "{text}");
+        // checks, outcomes and messages are empty and leave no blank line behind
+        assert!(!text.contains("\n\n\n"), "{text}");
+    }
+
+    #[test]
+    fn a_role_prompt_refuses_an_unknown_variable_in_the_template() {
+        let given = role_values(&[("ticketId", "ARC-9"), ("nope", "x")]);
+        let own = "Review {{ticketId}} with {{nope}} and {{agent}}";
+        let error = render_role_prompt(RolePrompt::Review, Some(own), &given).unwrap_err();
+        assert_eq!(error.0, ["nope", "agent"]);
+        let fine = render_role_prompt(RolePrompt::Review, Some("Check {{ticketId}}"), &given);
+        assert_eq!(fine.as_deref(), Ok("Check ARC-9"));
+    }
+
+    #[test]
+    fn every_role_default_renders_with_no_values_at_all() {
+        for role in RolePrompt::ALL {
+            let text = render_role_prompt(role, None, &PromptValues::new()).unwrap();
+            assert!(!text.contains("{{"), "{role:?}");
         }
     }
 }

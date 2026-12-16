@@ -1,6 +1,6 @@
-use super::prompt_defaults::placeholders;
+use super::prompt_defaults::{placeholders, role_placeholders};
 use super::prompt_template::placeholder_names;
-use super::values::PromptKind;
+use super::values::{PromptKind, RolePrompt};
 
 /// A part every template of a kind must keep; the dispatcher and the agent rely on it.
 #[derive(Debug, Clone, Copy)]
@@ -204,6 +204,46 @@ const MERGE: [RequiredPart; 5] = [
     },
 ];
 
+const ORCHESTRATE: [RequiredPart; 2] = [
+    placeholder_part!("ticketId"),
+    RequiredPart {
+        id: "team-split",
+        label: "Answer: the tool team_split",
+        holds: |template| has_text(template, "team_split"),
+    },
+];
+
+const MERGE_PARTS: [RequiredPart; 4] = [
+    placeholder_part!("ticketId"),
+    placeholder_part!("branch"),
+    placeholder_part!("part"),
+    RequiredPart {
+        id: "merge-abort",
+        label: "Retreat: git merge --abort",
+        holds: |template| has_command(template, &["git", "merge", "--abort"]),
+    },
+];
+
+const BUILD: [RequiredPart; 3] = [
+    placeholder_part!("ticketId"),
+    placeholder_part!("part"),
+    RequiredPart {
+        id: "team-report",
+        label: "Outcome: the tool team_report",
+        holds: |template| has_text(template, "team_report"),
+    },
+];
+
+const REVIEW: [RequiredPart; 3] = [
+    placeholder_part!("ticketId"),
+    placeholder_part!("diffBase"),
+    RequiredPart {
+        id: "team-review",
+        label: "Answer: the tool team_review",
+        holds: |template| has_text(template, "team_review"),
+    },
+];
+
 /// Every part a template of this kind must keep.
 #[must_use]
 pub fn required_parts(kind: PromptKind) -> &'static [RequiredPart] {
@@ -212,6 +252,17 @@ pub fn required_parts(kind: PromptKind) -> &'static [RequiredPart] {
         PromptKind::Plan => &PLAN,
         PromptKind::Research => &RESEARCH,
         PromptKind::Merge => &MERGE,
+    }
+}
+
+/// Every part a template of this role must keep.
+#[must_use]
+pub fn required_role_parts(role: RolePrompt) -> &'static [RequiredPart] {
+    match role {
+        RolePrompt::Orchestrate => &ORCHESTRATE,
+        RolePrompt::MergeParts => &MERGE_PARTS,
+        RolePrompt::Build => &BUILD,
+        RolePrompt::Review => &REVIEW,
     }
 }
 
@@ -228,6 +279,25 @@ pub fn missing_parts(kind: PromptKind, template: &str) -> Vec<&'static RequiredP
 #[must_use]
 pub fn unknown_placeholders(kind: PromptKind, template: &str) -> Vec<String> {
     let known = placeholders(kind);
+    placeholder_names(template)
+        .into_iter()
+        .filter(|name| !known.iter().any(|placeholder| placeholder.name == name))
+        .collect()
+}
+
+/// The required parts a template of a team role lacks.
+#[must_use]
+pub fn missing_role_parts(role: RolePrompt, template: &str) -> Vec<&'static RequiredPart> {
+    required_role_parts(role)
+        .iter()
+        .filter(|part| !(part.holds)(template))
+        .collect()
+}
+
+/// Placeholders the template uses, unknown to the role.
+#[must_use]
+pub fn unknown_role_placeholders(role: RolePrompt, template: &str) -> Vec<String> {
+    let known = role_placeholders(role);
     placeholder_names(template)
         .into_iter()
         .filter(|name| !known.iter().any(|placeholder| placeholder.name == name))
@@ -421,6 +491,43 @@ mod tests {
         assert_eq!(
             unknown_placeholders(PromptKind::Work, "{{answers}} {{feedback}}"),
             Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn role_templates_miss_what_is_removed_and_refuse_unknown_variables() {
+        let sample = |role: RolePrompt| match role {
+            RolePrompt::Orchestrate => "{{ticketId}} split with team_split",
+            RolePrompt::MergeParts => "{{ticketId}} {{branch}} {{part}} git merge --abort",
+            RolePrompt::Build => "{{ticketId}} {{part}} end with team_report",
+            RolePrompt::Review => "{{ticketId}} {{diffBase}} answer with team_review",
+        };
+        for role in RolePrompt::iter() {
+            let template = sample(role);
+            assert!(missing_role_parts(role, template).is_empty(), "{role:?}");
+            assert_eq!(
+                missing_role_parts(role, "").len(),
+                required_role_parts(role).len(),
+                "{role:?}"
+            );
+            assert_eq!(
+                unknown_role_placeholders(role, template),
+                Vec::<String>::new()
+            );
+            let broken = format!("{template} {{{{agent}}}} {{{{nope}}}}");
+            assert_eq!(unknown_role_placeholders(role, &broken), ["agent", "nope"]);
+        }
+        // a variable of another role is unknown here
+        assert_eq!(
+            unknown_role_placeholders(RolePrompt::Orchestrate, "{{diffBase}} {{focus}}"),
+            ["diffBase", "focus"]
+        );
+        assert_eq!(
+            missing_role_parts(RolePrompt::Review, "{{ticketId}} {{diffBase}}")
+                .iter()
+                .map(|part| part.id)
+                .collect::<Vec<_>>(),
+            ["team-review"]
         );
     }
 }

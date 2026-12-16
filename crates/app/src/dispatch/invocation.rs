@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use nullradix_domain::{
-    AgentKind, ClaudeSettings, DispatcherConfig, Profile, RunAgent, RunKind, memory_denied_tools,
-    memory_tools,
+    AgentKind, ClaudeSettings, DispatcherConfig, Profile, RunAgent, RunKind, TeamRole,
+    memory_denied_tools, memory_tools, team_tools,
 };
 
 use crate::hooks::{SESSION_VAR, TICKET_VAR};
@@ -57,6 +57,41 @@ pub const RESEARCH_DENIED_TOOLS: [&str; 22] = [
     "Bash(nullradix question answer:*)",
     "Bash(nullradix question discard:*)",
     "Bash(nullradix question reopen:*)",
+];
+
+/// The tools of an orchestrator or reviewer run, besides the one that carries its answer.
+pub const TEAM_READ_TOOLS: [&str; 8] = [
+    "Read",
+    "Glob",
+    "Grep",
+    "Bash(nullradix ticket show:*)",
+    "Bash(nullradix ticket list:*)",
+    "Bash(git log:*)",
+    "Bash(git show:*)",
+    "Bash(git diff:*)",
+];
+
+/// What every member of a team may run to read and write the channel.
+pub const TEAM_CHANNEL_TOOLS: [&str; 2] =
+    ["Bash(nullradix team show:*)", "Bash(nullradix team say:*)"];
+
+/// The command that carries the answer of an orchestrator run.
+pub const TEAM_SPLIT_TOOL: &str = "Bash(nullradix team split:*)";
+/// The command that carries the answer of a reviewer run.
+pub const TEAM_REVIEW_TOOL: &str = "Bash(nullradix team review:*)";
+/// The command that carries the answer of a builder run.
+pub const TEAM_REPORT_TOOL: &str = "Bash(nullradix team report:*)";
+
+/// Denied to orchestrator and reviewer runs on top of the plan denials: no file or ticket writes.
+pub const TEAM_READ_DENIED_TOOLS: [&str; 8] = [
+    "Edit",
+    "Write",
+    "Bash(nullradix ticket comment:*)",
+    "Bash(nullradix plan import:*)",
+    "Bash(nullradix question add:*)",
+    "Bash(nullradix research submit:*)",
+    "Bash(nullradix note add:*)",
+    "Bash(nullradix note seen:*)",
 ];
 
 /// Denied in work and merge runs: what changes the machine, the app or a decision of the person.
@@ -152,6 +187,19 @@ pub const DRAFT_TIMEOUT: Duration = Duration::from_mins(5);
 const BASH_DEFAULT_TIMEOUT_MS: &str = "900000";
 const BASH_MAX_TIMEOUT_MS: &str = "1800000";
 
+/// Environment variable naming the role of a team member run.
+pub const TEAM_ROLE_VAR: &str = "NULLRADIX_TEAM_ROLE";
+/// Environment variable naming the part a builder works on.
+pub const TEAM_PART_VAR: &str = "NULLRADIX_TEAM_PART";
+
+/// The seat of a team member run; it sets the team variables of the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TeamSeat<'a> {
+    pub role: TeamRole,
+    /// The part as its branch names it, such as `2` or `2-r2`; none for other roles.
+    pub part: Option<&'a str>,
+}
+
 /// Everything one run's call depends on.
 #[derive(Debug, Clone, Copy)]
 pub struct InvocationInput<'a> {
@@ -169,6 +217,8 @@ pub struct InvocationInput<'a> {
     pub config_dir: Option<&'a str>,
     /// Git Bash on Windows; the runner looks it up when none is configured.
     pub git_bash: Option<&'a str>,
+    /// Set for a member run of a team.
+    pub team: Option<TeamSeat<'a>>,
 }
 
 /// Everything the call of a draft run depends on.
@@ -254,24 +304,48 @@ fn strings(tools: &[&str]) -> Vec<String> {
 fn denied_tools(input: &InvocationInput<'_>) -> Vec<String> {
     let mut denied = match input.kind {
         RunKind::Work | RunKind::Merge => strings(&WORK_DENIED_TOOLS),
-        RunKind::Research | RunKind::Orchestrate | RunKind::Review | RunKind::Manage => {
-            strings(&RESEARCH_DENIED_TOOLS)
-        }
+        RunKind::Research | RunKind::Manage => strings(&RESEARCH_DENIED_TOOLS),
         RunKind::Plan => {
             let mut denied = strings(&RESEARCH_DENIED_TOOLS);
             denied.extend(strings(&PLANNING_ONLY_DENIED_TOOLS));
             denied
         }
+        RunKind::Orchestrate | RunKind::Review => team_read_denied(input.kind),
     };
     denied.extend(memory_denied_tools(input.memory_plugin, input.kind));
     denied
 }
 
+/// What an orchestrator or reviewer never does: write files or tickets, or answer as another role.
+fn team_read_denied(kind: RunKind) -> Vec<String> {
+    let mut denied = strings(&RESEARCH_DENIED_TOOLS);
+    denied.extend(strings(&PLANNING_ONLY_DENIED_TOOLS));
+    denied.extend(strings(&TEAM_READ_DENIED_TOOLS));
+    let others = if kind == RunKind::Orchestrate {
+        [TEAM_REVIEW_TOOL, TEAM_REPORT_TOOL]
+    } else {
+        [TEAM_SPLIT_TOOL, TEAM_REPORT_TOOL]
+    };
+    denied.extend(strings(&others));
+    denied
+}
+
+/// The tools of an orchestrator or reviewer run: the reading ones and its answer.
+fn team_read_allowed(kind: RunKind) -> Vec<String> {
+    let mut tools = strings(&TEAM_READ_TOOLS);
+    let answer = if kind == RunKind::Orchestrate {
+        TEAM_SPLIT_TOOL
+    } else {
+        TEAM_REVIEW_TOOL
+    };
+    tools.push(answer.to_owned());
+    tools
+}
+
 fn allowed_tools(input: &InvocationInput<'_>) -> Vec<String> {
     let mut tools = match input.kind {
-        RunKind::Research | RunKind::Orchestrate | RunKind::Review | RunKind::Manage => {
-            strings(&RESEARCH_TOOLS)
-        }
+        RunKind::Research | RunKind::Manage => strings(&RESEARCH_TOOLS),
+        RunKind::Orchestrate | RunKind::Review => team_read_allowed(input.kind),
         RunKind::Plan => strings(&PLANNING_TOOLS),
         RunKind::Work => input.claude.allowed_tools.clone(),
         RunKind::Merge => {
@@ -281,10 +355,29 @@ fn allowed_tools(input: &InvocationInput<'_>) -> Vec<String> {
         }
     };
     let memory = memory_tools(input.memory_plugin, input.kind, &input.claude.allowed_tools);
-    for tool in input.extra_tools.iter().chain(&memory) {
+    let team = member_tools(input);
+    for tool in input.extra_tools.iter().chain(&memory).chain(&team) {
         if !tools.contains(tool) {
             tools.push(tool.clone());
         }
+    }
+    tools
+}
+
+/// The team tools a member run takes besides its kind's own: the MCP tools of its role.
+fn member_tools(input: &InvocationInput<'_>) -> Vec<String> {
+    let by_kind = match input.kind {
+        RunKind::Orchestrate => Some(TeamRole::Orchestrator),
+        RunKind::Review => Some(TeamRole::Reviewer),
+        _ => None,
+    };
+    let Some(role) = input.team.map(|seat| seat.role).or(by_kind) else {
+        return Vec::new();
+    };
+    let mut tools = team_tools(input.memory_plugin, role);
+    tools.extend(strings(&TEAM_CHANNEL_TOOLS));
+    if role == TeamRole::Builder {
+        tools.push(TEAM_REPORT_TOOL.to_owned());
     }
     tools
 }
@@ -344,9 +437,27 @@ fn args(input: &InvocationInput<'_>) -> Vec<String> {
 struct EnvInput<'a> {
     claude: &'a ClaudeSettings,
     ticket_key: Option<&'a str>,
+    team: Option<TeamSeat<'a>>,
     run_id: &'a str,
     config_dir: Option<&'a str>,
     git_bash: Option<&'a str>,
+}
+
+/// The team variables of a member run; a run of no team has none, whatever the daemon has.
+pub(super) fn set_team_env(env: &mut RunEnv, team: Option<TeamSeat<'_>>) {
+    if let Some(seat) = team {
+        env.set
+            .insert(TEAM_ROLE_VAR.to_owned(), seat.role.as_str().to_owned());
+        match seat.part {
+            Some(part) => {
+                env.set.insert(TEAM_PART_VAR.to_owned(), part.to_owned());
+            }
+            None => env.remove.push(TEAM_PART_VAR.to_owned()),
+        }
+    } else {
+        env.remove.push(TEAM_ROLE_VAR.to_owned());
+        env.remove.push(TEAM_PART_VAR.to_owned());
+    }
 }
 
 fn run_env(input: &EnvInput<'_>) -> RunEnv {
@@ -373,6 +484,7 @@ fn run_env(input: &EnvInput<'_>) -> RunEnv {
     }
     env.set
         .insert(String::from("NULLRADIX_RUN"), input.run_id.to_owned());
+    set_team_env(&mut env, input.team);
     env.defaults.insert(
         String::from("BASH_DEFAULT_TIMEOUT_MS"),
         BASH_DEFAULT_TIMEOUT_MS.to_owned(),
@@ -397,6 +509,7 @@ fn env(input: &InvocationInput<'_>) -> RunEnv {
     run_env(&EnvInput {
         claude: input.claude,
         ticket_key: input.ticket_key.filter(|_| input.kind != RunKind::Research),
+        team: input.team,
         run_id: input.run_id,
         config_dir: input.config_dir,
         git_bash: input.git_bash,
@@ -436,6 +549,7 @@ pub fn draft(input: &DraftInvocationInput<'_>) -> Invocation {
         env: run_env(&EnvInput {
             claude: input.claude,
             ticket_key: None,
+            team: None,
             run_id: input.run_id,
             config_dir: input.config_dir,
             git_bash: input.git_bash,
@@ -468,6 +582,7 @@ mod tests {
             run_id: "run-1",
             config_dir,
             git_bash,
+            team: None,
         }
     }
 
@@ -490,6 +605,7 @@ mod tests {
             run_id: "run-1",
             config_dir: None,
             git_bash: None,
+            team: None,
         })
     }
 
@@ -1038,5 +1154,194 @@ mod tests {
         })
         .env;
         assert_eq!(draft, work);
+    }
+
+    fn team_call(
+        kind: RunKind,
+        config: &DispatcherConfig,
+        team: Option<TeamSeat<'_>>,
+    ) -> Invocation {
+        let profile = config.profile("medium").unwrap();
+        build(&InvocationInput {
+            kind,
+            claude: &config.claude,
+            profile,
+            extra_tools: &[],
+            memory_plugin: "nullradix",
+            ticket_key: Some("ARC-0001"),
+            run_id: "run-1",
+            config_dir: None,
+            git_bash: None,
+            team,
+        })
+    }
+
+    fn seat(role: TeamRole, part: Option<&str>) -> TeamSeat<'_> {
+        TeamSeat { role, part }
+    }
+
+    /// The tools after `option`, up to the next option.
+    fn listed<'a>(call: &'a Invocation, option: &str) -> &'a [String] {
+        let start = position(&call.args, option) + 1;
+        let end = call.args[start..]
+            .iter()
+            .position(|arg| arg.starts_with("--"))
+            .map_or(call.args.len(), |at| start + at);
+        &call.args[start..end]
+    }
+
+    fn mcp(tool: &str) -> String {
+        format!("mcp__plugin_nullradix_memory__{tool}")
+    }
+
+    #[test]
+    fn review_and_orchestrate_runs_get_no_edit_and_no_write() {
+        let defaults = DispatcherConfig::default();
+        for (kind, role, answer, other) in [
+            (
+                RunKind::Orchestrate,
+                TeamRole::Orchestrator,
+                TEAM_SPLIT_TOOL,
+                TEAM_REVIEW_TOOL,
+            ),
+            (
+                RunKind::Review,
+                TeamRole::Reviewer,
+                TEAM_REVIEW_TOOL,
+                TEAM_SPLIT_TOOL,
+            ),
+        ] {
+            // the user's own list allows everything; the denials still hold
+            let mut loose = defaults.clone();
+            loose.claude.allowed_tools = vec![String::from("Edit"), String::from("Write")];
+            let call = team_call(kind, &loose, Some(seat(role, None)));
+            let allowed = listed(&call, "--allowedTools");
+            let denied = listed(&call, "--disallowedTools");
+            for tool in [
+                "Edit",
+                "Write",
+                "MultiEdit",
+                "NotebookEdit",
+                "Write(./research.json)",
+                "Edit(./research.json)",
+                "Bash(nullradix research submit:*)",
+            ] {
+                assert!(!allowed.contains(&tool.to_owned()), "{kind:?} {tool}");
+            }
+            for tool in ["Edit", "Write", "MultiEdit", "Bash(git commit:*)"] {
+                assert!(denied.contains(&tool.to_owned()), "{kind:?} {tool}");
+            }
+            for tool in ["Read", "Grep", "Bash(git diff:*)", answer] {
+                assert!(allowed.contains(&tool.to_owned()), "{kind:?} {tool}");
+            }
+            assert!(allowed.contains(&mcp("team_read")), "{kind:?}");
+            // another role's answer is denied, and so are ticket and memory writes
+            for tool in [other, TEAM_REPORT_TOOL, "Bash(nullradix ticket set:*)"] {
+                assert!(denied.contains(&tool.to_owned()), "{kind:?} {tool}");
+            }
+            for tool in [
+                "Bash(nullradix ticket done:*)",
+                "Bash(nullradix ticket comment:*)",
+            ] {
+                assert!(denied.contains(&tool.to_owned()), "{kind:?} {tool}");
+            }
+            for tool in ["memory_propose", "memory_journal_append"] {
+                assert!(denied.contains(&mcp(tool)), "{kind:?} {tool}");
+                assert!(!allowed.contains(&mcp(tool)), "{kind:?} {tool}");
+            }
+            assert_eq!(
+                call.args[position(&call.args, "--permission-mode") + 1],
+                RESTRICTED_PERMISSION_MODE
+            );
+        }
+    }
+
+    #[test]
+    fn builders_keep_the_full_tools_of_a_work_run() {
+        let config = DispatcherConfig::default();
+        let plain = team_call(RunKind::Work, &config, None);
+        let builder = team_call(
+            RunKind::Work,
+            &config,
+            Some(seat(TeamRole::Builder, Some("2"))),
+        );
+        let denied = listed(&builder, "--disallowedTools");
+        assert_eq!(denied, WORK_DENIED_TOOLS);
+        assert!(!denied.contains(&String::from("Edit")));
+        assert!(!denied.contains(&String::from("Write")));
+        let allowed = listed(&builder, "--allowedTools");
+        for tool in ["Edit", "Write", &mcp("memory_propose")] {
+            assert!(allowed.contains(&tool.to_owned()), "{tool}");
+        }
+        // what the plain work run has, and the team tools of a builder on top
+        for tool in listed(&plain, "--allowedTools") {
+            assert!(allowed.contains(tool), "{tool}");
+        }
+        for tool in [
+            mcp("team_report"),
+            mcp("team_post"),
+            TEAM_REPORT_TOOL.to_owned(),
+        ] {
+            assert!(allowed.contains(&tool), "{tool}");
+        }
+        assert!(!allowed.contains(&mcp("team_split")));
+        assert!(!allowed.contains(&mcp("team_review")));
+        assert_eq!(
+            builder.args[position(&builder.args, "--permission-mode") + 1],
+            "acceptEdits"
+        );
+    }
+
+    #[test]
+    fn a_conflict_merge_of_the_orchestrator_stays_a_merge_run_with_the_channel() {
+        let config = DispatcherConfig::default();
+        let plain = team_call(RunKind::Merge, &config, None);
+        let merge = team_call(
+            RunKind::Merge,
+            &config,
+            Some(seat(TeamRole::Orchestrator, Some("2"))),
+        );
+        assert_eq!(listed(&merge, "--disallowedTools"), WORK_DENIED_TOOLS);
+        let allowed = listed(&merge, "--allowedTools");
+        for tool in listed(&plain, "--allowedTools") {
+            assert!(allowed.contains(tool), "{tool}");
+        }
+        assert!(allowed.contains(&String::from("Edit")));
+        assert!(allowed.contains(&String::from("Bash(git merge:*)")));
+        assert!(allowed.contains(&mcp("team_post")));
+    }
+
+    #[test]
+    fn member_runs_carry_the_team_environment() {
+        let config = DispatcherConfig::default();
+        let cases = [
+            (
+                RunKind::Orchestrate,
+                TeamRole::Orchestrator,
+                None,
+                "orchestrator",
+            ),
+            (RunKind::Review, TeamRole::Reviewer, None, "reviewer"),
+            (RunKind::Work, TeamRole::Builder, Some("3-r2"), "builder"),
+        ];
+        for (kind, role, part, name) in cases {
+            let env = team_call(kind, &config, Some(seat(role, part))).env;
+            assert_eq!(
+                env.set.get("NULLRADIX_TEAM_ROLE").map(String::as_str),
+                Some(name)
+            );
+            assert_eq!(env.set.get("NULLRADIX_TEAM_PART").map(String::as_str), part);
+            assert_eq!(
+                part.is_none(),
+                env.remove.contains(&String::from("NULLRADIX_TEAM_PART"))
+            );
+            assert!(!env.remove.contains(&String::from("NULLRADIX_TEAM_ROLE")));
+        }
+        // a run of no team never inherits the variables of the daemon
+        let env = team_call(RunKind::Work, &config, None).env;
+        assert!(!env.set.contains_key("NULLRADIX_TEAM_ROLE"));
+        assert!(!env.set.contains_key("NULLRADIX_TEAM_PART"));
+        assert!(env.remove.contains(&String::from("NULLRADIX_TEAM_ROLE")));
+        assert!(env.remove.contains(&String::from("NULLRADIX_TEAM_PART")));
     }
 }
