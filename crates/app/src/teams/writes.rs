@@ -3,6 +3,7 @@
 use nullradix_domain::{Id, MemberStep, Team, TeamOrigin, TeamRole, Ticket, Timestamp, Version};
 use uuid::Uuid;
 
+use super::records::TeamRecord;
 use crate::{AppError, Change};
 
 /// A team that starts in round 1 with its split.
@@ -28,8 +29,27 @@ pub enum TeamInsertError {
     ActiveTeam(Id<Team>),
     #[error("the ticket does not exist")]
     TicketMissing,
+    /// The team moved on after it was read, so the write made at its version is refused.
+    #[error("the team changed meanwhile")]
+    Stale(Id<Team>),
     #[error(transparent)]
     Store(#[from] AppError),
+}
+
+impl From<TeamInsertError> for AppError {
+    fn from(error: TeamInsertError) -> Self {
+        match error {
+            TeamInsertError::ActiveTeam(team) => AppError::conflict(
+                "team-active",
+                format!("the ticket has an active team ({team}) already"),
+            ),
+            TeamInsertError::TicketMissing => {
+                AppError::not_found("ticket-not-found", "the ticket does not exist")
+            }
+            TeamInsertError::Stale(team) => AppError::version_conflict("team", team),
+            TeamInsertError::Store(error) => error,
+        }
+    }
 }
 
 /// A member run to record with its run row.
@@ -65,6 +85,8 @@ pub struct Recorded<T> {
 pub struct MemberStarted {
     pub run: Change,
     pub team: Option<Change>,
+    /// The team as the write left it, at its new version.
+    pub team_record: Option<TeamRecord>,
 }
 
 /// Where a run sits in its team; the run and its member row are written together.
@@ -75,4 +97,6 @@ pub struct Seating {
     pub part: Option<String>,
     /// The team version the write is made at; a newer team refuses it.
     pub expected: Option<Version>,
+    /// A team the same write inserts first, for the run that starts it.
+    pub new_team: Option<NewTeam>,
 }

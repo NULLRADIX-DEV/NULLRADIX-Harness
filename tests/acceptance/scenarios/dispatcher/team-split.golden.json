@@ -362,7 +362,7 @@
         "state": "building",
         "ticketKey": "ARC-0001",
         "updatedAt": "<TIME>",
-        "version": 3
+        "version": 2
       },
       "status": 200
     }

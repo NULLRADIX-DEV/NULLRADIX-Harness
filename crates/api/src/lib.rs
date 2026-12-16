@@ -1936,6 +1936,8 @@ pub(crate) mod tests {
                     signal.clone(),
                 )),
                 team_templates: Arc::new(nullradix_app::teams::CodeTemplates),
+                // T9 turns automatic team starts on
+                team_policy: nullradix_app::teams::TeamStartPolicy::default(),
             },
         );
         let pauses = assembled.pauses.clone();

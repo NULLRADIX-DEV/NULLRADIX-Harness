@@ -4,21 +4,22 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use nullradix_domain::{
-    Id, MemberStep, ProfileChoice, Run, RunKind, RunTrigger, Team, TeamMember, TeamOrigin,
-    TeamRole, TeamState, TeamTemplate, TicketKey, TicketRecord, choose_profile, label_overrides,
-    run_agent,
+    Id, LabelOverrides, MemberStep, ProfileChoice, Run, RunAgent, RunKind, RunTrigger, Team,
+    TeamMember, TeamOrigin, TeamRole, TeamState, TeamTemplate, TicketKey, TicketRecord, Timestamp,
+    Version, choose_profile, label_overrides, run_agent,
 };
 
 use super::channel::TeamChannel;
 use super::records::TeamRecord;
 use super::repository::TeamRepository;
 use super::snapshot::{template_json, template_of};
-use super::writes::{NewMember, NewTeam, Seating, TeamInsertError};
-use crate::dispatch::accounts::{AccountPick, AccountPicker, AccountRequest, PickMode};
+use super::writes::{NewMember, NewTeam, Seating};
+use crate::dispatch::accounts::{AccountPick, AccountPicker, AccountRequest, Chosen, PickMode};
 use crate::dispatch::merge_git::MergeGit;
 use crate::dispatch::runs::{DispatchRuns, StartDispatchRun};
 use crate::dispatcher_config::DispatcherConfigService;
 use crate::dispatcher_prompts::DispatcherPromptService;
+use crate::runs::RunService;
 use crate::tickets::TicketService;
 use crate::{AppError, ChangeSignal, Clock, IdGenerator};
 
@@ -31,6 +32,19 @@ pub struct TeamRequest {
     pub trigger: RunTrigger,
     /// Main checkout of the repository, where the ticket branch is read.
     pub root: String,
+    /// The account and profile the caller settled on; the team picks its own when none.
+    pub account: Option<TeamAccount>,
+}
+
+/// An account and profile confirmed for the orchestrator before the team starts.
+#[derive(Debug, Clone)]
+pub struct TeamAccount {
+    pub chosen: Chosen,
+    pub choice: ProfileChoice,
+    pub resolved: RunAgent,
+    pub overrides: LabelOverrides,
+    /// The profile the run replaced when every account of its agent was out.
+    pub fallback_from: Option<String>,
 }
 
 /// How starting a team ended.
@@ -52,6 +66,7 @@ pub struct TeamParts {
     pub config: Arc<DispatcherConfigService>,
     pub accounts: Arc<AccountPicker>,
     pub dispatch: Arc<DispatchRuns>,
+    pub runs: Arc<RunService>,
     pub prompts: Arc<DispatcherPromptService>,
     pub git: Arc<dyn MergeGit>,
     pub clock: Arc<dyn Clock>,
@@ -85,19 +100,6 @@ fn member_choice(
     choice
 }
 
-fn start_refused(error: TeamInsertError) -> AppError {
-    match error {
-        TeamInsertError::ActiveTeam(team) => AppError::conflict(
-            "team-active",
-            format!("the ticket has an active team ({team}) already"),
-        ),
-        TeamInsertError::TicketMissing => {
-            AppError::not_found("ticket-not-found", "the ticket does not exist")
-        }
-        TeamInsertError::Store(error) => error,
-    }
-}
-
 impl TeamService {
     #[must_use]
     pub fn new(parts: TeamParts) -> Self {
@@ -116,13 +118,15 @@ impl TeamService {
         let branch = record.branch.clone().ok_or_else(unplaced)?;
         let config = self.parts.config.get().await?.config;
         let orchestrator = request.template.members_of(TeamRole::Orchestrator);
-        let seat = Seat::of(&config, record, orchestrator.first().copied());
-        let Some(chosen) = self.pick(&config, record, &seat).await? else {
-            let reason = self.waiting_reason(&config, record, &seat).await;
-            return Ok(TeamStarted::WaitsForAccount(reason));
+        let member = orchestrator.first().copied();
+        let (seat, chosen) = match &request.account {
+            Some(given) => (Seat::given(given), given.chosen.clone()),
+            None => match self.pick(&config, record, member).await? {
+                Ok(picked) => picked,
+                Err(reason) => return Ok(TeamStarted::WaitsForAccount(reason)),
+            },
         };
         let tip = self.parts.git.branch_tip(&request.root, &branch).await?;
-        let now = self.parts.clock.now();
         let new = NewTeam {
             id: self.parts.ids.next::<Team>(),
             ticket: record.id,
@@ -133,26 +137,12 @@ impl TeamService {
             base_commit: tip,
             budget_cents: request.template.budget_cents,
             budget_tokens: request.template.budget_tokens,
-            at: now,
+            at: self.parts.clock.now(),
         };
-        let inserted = self
-            .parts
-            .teams
-            .insert_team(&new)
-            .await
-            .map_err(start_refused)?;
-        if let Some(change) = &inserted.change {
-            self.parts.signal.notify(change);
-        }
-        let team = inserted.value;
-        let note = format!(
-            "Team {} started on {text}; the orchestrator splits the ticket.",
-            request.template.name
-        );
-        self.parts.channel.status(&team, &note).await?;
+        // the team and its orchestrator are one write: no team ever waits without its run
         let launched = self
             .launch(
-                &team,
+                Target::New(&new),
                 &request.template,
                 record,
                 request.trigger,
@@ -160,16 +150,27 @@ impl TeamService {
                 chosen,
             )
             .await;
-        match launched {
-            Ok(run) => Ok(TeamStarted::Started {
-                team: Box::new(team),
-                run: Box::new(run),
-            }),
+        let run = match launched {
+            Ok(run) => run,
             Err(error) => {
-                self.give_up(&team).await;
-                Err(error)
+                self.give_up(new.id).await;
+                return Err(error);
             }
+        };
+        let Some(team) = self.parts.teams.team(new.id).await? else {
+            return Err(AppError::not_found("team-not-found", "the team is gone"));
+        };
+        let note = format!(
+            "Team {} started on {text}; the orchestrator splits the ticket.",
+            request.template.name
+        );
+        if let Err(error) = self.parts.channel.status(&team, &note).await {
+            tracing::warn!(team = %team.id, error = %error.message(), "cannot post the start");
         }
+        Ok(TeamStarted::Started {
+            team: Box::new(team),
+            run: Box::new(run),
+        })
     }
 
     /// Starts the orchestrator of the split again; none when no account is free right now.
@@ -185,12 +186,14 @@ impl TeamService {
         let record = detail.view.ticket.record();
         let config = self.parts.config.get().await?.config;
         let orchestrator = template.members_of(TeamRole::Orchestrator);
-        let seat = Seat::of(&config, record, orchestrator.first().copied());
-        let Some(chosen) = self.pick(&config, record, &seat).await? else {
+        let Ok((seat, chosen)) = self
+            .pick(&config, record, orchestrator.first().copied())
+            .await?
+        else {
             return Ok(None);
         };
         self.launch(
-            team,
+            Target::Existing(team),
             &template,
             record,
             RunTrigger::Dispatcher,
@@ -201,47 +204,61 @@ impl TeamService {
         .map(Some)
     }
 
+    /// The seat and account of an orchestrator; the reason when no account is free.
     async fn pick(
         &self,
         config: &nullradix_domain::DispatcherConfig,
         record: &TicketRecord,
-        seat: &Seat,
-    ) -> Result<Option<crate::dispatch::accounts::Chosen>, AppError> {
-        let request = seat.request(config, record);
-        Ok(
-            match self
-                .parts
-                .accounts
-                .pick(&request, config, PickMode::Start)
-                .await?
-            {
-                AccountPick::Picked(chosen) => Some(chosen),
-                AccountPick::Waiting { .. } => None,
-            },
-        )
-    }
-
-    async fn waiting_reason(
-        &self,
-        config: &nullradix_domain::DispatcherConfig,
-        record: &TicketRecord,
-        seat: &Seat,
-    ) -> String {
-        let request = seat.request(config, record);
-        match self
+        member: Option<&TeamMember>,
+    ) -> Result<Result<(Seat, Chosen), String>, AppError> {
+        let mut seat = Seat::of(config, record, member);
+        let request = seat.request(config, record).with_fallback(
+            config,
+            &seat.choice.profile,
+            &record.labels,
+        );
+        let mut chosen = match self
             .parts
             .accounts
-            .pick(&request, config, PickMode::Preview)
-            .await
+            .pick(&request, config, PickMode::Start)
+            .await?
         {
-            Ok(AccountPick::Waiting { reason, .. }) => reason,
-            _ => String::from("no account is free for the orchestrator"),
+            AccountPick::Picked(chosen) => chosen,
+            AccountPick::Waiting { .. } => {
+                let reason = match self
+                    .parts
+                    .accounts
+                    .pick(&request, config, PickMode::Preview)
+                    .await
+                {
+                    Ok(AccountPick::Waiting { reason, .. }) => reason,
+                    _ => String::from("no account is free for the orchestrator"),
+                };
+                return Ok(Err(reason));
+            }
+        };
+        if let Some(used) = chosen.fallback.take() {
+            let switched = crate::dispatch::start::switch_to_fallback(
+                config,
+                &record.labels,
+                &seat.choice,
+                &seat.choice.why,
+                &request,
+                &used,
+            )?;
+            seat = Seat {
+                choice: switched.choice,
+                resolved: switched.resolved,
+                overrides: switched.overrides,
+                fallback_from: switched.fallback_from,
+            };
         }
+        Ok(Ok((seat, chosen)))
     }
 
     async fn launch(
         &self,
-        team: &TeamRecord,
+        target: Target<'_>,
         template: &TeamTemplate,
         record: &TicketRecord,
         trigger: RunTrigger,
@@ -262,17 +279,22 @@ impl TeamService {
             .prompts
             .orchestrate_prompt(&key, &branch, builders, own.as_deref())
             .await?;
+        let (team, round, expected, new_team) = match target {
+            Target::New(new) => (new.id, 1, None, Some(new.clone())),
+            Target::Existing(team) => (team.id, team.round, Some(team.version), None),
+        };
         let seating = Seating {
             member: NewMember {
-                team: team.id,
+                team,
                 role: TeamRole::Orchestrator,
                 slot: 0,
                 part: None,
-                round: team.round,
+                round,
                 step: MemberStep::Split,
             },
             part: None,
-            expected: Some(team.version),
+            expected,
+            new_team,
         };
         let run = self
             .parts
@@ -290,7 +312,7 @@ impl TeamService {
                     agent: Some(config.team_agent(&record.key.to_string())),
                     overrides: seat.overrides.clone(),
                     resolved: Some(seat.resolved.clone()),
-                    fallback_from: None,
+                    fallback_from: seat.fallback_from.clone(),
                 },
                 Some(&seating),
             )
@@ -299,26 +321,55 @@ impl TeamService {
         Ok(run)
     }
 
-    /// A team whose first run cannot start is over, so the ticket may start again.
-    async fn give_up(&self, team: &TeamRecord) {
-        let Ok(Some(fresh)) = self.parts.teams.team(team.id).await else {
+    /// Stops a team whose first run cannot start, unless someone else seated it meanwhile.
+    async fn give_up(&self, id: Id<Team>) {
+        let Ok(Some(fresh)) = self.parts.teams.team(id).await else {
             return;
         };
+        if fresh.version != Version::INITIAL {
+            return;
+        }
+        if let Err(error) = self.finish(&fresh, self.parts.clock.now()).await {
+            tracing::warn!(team = %id, error = %error.message(), "cannot stop team");
+        }
+    }
+
+    /// Stops a team at the version of `team`, cancels its members and keeps its branches.
+    pub async fn stop(&self, team: &TeamRecord, reason: &str) -> Result<(), AppError> {
         let now = self.parts.clock.now();
-        let mut over = fresh.clone();
-        over.state = TeamState::Stopped;
-        over.finished_at = Some(now);
-        match self.parts.teams.update_team(&over, now).await {
-            Ok(Some(written)) => {
-                if let Some(change) = &written.change {
-                    self.parts.signal.notify(change);
-                }
+        for member in self.parts.teams.members(team.id).await? {
+            if member.settled_at.is_some() {
+                continue;
             }
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(team = %team.id, error = %error.message(), "cannot stop team");
+            match self.parts.runs.cancel(member.run).await {
+                Ok(_) => {}
+                // a run that ended already needs no stop
+                Err(error) if error.kind() == crate::ErrorKind::Conflict => {}
+                Err(error) => return Err(error),
+            }
+            let settled = self.parts.teams.settle_member(member.run, now).await?;
+            if let Some(change) = &settled.change {
+                self.parts.signal.notify(change);
             }
         }
+        self.finish(team, now).await?;
+        let note = format!("The team is stopped: {reason}.");
+        if let Err(error) = self.parts.channel.status(team, &note).await {
+            tracing::warn!(team = %team.id, error = %error.message(), "cannot post the stop");
+        }
+        Ok(())
+    }
+
+    async fn finish(&self, team: &TeamRecord, now: Timestamp) -> Result<(), AppError> {
+        let mut over = team.clone();
+        over.state = TeamState::Stopped;
+        over.finished_at = Some(now);
+        if let Some(written) = self.parts.teams.update_team(&over, now).await?
+            && let Some(change) = &written.change
+        {
+            self.parts.signal.notify(change);
+        }
+        Ok(())
     }
 
     /// The keys of the tickets whose team is not over; each holds one place of the limit.
@@ -342,11 +393,18 @@ fn unplaced() -> AppError {
     )
 }
 
+/// Where an orchestrator is launched: a team the write inserts, or one that exists.
+enum Target<'a> {
+    New(&'a NewTeam),
+    Existing(&'a TeamRecord),
+}
+
 /// What the profile of a seat comes to: choice, agent and label overrides.
 struct Seat {
     choice: ProfileChoice,
     resolved: nullradix_domain::RunAgent,
     overrides: nullradix_domain::LabelOverrides,
+    fallback_from: Option<String>,
 }
 
 impl Seat {
@@ -362,6 +420,17 @@ impl Seat {
             choice,
             resolved,
             overrides,
+            fallback_from: None,
+        }
+    }
+
+    /// The seat of an account a caller confirmed already.
+    fn given(account: &TeamAccount) -> Self {
+        Self {
+            choice: account.choice.clone(),
+            resolved: account.resolved.clone(),
+            overrides: account.overrides.clone(),
+            fallback_from: account.fallback_from.clone(),
         }
     }
 

@@ -104,6 +104,8 @@ pub enum NotReady {
     TeamTemplateUnknown(String),
     /// The template of the team is refused; the text says why.
     TeamTemplateInvalid(String),
+    /// The ticket has a team that is not over; it is never taken a second time.
+    TeamActive,
 }
 
 impl NotReady {
@@ -172,6 +174,7 @@ impl fmt::Display for NotReady {
             Self::TeamTemplateInvalid(reason) => {
                 write!(f, "the team template is invalid: {reason}")
             }
+            Self::TeamActive => f.write_str("the ticket has an active team"),
         }
     }
 }

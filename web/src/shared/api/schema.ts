@@ -3740,6 +3740,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** The run header is self-reported, not proved; the seat of the run decides (design, section 6). */
         post: operations["split_team"];
         delete?: never;
         options?: never;

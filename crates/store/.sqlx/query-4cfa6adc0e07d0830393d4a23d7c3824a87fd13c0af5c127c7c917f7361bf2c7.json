@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "INSERT INTO teams (id, ticket_id, template_id, template, origin, state, max_rounds,\n                                  base_commit, budget_cents, budget_tokens, created_at, updated_at)\n               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)\n               RETURNING id AS \"id: Uuid\", ticket_id AS \"ticket_id: Uuid\",\n                         template_id AS \"template_id: Uuid\", template, origin, state, round,\n                         max_rounds, base_commit, hold_reason, budget_cents, budget_tokens,\n                         budget_warned_at, created_at, updated_at, finished_at, version",
+  "query": "SELECT id AS \"id: Uuid\", ticket_id AS \"ticket_id: Uuid\",\n                  template_id AS \"template_id: Uuid\", template, origin, state, round,\n                  max_rounds, base_commit, hold_reason, budget_cents, budget_tokens,\n                  budget_warned_at, created_at, updated_at, finished_at, version\n           FROM teams WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -192,7 +192,7 @@
       }
     ],
     "parameters": {
-      "Right": 11
+      "Right": 1
     },
     "nullable": [
       false,
@@ -214,5 +214,5 @@
       false
     ]
   },
-  "hash": "428f7cfb057b6fd4818b3c43bd464602a6894a885e5232fdd9bc0f9e56dc12e1"
+  "hash": "4cfa6adc0e07d0830393d4a23d7c3824a87fd13c0af5c127c7c917f7361bf2c7"
 }

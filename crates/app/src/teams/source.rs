@@ -14,6 +14,13 @@ pub trait TeamTemplateSource: Send + Sync {
     async fn by_default(&self, project: Id<Project>) -> Result<bool, AppError>;
 }
 
+/// Whether a team starts without a `team:` label; the label itself always starts one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TeamStartPolicy {
+    /// A confirmed team estimate and the by-default switch start teams; T9 turns it on.
+    pub automatic: bool,
+}
+
 /// The template built into the code, and no team by default; used until templates are stored.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CodeTemplates;

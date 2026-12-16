@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    ChecksFact, Id, MemberStep, MergeFact, ReviewsFact, Run, SplitFact, StepPart, TeamAction,
-    TeamBudgetCheck, TeamFacts, TeamPart, TeamPartState, TeamRole, TeamState, Timestamp, Version,
-    fallback_part, team_step,
+    ChecksFact, DispatcherConfig, Id, MemberStep, MergeFact, ReviewsFact, Run, SplitFact, StepPart,
+    TeamAction, TeamBudgetCheck, TeamFacts, TeamPart, TeamPartState, TeamRole, TeamState,
+    TicketStatus, Timestamp, Version, fallback_part, team_step,
 };
 
 use super::records::{TeamMemberRecord, TeamPartRecord, TeamRecord};
@@ -17,6 +17,7 @@ use super::start::TeamService;
 use crate::AppError;
 use crate::dispatch::log::DispatchLog;
 use crate::dispatch::pass::{PassContext, PassReport, PassStep};
+use crate::dispatch::start::TicketStarter;
 use crate::runs::RunService;
 
 /// Builder runs one part may use up; the building phase reads it.
@@ -25,6 +26,8 @@ const BUILDER_ATTEMPTS: u32 = 2;
 pub struct TeamStep {
     service: Arc<TeamService>,
     runs: Arc<RunService>,
+    /// Tells which tickets a start is still working on; their teams are left alone.
+    starter: Arc<TicketStarter>,
     log: Arc<DispatchLog>,
 }
 
@@ -106,8 +109,43 @@ fn records_of(team: &TeamRecord, parts: Vec<TeamPart>) -> Vec<TeamPartRecord> {
 
 impl TeamStep {
     #[must_use]
-    pub fn new(service: Arc<TeamService>, runs: Arc<RunService>, log: Arc<DispatchLog>) -> Self {
-        Self { service, runs, log }
+    pub fn new(
+        service: Arc<TeamService>,
+        runs: Arc<RunService>,
+        starter: Arc<TicketStarter>,
+        log: Arc<DispatchLog>,
+    ) -> Self {
+        Self {
+            service,
+            runs,
+            starter,
+            log,
+        }
+    }
+
+    /// Stops the team of a ticket that left in progress or lost the team agent; true if so.
+    async fn stop_if_left(
+        &self,
+        team: &TeamRecord,
+        key: &str,
+        config: &DispatcherConfig,
+    ) -> Result<bool, AppError> {
+        let detail = self.service.parts.tickets.get(key).await?;
+        let record = detail.view.ticket.record();
+        let agent = config.team_agent(key);
+        if record.status == TicketStatus::InProgress
+            && record.assignee.as_deref() == Some(agent.as_str())
+        {
+            return Ok(false);
+        }
+        // the version may have moved while the members settled; the stop is made at the read one
+        let Some(fresh) = self.service.parts.teams.team(team.id).await? else {
+            return Ok(true);
+        };
+        self.service
+            .stop(&fresh, "the ticket is no longer in progress with its team")
+            .await?;
+        Ok(true)
     }
 
     /// Settles the member runs that ended, so their rows count as over.
@@ -143,6 +181,17 @@ impl TeamStep {
         report: &mut PassReport,
     ) -> Result<(), AppError> {
         let teams = &self.service.parts.teams;
+        let Some(key) = teams.ticket_key(team.ticket).await? else {
+            return Ok(());
+        };
+        let key = key.to_string();
+        // a start that is still setting up the ticket seats the orchestrator itself
+        if self.starter.launching_keys().contains(&key) {
+            return Ok(());
+        }
+        if self.stop_if_left(team, &key, &context.config).await? {
+            return Ok(());
+        }
         let mut members = teams.members(team.id).await?;
         self.settle_ended(&mut members, active, context.now).await?;
         let parts = teams.parts(team.id, team.round).await?;
@@ -287,5 +336,99 @@ impl PassStep for TeamStep {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nullradix_domain::TeamOrigin;
+    use uuid::Uuid;
+
+    use super::*;
+
+    fn team() -> TeamRecord {
+        TeamRecord {
+            id: Id::from_uuid(Uuid::from_u128(1)),
+            ticket: Id::from_uuid(Uuid::from_u128(2)),
+            template_id: None,
+            template: String::from("{}"),
+            origin: TeamOrigin::Dispatcher,
+            state: TeamState::Splitting,
+            round: 1,
+            max_rounds: 3,
+            base_commit: None,
+            hold_reason: None,
+            budget_cents: None,
+            budget_tokens: None,
+            budget_warned_at: None,
+            created_at: Timestamp::from_millis(1),
+            updated_at: Timestamp::from_millis(1),
+            finished_at: None,
+            version: Version::INITIAL,
+        }
+    }
+
+    fn part(position: u32) -> TeamPartRecord {
+        records_of(
+            &team(),
+            vec![TeamPart {
+                title: String::from("Part"),
+                brief: String::from("Build."),
+                touches: vec![String::from("src/")],
+            }],
+        )
+        .remove(0)
+        .at(position)
+    }
+
+    impl TeamPartRecord {
+        fn at(mut self, position: u32) -> Self {
+            self.position = position;
+            self
+        }
+    }
+
+    fn orchestrator(n: u128, report: Option<&str>) -> TeamMemberRecord {
+        TeamMemberRecord {
+            run: Id::from_uuid(Uuid::from_u128(n)),
+            team: team().id,
+            role: TeamRole::Orchestrator,
+            slot: 0,
+            part: None,
+            round: 1,
+            step: MemberStep::Split,
+            report: report.map(str::to_owned),
+            reported_at: None,
+            settled_at: None,
+        }
+    }
+
+    const VALID: &str = r#"{"parts":[{"title":"A","brief":"B","touches":["src/"]}]}"#;
+
+    #[test]
+    fn a_part_at_position_0_is_a_split_given_whoever_wrote_it() {
+        let members = [orchestrator(1, None)];
+        let split = split_of(&team(), &members, &[part(0)], &HashSet::new());
+        assert!(matches!(split.fact, SplitFact::Given));
+        assert!(split.given.is_none());
+        // parts that start later are no split
+        let split = split_of(&team(), &members, &[part(1)], &HashSet::new());
+        assert!(matches!(split.fact, SplitFact::Idle { failed: 1 }));
+    }
+
+    #[test]
+    fn a_valid_report_is_given_a_running_orchestrator_waits_and_misses_count() {
+        let given = [orchestrator(1, Some(VALID))];
+        let split = split_of(&team(), &given, &[], &HashSet::new());
+        assert!(matches!(split.fact, SplitFact::Given));
+        assert_eq!(split.given.unwrap().len(), 1);
+        let running = [orchestrator(1, Some("not a split")), orchestrator(2, None)];
+        let active = HashSet::from([running[1].run]);
+        let split = split_of(&team(), &running, &[], &active);
+        assert!(matches!(split.fact, SplitFact::Running));
+        let split = split_of(&team(), &running, &[], &HashSet::new());
+        assert!(matches!(split.fact, SplitFact::Idle { failed: 2 }));
+        let none = split_of(&team(), &[], &[], &HashSet::new());
+        assert!(matches!(none.fact, SplitFact::Idle { failed: 0 }));
     }
 }

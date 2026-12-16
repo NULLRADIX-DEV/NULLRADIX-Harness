@@ -22,7 +22,7 @@ use crate::session_detail::{
     ChangeRequest, DiffRequest, FileDiff, SessionChanges, TranscriptChunk, TranscriptRead,
     TranscriptSource, TranscriptSummary,
 };
-use crate::teams::{MemberStarted, Seating};
+use crate::teams::{MemberStarted, Seating, TeamInsertError};
 use crate::worktrees::{
     CreatedWorktree, EnsureWorktree, EnsuredWorktree, NewWorktree, RemoveWorktree, WorktreeRemoval,
 };
@@ -240,7 +240,11 @@ pub struct RunLink {
 pub trait RunRepository: Send + Sync {
     async fn insert(&self, run: &Run) -> Result<Change, AppError>;
     /// Inserts the run with its member row of a team in one write.
-    async fn insert_member(&self, run: &Run, seating: &Seating) -> Result<MemberStarted, AppError>;
+    async fn insert_member(
+        &self,
+        run: &Run,
+        seating: &Seating,
+    ) -> Result<MemberStarted, TeamInsertError>;
     async fn update(&self, run: &Run, expected: Version) -> Result<Change, AppError> {
         self.update_with(run, expected, &RunDetails::default())
             .await

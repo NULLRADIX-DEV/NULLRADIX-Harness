@@ -236,6 +236,71 @@ async fn touch_member(
     }
 }
 
+/// Inserts the team inside a write that goes on; refused while the ticket has an active one.
+async fn insert_team_in(
+    tx: &mut SqliteConnection,
+    new: &NewTeam,
+) -> Result<TeamRecord, TeamInsertError> {
+    let id = new.id.as_uuid();
+    let ticket = new.ticket.as_uuid();
+    let template_id = new.template_id;
+    let origin = new.origin.as_str();
+    let state = TeamState::Splitting.as_str();
+    let max_rounds = i64::from(new.max_rounds);
+    let at = new.at.as_millis();
+    if let Some(existing) = active_id(tx, ticket).await.map_err(database)? {
+        return Err(TeamInsertError::ActiveTeam(Id::from_uuid(existing)));
+    }
+    let inserted = sqlx::query_as!(
+        TeamRow,
+        r#"INSERT INTO teams (id, ticket_id, template_id, template, origin, state, max_rounds,
+                              base_commit, budget_cents, budget_tokens, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)
+           RETURNING id AS "id: Uuid", ticket_id AS "ticket_id: Uuid",
+                     template_id AS "template_id: Uuid", template, origin, state, round,
+                     max_rounds, base_commit, hold_reason, budget_cents, budget_tokens,
+                     budget_warned_at, created_at, updated_at, finished_at, version"#,
+        id,
+        ticket,
+        template_id,
+        new.template,
+        origin,
+        state,
+        max_rounds,
+        new.base_commit,
+        new.budget_cents,
+        new.budget_tokens,
+        at,
+    )
+    .fetch_one(&mut *tx)
+    .await;
+    let row = match inserted {
+        Ok(row) => row,
+        Err(error) if foreign_key_violation(&error) => {
+            return Err(TeamInsertError::TicketMissing);
+        }
+        Err(error) => return Err(database(error).into()),
+    };
+    Ok(row.into_team().map_err(AppError::from)?)
+}
+
+/// The team as a write that goes on sees it.
+async fn read_team_in(connection: &mut SqliteConnection, id: Uuid) -> Result<TeamRecord, AppError> {
+    let row = sqlx::query_as!(
+        TeamRow,
+        r#"SELECT id AS "id: Uuid", ticket_id AS "ticket_id: Uuid",
+                  template_id AS "template_id: Uuid", template, origin, state, round,
+                  max_rounds, base_commit, hold_reason, budget_cents, budget_tokens,
+                  budget_warned_at, created_at, updated_at, finished_at, version
+           FROM teams WHERE id = ?"#,
+        id,
+    )
+    .fetch_one(connection)
+    .await
+    .map_err(database)?;
+    Ok(row.into_team()?)
+}
+
 /// A guarded write that matched no row: a stale version, or `None` when the row is gone.
 fn missed<T>(
     exists: Result<Option<i64>, sqlx::Error>,
@@ -255,51 +320,12 @@ impl Store {
         &self,
         new: &NewTeam,
     ) -> Result<Recorded<TeamRecord>, TeamInsertError> {
-        let id = new.id.as_uuid();
-        let ticket = new.ticket.as_uuid();
-        let template_id = new.template_id;
-        let origin = new.origin.as_str();
-        let state = TeamState::Splitting.as_str();
-        let max_rounds = i64::from(new.max_rounds);
-        let at = new.at.as_millis();
         let mut tx = self.begin().await.map_err(AppError::from)?;
-        if let Some(existing) = active_id(&mut tx, ticket).await.map_err(database)? {
-            return Err(TeamInsertError::ActiveTeam(Id::from_uuid(existing)));
-        }
-        let inserted = sqlx::query_as!(
-            TeamRow,
-            r#"INSERT INTO teams (id, ticket_id, template_id, template, origin, state, max_rounds,
-                                  base_commit, budget_cents, budget_tokens, created_at, updated_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)
-               RETURNING id AS "id: Uuid", ticket_id AS "ticket_id: Uuid",
-                         template_id AS "template_id: Uuid", template, origin, state, round,
-                         max_rounds, base_commit, hold_reason, budget_cents, budget_tokens,
-                         budget_warned_at, created_at, updated_at, finished_at, version"#,
-            id,
-            ticket,
-            template_id,
-            new.template,
-            origin,
-            state,
-            max_rounds,
-            new.base_commit,
-            new.budget_cents,
-            new.budget_tokens,
-            at,
-        )
-        .fetch_one(&mut *tx)
-        .await;
-        let row = match inserted {
-            Ok(row) => row,
-            Err(error) if foreign_key_violation(&error) => {
-                return Err(TeamInsertError::TicketMissing);
-            }
-            Err(error) => return Err(database(error).into()),
-        };
-        let change = touch(&mut tx, ticket, ChangeOp::Insert, new.at).await?;
+        let team = insert_team_in(&mut tx, new).await?;
+        let change = touch(&mut tx, new.ticket.as_uuid(), ChangeOp::Insert, new.at).await?;
         tx.commit().await.map_err(database)?;
         Ok(Recorded {
-            value: row.into_team().map_err(AppError::from)?,
+            value: team,
             change: Some(change),
         })
     }
@@ -686,16 +712,19 @@ impl Store {
         run: &Run,
         member: &NewMember,
     ) -> Result<MemberStarted, AppError> {
-        self.insert_member_run_at(run, member, None).await
+        self.insert_member_run_at(run, member, None, None)
+            .await
+            .map_err(AppError::from)
     }
 
-    /// Like `insert_member_run`; at a version the team moves on, and a newer team refuses it.
+    /// Seats a member at a team version, and inserts a new team in the same write.
     pub async fn insert_member_run_at(
         &self,
         run: &Run,
         member: &NewMember,
         expected: Option<Version>,
-    ) -> Result<MemberStarted, AppError> {
+        new_team: Option<&NewTeam>,
+    ) -> Result<MemberStarted, TeamInsertError> {
         let id = run.id().as_uuid();
         let team = member.team.as_uuid();
         let role = member.role.as_str();
@@ -703,7 +732,12 @@ impl Store {
         let part = member.part.map(i64::from);
         let round = i64::from(member.round);
         let step = member.step.as_str();
-        let mut tx = self.begin().await?;
+        let mut tx = self.begin().await.map_err(AppError::from)?;
+        let mut inserted = None;
+        if let Some(new) = new_team {
+            insert_team_in(&mut tx, new).await?;
+            inserted = Some(touch(&mut tx, new.ticket.as_uuid(), ChangeOp::Insert, new.at).await?);
+        }
         if let Some(version) = expected {
             let version = version.value();
             let at = run.created_at().as_millis();
@@ -718,7 +752,7 @@ impl Store {
             .await
             .map_err(database)?;
             if moved.rows_affected() == 0 {
-                return Err(AppError::version_conflict("team", member.team));
+                return Err(TeamInsertError::Stale(member.team));
             }
         }
         let started = runs::insert_run(&mut tx, run).await?;
@@ -736,11 +770,16 @@ impl Store {
         .execute(&mut *tx)
         .await
         .map_err(database)?;
-        let change = touch_team(&mut tx, team, started.at).await?;
+        let change = match inserted {
+            Some(change) => Some(change),
+            None => touch_team(&mut tx, team, started.at).await?,
+        };
+        let seated = read_team_in(&mut tx, team).await?;
         tx.commit().await.map_err(database)?;
         Ok(MemberStarted {
             run: started,
             team: change,
+            team_record: Some(seated),
         })
     }
 

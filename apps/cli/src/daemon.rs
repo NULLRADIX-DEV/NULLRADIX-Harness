@@ -896,6 +896,8 @@ fn start_dispatcher(
             signal.clone(),
         )),
         team_templates: Arc::new(nullradix_app::teams::CodeTemplates),
+        // T9 turns automatic team starts on
+        team_policy: nullradix_app::teams::TeamStartPolicy::default(),
     });
     spawn_codex_check(dispatcher.codex_cli.clone(), shutdown.clone());
     let scheduler = spawn_scheduler(

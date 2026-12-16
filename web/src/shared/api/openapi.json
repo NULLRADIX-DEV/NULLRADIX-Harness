@@ -21194,6 +21194,7 @@
         "tags": [
           "teams"
         ],
+        "summary": "The run header is self-reported, not proved; the seat of the run decides (design, section 6).",
         "operationId": "split_team",
         "parameters": [
           {

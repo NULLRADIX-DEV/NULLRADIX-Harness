@@ -6,11 +6,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nullradix_domain::{
-    Actor, ActorKind, ActorName, AgentKind, BuildEstimate, DispatcherConfig, Id, LabelOverrides,
-    Level, NotReady, ProfileChoice, ReadinessMode, Run, RunAgent, RunKind, RunTrigger,
-    SETUP_REASON, SetupState, StartText, SystemMarker, TeamOrigin, TeamRole, TeamTemplate,
-    TicketKey, TicketRecord, TicketStatus, Timestamp, Version, choose_profile, escalate,
-    failed_attempts, label_overrides, run_agent, start_comment,
+    Actor, ActorKind, ActorName, AgentKind, BuildEstimate, DispatcherConfig, FallbackUsed, Id,
+    LabelOverrides, Level, NotReady, ProfileChoice, ReadinessMode, Run, RunAgent, RunKind,
+    RunTrigger, SETUP_REASON, SetupState, StartText, SystemMarker, TeamOrigin, TeamRole,
+    TeamTemplate, TicketKey, TicketRecord, TicketStatus, Timestamp, Version, choose_profile,
+    escalate, failed_attempts, label_overrides, run_agent, start_comment,
 };
 use parking_lot::Mutex;
 use tokio::sync::OnceCell;
@@ -31,7 +31,7 @@ use crate::dispatcher_prompts::DispatcherPromptService;
 use crate::notifier::{Notice, Notifier};
 use crate::repositories::RunnerService;
 use crate::runs::RunService;
-use crate::teams::{TeamRequest, TeamService, TeamStarted};
+use crate::teams::{TeamAccount, TeamRequest, TeamService, TeamStarted};
 use crate::tickets::{TicketPatch, TicketService, WriteOptions};
 use crate::worktrees::{Resumed, StartMode, WorktreeService};
 use crate::{AppError, Clock, ErrorKind, IdGenerator};
@@ -169,6 +169,54 @@ pub struct StarterParts {
 fn is_ours(config: &DispatcherConfig, key: &str, assignee: Option<&str>) -> bool {
     let name = assignee;
     name == Some(config.work_agent(key).as_str()) || name == Some(config.team_agent(key).as_str())
+}
+
+/// What a start becomes when every account of its agent is out and the fallback profile runs.
+pub(crate) struct Switched {
+    pub choice: ProfileChoice,
+    pub resolved: RunAgent,
+    pub overrides: LabelOverrides,
+    pub request: AccountRequest,
+    pub fallback_from: Option<String>,
+}
+
+/// Switches a choice to the fallback profile an account of the request was picked for.
+pub(crate) fn switch_to_fallback(
+    config: &DispatcherConfig,
+    labels: &[String],
+    choice: &ProfileChoice,
+    plain_why: &str,
+    request: &AccountRequest,
+    used: &FallbackUsed,
+) -> Result<Switched, AppError> {
+    let request = request.switched_to(used).ok_or_else(|| {
+        AppError::unavailable(
+            "dispatch-fallback-invalid",
+            format!(
+                "the fallback profile {} is not in the request",
+                used.profile
+            ),
+        )
+    })?;
+    let resolved = run_agent(config, &used.profile, labels);
+    let overrides = label_overrides(config, labels, resolved.agent);
+    let switched = ProfileChoice {
+        profile: used.profile.clone(),
+        why: format!(
+            "{plain_why}, replaced by fallback profile {} ({}){}",
+            used.profile,
+            used.agent,
+            overrides.note()
+        ),
+        ..choice.clone()
+    };
+    Ok(Switched {
+        choice: switched,
+        resolved,
+        overrides,
+        request,
+        fallback_from: Some(choice.profile.clone()),
+    })
 }
 
 pub(super) fn same_folder(left: &str, right: &str) -> bool {
@@ -553,30 +601,14 @@ impl TicketStarter {
         };
         let mut fallback_from = None;
         if let Some(used) = account.fallback.take() {
-            let switched = request.switched_to(&used).ok_or_else(|| {
-                AppError::unavailable(
-                    "dispatch-fallback-invalid",
-                    format!(
-                        "the fallback profile {} is not in the request",
-                        used.profile
-                    ),
-                )
-            })?;
+            let switched =
+                switch_to_fallback(config, &record.labels, &choice, &plain_why, &request, &used)?;
             // every account of the agent is out: the run is the fallback profile's
-            resolved = run_agent(config, &used.profile, &record.labels);
-            overrides = label_overrides(config, &record.labels, resolved.agent);
-            fallback_from = Some(choice.profile.clone());
-            choice = ProfileChoice {
-                profile: used.profile.clone(),
-                why: format!(
-                    "{plain_why}, replaced by fallback profile {} ({}){}",
-                    used.profile,
-                    used.agent,
-                    overrides.note()
-                ),
-                ..choice
-            };
-            request = switched;
+            resolved = switched.resolved;
+            overrides = switched.overrides;
+            fallback_from = switched.fallback_from;
+            choice = switched.choice;
+            request = switched.request;
         }
         let picked = Picked {
             choice,
@@ -869,16 +901,21 @@ impl TicketStarter {
                         .await;
                     return Ok(());
                 }
-                if let Begun::WaitsForAccount(reason) = self.begin_run(launch, config).await? {
-                    self.log
-                        .write(
-                            super::log::LogLevel::Info,
-                            &format!("{text} not started: waits - {reason}"),
-                            Some(&text),
-                            None,
-                        )
-                        .await;
-                    self.give_back(&launch.key, config, launch.version).await;
+                match self.begin_run(launch, config).await? {
+                    Begun::WaitsForAccount(reason) => {
+                        self.log
+                            .write(
+                                super::log::LogLevel::Info,
+                                &format!("{text} not started: waits - {reason}"),
+                                Some(&text),
+                                None,
+                            )
+                            .await;
+                        self.give_back(&launch.key, config, launch.version).await;
+                    }
+                    // the run was stopped; a claim that is still ours goes back
+                    Begun::Changed => self.give_back(&launch.key, config, launch.version).await,
+                    Begun::Started(_) => {}
                 }
                 Ok(())
             }
@@ -987,7 +1024,7 @@ impl TicketStarter {
             }
         };
         if let Some(template) = &launch.team {
-            return Box::pin(self.begin_team(launch, template, &account)).await;
+            return Box::pin(self.begin_team(launch, template, &account, config)).await;
         }
         let prompt = self.prompts.work_prompt(&text, &launch.branch).await?;
         let run = self
@@ -1069,6 +1106,7 @@ impl TicketStarter {
         launch: &Launch,
         template: &TeamTemplate,
         account: &Chosen,
+        config: &DispatcherConfig,
     ) -> Result<Begun, AppError> {
         let text = launch.key.to_string();
         let origin = if launch.picked.trigger == RunTrigger::Manual {
@@ -1082,18 +1120,43 @@ impl TicketStarter {
             origin,
             trigger: launch.picked.trigger,
             root: launch.root.clone(),
+            // the account confirmed just now is the one the orchestrator runs with
+            account: Some(TeamAccount {
+                chosen: account.clone(),
+                choice: launch.picked.choice.clone(),
+                resolved: launch.picked.resolved.clone(),
+                overrides: launch.picked.overrides.clone(),
+                fallback_from: launch.picked.fallback_from.clone(),
+            }),
         };
-        let run = match self.teams.start(&request).await? {
+        let (team, run) = match self.teams.start(&request).await? {
             TeamStarted::WaitsForAccount(reason) => return Ok(Begun::WaitsForAccount(reason)),
-            TeamStarted::Started { run, .. } => run,
+            TeamStarted::Started { team, run } => (team, run),
         };
+        // the run is live now: a failed check keeps it rather than giving the claim back
+        let ours = self.still_ours(&launch.key, config).await.unwrap_or(true);
+        if !ours {
+            if let Err(error) = self
+                .teams
+                .stop(&team, "the ticket changed while it started")
+                .await
+            {
+                self.log
+                    .error(
+                        &format!("cannot stop the team of {text}: {}", error.message()),
+                        Some(&text),
+                    )
+                    .await;
+            }
+            return Ok(Begun::Changed);
+        }
         self.accounts.release(&text);
         let profile = run.dispatch().map(|dispatch| &dispatch.profile);
         let estimate = launch.picked.estimate.and_then(estimate_text);
         let body = start_comment(&StartText {
             agent: &launch.agent,
             branch: &launch.branch,
-            profile: &launch.picked.choice.profile,
+            profile: profile.map_or(launch.picked.choice.profile.as_str(), |p| p.name.as_str()),
             model: profile.and_then(|p| p.model.as_deref()),
             effort: profile.and_then(|p| p.effort.as_deref()),
             max_turns: profile.map_or(0, |p| p.max_turns),

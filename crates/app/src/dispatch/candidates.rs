@@ -1,6 +1,6 @@
 //! The planned tickets of every board with the reason, if any, the dispatcher does not take them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use nullradix_domain::estimate;
@@ -14,10 +14,10 @@ use nullradix_domain::{
 use super::agent_holds::{AgentHolds, agent_command};
 use super::estimate_store::{EstimateRepository, PlannedState};
 use crate::boards::BoardRepository;
-use crate::budgets::BudgetService;
+use crate::budgets::{BudgetHolds, BudgetService};
 use crate::projects::ProjectRepository;
 use crate::repositories::RunnerService;
-use crate::teams::{CodeTemplates, TeamTemplateSource};
+use crate::teams::{CodeTemplates, TeamRepository, TeamStartPolicy, TeamTemplateSource};
 use crate::tickets::{TicketFilter, TicketService, TicketView};
 use crate::{AppError, Clock};
 
@@ -117,6 +117,9 @@ pub struct Candidates {
     projects: Arc<dyn ProjectRepository>,
     watch: HeldAgents,
     teams: Arc<dyn TeamTemplateSource>,
+    policy: TeamStartPolicy,
+    /// The teams that are not over, so their tickets are never taken again.
+    active: Option<Arc<dyn TeamRepository>>,
 }
 
 impl std::fmt::Debug for Candidates {
@@ -148,6 +151,37 @@ fn held_agent<'a>(
         .iter()
         .find(|(held, _)| *held == agent)
         .map(|(_, text)| text.as_str())
+}
+
+/// The mode of an estimate a person or the dispatcher confirmed.
+fn confirmed_of(found: Option<(&PlannedState, EstimateState)>) -> Option<EstimateMode> {
+    found
+        .filter(|(_, state)| *state == EstimateState::Confirmed)
+        .and_then(|(stored, _)| stored.mode)
+}
+
+/// The reason a ticket waits for, with a reached budget or an active team added to it.
+fn hold_of(
+    reason: Option<NotReady>,
+    record: &nullradix_domain::TicketRecord,
+    holds: &BudgetHolds,
+    with_team: &HashSet<String>,
+) -> Option<NotReady> {
+    // a reached budget stops the estimate too, which the pass would start otherwise
+    let reason = if reason.as_ref().is_none_or(NotReady::is_estimate_wait) {
+        let held = holds
+            .projects
+            .get(record.key.project().as_str())
+            .map(|text| NotReady::BudgetReached(text.clone()));
+        held.or(reason)
+    } else {
+        reason
+    };
+    reason.or_else(|| {
+        with_team
+            .contains(&record.key.to_string())
+            .then_some(NotReady::TeamActive)
+    })
 }
 
 /// Which tickets are done with a branch, so their dependents wait for the merge.
@@ -203,6 +237,8 @@ impl Candidates {
             projects,
             watch,
             teams: Arc::new(CodeTemplates),
+            policy: TeamStartPolicy::default(),
+            active: None,
         }
     }
 
@@ -210,6 +246,20 @@ impl Candidates {
     #[must_use]
     pub fn with_team_source(mut self, source: Arc<dyn TeamTemplateSource>) -> Self {
         self.teams = source;
+        self
+    }
+
+    /// Whether estimates and the by-default switch start teams, besides the labels.
+    #[must_use]
+    pub fn with_team_policy(mut self, policy: TeamStartPolicy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    /// Keeps the tickets with an active team from being taken.
+    #[must_use]
+    pub fn with_active_teams(mut self, teams: Arc<dyn TeamRepository>) -> Self {
+        self.active = Some(teams);
         self
     }
 
@@ -259,6 +309,10 @@ impl Candidates {
         let boards = self.boards.list(None).await?;
         let views = self.tickets.list(&TicketFilter::default()).await?;
         let merged = merged_of(&views);
+        let with_team = match &self.active {
+            Some(teams) => teams.active_ticket_keys().await?,
+            None => HashSet::new(),
+        };
         let mut found = Vec::new();
         for summary in &boards {
             let board = &summary.board;
@@ -267,7 +321,8 @@ impl Candidates {
             }
             let (fact, root) = self.repository(board).await?;
             let templates = self.teams.templates(board.project()).await?;
-            let by_default = self.teams.by_default(board.project()).await?;
+            let by_default =
+                self.policy.automatic && self.teams.by_default(board.project()).await?;
             let mut planned: Vec<&TicketView> = views
                 .iter()
                 .filter(|view| {
@@ -296,10 +351,8 @@ impl Candidates {
                 let stored = states.get(&record.id);
                 let state = stored.map(|found| current_state(found, &view.ticket));
                 let build = stored.zip(state).and_then(|pair| build_of(pair, mode));
-                let confirmed_mode = stored
-                    .zip(state)
-                    .filter(|(_, state)| *state == EstimateState::Confirmed)
-                    .and_then(|(stored, _)| stored.mode);
+                let confirmed_mode =
+                    confirmed_of(stored.zip(state)).filter(|_| self.policy.automatic);
                 let facts = ReadinessFacts {
                     status: record.status,
                     assignee: record.assignee.as_deref(),
@@ -326,19 +379,8 @@ impl Candidates {
                     ),
                     team_templates: &templates,
                 };
-                let held = || {
-                    holds
-                        .projects
-                        .get(record.key.project().as_str())
-                        .map(|text| NotReady::BudgetReached(text.clone()))
-                };
-                // a reached budget stops the estimate too, which the pass would start otherwise
                 let reason = not_ready(config, &facts, mode);
-                let reason = if reason.as_ref().is_none_or(NotReady::is_estimate_wait) {
-                    held().or(reason)
-                } else {
-                    reason
-                };
+                let reason = hold_of(reason, record, &holds, &with_team);
                 let team = team_of(&record.labels, confirmed_mode, by_default, &templates);
                 found.push(Candidate {
                     not_ready: reason,

@@ -1281,6 +1281,64 @@ mod tests {
         assert_eq!(taken["structuredContent"]["parts"], 1);
     }
 
+    async fn split_over_http(api: &TestApi, ticket: &str, run: Option<&str>) -> (u16, Value) {
+        let mut request = bearer(
+            Request::post(format!("/api/v1/tickets/{ticket}/team/split")),
+            &api.token,
+        )
+        .header(header::CONTENT_TYPE, "application/json");
+        if let Some(run) = run {
+            request = request.header(RUN_HEADER, run);
+        }
+        let body = json!({ "parts": [{
+            "title": "The whole ticket", "brief": "Build it.", "touches": ["src/"]
+        }] });
+        let (status, _, json) = send(
+            &api.router,
+            request.body(Body::from(body.to_string())).unwrap(),
+        )
+        .await;
+        (status.as_u16(), json)
+    }
+
+    #[tokio::test]
+    async fn the_split_route_answers_only_a_splitting_orchestrator_of_that_ticket() {
+        use nullradix_domain::{MemberStep, TeamRole};
+        let api = mcp_api().await;
+        let splitter = team_member_at(&api, TeamRole::Orchestrator, MemberStep::Split, 0).await;
+        let merger = team_member_at(&api, TeamRole::Orchestrator, MemberStep::Merge, 1).await;
+        // no run header: a person has no seat
+        let (status, answer) = split_over_http(&api, "RUN-1", None).await;
+        assert_eq!(
+            (status, answer["code"].as_str()),
+            (403, Some("team-not-member"))
+        );
+        // a merge run of the orchestrator role is no splitter
+        let (status, answer) = split_over_http(&api, "RUN-1", Some(&merger)).await;
+        assert_eq!(
+            (status, answer["code"].as_str()),
+            (403, Some("team-not-member"))
+        );
+        // a second ticket exists, but the team of the run belongs to RUN-1
+        let project = api.projects.list().await.unwrap().remove(0);
+        let board = api.boards.list(None).await.unwrap().remove(0).board;
+        let path = format!(
+            "/api/v1/projects/{}/boards/{}/tickets",
+            project.id().as_uuid(),
+            board.id().as_uuid()
+        );
+        let (status, _) = http(&api, "POST", &path, json!({ "title": "Other" })).await;
+        assert_eq!(status, 201);
+        let (status, answer) = split_over_http(&api, "RUN-2", Some(&splitter)).await;
+        assert_eq!(
+            (status, answer["code"].as_str()),
+            (403, Some("team-not-member"))
+        );
+        let (status, answer) = split_over_http(&api, "RUN-1", Some(&splitter)).await;
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(answer["parts"], 1);
+    }
+
     async fn rpc_tools_with(api: &McpApi, run: &str) -> Value {
         let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
         let (_, answer) = post_as(api, list.to_string(), Some(run)).await;

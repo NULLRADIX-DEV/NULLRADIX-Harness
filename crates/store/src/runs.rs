@@ -508,9 +508,14 @@ impl RunRepository for Store {
         &self,
         run: &Run,
         seating: &nullradix_app::teams::Seating,
-    ) -> Result<nullradix_app::teams::MemberStarted, AppError> {
-        self.insert_member_run_at(run, &seating.member, seating.expected)
-            .await
+    ) -> Result<nullradix_app::teams::MemberStarted, nullradix_app::teams::TeamInsertError> {
+        self.insert_member_run_at(
+            run,
+            &seating.member,
+            seating.expected,
+            seating.new_team.as_ref(),
+        )
+        .await
     }
 
     async fn update_with(
@@ -672,6 +677,7 @@ impl RunRepository for Store {
                FROM runs
                WHERE kind IN ('work', 'merge', 'research', 'plan') AND subject_key IS NOT NULL
                  AND outcome IS NULL
+                 AND id NOT IN (SELECT run_id FROM team_members)
                  AND status NOT IN ('starting', 'running')
                ORDER BY finished_at, id LIMIT ?"#,
             limit,

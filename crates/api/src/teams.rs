@@ -498,6 +498,7 @@ fn poster_of<'a>(
         (status = 422, description = "`team-split-invalid`: 1 to 8 parts, each with a title, a brief and 1 to 50 touches", body = Problem),
     )
 )]
+/// The run header is self-reported, not proved; the seat of the run decides (design, section 6).
 pub(crate) async fn split_team(
     State(state): State<ApiState>,
     headers: HeaderMap,

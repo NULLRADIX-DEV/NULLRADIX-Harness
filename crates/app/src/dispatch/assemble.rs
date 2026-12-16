@@ -53,7 +53,8 @@ use crate::repositories::RunnerService;
 use crate::review::ReviewService;
 use crate::runs::RunService;
 use crate::teams::{
-    TeamChannel, TeamParts, TeamRepository, TeamService, TeamStep, TeamTemplateSource,
+    TeamChannel, TeamParts, TeamRepository, TeamService, TeamStartPolicy, TeamStep,
+    TeamTemplateSource,
 };
 use crate::tickets::TicketService;
 use crate::worktrees::{WorktreeRepository, WorktreeService};
@@ -109,6 +110,8 @@ pub struct DispatcherDeps {
     pub team_channel: Arc<TeamChannel>,
     /// The templates a ticket may start a team from.
     pub team_templates: Arc<dyn TeamTemplateSource>,
+    /// Whether estimates and the by-default switch start teams; the label always does.
+    pub team_policy: TeamStartPolicy,
 }
 
 pub struct Dispatcher {
@@ -210,7 +213,9 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
             deps.projects.clone(),
             HeldAgents::new(deps.clock.clone(), accounts.holds().clone()),
         )
-        .with_team_source(deps.team_templates.clone()),
+        .with_team_source(deps.team_templates.clone())
+        .with_team_policy(deps.team_policy)
+        .with_active_teams(deps.teams.clone()),
     );
     deps.worktrees.set_teams(deps.teams.clone());
     let teams = Arc::new(TeamService::new(TeamParts {
@@ -220,6 +225,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         config: deps.config.clone(),
         accounts: accounts.clone(),
         dispatch: deps.dispatch.clone(),
+        runs: deps.runs.clone(),
         prompts: deps.prompts.clone(),
         git: deps.merge_git.clone(),
         clock: deps.clock.clone(),
@@ -379,8 +385,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         .with_research(research.clone())
         .with_planning(planning.clone())
         .with_merge(merge_all.clone())
-        .with_estimates(estimates.clone())
-        .with_teams(deps.teams.clone()),
+        .with_estimates(estimates.clone()),
     );
     evaluate.set_pause_hook(Arc::new(DispatchPauses::new(PauseParts {
         tickets: deps.tickets.clone(),
@@ -399,7 +404,12 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
     pass.set_step(PassPhase::Evaluate, evaluate.clone());
     pass.set_step(
         PassPhase::Teams,
-        Arc::new(TeamStep::new(teams.clone(), deps.runs.clone(), log.clone())),
+        Arc::new(TeamStep::new(
+            teams.clone(),
+            deps.runs.clone(),
+            starter.clone(),
+            log.clone(),
+        )),
     );
     pass.set_step(
         PassPhase::ResearchOrphans,
