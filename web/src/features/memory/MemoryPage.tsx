@@ -36,16 +36,17 @@ const VIEWS: readonly SegmentedOption<MemoryView>[] = [
   { value: 'entries', label: 'Entries' },
   { value: 'graph', label: 'Graph' },
 ];
-// gaps, duplicates and upkeep are no project's, so they sit in General; a project needs the room
+// duplicates and upkeep are no project's, so they sit in General; gaps show there for every area
 const VIEWS_OF_GENERAL: readonly SegmentedOption<MemoryView>[] = [
   ...VIEWS,
   { value: 'gaps', label: 'Gaps' },
   { value: 'duplicates', label: 'Duplicates' },
   { value: 'upkeep', label: 'Upkeep' },
 ];
-// only a project has a code map, a journal and a context
+// only a project has a code map, a journal and a context; its gaps are the searches in its areas
 const VIEWS_OF_PROJECT: readonly SegmentedOption<MemoryView>[] = [
   ...VIEWS,
+  { value: 'gaps', label: 'Gaps' },
   { value: 'journal', label: 'Journal' },
   { value: 'code', label: 'Code' },
   { value: 'context', label: 'Context' },
@@ -196,7 +197,7 @@ export function MemoryPage() {
         )}
         <div className="mem-main">
           {view === 'gaps' ? (
-            <GapsPanel />
+            <GapsPanel project={project} />
           ) : view === 'duplicates' ? (
             <DuplicatesPanel />
           ) : view === 'upkeep' ? (

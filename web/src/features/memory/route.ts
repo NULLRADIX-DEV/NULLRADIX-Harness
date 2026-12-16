@@ -23,10 +23,11 @@ export function useMemoryRoute(): MemoryRoute {
   const filter = useMemo(() => readFilter(params), [params]);
   const entryId = params.get(ENTRY_PARAM);
   const asked = params.get('view');
-  // code, context and journal belong to a project, the graph to all; the rest to General
+  // code, context and journal belong to a project, the graph and gaps to all; the rest to General
   const view: MemoryView =
     asked === 'graph' ||
-    ((asked === 'gaps' || asked === 'duplicates' || asked === 'upkeep') && filter.project === '')
+    asked === 'gaps' ||
+    ((asked === 'duplicates' || asked === 'upkeep') && filter.project === '')
       ? asked
       : filter.project !== '' && (asked === 'code' || asked === 'context' || asked === 'journal')
         ? asked

@@ -1,8 +1,8 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { json, problem } from '../../../test/fakeApi';
-import { PROJECT_ID, memoryServer } from '../../../test/memoryServer';
+import { BOARD_ID, PROJECT_ID, memoryServer } from '../../../test/memoryServer';
 import { renderApp } from '../../../test/renderApp';
 import type { MemoryGap } from './queries';
 
@@ -103,6 +103,35 @@ describe('the searches without a hit', () => {
     expect(
       screen.getByRole('button', { name: 'Dismiss the search three in General only' }),
     ).toBeInTheDocument();
+  });
+
+  it('lists under a project only the searches of its areas', async () => {
+    memoryServer({
+      [`GET ${GAPS}`]: () =>
+        json(200, {
+          items: [
+            gap({ query: 'everywhere', scope: 'any' }),
+            gap({ query: 'rules only', scope: 'global' }),
+            gap({ query: 'of the project', scope: `project:${PROJECT_ID}` }),
+            gap({ query: 'of its board', scope: `board:${BOARD_ID}` }),
+            gap({
+              query: 'while working',
+              scope: `applies:project:${PROJECT_ID}/board:${BOARD_ID}`,
+            }),
+            gap({ query: 'of another', scope: 'project:other-project' }),
+          ],
+        }),
+    });
+    renderApp('/memory?project=ARC&view=gaps');
+    const list = within(await screen.findByRole('list', { name: 'Searches without a hit' }));
+    await waitFor(() => {
+      expect(list.getAllByRole('listitem')).toHaveLength(3);
+    });
+    expect(list.getByText('of the project')).toBeInTheDocument();
+    expect(list.getByText('of its board')).toBeInTheDocument();
+    expect(list.getByText('while working')).toBeInTheDocument();
+    // clearing drops the searches of every area, so only General offers it
+    expect(screen.queryByRole('button', { name: 'Clear all' })).not.toBeInTheDocument();
   });
 
   it('shows the refusal of a dismissal', async () => {
