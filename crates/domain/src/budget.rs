@@ -19,7 +19,7 @@ const BUDGET_USD_MAX: f64 = 100_000.0;
 /// A dollar amount may differ this much from whole cents.
 const CENT_TOLERANCE: f64 = 1e-6;
 const NANOS_PER_USD: f64 = 1e9;
-const NANOS_PER_CENT: u128 = 10_000_000;
+pub(crate) const NANOS_PER_CENT: u128 = 10_000_000;
 
 /// A refused field of a budget, named as the API names it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -392,12 +392,12 @@ pub struct BudgetStanding {
     clippy::cast_sign_loss,
     reason = "the value is above zero, and the cast saturates"
 )]
-fn dollar_nanos(cost_usd: f64) -> u128 {
+pub(crate) fn dollar_nanos(cost_usd: f64) -> u128 {
     let nanos = (cost_usd * NANOS_PER_USD).round();
     if nanos > 0.0 { nanos as u128 } else { 0 }
 }
 
-fn share(spent: u128, limit: u128) -> u32 {
+pub(crate) fn share(spent: u128, limit: u128) -> u32 {
     if limit == 0 {
         return 0;
     }
