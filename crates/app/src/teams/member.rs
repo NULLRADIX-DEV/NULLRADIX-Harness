@@ -11,13 +11,19 @@ tokio::task_local! {
 }
 
 /// The ticket fields a member run leaves to the team.
-const TEAM_FIELDS: [&str; 6] = [
+const TEAM_FIELDS: [&str; 12] = [
     "status",
     "assignee",
     "blockedReason",
     "plan",
     "branch",
     "worktree",
+    "acceptance",
+    "handbook",
+    "targetBranch",
+    "needsPlanning",
+    "plannedBy",
+    "planningClaimBy",
 ];
 
 /// Runs `work` as the request of a team member run; its ticket writes refuse those fields.

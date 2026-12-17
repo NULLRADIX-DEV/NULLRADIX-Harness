@@ -61,6 +61,8 @@ impl WorktreeService {
 
     /// Legacy `resume`: a cleaned-up worktree is not restored, the ticket starts afresh.
     pub async fn resume(&self, key: &str, actor: &Actor) -> Result<Resumed, AppError> {
+        // restoring a folder changes the link and the status: a member is refused before it
+        crate::teams::member::refuse_member()?;
         let (_guard, entry) = self.locked(key).await?;
         if entry.worktree.removed() {
             return self.reset(key, &entry, actor).await;

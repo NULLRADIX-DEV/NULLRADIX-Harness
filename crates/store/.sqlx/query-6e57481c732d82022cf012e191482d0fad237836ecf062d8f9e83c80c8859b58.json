@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "UPDATE team_parts SET state = ?, branch = ?, tip = ?, attempts = ?,\n                  version = version + 1\n           WHERE team_id = ? AND round = ? AND position = ? AND version = ?\n           RETURNING team_id AS \"team_id: Uuid\", round, position, title, brief, touches,\n                     state, branch, tip, attempts, version",
+  "query": "UPDATE team_parts SET state = ?, branch = ?, tip = ?, attempts = ?,\n                      version = version + 1\n               WHERE team_id = ? AND round = ? AND position = ? AND version = ?\n               RETURNING team_id AS \"team_id: Uuid\", round, position, title, brief, touches,\n                         state, branch AS \"branch?\", tip AS \"tip?\", attempts, version",
   "describe": {
     "columns": [
       {
@@ -81,7 +81,7 @@
         }
       },
       {
-        "name": "branch",
+        "name": "branch?",
         "ordinal": 7,
         "type_info": "Text",
         "origin": {
@@ -92,7 +92,7 @@
         }
       },
       {
-        "name": "tip",
+        "name": "tip?",
         "ordinal": 8,
         "type_info": "Text",
         "origin": {
@@ -142,5 +142,5 @@
       false
     ]
   },
-  "hash": "544086ef7888a4dc5d626bad6487575a6ba625c9a5b080ba4424cb7a700a36fb"
+  "hash": "6e57481c732d82022cf012e191482d0fad237836ecf062d8f9e83c80c8859b58"
 }

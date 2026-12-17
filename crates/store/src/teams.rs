@@ -258,7 +258,8 @@ async fn insert_team_in(
            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)
            RETURNING id AS "id: Uuid", ticket_id AS "ticket_id: Uuid",
                      template_id AS "template_id: Uuid", template, origin, state, round,
-                     max_rounds, base_commit, hold_reason, budget_cents, budget_tokens,
+                     max_rounds, base_commit AS "base_commit?", hold_reason AS "hold_reason?",
+                     budget_cents AS "budget_cents?", budget_tokens AS "budget_tokens?",
                      budget_warned_at, created_at, updated_at, finished_at, version"#,
         id,
         ticket,
@@ -318,7 +319,7 @@ async fn write_part_in(
                   version = version + 1
            WHERE team_id = ? AND round = ? AND position = ? AND version = ?
            RETURNING team_id AS "team_id: Uuid", round, position, title, brief, touches,
-                     state, branch, tip, attempts, version"#,
+                     state, branch AS "branch?", tip AS "tip?", attempts, version"#,
         state,
         part.branch,
         part.tip,
@@ -497,7 +498,8 @@ impl Store {
                WHERE id = ? AND version = ?
                RETURNING id AS "id: Uuid", ticket_id AS "ticket_id: Uuid",
                          template_id AS "template_id: Uuid", template, origin, state, round,
-                         max_rounds, base_commit, hold_reason, budget_cents, budget_tokens,
+                         max_rounds, base_commit AS "base_commit?", hold_reason AS "hold_reason?",
+                         budget_cents AS "budget_cents?", budget_tokens AS "budget_tokens?",
                          budget_warned_at, created_at, updated_at, finished_at, version"#,
             state,
             round,
@@ -609,7 +611,8 @@ impl Store {
                WHERE id = ? AND version = ?
                RETURNING id AS "id: Uuid", ticket_id AS "ticket_id: Uuid",
                          template_id AS "template_id: Uuid", template, origin, state, round,
-                         max_rounds, base_commit, hold_reason, budget_cents, budget_tokens,
+                         max_rounds, base_commit AS "base_commit?", hold_reason AS "hold_reason?",
+                         budget_cents AS "budget_cents?", budget_tokens AS "budget_tokens?",
                          budget_warned_at, created_at, updated_at, finished_at, version"#,
             state,
             round,
@@ -747,7 +750,7 @@ impl Store {
                       version = version + 1
                WHERE team_id = ? AND round = ? AND position = ? AND version = ?
                RETURNING team_id AS "team_id: Uuid", round, position, title, brief, touches,
-                         state, branch, tip, attempts, version"#,
+                         state, branch AS "branch?", tip AS "tip?", attempts, version"#,
             state,
             part.branch,
             part.tip,

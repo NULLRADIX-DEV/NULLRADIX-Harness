@@ -439,12 +439,12 @@ impl TeamService {
             return Ok(());
         }
         let now = self.parts.clock.now();
-        // a stale team is left alone: someone else moved it, and no run is cancelled
+        // a team that changed since it was read makes this write fail, so no run is cancelled
         if !self.finish(team, now).await? {
             return Ok(());
         }
         if let Ok(Some(ticket)) = self.parts.teams.ticket_key(team.ticket).await {
-            self.cancel_setups(&ticket.to_string());
+            self.cancel_setups(&ticket.to_string()).await;
         }
         self.settle_members(team, now, true).await?;
         let note = format!("The team is stopped: {reason}.");

@@ -51,7 +51,7 @@ use nullradix_app::review::{
     review_file_unknown,
 };
 use nullradix_app::runs::{
-    OutputLine, OutputStream, RunFilter, RunProgress, RunService, RunSpec, RunnerPort,
+    OutputLine, OutputStream, RunDetails, RunFilter, RunProgress, RunService, RunSpec, RunnerPort,
 };
 use nullradix_app::secrets::testing::memory_vault;
 use nullradix_app::session_detail::{
@@ -749,6 +749,78 @@ impl AccountPauseRepository for InjectingPauses {
     }
 }
 
+/// The run store of the store, failing single run reads while its flag is set.
+struct FlakyRuns {
+    inner: Arc<Store>,
+    fail_get: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[async_trait]
+impl nullradix_app::runs::RunRepository for FlakyRuns {
+    async fn insert(&self, run: &nullradix_domain::Run) -> Result<nullradix_app::Change, AppError> {
+        nullradix_app::runs::RunRepository::insert(self.inner.as_ref(), run).await
+    }
+
+    async fn insert_member(
+        &self,
+        run: &nullradix_domain::Run,
+        seating: &nullradix_app::teams::Seating,
+    ) -> Result<nullradix_app::teams::MemberStarted, nullradix_app::teams::TeamInsertError> {
+        nullradix_app::runs::RunRepository::insert_member(self.inner.as_ref(), run, seating).await
+    }
+
+    async fn update_with(
+        &self,
+        run: &nullradix_domain::Run,
+        expected: nullradix_domain::Version,
+        details: &RunDetails,
+    ) -> Result<nullradix_app::Change, AppError> {
+        nullradix_app::runs::RunRepository::update_with(self.inner.as_ref(), run, expected, details)
+            .await
+    }
+
+    async fn get(&self, id: Id<Run>) -> Result<Option<nullradix_domain::Run>, AppError> {
+        if self.fail_get.load(Ordering::SeqCst) {
+            return Err(AppError::unavailable("store-down", "the store is down"));
+        }
+        nullradix_app::runs::RunRepository::get(self.inner.as_ref(), id).await
+    }
+
+    async fn list(&self, limit: u32) -> Result<Vec<nullradix_domain::Run>, AppError> {
+        nullradix_app::runs::RunRepository::list(self.inner.as_ref(), limit).await
+    }
+
+    async fn find(
+        &self,
+        filter: &RunFilter,
+        limit: u32,
+    ) -> Result<Vec<nullradix_domain::Run>, AppError> {
+        nullradix_app::runs::RunRepository::find(self.inner.as_ref(), filter, limit).await
+    }
+
+    async fn active(&self) -> Result<Vec<nullradix_domain::Run>, AppError> {
+        nullradix_app::runs::RunRepository::active(self.inner.as_ref()).await
+    }
+
+    async fn unevaluated(&self, limit: u32) -> Result<Vec<nullradix_domain::Run>, AppError> {
+        nullradix_app::runs::RunRepository::unevaluated(self.inner.as_ref(), limit).await
+    }
+
+    async fn denied_tools(
+        &self,
+        id: Id<Run>,
+    ) -> Result<Vec<nullradix_domain::DeniedTool>, AppError> {
+        nullradix_app::runs::RunRepository::denied_tools(self.inner.as_ref(), id).await
+    }
+
+    async fn artifacts(
+        &self,
+        id: Id<Run>,
+    ) -> Result<Vec<nullradix_app::runs::RunArtifact>, AppError> {
+        nullradix_app::runs::RunRepository::artifacts(self.inner.as_ref(), id).await
+    }
+}
+
 /// Git double for the merge: answers come from the test, requests are kept.
 #[derive(Default)]
 struct ScriptedGit {
@@ -1217,6 +1289,8 @@ struct Fixture {
     worktrees: Arc<WorktreeService>,
     reviews: Arc<ReviewService>,
     runs: Arc<RunService>,
+    /// Reads of one run fail with a store error while set.
+    run_reads: Arc<std::sync::atomic::AtomicBool>,
     prompts: Arc<DispatcherPromptService>,
     budgets: Arc<BudgetService>,
     runners: Arc<RunnerService>,
@@ -1379,8 +1453,12 @@ async fn fixture_from(automatic: bool, stored: bool) -> Fixture {
         ids.clone(),
         signal.clone(),
     ));
+    let run_reads = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let runs = RunService::new(
-        store.clone(),
+        Arc::new(FlakyRuns {
+            inner: store.clone(),
+            fail_get: run_reads.clone(),
+        }),
         machine.clone(),
         clock.clone(),
         ids.clone(),
@@ -1513,6 +1591,7 @@ async fn fixture_from(automatic: bool, stored: bool) -> Fixture {
         team_policy: nullradix_app::teams::TeamStartPolicy { automatic },
     });
     Fixture {
+        run_reads,
         templates,
         catalog,
         rules,
@@ -15542,4 +15621,243 @@ async fn stopping_a_team_ends_the_setups_under_way_without_counting_attempts() {
     assert_eq!(f.parts_of(&stopped).await[0].attempts, 0);
     assert!(f.open_builders(&stopped).await.is_empty());
     assert!(f.started_cwds().iter().all(|cwd| !cwd.contains("build-")));
+}
+
+#[tokio::test]
+async fn a_failing_run_read_leaves_a_running_builder_alone_and_starts_no_second_one() {
+    let f = fixture().await;
+    let (key, team) = f.team_with_parts(&one_part()).await;
+    let run = f.open_builders(&team).await[0];
+    f.end_member(run, RunOutcome::Succeeded, None).await;
+    // the run ended, but the read of it fails: no verdict is made on it
+    f.run_reads.store(true, Ordering::SeqCst);
+    let report = f.dispatcher.pass.run().await;
+    f.run_reads.store(false, Ordering::SeqCst);
+    assert!(
+        report.errors.iter().any(|error| error.contains("team")),
+        "{report:?}"
+    );
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(f.open_builders(&team).await, [run]);
+    assert_eq!(f.builder_started_for(&team).await, 1);
+    assert_eq!(f.parts_of(&team).await[0].attempts, 0);
+    // the next pass reads it again and settles it once, as any ended run
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(f.parts_of(&team).await[0].attempts, 1);
+}
+
+#[tokio::test]
+async fn a_post_that_fails_counts_one_attempt_and_not_two() {
+    use nullradix_app::teams::{AppendLimits, NewTeamMessage};
+    use nullradix_domain::{MessageAuthor, MessageKind, TeamPartState};
+    let f = fixture().await;
+    let (key, team) = f.team_split(&one_part()).await;
+    let gate = f.with_gated_setup().await;
+    f.passes(2).await;
+    f.setup.entered.notified().await;
+    // a channel full of chat takes no status message
+    let channel = nullradix_app::teams::CHANNEL_MAX;
+    for n in 0..channel {
+        let message = NewTeamMessage {
+            id: Id::from_uuid(uuid::Uuid::from_u128(0xc0de_0000 + u128::from(n))),
+            ticket: team.ticket,
+            team: Some(team.id),
+            author: MessageAuthor::Person,
+            run: None,
+            actor: None,
+            role: None,
+            to_role: None,
+            to_slot: None,
+            kind: MessageKind::Chat,
+            body: String::from("chat"),
+            data: None,
+            at: f.clock.now(),
+        };
+        let limits = AppendLimits {
+            run: None,
+            channel: u32::MAX,
+        };
+        f.store.append_message(&message, limits).await.unwrap();
+    }
+    *f.setup.failure.lock().unwrap() = Some(SetupFailure {
+        cwd: String::from("."),
+        run: String::from("npm ci"),
+        code: Some(1),
+        timed_out: false,
+        output: String::from("ERESOLVE"),
+    });
+    gate.notify_one();
+    f.dispatcher.teams.wait_idle().await;
+    let team = f.team_of(&key).await.unwrap();
+    let part = f.parts_of(&team).await.remove(0);
+    assert_eq!((part.state, part.attempts), (TeamPartState::Waiting, 1));
+}
+
+#[tokio::test]
+async fn a_blocked_team_stays_blocked_when_another_builder_asks() {
+    use nullradix_domain::{TeamPartState, TeamState};
+    let f = fixture().await;
+    let (key, team) = f
+        .team_with_parts(&[
+            part_input("one", &["src/a/"]),
+            part_input("two", &["src/b/"]),
+        ])
+        .await;
+    let builders = f.open_builders(&team).await;
+    assert_eq!(builders.len(), 2);
+    // part 1 ends without a report twice and blocks the team; part 2 builds on
+    f.end_member(builders[0], RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    let again: Vec<_> = f
+        .open_builders(&team)
+        .await
+        .into_iter()
+        .filter(|run| *run != builders[1])
+        .collect();
+    assert_eq!(again.len(), 1);
+    f.end_member(again[0], RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    assert_eq!(f.team_of(&key).await.unwrap().state, TeamState::Blocked);
+    // part 2 asks a question and ends: the blocked team does not turn waiting
+    f.ask_as_agent(&key).await;
+    f.end_member(builders[1], RunOutcome::Succeeded, None).await;
+    f.passes(3).await;
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(team.state, TeamState::Blocked);
+    assert_eq!(f.parts_of(&team).await[1].state, TeamPartState::Waiting);
+}
+
+#[tokio::test]
+async fn a_hold_that_failed_is_made_on_a_later_pass_and_a_made_one_stays() {
+    use nullradix_domain::{TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, team) = f.team_with_parts(&one_part()).await;
+    let first = f.open_builders(&team).await[0];
+    f.end_member(first, RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    let second = f.open_builders(&team).await[0];
+    f.end_member(second, RunOutcome::Succeeded, None).await;
+    // the write of the hold fails once
+    f.hook.fail_next_begin.store(true, Ordering::SeqCst);
+    let _ = f.dispatcher.pass.run().await;
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(team.state, TeamState::Blocked);
+    let pending = team.hold_reason.clone().unwrap_or_default();
+    assert!(pending.contains("not held yet"), "{pending}");
+    assert_eq!(f.record(&key).await.status, TicketStatus::InProgress);
+    // the next pass completes it and drops the marker
+    f.passes(1).await;
+    let team = f.team_of(&key).await.unwrap();
+    let hold = team.hold_reason.clone().unwrap_or_default();
+    assert!(!hold.contains("not held yet"), "{hold}");
+    assert_eq!(f.record(&key).await.status, TicketStatus::Blocked);
+    // a person moves it back: the made hold is not made again
+    let version = f.record(&key).await.version;
+    let patch = TicketPatch {
+        status: Some(String::from("in_progress")),
+        ..TicketPatch::default()
+    };
+    f.tickets
+        .update(&key, &patch, &f.person, version, FORCE)
+        .await
+        .unwrap();
+    f.passes(3).await;
+    assert_eq!(f.record(&key).await.status, TicketStatus::InProgress);
+}
+
+#[tokio::test]
+async fn a_setup_done_for_a_part_that_is_not_seated_is_kept_for_the_next_start() {
+    use nullradix_domain::TeamPartState;
+    let f = fixture().await;
+    let (key, _) = f.team_split(&one_part()).await;
+    let gate = f.with_gated_setup().await;
+    f.passes(2).await;
+    f.setup.entered.notified().await;
+    // a person blocks the ticket while the setup runs: nothing seats after it
+    let version = f.record(&key).await.version;
+    let patch = TicketPatch {
+        status: Some(String::from("blocked")),
+        blocked_reason: Some(Some(String::from("hold on"))),
+        ..TicketPatch::default()
+    };
+    f.tickets
+        .update(&key, &patch, &f.person, version, FORCE)
+        .await
+        .unwrap();
+    gate.notify_one();
+    f.dispatcher.teams.wait_idle().await;
+    let team = f.team_of(&key).await.unwrap();
+    let part = f.parts_of(&team).await.remove(0);
+    // the part keeps its branch, so the folder with its setup is the one the next start uses
+    assert_eq!((part.state, part.attempts), (TeamPartState::Waiting, 0));
+    assert_eq!(part.branch, Some(format!("team/{key}/1")));
+    assert_eq!(f.setup.runs.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_member_request_cannot_start_claim_release_or_resume_and_the_same_goes_outside() {
+    use nullradix_app::worktrees::StartMode;
+    use nullradix_domain::TicketStatus;
+    let f = fixture().await;
+    let (key, _) = f.team_with_parts(&one_part()).await;
+    let before = f.record(&key).await;
+    let refused = |error: nullradix_app::AppError| {
+        assert_eq!(
+            (error.kind(), error.code()),
+            (
+                nullradix_app::ErrorKind::Forbidden,
+                "team-member-status-refused"
+            )
+        );
+    };
+    let error = nullradix_app::teams::as_member(f.worktrees.start(
+        &key,
+        f.local,
+        ROOT,
+        StartMode::New,
+        true,
+        false,
+        &f.person,
+    ))
+    .await
+    .unwrap_err();
+    refused(error);
+    let error = nullradix_app::teams::as_member(f.tickets.claim(
+        &key,
+        "other-agent",
+        None,
+        &f.person,
+        None,
+        true,
+        false,
+    ))
+    .await
+    .unwrap_err();
+    refused(error);
+    let error = nullradix_app::teams::as_member(f.tickets.release(
+        &key,
+        Some("planned"),
+        &f.person,
+        None,
+        FORCE,
+    ))
+    .await
+    .unwrap_err();
+    refused(error);
+    let error = nullradix_app::teams::as_member(f.worktrees.resume(&key, &f.person))
+        .await
+        .unwrap_err();
+    refused(error);
+    let after = f.record(&key).await;
+    assert_eq!(after.status, TicketStatus::InProgress);
+    assert_eq!(after.version, before.version);
+    // the same release outside a member request goes through
+    f.tickets
+        .release(&key, Some("planned"), &f.person, None, FORCE)
+        .await
+        .unwrap();
+    assert_eq!(f.record(&key).await.status, TicketStatus::Planned);
 }

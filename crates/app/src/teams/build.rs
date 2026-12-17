@@ -82,6 +82,9 @@ enum Placed {
     Busy(String),
 }
 
+/// How long a stop waits for the setups it cancelled to end.
+const SETUP_STOP_WAIT: Duration = Duration::from_secs(3);
+
 /// Branch names tried for a part before it gives up.
 const BRANCH_TRIES: u32 = 99;
 
@@ -112,14 +115,25 @@ impl TeamService {
         }
     }
 
-    /// Ends the setups under way for the parts of a ticket.
-    pub(super) fn cancel_setups(&self, key: &str) {
+    /// Ends the setups under way for the parts of a ticket and waits for them a moment.
+    pub(super) async fn cancel_setups(&self, key: &str) {
         let prefix = format!("{key}#");
         for (launch, entry) in self.launching.lock().iter() {
             if launch.starts_with(&prefix) {
                 entry.cancel.cancel();
             }
         }
+        let ended = async {
+            while self
+                .launching
+                .lock()
+                .keys()
+                .any(|launch| launch.starts_with(&prefix))
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let _ = tokio::time::timeout(SETUP_STOP_WAIT, ended).await;
     }
 
     /// The checkout of the ticket's repository on this machine.
@@ -442,11 +456,9 @@ impl TeamService {
                 service: Arc::clone(&this),
                 text: text.clone(),
             };
+            // set_up counts its own misses once; what is left to log is not counted again
             if let Err(error) = this.set_up(&config, &launch).await {
                 tracing::warn!(part = %text, error = %error.message(), "a team part did not start");
-                if let Err(error) = this.fail_part(&launch, error.message()).await {
-                    tracing::warn!(part = %text, error = %error.message(), "cannot count the miss");
-                }
             }
         });
         true
@@ -456,19 +468,16 @@ impl TeamService {
         let minutes = u64::try_from(config.worktree_setup_timeout_minutes)
             .unwrap_or(1)
             .max(1);
-        let outcome = self
-            .parts
-            .setup
-            .run(
-                &SetupRequest {
-                    root: launch.cwd.clone(),
-                    steps: config.worktree_setup.clone(),
-                    timeout: Duration::from_secs(minutes * 60),
-                    git_bash: config.claude.git_bash_path.clone(),
-                },
-                &launch.cancel,
-            )
-            .await?;
+        let request = SetupRequest {
+            root: launch.cwd.clone(),
+            steps: config.worktree_setup.clone(),
+            timeout: Duration::from_secs(minutes * 60),
+            git_bash: config.claude.git_bash_path.clone(),
+        };
+        let outcome = match self.parts.setup.run(&request, &launch.cancel).await {
+            Ok(outcome) => outcome,
+            Err(error) => return self.fail_part(launch, error.message()).await,
+        };
         match outcome {
             SetupOutcome::Done => {
                 self.seat_or_fail(launch, config).await?;
@@ -491,21 +500,65 @@ impl TeamService {
         let mut stale = false;
         loop {
             match self.seat_builder(launch, config).await {
-                Ok(run) => return Ok(run),
+                Ok(Some(run)) => return Ok(Some(run)),
+                Ok(None) => {
+                    self.keep_placed(launch).await;
+                    return Ok(None);
+                }
                 Err(error) if error.code() == "version-conflict" => {
                     if stale {
+                        self.keep_placed(launch).await;
                         return Ok(None);
                     }
                     stale = true;
                 }
                 // no free account is no failure of the part
-                Err(error) if error.code() == "dispatch-no-account" => return Ok(None),
+                Err(error) if error.code() == "dispatch-no-account" => {
+                    self.keep_placed(launch).await;
+                    return Ok(None);
+                }
                 Err(error) => {
                     tracing::warn!(part = %launch.label, error = %error.message(), "no builder");
                     self.fail_part(launch, error.message()).await?;
                     return Ok(None);
                 }
             }
+        }
+    }
+
+    /// Stores the branch on a part that was not seated, so its folder and setup are kept.
+    async fn keep_placed(&self, launch: &PartLaunch) {
+        let teams = &self.parts.teams;
+        let kept = async {
+            let Some(team) = teams
+                .team(launch.team)
+                .await?
+                .filter(|team| team.state == TeamState::Building)
+            else {
+                return Ok(());
+            };
+            let parts = teams.parts(team.id, team.round).await?;
+            let Some(part) = parts
+                .into_iter()
+                .find(|part| part.position == launch.position)
+                .filter(|part| part.branch.is_none())
+                .filter(|part| {
+                    matches!(part.state, TeamPartState::Waiting | TeamPartState::Failed)
+                })
+            else {
+                return Ok(());
+            };
+            let mut next = part;
+            next.branch = Some(launch.branch.clone());
+            if let Some(written) = teams.update_part(&next, self.parts.clock.now()).await?
+                && let Some(change) = &written.change
+            {
+                self.parts.signal.notify(change);
+            }
+            Ok::<(), AppError>(())
+        };
+        if let Err(error) = kept.await {
+            tracing::warn!(part = %launch.label, error = %error.message(), "cannot keep the folder");
         }
     }
 
@@ -548,16 +601,22 @@ impl TeamService {
         } else {
             TeamPartState::Waiting
         };
-        if let Some(written) = teams.update_part(&next, self.parts.clock.now()).await?
-            && let Some(change) = &written.change
-        {
+        let Some(written) = teams.update_part(&next, self.parts.clock.now()).await? else {
+            return Ok(());
+        };
+        if let Some(change) = &written.change {
             self.parts.signal.notify(change);
         }
+        // the attempt is counted: a message that fails must not make a caller count it again
         let note = format!("Part {label} did not start: {reason}.");
-        self.parts
+        if let Err(error) = self
+            .parts
             .channel
             .failure(&team, &note, position, reason)
-            .await?;
+            .await
+        {
+            tracing::warn!(part = %label, error = %error.message(), "cannot post the miss");
+        }
         Ok(())
     }
 

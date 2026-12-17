@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "INSERT INTO teams (id, ticket_id, template_id, template, origin, state, max_rounds,\n                              base_commit, budget_cents, budget_tokens, created_at, updated_at)\n           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)\n           RETURNING id AS \"id: Uuid\", ticket_id AS \"ticket_id: Uuid\",\n                     template_id AS \"template_id: Uuid\", template, origin, state, round,\n                     max_rounds, base_commit, hold_reason, budget_cents, budget_tokens,\n                     budget_warned_at, created_at, updated_at, finished_at, version",
+  "query": "INSERT INTO teams (id, ticket_id, template_id, template, origin, state, max_rounds,\n                              base_commit, budget_cents, budget_tokens, created_at, updated_at)\n           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)\n           RETURNING id AS \"id: Uuid\", ticket_id AS \"ticket_id: Uuid\",\n                     template_id AS \"template_id: Uuid\", template, origin, state, round,\n                     max_rounds, base_commit AS \"base_commit?\", hold_reason AS \"hold_reason?\",\n                     budget_cents AS \"budget_cents?\", budget_tokens AS \"budget_tokens?\",\n                     budget_warned_at, created_at, updated_at, finished_at, version",
   "describe": {
     "columns": [
       {
@@ -92,7 +92,7 @@
         }
       },
       {
-        "name": "base_commit",
+        "name": "base_commit?",
         "ordinal": 8,
         "type_info": "Text",
         "origin": {
@@ -103,7 +103,7 @@
         }
       },
       {
-        "name": "hold_reason",
+        "name": "hold_reason?",
         "ordinal": 9,
         "type_info": "Text",
         "origin": {
@@ -114,7 +114,7 @@
         }
       },
       {
-        "name": "budget_cents",
+        "name": "budget_cents?",
         "ordinal": 10,
         "type_info": "Integer",
         "origin": {
@@ -125,7 +125,7 @@
         }
       },
       {
-        "name": "budget_tokens",
+        "name": "budget_tokens?",
         "ordinal": 11,
         "type_info": "Integer",
         "origin": {
@@ -214,5 +214,5 @@
       false
     ]
   },
-  "hash": "1a65f4073d4b0f1487b314a3c1910d0164dbd37a92c8764a936b7a025aef8808"
+  "hash": "541e293ef5e345a7bd027315a54685cfca0d79785fe5d0c76175fd561bc0a9b8"
 }

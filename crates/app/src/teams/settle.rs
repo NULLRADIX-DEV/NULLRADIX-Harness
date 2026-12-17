@@ -17,6 +17,8 @@ use crate::tickets::{TicketPatch, WriteOptions};
 
 /// Longest reason a team holds, in characters.
 const HOLD_REASON_MAX: usize = 500;
+/// Ends the hold reason while the ticket of the blocked team is not blocked yet.
+const HOLD_PENDING: &str = " [the ticket is not held yet]";
 /// Longest summary a status message quotes, in characters.
 const QUOTE_MAX: usize = 300;
 
@@ -112,9 +114,12 @@ impl TeamStep {
             }
             Ended::Asked(questions) => {
                 next.state = TeamPartState::Waiting;
-                let mut waiting = team.clone();
-                waiting.state = TeamState::Waiting;
-                team_next = Some(waiting);
+                // a blocked team stays blocked; only a building one waits for the answer
+                if team.state == TeamState::Building {
+                    let mut waiting = team.clone();
+                    waiting.state = TeamState::Waiting;
+                    team_next = Some(waiting);
+                }
                 format!(
                     "Part {label} waits for an answer to {}.",
                     questions.join(", ")
@@ -304,7 +309,8 @@ impl TeamStep {
         let text: String = text.chars().take(HOLD_REASON_MAX).collect();
         let mut next = team.clone();
         next.state = TeamState::Blocked;
-        next.hold_reason = Some(text.clone());
+        // the marker stays until the ticket is held, so a failed hold is tried again
+        next.hold_reason = Some(format!("{text}{HOLD_PENDING}"));
         let Some(written) = self
             .service
             .parts
@@ -318,26 +324,57 @@ impl TeamStep {
             self.service.parts.signal.notify(change);
         }
         let note = format!("The team is blocked: {text}");
-        self.service
+        if let Err(error) = self
+            .service
             .parts
             .channel
             .status(&written.value, &note)
-            .await?;
-        self.hold_ticket(&written.value, key, context).await
+            .await
+        {
+            tracing::warn!(team = %team.id, error = %error.message(), "cannot post the block");
+        }
+        self.hold_pending(&written.value, key, context).await
     }
 
-    /// Blocks the ticket of a team that was blocked just now; a person's move later stays.
-    async fn hold_ticket(
+    /// Holds the ticket of a blocked team whose hold is still open, then drops the marker.
+    pub(super) async fn hold_pending(
         &self,
         team: &TeamRecord,
         key: &str,
         context: &PassContext,
     ) -> Result<(), AppError> {
-        let agent = context.config.team_agent(key);
-        let reason = team
+        let Some(text) = team
             .hold_reason
-            .clone()
-            .unwrap_or_else(|| String::from("Team: blocked"));
+            .as_deref()
+            .and_then(|text| text.strip_suffix(HOLD_PENDING))
+        else {
+            return Ok(());
+        };
+        self.hold_ticket(text, key, context).await?;
+        let mut held = team.clone();
+        held.hold_reason = Some(text.to_owned());
+        if let Some(written) = self
+            .service
+            .parts
+            .teams
+            .update_team(&held, context.now)
+            .await?
+            && let Some(change) = &written.change
+        {
+            self.service.parts.signal.notify(change);
+        }
+        Ok(())
+    }
+
+    /// Blocks the ticket of a team that was blocked just now; a person's move later stays.
+    async fn hold_ticket(
+        &self,
+        reason: &str,
+        key: &str,
+        context: &PassContext,
+    ) -> Result<(), AppError> {
+        let agent = context.config.team_agent(key);
+        let reason = reason.to_owned();
         for attempt in 0..2 {
             let detail = self.service.parts.tickets.get(key).await?;
             let record = detail.view.ticket.record();
@@ -372,6 +409,9 @@ impl TeamStep {
                 }
             }
         }
-        Ok(())
+        Err(AppError::conflict(
+            "team-hold-conflict",
+            "the ticket kept changing; the hold is tried again",
+        ))
     }
 }

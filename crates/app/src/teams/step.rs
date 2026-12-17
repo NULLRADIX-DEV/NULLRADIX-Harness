@@ -189,8 +189,12 @@ impl TeamStep {
             if member.settled_at.is_some() || active.contains(&member.run) {
                 continue;
             }
-            // a run seated after the snapshot of the active runs is still running
-            let run = self.runs.get(member.run).await.ok();
+            // a run seated after the snapshot may be live; only a missing one is gone
+            let run = match self.runs.get(member.run).await {
+                Ok(run) => Some(run),
+                Err(error) if error.code() == "run-not-found" => None,
+                Err(error) => return Err(error),
+            };
             if run.as_ref().is_some_and(|run| run.status().is_active()) {
                 continue;
             }
@@ -284,9 +288,9 @@ impl TeamStep {
             return Ok(());
         }
         let team = self.resume_waiting(team, &key, context).await?;
-        // the ticket was blocked when the team was; a person's move back is left alone
+        // the hold is made once; a person's move back after it is left alone
         if team.state == TeamState::Blocked {
-            return Ok(());
+            return self.hold_pending(&team, &key, context).await;
         }
         let team = &team;
         let parts = teams.parts(team.id, team.round).await?;

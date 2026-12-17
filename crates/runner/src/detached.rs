@@ -117,6 +117,8 @@ impl DetachedWorktreePort for LocalDetached {
         }
         let root = Path::new(&request.root);
         let long_paths_enabled = ensure_long_paths(root, cfg!(windows)).await?;
+        // a folder deleted by hand leaves an entry that would hold its branch
+        let _ = attempt(root, &["worktree", "prune"]).await?;
         let mut args: Vec<&str> = LONG_PATHS.to_vec();
         match (&request.branch, request.existing) {
             (Some(branch), true) => args.extend(["worktree", "add", &path, branch]),
@@ -140,6 +142,8 @@ impl DetachedWorktreePort for LocalDetached {
 
     async fn list(&self, root: &str, purpose: DetachedPurpose) -> Result<Vec<String>, AppError> {
         crate::git::refuse_networks(&self.shares, &[root])?;
+        // a folder deleted by hand must not count as one the next start can reuse
+        let _ = attempt(Path::new(root), &["worktree", "prune"]).await?;
         let Some(list) = attempt(Path::new(root), &["worktree", "list", "--porcelain"]).await?
         else {
             return Ok(Vec::new());
@@ -151,6 +155,7 @@ impl DetachedWorktreePort for LocalDetached {
         {
             let path = path.trim();
             if own_place(root, purpose, path).await?
+                && exists(PathBuf::from(path)).await?
                 && let Some(subject) = detached_subject(purpose, path)
             {
                 // our own spelling, as the runs carry it; git writes the real path of a link
@@ -426,6 +431,39 @@ mod tests {
         assert!(!folder.exists());
         // the branch is no folder: it stays for a person to merge or delete
         assert!(git_sync(&root, &["branch", "--list", "team/ARC-1/1"]).contains("team/ARC-1/1"));
+    }
+
+    #[tokio::test]
+    async fn an_existing_branch_is_checked_out_as_it_is_and_a_deleted_folder_is_not_listed() {
+        let dir = nullradix_testkit::tempdir();
+        let root = repository(dir.path());
+        let at = git_sync(&root, &["rev-parse", "HEAD"]);
+        let port = LocalDetached::new(None);
+        let request = DetachedCreate {
+            purpose: DetachedPurpose::Build,
+            branch: Some(String::from("team/ARC-1/1")),
+            ..create(&root, "ARC-1-1", &at)
+        };
+        let path = created_path(port.create(&request).await.unwrap());
+        fs::write(Path::new(&path).join("work.txt"), "work\n").unwrap();
+        git_sync(Path::new(&path), &["add", "work.txt"]);
+        git_sync(Path::new(&path), &["commit", "-q", "-m", "work"]);
+        let tip = git_sync(Path::new(&path), &["rev-parse", "HEAD"]);
+        // the folder is deleted by hand: it is no kept folder
+        fs::remove_dir_all(&path).unwrap();
+        let listed = port
+            .list(&text(&root), DetachedPurpose::Build)
+            .await
+            .unwrap();
+        assert!(listed.is_empty(), "{listed:?}");
+        // an existing branch comes back with its commits, a reset one would not
+        let again = DetachedCreate {
+            existing: true,
+            ..request.clone()
+        };
+        let path = created_path(port.create(&again).await.unwrap());
+        assert_eq!(git_sync(Path::new(&path), &["rev-parse", "HEAD"]), tip);
+        assert_ne!(tip, at);
     }
 
     #[tokio::test]
