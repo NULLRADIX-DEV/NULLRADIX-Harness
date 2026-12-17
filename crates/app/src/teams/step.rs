@@ -189,8 +189,15 @@ impl TeamStep {
             if member.settled_at.is_some() || active.contains(&member.run) {
                 continue;
             }
+            // a run seated after the snapshot of the active runs is still running
+            let run = self.runs.get(member.run).await.ok();
+            if run.as_ref().is_some_and(|run| run.status().is_active()) {
+                continue;
+            }
             if member.role == TeamRole::Builder {
-                self.settle_builder(team, member, key, context).await?;
+                if !self.settle_builder(team, member, run, key, context).await? {
+                    continue;
+                }
             } else {
                 let settled = self
                     .service
@@ -250,7 +257,6 @@ impl TeamStep {
         &self,
         team: &TeamRecord,
         context: &PassContext,
-        active: &HashSet<Id<Run>>,
         report: &mut PassReport,
     ) -> Result<(), AppError> {
         let teams = &self.service.parts.teams;
@@ -266,7 +272,9 @@ impl TeamStep {
             return Ok(());
         }
         let mut members = teams.members(team.id).await?;
-        self.settle_ended(team, &mut members, active, &key, context)
+        // read after the members: a run seated since is in the rows and so in the list
+        let active: HashSet<Id<Run>> = self.runs.active().await?.iter().map(Run::id).collect();
+        self.settle_ended(team, &mut members, &active, &key, context)
             .await?;
         // the settling may have moved the team and its parts on
         let Some(team) = teams.team(team.id).await? else {
@@ -276,13 +284,14 @@ impl TeamStep {
             return Ok(());
         }
         let team = self.resume_waiting(team, &key, context).await?;
+        // the ticket was blocked when the team was; a person's move back is left alone
         if team.state == TeamState::Blocked {
-            return self.hold_ticket(&team, &key, context).await;
+            return Ok(());
         }
         let team = &team;
         let parts = teams.parts(team.id, team.round).await?;
         let template = template_of(&team.template)?;
-        let split = split_of(team, &members, &parts, active);
+        let split = split_of(team, &members, &parts, &active);
         let launching = self.service.launching_parts();
         let step_parts: Vec<StepPart<'_>> = parts
             .iter()
@@ -453,9 +462,8 @@ impl PassStep for TeamStep {
         if teams.is_empty() {
             return Ok(());
         }
-        let active: HashSet<Id<Run>> = self.runs.active().await?.iter().map(Run::id).collect();
         for team in teams {
-            if let Err(error) = self.team(&team, context, &active, report).await {
+            if let Err(error) = self.team(&team, context, report).await {
                 let message = format!("team {}: {}", team.id, error.message());
                 self.log.error(&message, None).await;
                 report.errors.push(message);

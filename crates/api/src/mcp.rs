@@ -1417,6 +1417,11 @@ mod tests {
         for (method, path, body) in [
             ("PATCH", "/api/v1/tickets/RUN-1", patch),
             (
+                "PUT",
+                "/api/v1/tickets/RUN-1/plan",
+                json!({ "plan": "A new plan." }),
+            ),
+            (
                 "POST",
                 "/api/v1/tickets/RUN-1/move",
                 json!({ "status": "done" }),

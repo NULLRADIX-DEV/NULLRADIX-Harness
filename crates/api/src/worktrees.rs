@@ -1,5 +1,4 @@
 use axum::extract::State;
-use axum::http::HeaderMap;
 use axum::{Extension, Json};
 use nullradix_app::AppError;
 use nullradix_app::auth::Principal;
@@ -207,13 +206,11 @@ pub struct ResumedTicket {
 )]
 pub(crate) async fn start_ticket(
     State(state): State<ApiState>,
-    headers: HeaderMap,
     Extension(principal): Extension<Principal>,
     Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<TicketPath>,
     ApiJson(input): ApiJson<StartTicket>,
 ) -> Result<Json<StartedTicket>, ApiError> {
-    crate::teams::refuse_member(&state, &headers).await?;
     let mode = StartMode::of(input.join_ticket, input.join)?;
     let actor = crate::tickets::author_of(
         &state,
@@ -257,13 +254,11 @@ pub(crate) async fn start_ticket(
 )]
 pub(crate) async fn finish_ticket(
     State(state): State<ApiState>,
-    headers: HeaderMap,
     Extension(principal): Extension<Principal>,
     Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<TicketPath>,
     ApiJson(input): ApiJson<FinishTicket>,
 ) -> Result<Json<FinishedTicket>, ApiError> {
-    crate::teams::refuse_member(&state, &headers).await?;
     let actor = crate::tickets::author_of(
         &state,
         &principal,
@@ -307,10 +302,8 @@ pub(crate) async fn finish_ticket(
 )]
 pub(crate) async fn resume_ticket(
     State(state): State<ApiState>,
-    headers: HeaderMap,
     ApiPath(path): ApiPath<TicketPath>,
 ) -> Result<Json<ResumedTicket>, ApiError> {
-    crate::teams::refuse_member(&state, &headers).await?;
     let resumed = state
         .worktrees
         .resume(&path.ticket_key, &state.person)

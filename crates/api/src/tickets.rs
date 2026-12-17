@@ -1152,15 +1152,11 @@ fn version(value: Option<i64>) -> Result<Option<Version>, AppError> {
 )]
 pub(crate) async fn update_ticket(
     State(state): State<ApiState>,
-    headers: HeaderMap,
     Extension(principal): Extension<Principal>,
     Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<TicketPath>,
     ApiJson(input): ApiJson<UpdateTicket>,
 ) -> Result<Json<TicketDetailDto>, ApiError> {
-    if input.status.is_some() || input.blocked_reason.is_some() || input.assignee.is_some() {
-        crate::teams::refuse_member(&state, &headers).await?;
-    }
     let link = [&input.branch, &input.worktree];
     if link.iter().any(|given| matches!(given, Some(Some(_)))) {
         return Err(worktrees::link_only_clears().into());
@@ -1228,13 +1224,11 @@ pub(crate) async fn update_ticket(
 /// A person's move into In Planning or In Progress starts that column's run; others only move.
 pub(crate) async fn move_ticket(
     State(state): State<ApiState>,
-    headers: HeaderMap,
     Extension(principal): Extension<Principal>,
     Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<TicketPath>,
     ApiJson(input): ApiJson<MoveTicket>,
 ) -> Result<Json<TicketDto>, ApiError> {
-    crate::teams::refuse_member(&state, &headers).await?;
     let actor = author_of(
         &state,
         &principal,
@@ -1496,13 +1490,11 @@ pub(crate) async fn move_step(
 )]
 pub(crate) async fn claim_ticket(
     State(state): State<ApiState>,
-    headers: HeaderMap,
     Extension(principal): Extension<Principal>,
     Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<TicketPath>,
     ApiJson(input): ApiJson<ClaimTicket>,
 ) -> Result<Json<TicketDto>, ApiError> {
-    crate::teams::refuse_member(&state, &headers).await?;
     let actor = author_of(
         &state,
         &principal,
@@ -1543,13 +1535,11 @@ pub(crate) async fn claim_ticket(
 )]
 pub(crate) async fn release_ticket(
     State(state): State<ApiState>,
-    headers: HeaderMap,
     Extension(principal): Extension<Principal>,
     Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<TicketPath>,
     ApiJson(input): ApiJson<ReleaseTicket>,
 ) -> Result<Json<TicketDto>, ApiError> {
-    crate::teams::refuse_member(&state, &headers).await?;
     let actor = author_of(
         &state,
         &principal,
@@ -1589,13 +1579,11 @@ pub(crate) async fn release_ticket(
 )]
 pub(crate) async fn accept_ticket(
     State(state): State<ApiState>,
-    headers: HeaderMap,
     Extension(principal): Extension<Principal>,
     Extension(context): Extension<AgentContext>,
     ApiPath(path): ApiPath<TicketPath>,
     ApiJson(input): ApiJson<AcceptTicket>,
 ) -> Result<Json<TicketDto>, ApiError> {
-    crate::teams::refuse_member(&state, &headers).await?;
     refuse_agent(context, || decision_needs_person("accepting a ticket"))?;
     let view = state
         .decisions

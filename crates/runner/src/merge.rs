@@ -866,6 +866,24 @@ impl MergeGit for LocalMergeGit {
         tip_of(Path::new(root), branch).await
     }
 
+    async fn branches_under(&self, root: &str, prefix: &str) -> Result<Vec<String>, AppError> {
+        self.refuse_networks(&[root])?;
+        if prefix.starts_with('-') || prefix.contains("..") {
+            return Err(invalid(prefix));
+        }
+        let pattern = format!("refs/heads/{prefix}");
+        let listed = git(
+            Path::new(root),
+            &["for-each-ref", "--format=%(refname:short)", &pattern],
+        )
+        .await?;
+        Ok(listed
+            .lines()
+            .map(|line| line.trim_end_matches('\r').trim().to_owned())
+            .filter(|line| !line.is_empty())
+            .collect())
+    }
+
     async fn integrated(
         &self,
         root: &str,

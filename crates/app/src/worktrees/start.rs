@@ -202,6 +202,8 @@ impl WorktreeService {
         from_agent: bool,
         actor: &Actor,
     ) -> Result<Started, AppError> {
+        // starting links the worktree and sets the status: a member is refused before git runs
+        crate::teams::member::refuse_member()?;
         // an agent's force never lifts the locks
         let force = force && !from_agent;
         let view = self.tickets.get(key).await?.view;
@@ -522,6 +524,7 @@ impl WorktreeService {
         let history = self
             .tickets
             .history(before, &revised, actor, now, Some(note));
+        crate::teams::member::refuse_member_write(&history)?;
         let change = write.update(&revised, record.version, &history).await?;
         write.commit().await?;
         self.signal.notify(&change);

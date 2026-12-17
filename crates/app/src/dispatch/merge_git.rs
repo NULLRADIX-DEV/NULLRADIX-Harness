@@ -111,6 +111,10 @@ pub trait MergeGit: Send + Sync {
     async fn ensure_target(&self, root: &str, target: &str) -> Result<Option<String>, AppError>;
     /// The commit the branch points at; none when it does not exist.
     async fn branch_tip(&self, root: &str, branch: &str) -> Result<Option<String>, AppError>;
+    /// The local branches whose name starts with `prefix`, such as `team/ARC-1/`.
+    async fn branches_under(&self, _root: &str, _prefix: &str) -> Result<Vec<String>, AppError> {
+        Ok(Vec::new())
+    }
     /// Whether the branch is in the target already, as an ancestor or by its squash trailer.
     async fn integrated(
         &self,

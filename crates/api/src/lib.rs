@@ -1073,6 +1073,10 @@ pub fn with_layers(routes: Routes, state: ApiState) -> Router {
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn_with_state(
             state.clone(),
+            teams::member_scope,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
             auth::authenticate,
         ))
         .layer(middleware::from_fn(body_guard::buffer_small_body))

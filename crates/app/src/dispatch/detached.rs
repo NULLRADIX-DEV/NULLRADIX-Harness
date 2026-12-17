@@ -97,6 +97,8 @@ pub struct DetachedCreate {
     pub at: String,
     /// A branch the folder is created on, reset to `at` when it exists.
     pub branch: Option<String>,
+    /// The branch exists and is checked out as it is, without a reset to `at`.
+    pub existing: bool,
 }
 
 /// The runner's answer to a create.

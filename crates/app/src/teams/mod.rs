@@ -3,6 +3,7 @@
 pub mod build;
 pub mod catalog;
 pub mod channel;
+pub mod member;
 pub mod records;
 pub mod report;
 pub mod repository;
@@ -21,6 +22,7 @@ pub use channel::{
     RUN_POSTS_MAX, Recipient, Seat, TeamChannel, TeamChannelRepository, TeamDetail, append_refusal,
     member_kinds, not_member, team_not_found,
 };
+pub use member::as_member;
 pub use records::{
     AppendError, AppendLimits, NewTeamMessage, TeamMemberRecord, TeamMessageRecord, TeamPartRecord,
     TeamRecord, TeamRoundRecord, Written,

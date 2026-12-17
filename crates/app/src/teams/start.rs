@@ -98,7 +98,7 @@ pub struct TeamParts {
 pub struct TeamService {
     pub(super) parts: TeamParts,
     /// Parts whose worktree is being set up, by launch key, with the builder slot they hold.
-    pub(super) launching: Mutex<HashMap<String, u32>>,
+    pub(super) launching: Mutex<HashMap<String, super::build::Launching>>,
     pub(super) cancel: CancellationToken,
     actor: OnceCell<Actor>,
 }
@@ -306,7 +306,11 @@ impl TeamService {
             seat = Seat {
                 choice: switched.choice,
                 resolved: switched.resolved,
-                overrides: switched.overrides,
+                overrides: if member.is_some_and(|member| member.role == TeamRole::Builder) {
+                    switched.overrides
+                } else {
+                    nullradix_domain::LabelOverrides::default()
+                },
                 fallback_from: switched.fallback_from,
             };
         }
@@ -388,9 +392,13 @@ impl TeamService {
             return;
         }
         let now = self.parts.clock.now();
-        if let Err(error) = self.finish(&fresh, now).await {
-            tracing::warn!(team = %id, error = %error.message(), "cannot stop team");
-            return;
+        match self.finish(&fresh, now).await {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => {
+                tracing::warn!(team = %id, error = %error.message(), "cannot stop team");
+                return;
+            }
         }
         // the run of a failed start is over, so its member row counts as over too
         if let Err(error) = self.settle_members(&fresh, now, false).await {
@@ -431,7 +439,13 @@ impl TeamService {
             return Ok(());
         }
         let now = self.parts.clock.now();
-        self.finish(team, now).await?;
+        // a stale team is left alone: someone else moved it, and no run is cancelled
+        if !self.finish(team, now).await? {
+            return Ok(());
+        }
+        if let Ok(Some(ticket)) = self.parts.teams.ticket_key(team.ticket).await {
+            self.cancel_setups(&ticket.to_string());
+        }
         self.settle_members(team, now, true).await?;
         let note = format!("The team is stopped: {reason}.");
         if let Err(error) = self.parts.channel.status(team, &note).await {
@@ -456,7 +470,7 @@ impl TeamService {
         };
         let kept = self.remove_builder_folders(&root, &key).await?;
         let parts = self.parts.teams.parts(team.id, team.round).await?;
-        let branches = Self::unmerged_branches(&parts);
+        let branches = self.unmerged_branches(&root, &key, record, &parts).await;
         if branches.is_empty() && kept.is_empty() {
             return Ok(());
         }
@@ -484,16 +498,18 @@ impl TeamService {
             .await
     }
 
-    async fn finish(&self, team: &TeamRecord, now: Timestamp) -> Result<(), AppError> {
+    /// Ends the team; false when the write found the team changed and so took no effect.
+    async fn finish(&self, team: &TeamRecord, now: Timestamp) -> Result<bool, AppError> {
         let mut over = team.clone();
         over.state = TeamState::Stopped;
         over.finished_at = Some(now);
-        if let Some(written) = self.parts.teams.update_team(&over, now).await?
-            && let Some(change) = &written.change
-        {
+        let Some(written) = self.parts.teams.update_team(&over, now).await? else {
+            return Ok(false);
+        };
+        if let Some(change) = &written.change {
             self.parts.signal.notify(change);
         }
-        Ok(())
+        Ok(true)
     }
 
     /// The keys of the tickets whose team is not over; each holds one place of the limit.
@@ -540,7 +556,12 @@ impl Seat {
     ) -> Self {
         let choice = member_choice(config, record, member);
         let resolved = run_agent(config, &choice.profile, &record.labels);
-        let overrides = label_overrides(config, &record.labels, resolved.agent);
+        // the labels of the ticket tune the builders only, not the orchestrator or reviewer
+        let overrides = if member.is_some_and(|member| member.role == TeamRole::Builder) {
+            label_overrides(config, &record.labels, resolved.agent)
+        } else {
+            nullradix_domain::LabelOverrides::default()
+        };
         Self {
             choice,
             resolved,
@@ -549,12 +570,12 @@ impl Seat {
         }
     }
 
-    /// The seat of an account a caller confirmed already.
+    /// The seat of the orchestrator on an account a caller confirmed; labels tune builders only.
     fn given(account: &TeamAccount) -> Self {
         Self {
             choice: account.choice.clone(),
             resolved: account.resolved.clone(),
-            overrides: account.overrides.clone(),
+            overrides: nullradix_domain::LabelOverrides::default(),
             fallback_from: account.fallback_from.clone(),
         }
     }

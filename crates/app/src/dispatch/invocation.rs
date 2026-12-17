@@ -87,6 +87,18 @@ pub const TEAM_REPORT_TOOL: &str = "Bash(nullradix team report:*)";
 pub const TEAM_STOP_TOOL: &str = "Bash(nullradix team stop:*)";
 pub const TEAM_RESUME_TOOL: &str = "Bash(nullradix team resume:*)";
 
+/// What a seated builder never does: the ticket is not its own, so it only reports and asks.
+pub const TEAM_BUILDER_DENIED_TOOLS: [&str; 8] = [
+    "Bash(nullradix ticket set:*)",
+    "Bash(nullradix ticket done:*)",
+    "Bash(nullradix ticket move:*)",
+    "Bash(nullradix ticket release:*)",
+    "Bash(nullradix ticket claim:*)",
+    "Bash(nullradix ticket start:*)",
+    "Bash(nullradix ticket comment:*)",
+    "Bash(nullradix plan write:*)",
+];
+
 /// Denied to orchestrator and reviewer runs on top of the work and plan denials.
 pub const TEAM_READ_DENIED_TOOLS: [&str; 58] = [
     "Edit",
@@ -384,6 +396,7 @@ fn work_denied(input: &InvocationInput<'_>) -> Vec<String> {
             TEAM_STOP_TOOL,
             TEAM_RESUME_TOOL,
         ]));
+        denied.extend(strings(&TEAM_BUILDER_DENIED_TOOLS));
         denied.extend(
             [TeamRole::Orchestrator, TeamRole::Reviewer]
                 .into_iter()
@@ -1436,6 +1449,12 @@ mod tests {
         assert!(!denied.contains(&TEAM_REPORT_TOOL.to_owned()));
         assert!(!denied.contains(&mcp("team_report")));
         assert_eq!(listed(&plain, "--disallowedTools"), WORK_DENIED_TOOLS);
+        // the ticket is not the builder's: it never changes status, plan, owner or comments
+        for tool in TEAM_BUILDER_DENIED_TOOLS {
+            assert!(denied.contains(&tool.to_owned()), "{tool}");
+        }
+        assert!(!denied.contains(&String::from("Bash(nullradix question add:*)")));
+        assert!(!denied.contains(&String::from("Bash(nullradix ticket show:*)")));
         assert!(!denied.contains(&String::from("Edit")));
         assert!(!denied.contains(&String::from("Write")));
         let allowed = listed(&builder, "--allowedTools");

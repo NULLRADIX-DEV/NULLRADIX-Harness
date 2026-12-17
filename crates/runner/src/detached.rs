@@ -118,9 +118,12 @@ impl DetachedWorktreePort for LocalDetached {
         let root = Path::new(&request.root);
         let long_paths_enabled = ensure_long_paths(root, cfg!(windows)).await?;
         let mut args: Vec<&str> = LONG_PATHS.to_vec();
-        match &request.branch {
-            Some(branch) => args.extend(["worktree", "add", "-B", branch, &path, &request.at]),
-            None => args.extend(["worktree", "add", "--detach", &path, &request.at]),
+        match (&request.branch, request.existing) {
+            (Some(branch), true) => args.extend(["worktree", "add", &path, branch]),
+            (Some(branch), false) => {
+                args.extend(["worktree", "add", "-B", branch, &path, &request.at]);
+            }
+            (None, _) => args.extend(["worktree", "add", "--detach", &path, &request.at]),
         }
         git(root, &args).await?;
         crate::plugin::enable(Path::new(&path), self.plugin.as_deref()).await;
@@ -203,6 +206,7 @@ mod tests {
             subject: subject.to_owned(),
             at: at.to_owned(),
             branch: None,
+            existing: false,
         }
     }
 
@@ -509,6 +513,7 @@ mod tests {
             subject: String::from("ARC-Q0001"),
             at: String::from("main"),
             branch: None,
+            existing: false,
         };
         assert_eq!(
             code(port.create(&create).await.unwrap_err()),

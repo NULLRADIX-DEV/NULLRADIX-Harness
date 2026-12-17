@@ -46,16 +46,26 @@ fn cut(text: &str, max: usize) -> String {
 }
 
 impl TeamStep {
-    /// Settles an ended builder with the state its part comes to, all in one write.
+    /// Settles an ended builder with its part in one write; false when the team is over.
     pub(super) async fn settle_builder(
         &self,
         team: &TeamRecord,
         member: &TeamMemberRecord,
+        run: Option<Run>,
         key: &str,
         context: &PassContext,
-    ) -> Result<(), AppError> {
+    ) -> Result<bool, AppError> {
         let teams = &self.service.parts.teams;
         let now = context.now;
+        // the team is read just before the write, as an earlier builder may have moved it
+        let Some(team) = teams
+            .team(team.id)
+            .await?
+            .filter(|team| team.state.is_active())
+        else {
+            return Ok(false);
+        };
+        let team = &team;
         let part = match member.part {
             Some(position) => teams
                 .parts(team.id, member.round)
@@ -70,9 +80,8 @@ impl TeamStep {
             if let Some(change) = &settled.change {
                 self.service.parts.signal.notify(change);
             }
-            return Ok(());
+            return Ok(true);
         };
-        let run = self.runs.get(member.run).await.ok();
         let detail = self.service.parts.tickets.get(key).await?;
         let record = detail.view.ticket.record();
         let questions: Vec<String> = detail
@@ -134,13 +143,33 @@ impl TeamStep {
             self.service.parts.signal.notify(change);
         }
         if !settled.value {
-            return Ok(());
-        }
-        if let Some(fresh) = teams.team(team.id).await? {
-            self.service.parts.channel.status(&fresh, &note).await?;
+            return Ok(true);
         }
         if let Some(run) = &run {
             self.close_run(run, &ended).await;
+        }
+        self.post_settle(team, &ended, &note, part.position).await?;
+        Ok(true)
+    }
+
+    /// Says in the channel what the settle came to; a failed attempt keeps its reason in it.
+    async fn post_settle(
+        &self,
+        team: &TeamRecord,
+        ended: &Ended,
+        note: &str,
+        position: u32,
+    ) -> Result<(), AppError> {
+        let Some(fresh) = self.service.parts.teams.team(team.id).await? else {
+            return Ok(());
+        };
+        let channel = &self.service.parts.channel;
+        let posted = match ended {
+            Ended::Failed { reason, .. } => channel.failure(&fresh, note, position, reason).await,
+            _ => channel.status(&fresh, note).await,
+        };
+        if let Err(error) = posted {
+            tracing::warn!(team = %team.id, error = %error.message(), "cannot post the settle");
         }
         Ok(())
     }
@@ -236,6 +265,15 @@ impl TeamStep {
         else {
             return Ok(None);
         };
+        if let Some(reason) = self
+            .service
+            .parts
+            .channel
+            .last_failure(team.ticket, failed.position)
+            .await?
+        {
+            return Ok(Some(reason));
+        }
         let members = teams.members(team.id).await?;
         let last = members
             .iter()
@@ -288,44 +326,51 @@ impl TeamStep {
         self.hold_ticket(&written.value, key, context).await
     }
 
-    /// Blocks the ticket of a blocked team with the reason of the team; once is enough.
-    pub(super) async fn hold_ticket(
+    /// Blocks the ticket of a team that was blocked just now; a person's move later stays.
+    async fn hold_ticket(
         &self,
         team: &TeamRecord,
         key: &str,
         context: &PassContext,
     ) -> Result<(), AppError> {
-        let detail = self.service.parts.tickets.get(key).await?;
-        let record = detail.view.ticket.record();
         let agent = context.config.team_agent(key);
-        if record.status != TicketStatus::InProgress
-            || record.assignee.as_deref() != Some(agent.as_str())
-        {
-            return Ok(());
-        }
         let reason = team
             .hold_reason
             .clone()
             .unwrap_or_else(|| String::from("Team: blocked"));
-        let patch = TicketPatch {
-            status: Some(String::from("blocked")),
-            blocked_reason: Some(Some(reason.clone())),
-            ..TicketPatch::default()
-        };
-        let actor = self.service.actor().await?;
-        self.service
-            .parts
-            .tickets
-            .update(key, &patch, actor, record.version, WriteOptions::default())
-            .await?;
-        let notice = Notice::blocked(false, key, record.title.as_str(), &reason);
-        if let Err(error) = self.notifier.notify(&notice).await {
-            self.log
-                .error(
-                    &format!("cannot show a notice: {}", error.message()),
-                    Some(key),
-                )
+        for attempt in 0..2 {
+            let detail = self.service.parts.tickets.get(key).await?;
+            let record = detail.view.ticket.record();
+            if record.status != TicketStatus::InProgress
+                || record.assignee.as_deref() != Some(agent.as_str())
+            {
+                return Ok(());
+            }
+            let patch = TicketPatch {
+                status: Some(String::from("blocked")),
+                blocked_reason: Some(Some(reason.clone())),
+                ..TicketPatch::default()
+            };
+            let actor = self.service.actor().await?;
+            let written = self
+                .service
+                .parts
+                .tickets
+                .update(key, &patch, actor, record.version, WriteOptions::default())
                 .await;
+            match written {
+                // the ticket moved meanwhile: it is read once more
+                Err(error) if attempt == 0 && error.kind() == crate::ErrorKind::Conflict => {}
+                Err(error) => return Err(error),
+                Ok(_) => {
+                    let notice = Notice::blocked(false, key, record.title.as_str(), &reason);
+                    if let Err(error) = self.notifier.notify(&notice).await {
+                        let text = format!("cannot show a notice: {}", error.message());
+                        self.log.error(&text, Some(key)).await;
+                    }
+                    return Ok(());
+                }
+            }
         }
         Ok(())
     }

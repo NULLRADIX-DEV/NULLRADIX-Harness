@@ -487,12 +487,21 @@ pub(crate) struct TeamMessagesQuery {
     limit: Option<u32>,
 }
 
-/// Refuses a request of a team member run to change the status of a ticket.
-pub(crate) async fn refuse_member(state: &ApiState, headers: &HeaderMap) -> Result<(), AppError> {
-    let run = headers
+/// Marks the request of a team member run, so the ticket writes of the app refuse its status.
+pub(crate) async fn member_scope(
+    State(state): State<ApiState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let run = request
+        .headers()
         .get(RUN_HEADER)
         .and_then(|value| value.to_str().ok());
-    state.team_channel.refuse_status_change(run).await
+    match state.team_channel.is_member(run).await {
+        Ok(true) => nullradix_app::teams::as_member(next.run(request)).await,
+        Ok(false) => next.run(request).await,
+        Err(error) => axum::response::IntoResponse::into_response(ApiError::from(error)),
+    }
 }
 
 /// Who posts: the run the request names, or the person when no agent sends it.

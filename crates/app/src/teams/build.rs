@@ -5,9 +5,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio_util::sync::CancellationToken;
+
 use nullradix_domain::{
-    DispatcherConfig, Id, MemberStep, Run, RunKind, RunTrigger, Team, TeamPartState, TeamRole,
-    TeamState, TicketRecord, TicketStatus, part_branch, part_label, part_launch_key, part_subject,
+    DispatcherConfig, Id, MemberStep, Run, RunKind, RunTrigger, SchedulePart, Team, TeamPartState,
+    TeamRole, TeamState, TicketRecord, TicketStatus, part_branch, part_label, part_launch_key,
+    part_subject, parts_to_start,
 };
 
 use super::records::{TeamMemberRecord, TeamPartRecord, TeamRecord};
@@ -17,7 +20,7 @@ use super::writes::{NewMember, Seating};
 use crate::AppError;
 use crate::dispatch::accounts::{AccountPick, AccountRequest, Chosen};
 use crate::dispatch::detached::{
-    DetachedCreate, DetachedCreated, DetachedPurpose, DetachedRemove, detached_busy, detached_path,
+    DetachedCreate, DetachedCreated, DetachedPurpose, DetachedRemove, detached_path,
     detached_subject,
 };
 use crate::dispatch::research::board_roots;
@@ -57,7 +60,30 @@ struct PartLaunch {
     chosen: Chosen,
     request: AccountRequest,
     key: String,
+    /// Ends the setup when the team is stopped or the daemon shuts down.
+    cancel: CancellationToken,
 }
+
+/// A part whose worktree is set up in the background.
+pub(super) struct Launching {
+    pub(super) slot: u32,
+    pub(super) cancel: CancellationToken,
+}
+
+/// Where the worktree of a part stands.
+enum Placed {
+    Ready {
+        path: String,
+        /// The folder of an earlier start was still there, with its setup done.
+        kept: bool,
+        branch: String,
+    },
+    /// A folder is in the way that cannot be replaced.
+    Busy(String),
+}
+
+/// Branch names tried for a part before it gives up.
+const BRANCH_TRIES: u32 = 99;
 
 impl TeamService {
     /// The launch keys `<KEY>#<n>` of the parts whose worktree is being set up.
@@ -86,6 +112,16 @@ impl TeamService {
         }
     }
 
+    /// Ends the setups under way for the parts of a ticket.
+    pub(super) fn cancel_setups(&self, key: &str) {
+        let prefix = format!("{key}#");
+        for (launch, entry) in self.launching.lock().iter() {
+            if launch.starts_with(&prefix) {
+                entry.cancel.cancel();
+            }
+        }
+    }
+
     /// The checkout of the ticket's repository on this machine.
     pub(super) async fn root_of(&self, record: &TicketRecord) -> Result<Option<String>, AppError> {
         let roots = board_roots(self.parts.boards.as_ref(), &self.parts.runners).await?;
@@ -108,9 +144,37 @@ impl TeamService {
                 .lock()
                 .iter()
                 .filter(|(launch, _)| launch.starts_with(&prefix))
-                .map(|(_, slot)| *slot),
+                .map(|(_, entry)| entry.slot),
         );
         seats.iter().copied().find(|slot| !used.contains(slot))
+    }
+
+    /// Whether the scheduler lets the part start: a free place and no clash with a busy area.
+    fn may_start(
+        parts: &[TeamPartRecord],
+        launching: &HashSet<String>,
+        (key, round): (&str, u32),
+        position: u32,
+        builders: usize,
+    ) -> bool {
+        // the parts were read again: no area or place may have been taken meanwhile
+        let seen: Vec<SchedulePart<'_>> = parts
+            .iter()
+            .map(|other| {
+                let setting_up =
+                    launching.contains(&part_launch_key(key, &part_label(other.position, round)));
+                SchedulePart {
+                    position: other.position as usize,
+                    state: if setting_up && other.state == TeamPartState::Waiting {
+                        TeamPartState::Building
+                    } else {
+                        other.state
+                    },
+                    touches: &other.touches,
+                }
+            })
+            .collect();
+        parts_to_start(&seen, builders).contains(&(position as usize))
     }
 
     /// Starts the builder of a waiting part: account, worktree, setup, then the run.
@@ -127,6 +191,16 @@ impl TeamService {
         if team.state != TeamState::Building {
             return Ok(PartStart::Skipped);
         }
+        let Some(ticket) = teams.ticket_key(team.ticket).await? else {
+            return Ok(PartStart::Skipped);
+        };
+        let key = ticket.to_string();
+        let label = part_label(position, team.round);
+        // read before the parts: a launch that ends in between shows in the parts
+        let launching = self.launching_parts();
+        if launching.contains(&part_launch_key(&key, &label)) {
+            return Ok(PartStart::Skipped);
+        }
         let parts = teams.parts(team.id, team.round).await?;
         let Some(part) = parts.iter().find(|part| part.position == position) else {
             return Ok(PartStart::Skipped);
@@ -134,16 +208,15 @@ impl TeamService {
         if !matches!(part.state, TeamPartState::Waiting | TeamPartState::Failed) {
             return Ok(PartStart::Skipped);
         }
-        let Some(ticket) = teams.ticket_key(team.ticket).await? else {
-            return Ok(PartStart::Skipped);
-        };
-        let key = ticket.to_string();
-        let label = part_label(position, team.round);
-        if self
-            .launching
-            .lock()
-            .contains_key(&part_launch_key(&key, &label))
-        {
+        let template = template_of(&team.template)?;
+        let builders = template.members_of(TeamRole::Builder);
+        if !Self::may_start(
+            &parts,
+            &launching,
+            (&key, team.round),
+            position,
+            builders.len(),
+        ) {
             return Ok(PartStart::Skipped);
         }
         let detail = self.parts.tickets.get(&key).await?;
@@ -154,8 +227,6 @@ impl TeamService {
         let Some(root) = self.root_of(record).await? else {
             return Ok(PartStart::Skipped);
         };
-        let template = template_of(&team.template)?;
-        let builders = template.members_of(TeamRole::Builder);
         let slots: Vec<u32> = builders
             .iter()
             .map(|member| u32::try_from(member.slot).unwrap_or(u32::MAX))
@@ -179,16 +250,15 @@ impl TeamService {
             Ok(picked) => picked,
             Err(reason) => return Ok(PartStart::Waits(reason)),
         };
-        let branch = part_branch(&key, &label);
-        let (cwd, kept) = self
-            .place_worktree(
-                &root,
-                &ticket_branch,
-                &part_subject(&key, &label),
-                &branch,
-                part.branch.is_some(),
-            )
-            .await?;
+        let placed = self
+            .place_worktree(&root, &ticket_branch, &key, &label, part.branch.as_deref())
+            .await;
+        let Some((cwd, kept, branch)) = self
+            .placed_or_fail(placed, team.id, position, &label)
+            .await?
+        else {
+            return Ok(PartStart::Skipped);
+        };
         let request = seat.request(config, record);
         let launch = PartLaunch {
             team: team.id,
@@ -201,6 +271,7 @@ impl TeamService {
             chosen,
             request,
             key,
+            cancel: self.cancel.child_token(),
         };
         if !kept && !config.worktree_setup.is_empty() {
             return Ok(if self.defer(config.clone(), launch) {
@@ -209,53 +280,139 @@ impl TeamService {
                 PartStart::Skipped
             });
         }
-        Ok(match self.seat_builder(&launch, config).await? {
+        Ok(match self.seat_or_fail(&launch, config).await? {
             Some(run) => PartStart::Started(Box::new(run)),
             None => PartStart::Skipped,
         })
     }
 
-    /// The folder of a part and whether it was kept from an earlier start.
+    /// The folder, whether it was kept and the branch; a placing that failed counts an attempt.
+    async fn placed_or_fail(
+        &self,
+        placed: Result<Placed, AppError>,
+        team: Id<Team>,
+        position: u32,
+        label: &str,
+    ) -> Result<Option<(String, bool, String)>, AppError> {
+        let reason = match placed {
+            Ok(Placed::Ready { path, kept, branch }) => return Ok(Some((path, kept, branch))),
+            Ok(Placed::Busy(path)) => format!("the folder {path} is in the way"),
+            Err(error) => error.message().to_owned(),
+        };
+        self.fail_attempt(team, position, label, &reason).await?;
+        Ok(None)
+    }
+
+    /// The branch a fresh part builds on: its own name or the next free one, never a reset.
+    async fn free_branch(
+        &self,
+        root: &str,
+        ticket_branch: &str,
+        key: &str,
+        label: &str,
+    ) -> Result<String, AppError> {
+        let base = part_branch(key, label);
+        for k in 1..=BRANCH_TRIES {
+            let name = if k == 1 {
+                base.clone()
+            } else {
+                format!("{base}-{k}")
+            };
+            if self.parts.git.branch_tip(root, &name).await?.is_none()
+                || self
+                    .parts
+                    .git
+                    .integrated(root, &name, Some(ticket_branch))
+                    .await?
+            {
+                return Ok(name);
+            }
+        }
+        Err(AppError::conflict(
+            "team-branch-taken",
+            format!("no free branch name is left for {base}"),
+        ))
+    }
+
+    /// The folder of a part: kept from an earlier start, or new on a branch.
     async fn place_worktree(
         &self,
         root: &str,
         ticket_branch: &str,
-        subject: &str,
-        branch: &str,
-        had_folder: bool,
-    ) -> Result<(String, bool), AppError> {
-        let folder = detached_path(root, DetachedPurpose::Build, subject);
-        let kept = had_folder
-            && self
+        key: &str,
+        label: &str,
+        known: Option<&str>,
+    ) -> Result<Placed, AppError> {
+        let subject = part_subject(key, label);
+        let folder = detached_path(root, DetachedPurpose::Build, &subject);
+        let git = &self.parts.git;
+        if let Some(branch) = known {
+            let listed = self
                 .parts
                 .detached
                 .list(root, DetachedPurpose::Build)
-                .await?
-                .contains(&folder);
-        if kept {
-            return Ok((folder, true));
+                .await?;
+            if listed.contains(&folder) {
+                return Ok(Placed::Ready {
+                    path: folder,
+                    kept: true,
+                    branch: branch.to_owned(),
+                });
+            }
+            // the folder is gone, the commits of the part are not: it goes on from them
+            if let Some(tip) = git.branch_tip(root, branch).await? {
+                let created = self
+                    .create_folder(root, &subject, tip, branch, true)
+                    .await?;
+                return Ok(match created {
+                    DetachedCreated::Created { path, .. } => Placed::Ready {
+                        path,
+                        kept: false,
+                        branch: branch.to_owned(),
+                    },
+                    DetachedCreated::Busy { path } => Placed::Busy(path),
+                });
+            }
         }
-        let Some(tip) = self.parts.git.branch_tip(root, ticket_branch).await? else {
+        let Some(tip) = git.branch_tip(root, ticket_branch).await? else {
             return Err(AppError::not_found(
                 "team-branch-missing",
                 format!("the branch {ticket_branch} of the ticket is not in the repository"),
             ));
         };
+        let branch = self.free_branch(root, ticket_branch, key, label).await?;
         let created = self
-            .parts
+            .create_folder(root, &subject, tip, &branch, false)
+            .await?;
+        Ok(match created {
+            DetachedCreated::Created { path, .. } => Placed::Ready {
+                path,
+                kept: false,
+                branch,
+            },
+            DetachedCreated::Busy { path } => Placed::Busy(path),
+        })
+    }
+
+    async fn create_folder(
+        &self,
+        root: &str,
+        subject: &str,
+        at: String,
+        branch: &str,
+        existing: bool,
+    ) -> Result<DetachedCreated, AppError> {
+        self.parts
             .detached
             .create(&DetachedCreate {
                 root: root.to_owned(),
                 purpose: DetachedPurpose::Build,
                 subject: subject.to_owned(),
-                at: tip,
+                at,
                 branch: Some(branch.to_owned()),
+                existing,
             })
-            .await?;
-        match created {
-            DetachedCreated::Created { path, .. } => Ok((path, false)),
-            DetachedCreated::Busy { path } => Err(detached_busy(DetachedPurpose::Build, &path)),
-        }
+            .await
     }
 
     /// Runs the setup of the worktree apart from the pass, then seats the builder.
@@ -267,7 +424,13 @@ impl TeamService {
             if self.cancel.is_cancelled() {
                 return false;
             }
-            launching.insert(text.clone(), launch.slot);
+            launching.insert(
+                text.clone(),
+                Launching {
+                    slot: launch.slot,
+                    cancel: launch.cancel.clone(),
+                },
+            );
             self.parts
                 .accounts
                 .hold(&text, &launch.chosen, &launch.request);
@@ -281,6 +444,9 @@ impl TeamService {
             };
             if let Err(error) = this.set_up(&config, &launch).await {
                 tracing::warn!(part = %text, error = %error.message(), "a team part did not start");
+                if let Err(error) = this.fail_part(&launch, error.message()).await {
+                    tracing::warn!(part = %text, error = %error.message(), "cannot count the miss");
+                }
             }
         });
         true
@@ -300,12 +466,12 @@ impl TeamService {
                     timeout: Duration::from_secs(minutes * 60),
                     git_bash: config.claude.git_bash_path.clone(),
                 },
-                &self.cancel,
+                &launch.cancel,
             )
             .await?;
         match outcome {
             SetupOutcome::Done => {
-                self.seat_builder(launch, config).await?;
+                self.seat_or_fail(launch, config).await?;
                 Ok(())
             }
             SetupOutcome::Cancelled => Ok(()),
@@ -316,16 +482,61 @@ impl TeamService {
         }
     }
 
+    /// Seats the builder; a stale team is read once more, a lasting error counts an attempt.
+    async fn seat_or_fail(
+        &self,
+        launch: &PartLaunch,
+        config: &DispatcherConfig,
+    ) -> Result<Option<Run>, AppError> {
+        let mut stale = false;
+        loop {
+            match self.seat_builder(launch, config).await {
+                Ok(run) => return Ok(run),
+                Err(error) if error.code() == "version-conflict" => {
+                    if stale {
+                        return Ok(None);
+                    }
+                    stale = true;
+                }
+                // no free account is no failure of the part
+                Err(error) if error.code() == "dispatch-no-account" => return Ok(None),
+                Err(error) => {
+                    tracing::warn!(part = %launch.label, error = %error.message(), "no builder");
+                    self.fail_part(launch, error.message()).await?;
+                    return Ok(None);
+                }
+            }
+        }
+    }
+
     /// Counts a failed attempt of a part whose builder never started.
     async fn fail_part(&self, launch: &PartLaunch, reason: &str) -> Result<(), AppError> {
+        self.fail_attempt(launch.team, launch.position, &launch.label, reason)
+            .await
+    }
+
+    /// Counts a failed attempt of a waiting part of a building team; the part starts afresh.
+    async fn fail_attempt(
+        &self,
+        team: Id<Team>,
+        position: u32,
+        label: &str,
+        reason: &str,
+    ) -> Result<(), AppError> {
         let teams = &self.parts.teams;
-        let Some(team) = teams.team(launch.team).await? else {
+        // a team that was stopped or moved on is left as it is
+        let Some(team) = teams
+            .team(team)
+            .await?
+            .filter(|team| team.state == TeamState::Building)
+        else {
             return Ok(());
         };
         let parts = teams.parts(team.id, team.round).await?;
         let Some(part) = parts
             .into_iter()
-            .find(|part| part.position == launch.position)
+            .find(|part| part.position == position)
+            .filter(|part| matches!(part.state, TeamPartState::Waiting | TeamPartState::Failed))
         else {
             return Ok(());
         };
@@ -342,8 +553,11 @@ impl TeamService {
         {
             self.parts.signal.notify(change);
         }
-        let note = format!("Part {} did not start: {reason}.", launch.label);
-        self.parts.channel.status(&team, &note).await?;
+        let note = format!("Part {label} did not start: {reason}.");
+        self.parts
+            .channel
+            .failure(&team, &note, position, reason)
+            .await?;
         Ok(())
     }
 
@@ -443,15 +657,22 @@ impl TeamService {
             )
             .await?;
         self.parts.accounts.record_start(run.id(), &chosen).await;
+        self.announce_start(launch).await;
+        Ok(Some(run))
+    }
+
+    /// Says in the channel that the builder runs; a message that fails counts no attempt.
+    async fn announce_start(&self, launch: &PartLaunch) {
         let note = format!(
             "Part {} starts on builder {}.",
             launch.label,
             launch.slot + 1
         );
-        if let Some(fresh) = teams.team(team.id).await? {
-            self.parts.channel.status(&fresh, &note).await?;
+        if let Ok(Some(fresh)) = self.parts.teams.team(launch.team).await
+            && let Err(error) = self.parts.channel.status(&fresh, &note).await
+        {
+            tracing::warn!(part = %launch.label, error = %error.message(), "cannot post the start");
         }
-        Ok(Some(run))
     }
 
     /// The account chosen before the setup, or a new one when it was paused since.
@@ -529,13 +750,40 @@ impl TeamService {
         Ok(kept)
     }
 
-    /// The branches of parts that were built but not merged, in part order.
-    pub(super) fn unmerged_branches(parts: &[TeamPartRecord]) -> Vec<String> {
-        parts
+    /// The branches of the team not merged: the parts' ones and the cleared ones of failed tries.
+    pub(super) async fn unmerged_branches(
+        &self,
+        root: &str,
+        key: &str,
+        record: &TicketRecord,
+        parts: &[TeamPartRecord],
+    ) -> Vec<String> {
+        let mut names: Vec<String> = parts
             .iter()
             .filter(|part| part.state != TeamPartState::Merged)
             .filter_map(|part| part.branch.clone())
-            .collect()
+            .collect();
+        let merged: HashSet<&str> = parts
+            .iter()
+            .filter(|part| part.state == TeamPartState::Merged)
+            .filter_map(|part| part.branch.as_deref())
+            .collect();
+        let prefix = format!("team/{key}/");
+        let Ok(found) = self.parts.git.branches_under(root, &prefix).await else {
+            return names;
+        };
+        for name in found {
+            if names.contains(&name) || merged.contains(name.as_str()) {
+                continue;
+            }
+            // a branch the ticket has already holds nothing that would be lost
+            let target = record.branch.as_deref();
+            if let Ok(true) = self.parts.git.integrated(root, &name, target).await {
+                continue;
+            }
+            names.push(name);
+        }
+        names
     }
 }
 

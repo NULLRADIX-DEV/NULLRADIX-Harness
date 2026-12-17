@@ -345,6 +345,7 @@ impl PlanningRuns {
                 subject: text.to_owned(),
                 at: String::from("HEAD"),
                 branch: None,
+                existing: false,
             })
             .await?;
         let path = match created {
