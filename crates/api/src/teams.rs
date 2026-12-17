@@ -329,7 +329,9 @@ impl From<TeamDetail> for TeamDto {
             round: team.round,
             max_rounds: team.max_rounds,
             base_commit: team.base_commit,
-            hold_reason: team.hold_reason,
+            hold_reason: team
+                .hold_reason
+                .map(|text| nullradix_app::teams::shown_hold_reason(&text).to_owned()),
             budget_cents: team.budget_cents,
             budget_tokens: team.budget_tokens,
             created_at: team.created_at.as_millis(),

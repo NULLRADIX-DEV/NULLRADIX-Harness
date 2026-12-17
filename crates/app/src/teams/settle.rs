@@ -2,7 +2,7 @@
 
 use nullradix_domain::{
     AbortCategory, DispatchOutcome, Id, Run, TeamPartState, TeamState, TicketRecord, TicketStatus,
-    part_label,
+    Timestamp, part_label,
 };
 
 use super::build::BUILDER_ATTEMPTS;
@@ -35,6 +35,22 @@ enum Ended {
         reason: String,
         blocked: bool,
     },
+}
+
+/// The hold reason as people read it, without the mark of a hold that is not made yet.
+#[must_use]
+pub fn shown_hold_reason(text: &str) -> &str {
+    text.strip_suffix(HOLD_PENDING).unwrap_or(text)
+}
+
+/// The text without any copy of the mark, as an agent may have written one into it.
+fn without_mark(text: &str) -> String {
+    let mut clean = text.to_owned();
+    // a removal can join the rest to a new mark
+    while clean.contains(HOLD_PENDING) {
+        clean = clean.replace(HOLD_PENDING, "");
+    }
+    clean
 }
 
 fn cut(text: &str, max: usize) -> String {
@@ -114,8 +130,8 @@ impl TeamStep {
             }
             Ended::Asked(questions) => {
                 next.state = TeamPartState::Waiting;
-                // a blocked team stays blocked; only a building one waits for the answer
-                if team.state == TeamState::Building {
+                // a blocked team stays blocked; any other waits for the answer
+                if team.state != TeamState::Blocked {
                     let mut waiting = team.clone();
                     waiting.state = TeamState::Waiting;
                     team_next = Some(waiting);
@@ -306,7 +322,8 @@ impl TeamStep {
             Some(detail) => format!("{reason}: {}", cut(&detail, QUOTE_MAX)),
             None => reason.to_owned(),
         };
-        let text: String = text.chars().take(HOLD_REASON_MAX).collect();
+        let room = HOLD_REASON_MAX - HOLD_PENDING.chars().count();
+        let text: String = without_mark(&text).chars().take(room).collect();
         let mut next = team.clone();
         next.state = TeamState::Blocked;
         // the marker stays until the ticket is held, so a failed hold is tried again
@@ -350,7 +367,8 @@ impl TeamStep {
         else {
             return Ok(());
         };
-        self.hold_ticket(text, key, context).await?;
+        self.hold_ticket(text, key, team.updated_at, context)
+            .await?;
         let mut held = team.clone();
         held.hold_reason = Some(text.to_owned());
         if let Some(written) = self
@@ -371,6 +389,7 @@ impl TeamStep {
         &self,
         reason: &str,
         key: &str,
+        since: Timestamp,
         context: &PassContext,
     ) -> Result<(), AppError> {
         let agent = context.config.team_agent(key);
@@ -378,7 +397,12 @@ impl TeamStep {
         for attempt in 0..2 {
             let detail = self.service.parts.tickets.get(key).await?;
             let record = detail.view.ticket.record();
-            if record.status != TicketStatus::InProgress
+            // a hold made since the block stays made, whatever happened to the ticket after it
+            let held = detail.history.iter().any(|line| {
+                line.field == "status" && line.to.as_deref() == Some("blocked") && line.at >= since
+            });
+            if held
+                || record.status != TicketStatus::InProgress
                 || record.assignee.as_deref() != Some(agent.as_str())
             {
                 return Ok(());

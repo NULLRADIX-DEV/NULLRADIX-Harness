@@ -544,6 +544,51 @@ async fn a_stale_version_write_fails_and_a_missing_row_gives_none() {
 }
 
 #[tokio::test]
+async fn unset_values_come_back_unset_from_the_writes_of_a_team_and_a_part() {
+    let fixture = fixture().await;
+    let ticket = fixture.ticket("Build teams").await;
+    let team = fixture.team(ticket, 1).await.unwrap();
+    let store = &fixture.store;
+    let mut building = team.clone();
+    building.state = TeamState::Building;
+    let written = store
+        .update_team(&building, Timestamp::from_millis(30))
+        .await
+        .unwrap()
+        .unwrap();
+    // the row of the write is what the next write starts from, so NULL stays NULL
+    assert_eq!(
+        (
+            written.value.hold_reason.clone(),
+            written.value.budget_cents,
+            written.value.budget_tokens,
+            written.value.base_commit.clone()
+        ),
+        (None, None, None, Some(String::from("abc123")))
+    );
+    store
+        .update_team(&written.value, Timestamp::from_millis(31))
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .insert_parts(&[part(team.id, 1, 0)], Timestamp::from_millis(60))
+        .await
+        .unwrap();
+    let mut first = store.parts(team.id, 1).await.unwrap().remove(0);
+    first.state = TeamPartState::Building;
+    let built = store
+        .update_part(&first, Timestamp::from_millis(61))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (built.value.branch.clone(), built.value.tip.clone()),
+        (None, None)
+    );
+}
+
+#[tokio::test]
 async fn giving_parts_is_guarded_by_the_version_and_leaves_nothing_when_stale() {
     let fixture = fixture().await;
     let ticket = fixture.ticket("Build teams").await;

@@ -15633,8 +15633,9 @@ async fn a_failing_run_read_leaves_a_running_builder_alone_and_starts_no_second_
     f.run_reads.store(true, Ordering::SeqCst);
     let report = f.dispatcher.pass.run().await;
     f.run_reads.store(false, Ordering::SeqCst);
-    assert!(
-        report.errors.iter().any(|error| error.contains("team")),
+    assert_eq!(
+        report.errors,
+        [format!("team {}: the store is down", team.id)],
         "{report:?}"
     );
     let team = f.team_of(&key).await.unwrap();
@@ -15851,6 +15852,10 @@ async fn a_member_request_cannot_start_claim_release_or_resume_and_the_same_goes
         .await
         .unwrap_err();
     refused(error);
+    let error = nullradix_app::teams::as_member(f.dispatcher.retries.retry(&key, &f.person, None))
+        .await
+        .unwrap_err();
+    refused(error);
     let after = f.record(&key).await;
     assert_eq!(after.status, TicketStatus::InProgress);
     assert_eq!(after.version, before.version);
@@ -15860,4 +15865,54 @@ async fn a_member_request_cannot_start_claim_release_or_resume_and_the_same_goes
         .await
         .unwrap();
     assert_eq!(f.record(&key).await.status, TicketStatus::Planned);
+}
+
+#[tokio::test]
+async fn a_builder_reason_ending_in_the_mark_of_an_open_hold_never_reaches_the_ticket() {
+    use nullradix_domain::{TeamState, TicketStatus};
+    let mark = " [the ticket is not held yet]";
+    let f = fixture().await;
+    let (key, team) = f.team_with_parts(&one_part()).await;
+    let mut run = f.open_builders(&team).await[0];
+    for round in 0..2 {
+        f.team_channel()
+            .report_builder(
+                run,
+                None,
+                Some("blocked"),
+                Some("stuck"),
+                Some(&format!("no access{mark}")),
+            )
+            .await
+            .unwrap();
+        f.end_member(run, RunOutcome::Succeeded, None).await;
+        f.passes(2).await;
+        if round == 0 {
+            let team = f.team_of(&key).await.unwrap();
+            run = f.open_builders(&team).await[0];
+        }
+    }
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(team.state, TeamState::Blocked);
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Blocked);
+    let reason = record.blocked_reason.unwrap_or_default();
+    assert!(
+        reason.contains("no access") && !reason.contains("not held yet"),
+        "{reason}"
+    );
+    let hold = team.hold_reason.unwrap_or_default();
+    assert!(!hold.contains("not held yet"), "{hold}");
+    // a person moves it back: the hold is made and stays alone
+    let version = f.record(&key).await.version;
+    let patch = TicketPatch {
+        status: Some(String::from("in_progress")),
+        ..TicketPatch::default()
+    };
+    f.tickets
+        .update(&key, &patch, &f.person, version, FORCE)
+        .await
+        .unwrap();
+    f.passes(3).await;
+    assert_eq!(f.record(&key).await.status, TicketStatus::InProgress);
 }

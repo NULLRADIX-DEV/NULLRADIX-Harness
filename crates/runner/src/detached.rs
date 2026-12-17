@@ -116,9 +116,9 @@ impl DetachedWorktreePort for LocalDetached {
             }
         }
         let root = Path::new(&request.root);
+        // a folder deleted by hand leaves our own entry, which would hold its branch
+        let _ = git(root, &["worktree", "remove", "--force", &path]).await;
         let long_paths_enabled = ensure_long_paths(root, cfg!(windows)).await?;
-        // a folder deleted by hand leaves an entry that would hold its branch
-        let _ = attempt(root, &["worktree", "prune"]).await?;
         let mut args: Vec<&str> = LONG_PATHS.to_vec();
         match (&request.branch, request.existing) {
             (Some(branch), true) => args.extend(["worktree", "add", &path, branch]),
@@ -142,8 +142,6 @@ impl DetachedWorktreePort for LocalDetached {
 
     async fn list(&self, root: &str, purpose: DetachedPurpose) -> Result<Vec<String>, AppError> {
         crate::git::refuse_networks(&self.shares, &[root])?;
-        // a folder deleted by hand must not count as one the next start can reuse
-        let _ = attempt(Path::new(root), &["worktree", "prune"]).await?;
         let Some(list) = attempt(Path::new(root), &["worktree", "list", "--porcelain"]).await?
         else {
             return Ok(Vec::new());
@@ -456,6 +454,20 @@ mod tests {
             .await
             .unwrap();
         assert!(listed.is_empty(), "{listed:?}");
+        // the filter alone hides it: listing prunes no entry, not even a foreign one
+        let foreign = dir.path().join("foreign");
+        git_sync(
+            &root,
+            &["worktree", "add", "-q", "--detach", &text(&foreign), &at],
+        );
+        fs::remove_dir_all(&foreign).unwrap();
+        let _ = port
+            .list(&text(&root), DetachedPurpose::Build)
+            .await
+            .unwrap();
+        let entries = git_sync(&root, &["worktree", "list", "--porcelain"]);
+        assert!(entries.contains("foreign"), "{entries}");
+        assert!(entries.contains("build-ARC-1-1"), "{entries}");
         // an existing branch comes back with its commits, a reset one would not
         let again = DetachedCreate {
             existing: true,

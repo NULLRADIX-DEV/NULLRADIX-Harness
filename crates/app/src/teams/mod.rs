@@ -32,6 +32,7 @@ pub use report::{
     check_build,
 };
 pub use repository::TeamRepository;
+pub use settle::shown_hold_reason;
 pub use source::{CodeTemplates, TeamStartPolicy, TeamTemplateSource};
 pub use split::{PartInput, check_split, parts_of_report, split_invalid, split_report};
 pub use start::{TeamAccount, TeamParts, TeamRequest, TeamService, TeamStarted};
