@@ -34,6 +34,20 @@ pub trait TeamRepository: Send + Sync {
     async fn member(&self, run: Id<Run>) -> Result<Option<TeamMemberRecord>, AppError>;
     /// Settles a member run; whether it was not settled before.
     async fn settle_member(&self, run: Id<Run>, at: Timestamp) -> Result<Recorded<bool>, AppError>;
+    /// Settles a member run and writes the part and team it leads to, all or nothing.
+    async fn settle_member_with(
+        &self,
+        run: Id<Run>,
+        at: Timestamp,
+        part: Option<&TeamPartRecord>,
+        team: Option<&TeamRecord>,
+    ) -> Result<Recorded<bool>, AppError>;
+    /// Writes the state, branch, tip and attempts of `part` at its version.
+    async fn update_part(
+        &self,
+        part: &TeamPartRecord,
+        at: Timestamp,
+    ) -> Result<Option<Recorded<TeamPartRecord>>, AppError>;
     /// Gives the parts and moves the team to `next` in one write at the version of `team`.
     async fn give_parts(
         &self,

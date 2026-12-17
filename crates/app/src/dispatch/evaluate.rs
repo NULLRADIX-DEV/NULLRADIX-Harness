@@ -465,7 +465,9 @@ impl EvaluateRuns {
         })
     }
 
-    fn pause_hook(&self) -> Arc<dyn PauseHook> {
+    /// The hook that takes runs ended on the usage limit or without Claude.
+    #[must_use]
+    pub fn pause_hook(&self) -> Arc<dyn PauseHook> {
         self.pauses.read().clone()
     }
 

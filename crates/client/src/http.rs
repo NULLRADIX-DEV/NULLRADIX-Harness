@@ -17,14 +17,14 @@ use nullradix_api::{
     NoteList, PassReportDto, PauseDispatcher, PostTeamMessage, PreviewPrompt, Problem, ProjectDto,
     ProjectList, PromoteNote, PromotedNote, PromptDetail, PromptKindDto, PromptListDto,
     PromptPreviewDto, QuestionCommentDto, QuestionDetailDto, QuestionList, RUN_HEADER,
-    RebaseCustomization, ReleaseBudget, ReleaseTicket, RenameBoard, RepositoryList,
-    ResolveDocComment, RestoreBackup, RestoreStarted, RetryMerge, ReturnReview, RunDto, RunList,
-    RunOutput, RunnerList, SESSION_HEADER, SaveThemeSettings, SecretsHealth, SeenNote,
-    SessionChangesDto, SessionDetailDto, SessionDto, SessionList, SetBoardRepository, SetPrompt,
-    SetQuestionDependencies, SetQuestionTickets, SetRunToken, SplitTaken, SplitTeam, StartLogin,
-    StartRun, StartTicket, StartedTicket, StepUpCode, SubmitResearch, TeamDto, TeamMessageDto,
-    TeamMessageList, ThemeDto, ThemeListDto, ThemeSettingsDto, TicketDetailDto, TicketDto,
-    TicketList, TranscriptPageDto, TurnOffCode, UpdateAccount, UpdateCustomization,
+    RebaseCustomization, ReleaseBudget, ReleaseTicket, RenameBoard, ReportTaken, ReportTeam,
+    RepositoryList, ResolveDocComment, RestoreBackup, RestoreStarted, RetryMerge, ReturnReview,
+    RunDto, RunList, RunOutput, RunnerList, SESSION_HEADER, SaveThemeSettings, SecretsHealth,
+    SeenNote, SessionChangesDto, SessionDetailDto, SessionDto, SessionList, SetBoardRepository,
+    SetPrompt, SetQuestionDependencies, SetQuestionTickets, SetRunToken, SplitTaken, SplitTeam,
+    StartLogin, StartRun, StartTicket, StartedTicket, StepUpCode, SubmitResearch, TeamDto,
+    TeamMessageDto, TeamMessageList, ThemeDto, ThemeListDto, ThemeSettingsDto, TicketDetailDto,
+    TicketDto, TicketList, TranscriptPageDto, TurnOffCode, UpdateAccount, UpdateCustomization,
     UpdateDispatcher, UpdateDispatcherConfig, UpdateProject, UpdateTicket, WritePlan,
     cwd_header_value,
 };
@@ -1240,6 +1240,11 @@ impl Client {
     /// The split of the orchestrator run named by `NULLRADIX_RUN`; the daemon checks it.
     pub fn split_team(&self, key: &str, input: &SplitTeam) -> Result<SplitTaken, ClientError> {
         self.post_json(&format!("/tickets/{key}/team/split"), input, 200)
+    }
+
+    /// The report of the builder run named by `NULLRADIX_RUN`; the daemon checks it.
+    pub fn report_team(&self, key: &str, input: &ReportTeam) -> Result<ReportTaken, ClientError> {
+        self.post_json(&format!("/tickets/{key}/team/report"), input, 200)
     }
 
     pub fn post_team_message(

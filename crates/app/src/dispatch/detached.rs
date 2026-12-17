@@ -9,6 +9,7 @@ use crate::AppError;
 pub enum DetachedPurpose {
     Research,
     Plan,
+    Build,
 }
 
 impl DetachedPurpose {
@@ -18,6 +19,7 @@ impl DetachedPurpose {
         match self {
             Self::Research => "research",
             Self::Plan => "plan",
+            Self::Build => "build",
         }
     }
 
@@ -27,6 +29,7 @@ impl DetachedPurpose {
         match self {
             Self::Research => "research worktree",
             Self::Plan => "plan worktree",
+            Self::Build => "build worktree",
         }
     }
 
@@ -36,6 +39,7 @@ impl DetachedPurpose {
         match self {
             Self::Research => "research-worktree-busy",
             Self::Plan => "plan-worktree-busy",
+            Self::Build => "build-worktree-busy",
         }
     }
 }
@@ -91,6 +95,8 @@ pub struct DetachedCreate {
     pub subject: String,
     /// The commit or branch the folder starts at.
     pub at: String,
+    /// A branch the folder is created on, reset to `at` when it exists.
+    pub branch: Option<String>,
 }
 
 /// The runner's answer to a create.

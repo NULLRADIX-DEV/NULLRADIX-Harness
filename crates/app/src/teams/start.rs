@@ -1,13 +1,18 @@
 //! Starting a team for a ticket and starting its orchestrator runs.
 
+use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use nullradix_domain::{
-    Id, LabelOverrides, MemberStep, ProfileChoice, Run, RunAgent, RunKind, RunTrigger, Team,
-    TeamMember, TeamOrigin, TeamRole, TeamState, TeamTemplate, TicketKey, TicketRecord, Timestamp,
-    Version, choose_profile, label_overrides, run_agent,
+    Actor, ActorKind, ActorName, Id, LabelOverrides, MemberStep, ProfileChoice, Run, RunAgent,
+    RunKind, RunTrigger, Team, TeamMember, TeamOrigin, TeamRole, TeamState, TeamTemplate,
+    TicketKey, TicketRecord, Timestamp, Version, choose_profile, label_overrides, run_agent,
 };
+use parking_lot::Mutex;
+use tokio::sync::OnceCell;
+use tokio_util::sync::CancellationToken;
 
 use super::channel::TeamChannel;
 use super::records::TeamRecord;
@@ -15,11 +20,17 @@ use super::repository::TeamRepository;
 use super::snapshot::{template_json, template_of};
 use super::source::TeamTemplateSource;
 use super::writes::{NewMember, NewTeam, Seating};
+use crate::boards::{ActorRepository, BoardRepository};
+use crate::comments::CommentService;
 use crate::dispatch::accounts::{AccountPick, AccountPicker, AccountRequest, Chosen, PickMode};
+use crate::dispatch::detached::DetachedWorktreePort;
 use crate::dispatch::merge_git::MergeGit;
 use crate::dispatch::runs::{DispatchRuns, StartDispatchRun};
+use crate::dispatch::setup::WorktreeSetupPort;
+use crate::dispatch::start::DISPATCHER_NAME;
 use crate::dispatcher_config::DispatcherConfigService;
 use crate::dispatcher_prompts::DispatcherPromptService;
+use crate::repositories::RunnerService;
 use crate::runs::RunService;
 use crate::tickets::TicketService;
 use crate::{AppError, ChangeSignal, Clock, IdGenerator};
@@ -71,6 +82,14 @@ pub struct TeamParts {
     pub templates: Arc<dyn TeamTemplateSource>,
     pub prompts: Arc<DispatcherPromptService>,
     pub git: Arc<dyn MergeGit>,
+    /// Runs the setup steps in a new builder worktree.
+    pub setup: Arc<dyn WorktreeSetupPort>,
+    /// Adds and removes the builder worktrees.
+    pub detached: Arc<dyn DetachedWorktreePort>,
+    pub comments: Arc<CommentService>,
+    pub actors: Arc<dyn ActorRepository>,
+    pub boards: Arc<dyn BoardRepository>,
+    pub runners: Arc<RunnerService>,
     pub clock: Arc<dyn Clock>,
     pub ids: Arc<dyn IdGenerator>,
     pub signal: ChangeSignal,
@@ -78,6 +97,10 @@ pub struct TeamParts {
 
 pub struct TeamService {
     pub(super) parts: TeamParts,
+    /// Parts whose worktree is being set up, by launch key, with the builder slot they hold.
+    pub(super) launching: Mutex<HashMap<String, u32>>,
+    pub(super) cancel: CancellationToken,
+    actor: OnceCell<Actor>,
 }
 
 impl std::fmt::Debug for TeamService {
@@ -105,7 +128,29 @@ fn member_choice(
 impl TeamService {
     #[must_use]
     pub fn new(parts: TeamParts) -> Self {
-        Self { parts }
+        Self {
+            parts,
+            launching: Mutex::new(HashMap::new()),
+            cancel: CancellationToken::new(),
+            actor: OnceCell::new(),
+        }
+    }
+
+    /// The actor the team writes its ticket comments as.
+    pub(super) async fn actor(&self) -> Result<&Actor, AppError> {
+        self.actor
+            .get_or_try_init(|| async {
+                let name = ActorName::parse(DISPATCHER_NAME)
+                    .map_err(|error| crate::authors::author_invalid(&error))?;
+                let candidate = Actor::new(
+                    self.parts.ids.next(),
+                    ActorKind::Dispatcher,
+                    name,
+                    self.parts.clock.now(),
+                );
+                self.parts.actors.ensure(&candidate).await
+            })
+            .await
     }
 
     /// Starts the team of a placed ticket; no pass is involved, so a manager may call it too.
@@ -217,7 +262,7 @@ impl TeamService {
     }
 
     /// The seat and account of an orchestrator; the reason when no account is free.
-    async fn pick(
+    pub(super) async fn pick(
         &self,
         config: &nullradix_domain::DispatcherConfig,
         record: &TicketRecord,
@@ -244,7 +289,7 @@ impl TeamService {
                     .await
                 {
                     Ok(AccountPick::Waiting { reason, .. }) => reason,
-                    _ => String::from("no account is free for the orchestrator"),
+                    _ => String::from("no account is free for the team member"),
                 };
                 return Ok(Err(reason));
             }
@@ -307,6 +352,7 @@ impl TeamService {
             part: None,
             expected,
             new_team,
+            part_state: None,
         };
         let run = self
             .parts
@@ -341,35 +387,101 @@ impl TeamService {
         if fresh.version != Version::INITIAL {
             return;
         }
-        if let Err(error) = self.finish(&fresh, self.parts.clock.now()).await {
+        let now = self.parts.clock.now();
+        if let Err(error) = self.finish(&fresh, now).await {
             tracing::warn!(team = %id, error = %error.message(), "cannot stop team");
+            return;
+        }
+        // the run of a failed start is over, so its member row counts as over too
+        if let Err(error) = self.settle_members(&fresh, now, false).await {
+            tracing::warn!(team = %id, error = %error.message(), "cannot settle the members");
         }
     }
 
-    /// Stops a team at the version of `team`, cancels its members and keeps its branches.
-    pub async fn stop(&self, team: &TeamRecord, reason: &str) -> Result<(), AppError> {
-        let now = self.parts.clock.now();
+    /// Settles the member rows of a team, first cancelling their runs when `cancel` is set.
+    async fn settle_members(
+        &self,
+        team: &TeamRecord,
+        now: Timestamp,
+        cancel: bool,
+    ) -> Result<(), AppError> {
         for member in self.parts.teams.members(team.id).await? {
             if member.settled_at.is_some() {
                 continue;
             }
-            match self.parts.runs.cancel(member.run).await {
-                Ok(_) => {}
-                // a run that ended already needs no stop
-                Err(error) if error.kind() == crate::ErrorKind::Conflict => {}
-                Err(error) => return Err(error),
+            if cancel {
+                match self.parts.runs.cancel(member.run).await {
+                    Ok(_) => {}
+                    // a run that ended already needs no stop
+                    Err(error) if error.kind() == crate::ErrorKind::Conflict => {}
+                    Err(error) => return Err(error),
+                }
             }
             let settled = self.parts.teams.settle_member(member.run, now).await?;
             if let Some(change) = &settled.change {
                 self.parts.signal.notify(change);
             }
         }
+        Ok(())
+    }
+
+    /// Stops a team, cancels its members and keeps its branches; a team that is over stays.
+    pub async fn stop(&self, team: &TeamRecord, reason: &str) -> Result<(), AppError> {
+        if !team.state.is_active() {
+            return Ok(());
+        }
+        let now = self.parts.clock.now();
         self.finish(team, now).await?;
+        self.settle_members(team, now, true).await?;
         let note = format!("The team is stopped: {reason}.");
         if let Err(error) = self.parts.channel.status(team, &note).await {
             tracing::warn!(team = %team.id, error = %error.message(), "cannot post the stop");
         }
+        if let Err(error) = self.clean_up(team).await {
+            tracing::warn!(team = %team.id, error = %error.message(), "cannot clean up the builders");
+        }
         Ok(())
+    }
+
+    /// Removes the builder folders of a stopped team and names the branches that stay.
+    async fn clean_up(&self, team: &TeamRecord) -> Result<(), AppError> {
+        let Some(ticket) = self.parts.teams.ticket_key(team.ticket).await? else {
+            return Ok(());
+        };
+        let key = ticket.to_string();
+        let detail = self.parts.tickets.get(&key).await?;
+        let record = detail.view.ticket.record();
+        let Some(root) = self.root_of(record).await? else {
+            return Ok(());
+        };
+        let kept = self.remove_builder_folders(&root, &key).await?;
+        let parts = self.parts.teams.parts(team.id, team.round).await?;
+        let branches = Self::unmerged_branches(&parts);
+        if branches.is_empty() && kept.is_empty() {
+            return Ok(());
+        }
+        let mut body = String::from("[team] stopped: ");
+        if branches.is_empty() {
+            body.push_str("no builder branch was left.");
+        } else {
+            let _ = write!(
+                body,
+                "the unmerged builder branches stay in the repository: {}.",
+                branches.join(", ")
+            );
+        }
+        if !kept.is_empty() {
+            let _ = write!(
+                body,
+                " These builder folders could not be removed: {}.",
+                kept.join("; ")
+            );
+        }
+        let actor = self.actor().await?;
+        self.parts
+            .comments
+            .add_system(&ticket, &body, None, None, actor)
+            .await
     }
 
     async fn finish(&self, team: &TeamRecord, now: Timestamp) -> Result<(), AppError> {
@@ -412,11 +524,12 @@ enum Target<'a> {
 }
 
 /// What the profile of a seat comes to: choice, agent and label overrides.
-struct Seat {
-    choice: ProfileChoice,
-    resolved: nullradix_domain::RunAgent,
-    overrides: nullradix_domain::LabelOverrides,
-    fallback_from: Option<String>,
+#[derive(Clone)]
+pub(super) struct Seat {
+    pub(super) choice: ProfileChoice,
+    pub(super) resolved: nullradix_domain::RunAgent,
+    pub(super) overrides: nullradix_domain::LabelOverrides,
+    pub(super) fallback_from: Option<String>,
 }
 
 impl Seat {
@@ -446,7 +559,7 @@ impl Seat {
         }
     }
 
-    fn request(
+    pub(super) fn request(
         &self,
         config: &nullradix_domain::DispatcherConfig,
         record: &TicketRecord,

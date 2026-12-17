@@ -334,9 +334,9 @@ pub use team::{
     TEAM_PROMPT_MAX, TEAM_TEMPLATE_NAME_MAX, Team, TeamAction, TeamBudget, TeamBudgetCheck,
     TeamChoice, TeamFacts, TeamMember, TeamMessage, TeamOrigin, TeamPart, TeamPartState, TeamRole,
     TeamState, TeamTemplate, TemplateProblem, VerdictFields, check_budget, choose_team,
-    decide_round, fallback_part, hold_text, parts_to_start, read_split, read_verdict,
-    rounds_used_up_text, route_findings, spend_percent, team_label_keywords, team_step,
-    template_not_ready, warning_text,
+    decide_round, fallback_part, hold_text, part_branch, part_label, part_launch_key, part_subject,
+    parts_to_start, read_split, read_verdict, rounds_used_up_text, route_findings, spend_percent,
+    team_label_keywords, team_step, template_not_ready, warning_text,
 };
 pub use text::{TextError, optional_text, required_text, utf16_len, utf16_prefix};
 pub use theme::{

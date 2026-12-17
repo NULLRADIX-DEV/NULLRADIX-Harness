@@ -50,6 +50,17 @@ pub trait PauseHook: Send + Sync {
     ) -> Result<Option<String>, AppError> {
         Ok(None)
     }
+
+    /// The log line of a team builder paused like a ticket run; `None` when no hook pauses.
+    async fn paused_member(
+        &self,
+        _run: &Run,
+        _ticket: &TicketRecord,
+        _kind: PauseKind,
+        _config: &DispatcherConfig,
+    ) -> Result<Option<String>, AppError> {
+        Ok(None)
+    }
 }
 
 /// Pauses nothing yet; these runs count as aborted attempts.

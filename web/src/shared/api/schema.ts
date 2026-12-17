@@ -3731,6 +3731,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tickets/{ticketKey}/team/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The run header is self-reported, not proved; the seat of the run decides (design, section 6). */
+        post: operations["report_team"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tickets/{ticketKey}/team/split": {
         parameters: {
             query?: never;
@@ -7832,6 +7849,20 @@ export interface components {
              * @description The version the change is based on.
              */
             version: number;
+        };
+        /** @description A report that was taken. */
+        ReportTaken: {
+            /** @description `done` or `blocked`, as the daemon took it. */
+            status: string;
+        };
+        /** @description The answer of a builder: its part is done or blocked. */
+        ReportTeam: {
+            /** @description Why the part is blocked, at most 1000 characters; needed when blocked. */
+            reason?: string | null;
+            /** @description `done` when the part is built and committed, `blocked` when it cannot be built. */
+            status?: string | null;
+            /** @description What the builder built or tried, at most 4000 characters. */
+            summary?: string | null;
         };
         RepositoryDepsDto: {
             map: components["schemas"]["CodeIndexDto"];
@@ -26082,6 +26113,76 @@ export interface operations {
                 };
             };
             /** @description A message of 0 or over 8000 characters, 200 posts of a run, a bad recipient or `team-channel-full` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    report_team: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ticket key such as `ARC-0007`; case and padding do not matter. */
+                ticketKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportTeam"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportTaken"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-not-member`: only the running builder of this ticket may answer */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-run-settled`, `team-not-active` or `team-not-building` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-report-invalid`: a status of done or blocked, a summary, and a reason when blocked */
             422: {
                 headers: {
                     [name: string]: unknown;

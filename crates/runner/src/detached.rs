@@ -118,7 +118,10 @@ impl DetachedWorktreePort for LocalDetached {
         let root = Path::new(&request.root);
         let long_paths_enabled = ensure_long_paths(root, cfg!(windows)).await?;
         let mut args: Vec<&str> = LONG_PATHS.to_vec();
-        args.extend(["worktree", "add", "--detach", &path, &request.at]);
+        match &request.branch {
+            Some(branch) => args.extend(["worktree", "add", "-B", branch, &path, &request.at]),
+            None => args.extend(["worktree", "add", "--detach", &path, &request.at]),
+        }
         git(root, &args).await?;
         crate::plugin::enable(Path::new(&path), self.plugin.as_deref()).await;
         Ok(DetachedCreated::Created {
@@ -199,6 +202,7 @@ mod tests {
             purpose: DetachedPurpose::Research,
             subject: subject.to_owned(),
             at: at.to_owned(),
+            branch: None,
         }
     }
 
@@ -388,6 +392,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_build_folder_starts_a_branch_at_the_commit_and_removal_keeps_it() {
+        let dir = nullradix_testkit::tempdir();
+        let root = repository(dir.path());
+        let at = git_sync(&root, &["rev-parse", "HEAD"]);
+        let port = LocalDetached::new(None);
+        let request = DetachedCreate {
+            purpose: DetachedPurpose::Build,
+            branch: Some(String::from("team/ARC-1/1")),
+            ..create(&root, "ARC-1-1", &at)
+        };
+        let path = created_path(port.create(&request).await.unwrap());
+        assert!(path.ends_with("build-ARC-1-1"), "{path}");
+        let folder = Path::new(&path);
+        assert_eq!(
+            git_sync(folder, &["rev-parse", "--abbrev-ref", "HEAD"]),
+            "team/ARC-1/1"
+        );
+        assert_eq!(git_sync(folder, &["rev-parse", "HEAD"]), at);
+        let removed = port
+            .remove(&DetachedRemove {
+                root: text(&root),
+                purpose: DetachedPurpose::Build,
+                path: path.clone(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(removed, DetachedRemoved::Removed);
+        assert!(!folder.exists());
+        // the branch is no folder: it stays for a person to merge or delete
+        assert!(git_sync(&root, &["branch", "--list", "team/ARC-1/1"]).contains("team/ARC-1/1"));
+    }
+
+    #[tokio::test]
     async fn plan_and_research_folders_are_listed_apart() {
         let dir = nullradix_testkit::tempdir();
         let root = repository(dir.path());
@@ -471,6 +508,7 @@ mod tests {
             purpose: DetachedPurpose::Research,
             subject: String::from("ARC-Q0001"),
             at: String::from("main"),
+            branch: None,
         };
         assert_eq!(
             code(port.create(&create).await.unwrap_err()),

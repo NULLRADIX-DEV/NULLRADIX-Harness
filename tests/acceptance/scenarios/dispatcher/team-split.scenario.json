@@ -1,5 +1,5 @@
 {
-  "title": "A dispatcher pass starts a team and the fake orchestrator answers with its split",
+  "title": "A dispatcher pass starts a team, the fake orchestrator splits and the fake builder builds its part",
   "env": {
     "FAKE_CLAUDE_MODE": "team"
   },
@@ -213,9 +213,31 @@
       }
     },
     {
-      "name": "a second pass keeps the team alone",
+      "name": "a second pass starts the builder of the part",
       "cli": {
         "args": ["dispatcher", "run"]
+      }
+    },
+    {
+      "name": "the builder ran in its own worktree and reported",
+      "wait": {
+        "path": "/api/v1/runs?ticketKey=ARC-0001&kind=work",
+        "field": "items.0.status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "a third pass settles the builder",
+      "cli": {
+        "args": ["dispatcher", "run"]
+      }
+    },
+    {
+      "name": "the part is built",
+      "wait": {
+        "path": "/api/v1/tickets/ARC-1/team",
+        "field": "parts.0.state",
+        "equals": "built"
       }
     },
     {

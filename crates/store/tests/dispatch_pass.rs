@@ -1137,6 +1137,8 @@ impl CodexAccounts for Rules {
 struct Templates {
     list: Mutex<Vec<nullradix_domain::TeamTemplate>>,
     by_default: std::sync::atomic::AtomicBool,
+    /// The store of the templates fails.
+    broken: std::sync::atomic::AtomicBool,
 }
 
 impl Templates {
@@ -1144,7 +1146,15 @@ impl Templates {
         Self {
             list: Mutex::new(vec![nullradix_domain::team::default_template()]),
             by_default: std::sync::atomic::AtomicBool::new(false),
+            broken: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    fn check(&self) -> Result<(), AppError> {
+        if self.broken.load(Ordering::SeqCst) {
+            return Err(AppError::unavailable("store-broken", "the store is broken"));
+        }
+        Ok(())
     }
 }
 
@@ -1154,10 +1164,12 @@ impl nullradix_app::teams::TeamTemplateSource for Templates {
         &self,
         _project: Id<nullradix_domain::Project>,
     ) -> Result<Vec<nullradix_domain::TeamTemplate>, AppError> {
+        self.check()?;
         Ok(self.list.lock().unwrap().clone())
     }
 
     async fn by_default(&self, _project: Id<nullradix_domain::Project>) -> Result<bool, AppError> {
+        self.check()?;
         Ok(self.by_default.load(Ordering::SeqCst))
     }
 }
@@ -13818,6 +13830,24 @@ impl Fixture {
         (key, team)
     }
 
+    /// Marks every part of the team as built, so no builder starts for it.
+    async fn build_parts(&self, team: &nullradix_app::teams::TeamRecord) {
+        for part in self.parts_of(team).await {
+            let built = nullradix_app::teams::TeamPartRecord {
+                state: nullradix_domain::TeamPartState::Built,
+                ..part
+            };
+            nullradix_app::teams::TeamRepository::update_part(
+                self.store.as_ref(),
+                &built,
+                Timestamp::from_millis(START),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        }
+    }
+
     /// The runner reports a member run as ended cleanly.
     async fn finish_member(&self, run: Id<Run>) {
         let row = self.run_of(run).await;
@@ -13995,17 +14025,42 @@ async fn a_valid_split_creates_the_parts_and_moves_the_team_to_building() {
             .iter()
             .all(|part| part.state == TeamPartState::Waiting)
     );
-    // the member row of the orchestrator settled and no new run started
+    // the member row of the orchestrator settled and no new run started yet
     assert!(f.members_of(&after).await[0].settled_at.is_some());
     assert!(f.active_runs().await.is_empty());
-    // a second pass changes nothing: later phases are not run in this slice
-    let version = after.version;
+    // the next pass starts one builder per part, each in its own folder on its own branch
     let report = f.dispatcher.pass.run().await;
     assert!(report.errors.is_empty(), "{report:?}");
     let again = f.team_of(&key).await.unwrap();
-    assert_eq!((again.state, again.version), (TeamState::Building, version));
-    assert_eq!(f.parts_of(&again).await.len(), 2);
-    assert!(f.active_runs().await.is_empty());
+    let given = f.parts_of(&again).await;
+    assert!(
+        given
+            .iter()
+            .all(|part| part.state == TeamPartState::Building)
+    );
+    assert_eq!(f.active_runs().await.len(), 2);
+    let made: Vec<_> = f
+        .detached
+        .created
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|made| made.purpose == DetachedPurpose::Build)
+        .cloned()
+        .collect();
+    let branches: Vec<_> = made.iter().filter_map(|made| made.branch.clone()).collect();
+    assert_eq!(branches, [format!("team/{key}/1"), format!("team/{key}/2")]);
+    assert_ne!(made[0].subject, made[1].subject);
+    let folders = f.detached.folders.lock().unwrap().len();
+    assert_eq!(folders, 2);
+    // a further pass changes nothing
+    let version = again.version;
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    let last = f.team_of(&key).await.unwrap();
+    assert_eq!((last.state, last.version), (TeamState::Building, version));
+    assert_eq!(f.parts_of(&last).await.len(), 2);
+    assert_eq!(f.active_runs().await.len(), 2);
 }
 
 #[tokio::test]
@@ -14031,13 +14086,19 @@ async fn two_missed_splits_fall_back_to_one_part_once() {
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].title, "Build the team part");
     assert!(f.active_runs().await.is_empty());
-    // another pass neither adds a part nor a run nor a version
+    // the next pass starts the builder of the only part
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert_eq!(f.active_runs().await.len(), 1);
+    // another pass neither adds a part nor a run
+    let started = f.team_of(&key).await.unwrap();
     let report = f.dispatcher.pass.run().await;
     assert!(report.errors.is_empty(), "{report:?}");
     let again = f.team_of(&key).await.unwrap();
-    assert_eq!(again.version, fallen.version);
+    assert_eq!(again.version, started.version);
     assert_eq!(f.parts_of(&again).await.len(), 1);
-    assert_eq!(f.members_of(&again).await.len(), 2);
+    assert_eq!(f.members_of(&again).await.len(), 3);
+    assert_eq!(f.active_runs().await.len(), 1);
     assert_eq!(team.id, again.id);
 }
 
@@ -14183,6 +14244,7 @@ async fn a_finished_member_run_is_not_settled_by_the_state_of_the_ticket() {
     use nullradix_domain::{MemberStep, RunKind, TeamRole};
     let f = fixture().await;
     let (key, team) = f.team_building().await;
+    f.build_parts(&team).await;
     let run = f
         .insert_member_run_of(&team, TeamRole::Builder, MemberStep::Build, RunKind::Work)
         .await;
@@ -14212,6 +14274,7 @@ async fn many_finished_member_runs_do_not_starve_the_evaluation_of_a_work_run() 
     let f = fixture().await;
     f.configure(|config| config.wip = 2).await;
     let (_, team) = f.team_building().await;
+    f.build_parts(&team).await;
     for _ in 0..51 {
         let run = f
             .insert_member_run_of(&team, TeamRole::Builder, MemberStep::Build, RunKind::Work)
@@ -14522,4 +14585,386 @@ async fn the_stored_by_default_switch_starts_teams_and_a_project_row_overrides_i
     let third = f.ready("Alone", &["auto", "team:single"]).await;
     assert_eq!(f.dispatcher.pass.run().await.started, [third.clone()]);
     assert!(f.team_of(&third).await.is_none());
+}
+
+fn part_input(title: &str, touches: &[&str]) -> nullradix_app::teams::PartInput {
+    nullradix_app::teams::PartInput {
+        title: Some(title.to_owned()),
+        brief: Some(format!("Do {title}.")),
+        touches: touches.iter().map(|touch| (*touch).to_owned()).collect(),
+    }
+}
+
+impl Fixture {
+    /// A team that split into `parts`, with the pass that starts the builders already run.
+    async fn team_with_parts(
+        &self,
+        parts: &[nullradix_app::teams::PartInput],
+    ) -> (String, nullradix_app::teams::TeamRecord) {
+        let (key, team) = self.team_started(&["auto", "team:default"]).await;
+        let run = self.orchestrator_of(&team).await;
+        self.team_channel()
+            .report_split(run, None, parts)
+            .await
+            .unwrap();
+        self.end_run(&key, RunOutcome::Succeeded, Some(0), None)
+            .await;
+        // one pass settles the split, the next starts the builders
+        for _ in 0..2 {
+            let report = self.dispatcher.pass.run().await;
+            assert!(report.errors.is_empty(), "{report:?}");
+        }
+        let team = self.team_of(&key).await.unwrap();
+        (key, team)
+    }
+
+    /// The builder runs of the team that no pass has settled yet.
+    async fn open_builders(&self, team: &nullradix_app::teams::TeamRecord) -> Vec<Id<Run>> {
+        self.members_of(team)
+            .await
+            .iter()
+            .filter(|member| {
+                member.role == nullradix_domain::TeamRole::Builder && member.settled_at.is_none()
+            })
+            .map(|member| member.run)
+            .collect()
+    }
+
+    /// A member run ends the way the runner reports it.
+    async fn end_member(&self, run: Id<Run>, outcome: RunOutcome, abort: Option<Abort>) {
+        let row = self.run_of(run).await;
+        let end = RunEnd {
+            exit_code: Some(1),
+            error: None,
+        };
+        let result = RunResult {
+            abort,
+            ..RunResult::default()
+        };
+        let now = Timestamp::from_millis(self.clock.now().as_millis());
+        let next = row.finished_with(outcome, end, Some(result), now).unwrap();
+        nullradix_app::runs::RunRepository::update(self.store.as_ref(), &next, row.version())
+            .await
+            .unwrap();
+    }
+
+    async fn team_after(
+        &self,
+        team: &nullradix_app::teams::TeamRecord,
+    ) -> nullradix_app::teams::TeamRecord {
+        let key = self.record_by_id(team.ticket).await;
+        self.team_of(&key).await.unwrap()
+    }
+
+    async fn passes(&self, count: usize) {
+        for _ in 0..count {
+            let report = self.dispatcher.pass.run().await;
+            assert!(report.errors.is_empty(), "{report:?}");
+        }
+    }
+
+    async fn builder_started_for(&self, team: &nullradix_app::teams::TeamRecord) -> usize {
+        self.members_of(team)
+            .await
+            .iter()
+            .filter(|member| member.role == nullradix_domain::TeamRole::Builder)
+            .count()
+    }
+}
+
+#[tokio::test]
+async fn parts_that_do_not_overlap_build_in_separate_folders_on_separate_branches() {
+    use nullradix_domain::TeamPartState;
+    let f = fixture().await;
+    let (key, team) = f
+        .team_with_parts(&[
+            part_input("one", &["src/a/"]),
+            part_input("two", &["src/b/"]),
+        ])
+        .await;
+    let parts = f.parts_of(&team).await;
+    assert!(
+        parts
+            .iter()
+            .all(|part| part.state == TeamPartState::Building)
+    );
+    let made = f.detached.created.lock().unwrap().clone();
+    let made: Vec<_> = made
+        .iter()
+        .filter(|made| made.purpose == DetachedPurpose::Build)
+        .collect();
+    assert_eq!(made.len(), 2);
+    assert_ne!(made[0].subject, made[1].subject);
+    assert_eq!(
+        made[0].branch.as_deref(),
+        Some(format!("team/{key}/1").as_str())
+    );
+    assert_eq!(
+        made[1].branch.as_deref(),
+        Some(format!("team/{key}/2").as_str())
+    );
+    // the runs cut from the tip of the ticket branch and keep their folders apart
+    assert!(made.iter().all(|made| made.at == "tip0001"));
+    let cwds = f.started_cwds();
+    let builders: Vec<_> = cwds.iter().filter(|cwd| cwd.contains("build-")).collect();
+    assert_eq!(builders.len(), 2, "{cwds:?}");
+    assert_ne!(builders[0], builders[1]);
+    // every builder member sits on its part
+    let seats: Vec<_> = f
+        .members_of(&team)
+        .await
+        .iter()
+        .filter(|member| member.role == nullradix_domain::TeamRole::Builder)
+        .map(|member| (member.slot, member.part))
+        .collect();
+    assert_eq!(seats, [(0, Some(0)), (1, Some(1))]);
+}
+
+#[tokio::test]
+async fn overlapping_parts_never_build_together() {
+    use nullradix_domain::TeamPartState;
+    let f = fixture().await;
+    let (_, team) = f
+        .team_with_parts(&[
+            part_input("one", &["src/a/"]),
+            part_input("two", &["src/a/b/"]),
+        ])
+        .await;
+    let parts = f.parts_of(&team).await;
+    assert_eq!(parts[0].state, TeamPartState::Building);
+    assert_eq!(parts[1].state, TeamPartState::Waiting);
+    assert_eq!(f.open_builders(&team).await.len(), 1);
+    // a built part still holds its area until it is merged, so the second part keeps waiting
+    let run = f.open_builders(&team).await[0];
+    f.team_channel()
+        .report_builder(run, None, Some("done"), Some("built one"), None)
+        .await
+        .unwrap();
+    f.end_member(run, RunOutcome::Succeeded, None).await;
+    f.passes(3).await;
+    let team = f.team_after(&team).await;
+    let parts = f.parts_of(&team).await;
+    assert_eq!(parts[0].state, TeamPartState::Built);
+    assert!(parts[0].tip.is_some());
+    assert_eq!(parts[1].state, TeamPartState::Waiting);
+    assert_eq!(f.builder_started_for(&team).await, 1);
+}
+
+#[tokio::test]
+async fn a_builder_without_a_report_costs_an_attempt_and_the_limit_blocks_the_team() {
+    use nullradix_domain::{TeamPartState, TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, team) = f.team_with_parts(&one_part()).await;
+    let first = f.open_builders(&team).await[0];
+    f.end_member(first, RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    let part = f.parts_of(&team).await.remove(0);
+    // the first miss restarts the part in a fresh worktree
+    assert_eq!((part.state, part.attempts), (TeamPartState::Building, 1));
+    let second = f.open_builders(&team).await;
+    assert_eq!(second.len(), 1);
+    assert_ne!(second[0], first);
+    f.end_member(second[0], RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(team.state, TeamState::Blocked);
+    let part = f.parts_of(&team).await.remove(0);
+    assert_eq!((part.state, part.attempts), (TeamPartState::Failed, 2));
+    let hold = team.hold_reason.clone().unwrap_or_default();
+    assert!(hold.contains("part 1"), "{hold}");
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Blocked);
+    assert!(f.open_builders(&team).await.is_empty());
+    assert!(f.active_runs().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_usage_limit_pauses_only_the_account_of_the_builder_and_costs_no_attempt() {
+    use nullradix_domain::TeamPartState;
+    let f = fixture().await;
+    let accounts = f.with_accounts(&["Max", "Pro"]).await;
+    f.limits.set(accounts[0].id(), 10, 10, None);
+    f.limits.set(accounts[1].id(), 10, 10, None);
+    let (key, team) = f.team_with_parts(&one_part()).await;
+    let run = f.open_builders(&team).await[0];
+    let limited = f.run_of(run).await.dispatch().unwrap().account.unwrap();
+    f.end_member(run, RunOutcome::Failed, Some(limit_abort()))
+        .await;
+    f.passes(2).await;
+    let pauses = f.dispatcher.pauses.active().await.unwrap();
+    assert_eq!(pauses.len(), 1);
+    assert_eq!(pauses[0].account.as_uuid(), limited);
+    let team = f.team_of(&key).await.unwrap();
+    let part = f.parts_of(&team).await.remove(0);
+    assert_eq!(part.attempts, 0);
+    // the part goes on with the other account, in the folder it has
+    assert_eq!(part.state, TeamPartState::Building);
+    let next = f.open_builders(&team).await;
+    assert_eq!(next.len(), 1);
+    let account = f.run_of(next[0]).await.dispatch().unwrap().account.unwrap();
+    assert_ne!(account, limited);
+}
+
+#[tokio::test]
+async fn only_the_running_builder_of_the_ticket_reports_and_a_member_never_changes_the_status() {
+    use nullradix_domain::{MemberStep, TeamRole, TicketStatus};
+    let f = fixture().await;
+    let (key, team) = f.team_with_parts(&one_part()).await;
+    let channel = f.team_channel();
+    let builder = f.open_builders(&team).await[0];
+    // the orchestrator and a reviewer may not answer with a build report
+    let orchestrator = f
+        .insert_member_run(&team, TeamRole::Orchestrator, MemberStep::Split)
+        .await;
+    let reviewer = f
+        .insert_member_run(&team, TeamRole::Reviewer, MemberStep::Review)
+        .await;
+    for run in [orchestrator, reviewer] {
+        let error = channel
+            .report_builder(run, None, Some("done"), Some("built"), None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.kind(), error.code()),
+            (nullradix_app::ErrorKind::Forbidden, "team-not-member")
+        );
+    }
+    // a stranger is no member either
+    let stranger = Id::<Run>::from_uuid(uuid::Uuid::from_u128(0xdead));
+    let error = channel
+        .report_builder(stranger, None, Some("done"), Some("built"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "team-not-member");
+    // every member run is refused a status change, a stranger is not
+    for run in [builder, orchestrator, reviewer] {
+        let error = channel
+            .refuse_status_change(Some(&run.to_string()))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.kind(), error.code()),
+            (
+                nullradix_app::ErrorKind::Forbidden,
+                "team-member-status-refused"
+            )
+        );
+    }
+    channel
+        .refuse_status_change(Some(&stranger.to_string()))
+        .await
+        .unwrap();
+    channel.refuse_status_change(None).await.unwrap();
+    // the right builder reports, once
+    channel
+        .report_builder(builder, None, Some("done"), Some("built"), None)
+        .await
+        .unwrap();
+    let member = f
+        .members_of(&team)
+        .await
+        .into_iter()
+        .find(|member| member.run == builder)
+        .unwrap();
+    assert!(member.report.is_some());
+    assert_eq!(f.record(&key).await.status, TicketStatus::InProgress);
+}
+
+#[tokio::test]
+async fn stopping_a_team_removes_the_builder_folders_keeps_the_branches_and_names_them() {
+    use nullradix_domain::TeamState;
+    let f = fixture().await;
+    let (key, team) = f
+        .team_with_parts(&[
+            part_input("one", &["src/a/"]),
+            part_input("two", &["src/b/"]),
+        ])
+        .await;
+    let builders = f.open_builders(&team).await;
+    assert_eq!(builders.len(), 2);
+    let version = f.record(&key).await.version;
+    let patch = TicketPatch {
+        status: Some(String::from("backlog")),
+        ..TicketPatch::default()
+    };
+    f.tickets
+        .update(&key, &patch, &f.person, version, FORCE)
+        .await
+        .unwrap();
+    f.passes(1).await;
+    let stopped = f.team_of(&key).await.unwrap();
+    assert_eq!(stopped.state, TeamState::Stopped);
+    // the builder runs were cancelled and their members settled
+    let cancelled = f.machine.cancelled.lock().unwrap().clone();
+    assert!(
+        builders.iter().all(|run| cancelled.contains(run)),
+        "{cancelled:?}"
+    );
+    assert!(f.open_builders(&stopped).await.is_empty());
+    // the folders are gone, no branch was deleted, and a comment names them
+    assert!(f.detached.folders.lock().unwrap().is_empty());
+    assert_eq!(f.detached.removed.lock().unwrap().len(), 2);
+    assert!(f.git.deleted.lock().unwrap().is_empty());
+    let comments = f.comments.list(&key).await.unwrap();
+    let named = comments.iter().any(|line| {
+        let body = line.comment.body();
+        body.contains(&format!("team/{key}/1")) && body.contains(&format!("team/{key}/2"))
+    });
+    assert!(named, "no comment names the builder branches");
+}
+
+#[tokio::test]
+async fn a_builder_run_that_vanished_counts_one_attempt_and_the_part_restarts() {
+    use nullradix_domain::TeamPartState;
+    let f = fixture().await;
+    let (key, team) = f.team_with_parts(&one_part()).await;
+    let run = f.open_builders(&team).await[0];
+    // the daemon was down and the runner lost the process
+    let row = f.run_of(run).await;
+    let now = Timestamp::from_millis(f.clock.now().as_millis());
+    let lost = row.lost(now).unwrap();
+    nullradix_app::runs::RunRepository::update(f.store.as_ref(), &lost, row.version())
+        .await
+        .unwrap();
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    let part = f.parts_of(&team).await.remove(0);
+    assert_eq!((part.state, part.attempts), (TeamPartState::Building, 1));
+    let next = f.open_builders(&team).await;
+    assert_eq!(next.len(), 1);
+    assert_ne!(next[0], run);
+    // a further pass neither counts it again nor starts a second builder
+    f.passes(2).await;
+    let again = f.team_of(&key).await.unwrap();
+    assert_eq!(f.parts_of(&again).await[0].attempts, 1);
+    assert_eq!(f.builder_started_for(&again).await, 2);
+}
+
+#[tokio::test]
+async fn a_broken_template_store_does_not_stop_single_ticket_starts() {
+    let f = fixture().await;
+    f.enable().await;
+    f.templates.broken.store(true, Ordering::SeqCst);
+    let key = f.ready("Alone", &["auto"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [key.clone()], "{report:?}");
+    assert!(f.team_of(&key).await.is_none());
+}
+
+#[tokio::test]
+async fn an_orchestrator_that_cannot_start_leaves_a_stopped_team_with_a_settled_member() {
+    use nullradix_domain::TeamState;
+    let f = fixture().await;
+    f.enable().await;
+    f.machine.fail_start.store(true, Ordering::SeqCst);
+    let key = f
+        .ready("Build the team part", &["auto", "team:default"])
+        .await;
+    f.dispatcher.pass.run().await;
+    let team = f.team_of(&key).await.expect("the team stays as a record");
+    assert_eq!(team.state, TeamState::Stopped);
+    let members = f.members_of(&team).await;
+    assert!(members.iter().all(|member| member.settled_at.is_some()));
+    assert!(f.active_runs().await.is_empty());
 }

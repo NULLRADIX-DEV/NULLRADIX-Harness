@@ -12,6 +12,7 @@ use super::records::{
     AppendError, AppendLimits, NewTeamMessage, TeamMemberRecord, TeamMessageRecord, TeamPartRecord,
     TeamRecord, TeamRoundRecord, Written,
 };
+use super::report::{BuildReport, build_report_json, check_build};
 use super::split::{PartInput, check_split, split_invalid, split_report};
 use super::writes::{MemberReport, Recorded};
 use crate::runs::RunRepository;
@@ -388,6 +389,90 @@ impl TeamChannel {
         let stored = self
             .repository
             .report_member(run, &split_report(&checked), self.clock.now())
+            .await?;
+        if let Some(change) = &stored.change {
+            self.signal.notify(change);
+        }
+        match stored.value {
+            MemberReport::Recorded => Ok(checked),
+            MemberReport::Settled => Err(run_settled()),
+            MemberReport::NotMember => Err(not_member()),
+        }
+    }
+
+    /// Refuses a run that sits in a team: members never change the status of a ticket.
+    pub async fn refuse_status_change(&self, run: Option<&str>) -> Result<(), AppError> {
+        let Some(run) = run.and_then(|text| text.trim().parse::<Id<Run>>().ok()) else {
+            return Ok(());
+        };
+        if self.repository.member(run).await?.is_some() {
+            return Err(AppError::forbidden(
+                "team-member-status-refused",
+                "a member of a team does not change the status of its ticket; the team does",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The newest person and member messages meant for a seat, oldest first.
+    pub async fn recent_for(
+        &self,
+        ticket: Id<Ticket>,
+        role: TeamRole,
+        slot: u32,
+        limit: usize,
+    ) -> Result<Vec<TeamMessageRecord>, AppError> {
+        let mut kept: Vec<TeamMessageRecord> = Vec::new();
+        let mut after = 0;
+        loop {
+            let page = self.repository.messages(ticket, after, PAGE_MAX).await?;
+            let Some(last) = page.last() else {
+                break;
+            };
+            after = last.seq;
+            let full = page.len() >= usize::try_from(PAGE_MAX).unwrap_or(usize::MAX);
+            kept.extend(page.into_iter().filter(|message| {
+                message.author != MessageAuthor::System
+                    && message.kind == MessageKind::Chat
+                    && message.to_role.is_none_or(|to| to == role)
+                    && message.to_slot.is_none_or(|to| to == slot)
+            }));
+            if !full {
+                break;
+            }
+        }
+        let skip = kept.len().saturating_sub(limit);
+        Ok(kept.split_off(skip))
+    }
+
+    /// Takes the answer of the builder run as the report of its seat; a key must match.
+    pub async fn report_builder(
+        &self,
+        run: Id<Run>,
+        ticket: Option<&str>,
+        status: Option<&str>,
+        summary: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<BuildReport, AppError> {
+        let ticket = match ticket {
+            Some(key) => Some(self.ticket(key).await?.1),
+            None => None,
+        };
+        let seat = self.run_seat(run, ticket).await?;
+        let builds = matches!(seat.member.step, MemberStep::Build | MemberStep::Fix);
+        if seat.member.role != TeamRole::Builder || !builds {
+            return Err(not_member());
+        }
+        if seat.team.state != TeamState::Building {
+            return Err(AppError::conflict(
+                "team-not-building",
+                "the team of this ticket builds no more",
+            ));
+        }
+        let checked = check_build(status, summary, reason)?;
+        let stored = self
+            .repository
+            .report_member(run, &build_report_json(&checked), self.clock.now())
             .await?;
         if let Some(change) = &stored.change {
             self.signal.notify(change);

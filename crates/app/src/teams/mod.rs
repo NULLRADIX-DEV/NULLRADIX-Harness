@@ -1,9 +1,12 @@
 //! Agent teams: the channel, the templates and the rows the store keeps.
 
+pub mod build;
 pub mod catalog;
 pub mod channel;
 pub mod records;
+pub mod report;
 pub mod repository;
+mod settle;
 pub mod snapshot;
 pub mod source;
 pub mod split;
@@ -11,6 +14,7 @@ pub mod start;
 pub mod step;
 pub mod writes;
 
+pub use build::{BUILDER_ATTEMPTS, PartStart};
 pub use catalog::TeamCatalog;
 pub use channel::{
     BODY_MAX, CHANNEL_MAX, MessagePage, PAGE_DEFAULT, PAGE_MAX, PERSON_KINDS, Post, Poster,
@@ -20,6 +24,10 @@ pub use channel::{
 pub use records::{
     AppendError, AppendLimits, NewTeamMessage, TeamMemberRecord, TeamMessageRecord, TeamPartRecord,
     TeamRecord, TeamRoundRecord, Written,
+};
+pub use report::{
+    BuildReport, BuildStatus, REASON_MAX, SUMMARY_MAX, build_report_json, build_report_of,
+    check_build,
 };
 pub use repository::TeamRepository;
 pub use source::{CodeTemplates, TeamStartPolicy, TeamTemplateSource};

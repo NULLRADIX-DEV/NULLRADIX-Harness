@@ -95,15 +95,15 @@ fn no_repo(key: &QuestionKey) -> AppError {
 
 /// The board a question can be researched in, with its checkout on this machine.
 #[derive(Debug, Clone)]
-pub(super) struct BoardRoot {
-    pub(super) board: Id<Board>,
-    pub(super) project: Id<Project>,
+pub(crate) struct BoardRoot {
+    pub(crate) board: Id<Board>,
+    pub(crate) project: Id<Project>,
     created_at: Timestamp,
-    pub(super) root: String,
+    pub(crate) root: String,
 }
 
 /// Boards with a repository whose checkout exists on this machine, oldest first.
-pub(super) async fn board_roots(
+pub(crate) async fn board_roots(
     boards: &dyn BoardRepository,
     runners: &RunnerService,
 ) -> Result<Vec<BoardRoot>, AppError> {
@@ -367,6 +367,7 @@ impl ResearchRuns {
                 purpose: DetachedPurpose::Research,
                 subject: text.to_owned(),
                 at: String::from("HEAD"),
+                branch: None,
             })
             .await?;
         let path = match created {

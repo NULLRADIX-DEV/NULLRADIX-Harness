@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use nullradix_api::{PostTeamMessage, SplitTeam, TeamDto, TeamMessageDto};
+use nullradix_api::{PostTeamMessage, ReportTeam, SplitTeam, TeamDto, TeamMessageDto};
 use nullradix_client::Client;
 use serde::Serialize;
 
@@ -20,6 +20,35 @@ pub(crate) enum TeamCommand {
     /// Answer the split of a ticket as the orchestrator: 1 to 8 parts
     #[command(after_help = SPLIT_FORMAT)]
     Split(SplitArgs),
+    /// Answer the part of a ticket as its builder: done or blocked
+    #[command(after_help = REPORT_FORMAT)]
+    Report(ReportArgs),
+}
+
+const REPORT_FORMAT: &str = r#"Examples:
+  nullradix team report done --summary "Built the login form"
+  nullradix team report blocked --summary "No API key" --reason "The API key is missing""#;
+
+/// How a builder ended its part.
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(crate) enum ReportStatus {
+    Done,
+    Blocked,
+}
+
+#[derive(Args)]
+pub(crate) struct ReportArgs {
+    #[command(flatten)]
+    ticket: TicketArgs,
+    /// done when the part is built and committed, blocked when it cannot be built
+    #[arg(value_enum)]
+    status: ReportStatus,
+    /// What you built or tried, a few sentences
+    #[arg(long)]
+    summary: String,
+    /// Why the part is blocked; needed for blocked
+    #[arg(long)]
+    reason: Option<String>,
 }
 
 const SPLIT_FORMAT: &str = r#"File: {"parts": [{"title": "...", "brief": "...", "touches": ["src/"]}]}
@@ -153,6 +182,22 @@ pub(crate) fn run(command: TeamCommand, client: &Client) -> anyhow::Result<ExitC
             let taken = client.split_team(&key, &input)?;
             println!("Split of {key} taken: {} part(s).", taken.parts);
         }
+        TeamCommand::Report(args) => {
+            let key = canonical(&args.ticket.ticket)?;
+            let input = ReportTeam {
+                status: Some(
+                    match args.status {
+                        ReportStatus::Done => "done",
+                        ReportStatus::Blocked => "blocked",
+                    }
+                    .to_owned(),
+                ),
+                summary: Some(args.summary),
+                reason: args.reason,
+            };
+            let taken = client.report_team(&key, &input)?;
+            println!("Report of {key} taken: {}.", taken.status);
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -218,6 +263,43 @@ mod tests {
             panic!("split expected");
         };
         assert_eq!(args.from, std::path::PathBuf::from("s.json"));
+    }
+
+    #[test]
+    fn report_takes_a_status_a_summary_and_a_reason() {
+        let cli = Cli::try_parse_from([
+            "team",
+            "report",
+            "blocked",
+            "--ticket",
+            "ARC-7",
+            "--summary",
+            "Stuck",
+            "--reason",
+            "No key",
+        ])
+        .unwrap();
+        let TeamCommand::Report(args) = cli.command else {
+            panic!("report expected");
+        };
+        assert!(matches!(args.status, ReportStatus::Blocked));
+        assert_eq!(
+            (args.summary.as_str(), args.reason.as_deref()),
+            ("Stuck", Some("No key"))
+        );
+        assert!(Cli::try_parse_from(["team", "report", "done", "--ticket", "ARC-7"]).is_err());
+        assert!(
+            Cli::try_parse_from([
+                "team",
+                "report",
+                "maybe",
+                "--ticket",
+                "ARC-7",
+                "--summary",
+                "x"
+            ])
+            .is_err()
+        );
     }
 
     #[test]

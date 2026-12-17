@@ -21189,6 +21189,96 @@
         }
       }
     },
+    "/api/v1/tickets/{ticketKey}/team/report": {
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "The run header is self-reported, not proved; the seat of the run decides (design, section 6).",
+        "operationId": "report_team",
+        "parameters": [
+          {
+            "name": "ticketKey",
+            "in": "path",
+            "description": "Ticket key such as `ARC-0007`; case and padding do not matter.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportTeam"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportTaken"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`team-not-member`: only the running builder of this ticket may answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`ticket-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`team-run-settled`, `team-not-active` or `team-not-building`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`team-report-invalid`: a status of done or blocked, a summary, and a reason when blocked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tickets/{ticketKey}/team/split": {
       "post": {
         "tags": [
@@ -33483,6 +33573,47 @@
             "type": "integer",
             "format": "int64",
             "description": "The version the change is based on."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReportTaken": {
+        "type": "object",
+        "description": "A report that was taken.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "`done` or `blocked`, as the daemon took it."
+          }
+        }
+      },
+      "ReportTeam": {
+        "type": "object",
+        "description": "The answer of a builder: its part is done or blocked.",
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the part is blocked, at most 1000 characters; needed when blocked."
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`done` when the part is built and committed, `blocked` when it cannot be built."
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the builder built or tried, at most 4000 characters."
           }
         },
         "additionalProperties": false

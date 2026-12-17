@@ -13,7 +13,10 @@ use crate::{ApiState, MessageKindDto};
 use crate::{SplitTeam, TeamMessageDto};
 
 pub(crate) fn is_team_tool(name: &str) -> bool {
-    matches!(name, "team_read" | "team_post" | "team_split")
+    matches!(
+        name,
+        "team_read" | "team_post" | "team_split" | "team_report"
+    )
 }
 
 /// The seat of the run the origin names; none unless it is a running member of a team.
@@ -37,7 +40,36 @@ pub(crate) fn tools(role: TeamRole, step: MemberStep) -> Value {
     {
         list.push(split_tool());
     }
+    if role == TeamRole::Builder
+        && matches!(step, MemberStep::Build | MemberStep::Fix)
+        && let Some(list) = list.as_array_mut()
+    {
+        list.push(report_tool());
+    }
     list
+}
+
+fn report_tool() -> Value {
+    json!({
+        "name": "team_report",
+        "title": "Answer with the report of your part",
+        "description": "Answers the run: the part is done (everything is committed on your \
+            branch) or blocked (something is missing that you cannot fix). Call it once at the \
+            end; if it refuses the report, fix what it names and call it again.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "status": { "type": "string", "enum": ["done", "blocked"],
+                    "description": "done when the part is built and committed, blocked when it cannot be" },
+                "summary": string_schema("What you built or tried, a few sentences, at most 4000 characters"),
+                "reason": string_schema("Why the part is blocked, at most 1000 characters; needed when blocked")
+            },
+            "required": ["status", "summary"],
+            "additionalProperties": false
+        },
+        "annotations": { "readOnlyHint": false, "destructiveHint": false,
+            "idempotentHint": true, "openWorldHint": false }
+    })
 }
 
 fn split_tool() -> Value {
@@ -208,6 +240,30 @@ async fn split(
     })
 }
 
+async fn report(
+    state: &ApiState,
+    run: Id<Run>,
+    arguments: &Map<String, Value>,
+) -> Result<Answer, AppError> {
+    let status = text_argument(arguments, "status")?;
+    let summary = text_argument(arguments, "summary")?;
+    let reason = text_argument(arguments, "reason")?;
+    let report = state
+        .team_channel
+        .report_builder(
+            run,
+            None,
+            status.as_deref(),
+            summary.as_deref(),
+            reason.as_deref(),
+        )
+        .await?;
+    Ok(Answer {
+        text: String::from("Your report is taken."),
+        data: json!({ "status": report.status }),
+    })
+}
+
 /// Runs a team tool for the run the origin names.
 pub(crate) async fn call(
     state: &ApiState,
@@ -221,6 +277,7 @@ pub(crate) async fn call(
     match name {
         "team_read" => read(state, run, arguments).await,
         "team_split" => split(state, run, arguments).await,
+        "team_report" => report(state, run, arguments).await,
         _ => post(state, run, arguments).await,
     }
 }

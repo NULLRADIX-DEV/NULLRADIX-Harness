@@ -316,9 +316,31 @@
       "run"
     ],
     "exitCode": 0,
-    "name": "a second pass keeps the team alone",
+    "name": "a second pass starts the builder of the part",
+    "stderr": "",
+    "stdout": "started: team builder <ID-7>\n"
+  },
+  {
+    "field": "items.0.status",
+    "name": "the builder ran in its own worktree and reported",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs?ticketKey=ARC-0001&kind=work"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "run"
+    ],
+    "exitCode": 0,
+    "name": "a third pass settles the builder",
     "stderr": "",
     "stdout": "nothing to do\n"
+  },
+  {
+    "field": "parts.0.state",
+    "name": "the part is built",
+    "reached": "built",
+    "wait": "/api/v1/tickets/ARC-1/team"
   },
   {
     "name": "the team and its parts",
@@ -330,27 +352,39 @@
       "json": {
         "baseCommit": "<COMMIT>",
         "createdAt": "<TIME>",
-        "id": "<ID-7>",
+        "id": "<ID-8>",
         "maxRounds": 3,
         "members": [
           {
             "reportedAt": "<TIME>",
             "role": "orchestrator",
             "round": 1,
-            "runId": "<ID-8>",
+            "runId": "<ID-9>",
             "settledAt": "<TIME>",
             "slot": 0,
             "step": "split"
+          },
+          {
+            "part": 0,
+            "reportedAt": "<TIME>",
+            "role": "builder",
+            "round": 1,
+            "runId": "<ID-7>",
+            "settledAt": "<TIME>",
+            "slot": 0,
+            "step": "build"
           }
         ],
         "origin": "dispatcher",
         "parts": [
           {
             "attempts": 0,
+            "branch": "team/ARC-0001/1",
             "brief": "Build the ticket as one part.",
             "position": 0,
             "round": 1,
-            "state": "waiting",
+            "state": "built",
+            "tip": "<COMMIT>",
             "title": "The whole ticket",
             "touches": [
               "src"
@@ -362,7 +396,7 @@
         "state": "building",
         "ticketKey": "ARC-0001",
         "updatedAt": "<TIME>",
-        "version": 2
+        "version": 3
       },
       "status": 200
     }
@@ -380,7 +414,7 @@
             "authorKind": "system",
             "body": "Team default started on ARC-0001; the orchestrator splits the ticket.",
             "createdAt": "<TIME>",
-            "id": "<ID-9>",
+            "id": "<ID-10>",
             "kind": "status",
             "seq": 1
           },
@@ -388,9 +422,25 @@
             "authorKind": "system",
             "body": "The ticket is split into 1 part(s); building starts.",
             "createdAt": "<TIME>",
-            "id": "<ID-10>",
+            "id": "<ID-11>",
             "kind": "status",
             "seq": 2
+          },
+          {
+            "authorKind": "system",
+            "body": "Part 1 starts on builder 1.",
+            "createdAt": "<TIME>",
+            "id": "<ID-12>",
+            "kind": "status",
+            "seq": 3
+          },
+          {
+            "authorKind": "system",
+            "body": "Part 1 is built: Built part 1.",
+            "createdAt": "<TIME>",
+            "id": "<ID-13>",
+            "kind": "status",
+            "seq": 4
           }
         ],
         "more": false
@@ -408,12 +458,12 @@
       "json": {
         "comments": [
           {
-            "authorId": "<ID-11>",
+            "authorId": "<ID-14>",
             "authorKind": "dispatcher",
             "authorName": "dispatcher",
             "body": "[dispatch] start: handed to worker-ARC-0001-team. Branch ticket/ARC-0001-build-the-login, profile medium (model opus, effort high, max 80 turns, 90 min). Reason: team profile medium.\nAccount: default (all accounts -> default; reserve 5 h 10 %, week 2 % (buffer)).",
             "createdAt": "<TIME>",
-            "id": "<ID-12>",
+            "id": "<ID-15>",
             "systemMarker": "start",
             "ticketKey": "ARC-0001"
           }
@@ -465,7 +515,7 @@
             "to": "10 characters"
           },
           {
-            "actorId": "<ID-11>",
+            "actorId": "<ID-14>",
             "actorName": "dispatcher",
             "at": "<TIME>",
             "field": "assignee",
@@ -474,7 +524,7 @@
             "to": "worker-ARC-0001-team"
           },
           {
-            "actorId": "<ID-11>",
+            "actorId": "<ID-14>",
             "actorName": "dispatcher",
             "at": "<TIME>",
             "field": "status",
@@ -483,7 +533,7 @@
             "to": "in-progress"
           },
           {
-            "actorId": "<ID-11>",
+            "actorId": "<ID-14>",
             "actorName": "dispatcher",
             "at": "<TIME>",
             "field": "branch",
@@ -492,7 +542,7 @@
             "to": "ticket/ARC-0001-build-the-login"
           },
           {
-            "actorId": "<ID-11>",
+            "actorId": "<ID-14>",
             "actorName": "dispatcher",
             "at": "<TIME>",
             "field": "worktree",
@@ -519,7 +569,7 @@
           "description": "",
           "diagram": "",
           "handbook": "cargo test",
-          "id": "<ID-13>",
+          "id": "<ID-16>",
           "key": "ARC-0001",
           "labels": [
             "auto",
@@ -575,7 +625,7 @@
         "runs": [],
         "state": "running",
         "tickets": [],
-        "version": 3,
+        "version": 4,
         "wip": 1
       },
       "status": 200

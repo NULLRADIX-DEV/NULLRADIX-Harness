@@ -83,6 +83,10 @@ pub const TEAM_REVIEW_TOOL: &str = "Bash(nullradix team review:*)";
 /// The command that carries the answer of a builder run.
 pub const TEAM_REPORT_TOOL: &str = "Bash(nullradix team report:*)";
 
+/// The commands that stop or resume a team; no member runs them.
+pub const TEAM_STOP_TOOL: &str = "Bash(nullradix team stop:*)";
+pub const TEAM_RESUME_TOOL: &str = "Bash(nullradix team resume:*)";
+
 /// Denied to orchestrator and reviewer runs on top of the work and plan denials.
 pub const TEAM_READ_DENIED_TOOLS: [&str; 58] = [
     "Edit",
@@ -374,7 +378,12 @@ fn denied_tools(input: &InvocationInput<'_>) -> Vec<String> {
 fn work_denied(input: &InvocationInput<'_>) -> Vec<String> {
     let mut denied = strings(&WORK_DENIED_TOOLS);
     if input.kind == RunKind::Work && input.team.is_some() {
-        denied.extend(strings(&[TEAM_SPLIT_TOOL, TEAM_REVIEW_TOOL]));
+        denied.extend(strings(&[
+            TEAM_SPLIT_TOOL,
+            TEAM_REVIEW_TOOL,
+            TEAM_STOP_TOOL,
+            TEAM_RESUME_TOOL,
+        ]));
         denied.extend(
             [TeamRole::Orchestrator, TeamRole::Reviewer]
                 .into_iter()
@@ -1417,6 +1426,8 @@ mod tests {
         for tool in [
             TEAM_SPLIT_TOOL.to_owned(),
             TEAM_REVIEW_TOOL.to_owned(),
+            TEAM_STOP_TOOL.to_owned(),
+            TEAM_RESUME_TOOL.to_owned(),
             mcp("team_split"),
             mcp("team_review"),
         ] {

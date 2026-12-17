@@ -723,6 +723,12 @@ impl TicketStarter {
         let team = candidate.team.clone();
         if candidate.ticket().record().branch.is_some() {
             match self.worktrees.resume(&text, actor).await? {
+                // a team never builds in a worktree other tickets work in as well
+                Resumed::Ready(_) if team.is_some() && self.worktrees.shared(&text).await? => {
+                    return Ok(StartOutcome::Skipped(String::from(
+                        "the worktree is shared with other tickets, so no team can build in it",
+                    )));
+                }
                 Resumed::Ready(worktree) => {
                     let moved = self
                         .tickets

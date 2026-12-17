@@ -344,6 +344,7 @@ impl PlanningRuns {
                 purpose: DetachedPurpose::Plan,
                 subject: text.to_owned(),
                 at: String::from("HEAD"),
+                branch: None,
             })
             .await?;
         let path = match created {

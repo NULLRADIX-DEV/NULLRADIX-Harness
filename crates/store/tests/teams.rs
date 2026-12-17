@@ -1335,3 +1335,93 @@ async fn member_and_round_writes_record_and_return_a_change_of_the_ticket() {
     assert!(!missing.value);
     unmoved(store, head, missing.change, "a round that is not there").await;
 }
+
+#[tokio::test]
+async fn a_builder_seat_writes_its_part_and_a_settle_writes_part_and_team_together() {
+    let fixture = fixture().await;
+    let ticket = fixture.ticket("Build teams").await;
+    let team = fixture.team(ticket, 1).await.unwrap();
+    let store = &fixture.store;
+    with_config(store).await;
+    store
+        .insert_parts(&[part(team.id, 1, 0)], Timestamp::from_millis(30))
+        .await
+        .unwrap();
+    let waiting = store.parts(team.id, 1).await.unwrap().remove(0);
+    let mut seat = member(team.id);
+    seat.role = TeamRole::Builder;
+    seat.step = MemberStep::Build;
+    seat.part = Some(0);
+    let building = TeamPartRecord {
+        state: TeamPartState::Building,
+        branch: Some(String::from("team/ARC-0001/1")),
+        ..waiting.clone()
+    };
+    let first = run(31, RunKind::Work);
+    store
+        .insert_member_run_with(&first, &seat, Some(team.version), None, Some(&building))
+        .await
+        .unwrap();
+    let now = store.parts(team.id, 1).await.unwrap().remove(0);
+    assert_eq!(now.state, TeamPartState::Building);
+    assert_eq!(now.branch.as_deref(), Some("team/ARC-0001/1"));
+    // a stale part refuses the whole seating: no run and no member row stay
+    let team_now = store.latest_team(ticket).await.unwrap().unwrap();
+    let second = run(32, RunKind::Work);
+    let error = store
+        .insert_member_run_with(
+            &second,
+            &seat,
+            Some(team_now.version),
+            None,
+            Some(&building),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        nullradix_app::teams::TeamInsertError::Stale(_)
+    ));
+    assert!(store.get(second.id()).await.unwrap().is_none());
+    assert_eq!(store.members(team.id).await.unwrap().len(), 1);
+    // settling writes the built part and the team, and a second settle changes nothing
+    let built = TeamPartRecord {
+        state: TeamPartState::Built,
+        tip: Some(String::from("abc123")),
+        ..now.clone()
+    };
+    let at = Timestamp::from_millis(40);
+    let settled = store
+        .settle_member_with(first.id(), at, Some(&built), None)
+        .await
+        .unwrap();
+    assert!(settled.value);
+    let stored = store.parts(team.id, 1).await.unwrap().remove(0);
+    assert_eq!(stored.state, TeamPartState::Built);
+    assert_eq!(stored.tip.as_deref(), Some("abc123"));
+    let twice = store
+        .settle_member_with(first.id(), at, Some(&built), None)
+        .await
+        .unwrap();
+    assert!(!twice.value);
+    // a stale part refuses the settle whole: the member stays open
+    let third = run(33, RunKind::Work);
+    let team_now = store.latest_team(ticket).await.unwrap().unwrap();
+    store
+        .insert_member_run_with(&third, &seat, Some(team_now.version), None, None)
+        .await
+        .unwrap();
+    let error = store
+        .settle_member_with(third.id(), at, Some(&built), None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "version-conflict");
+    let open = store
+        .members(team.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|member| member.run == third.id())
+        .unwrap();
+    assert!(open.settled_at.is_none());
+}
