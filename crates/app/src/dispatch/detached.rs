@@ -150,10 +150,10 @@ pub trait DetachedWorktreePort: Send + Sync {
 
 /// The refusal for a folder failing to become free.
 #[must_use]
-pub fn detached_busy(purpose: DetachedPurpose, path: &str) -> AppError {
+pub fn detached_busy(purpose: DetachedPurpose, path: &str, reason: &str) -> AppError {
     AppError::conflict(
         purpose.busy_code(),
-        format!("the folder {path} exists and is not a removable worktree - check it by hand"),
+        format!("the folder {path} cannot be used ({reason}) - check it by hand"),
     )
 }
 

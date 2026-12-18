@@ -78,12 +78,15 @@ enum Placed {
         kept: bool,
         branch: String,
     },
-    /// A folder is in the way that cannot be replaced, and why.
+    /// A folder cannot be replaced or its entry cannot be dropped, and why.
     Busy(String, String),
 }
 
 /// How long a stop waits for the setups it cancelled to end.
 const SETUP_STOP_WAIT: Duration = Duration::from_secs(3);
+
+/// Folders that cannot be used a new attempt tries before it gives up.
+const BUSY_TRIES: usize = 3;
 
 /// Branch names tried for a part before it gives up.
 const BRANCH_TRIES: u32 = 99;
@@ -310,20 +313,21 @@ impl TeamService {
     ) -> Result<Option<(String, bool, String)>, AppError> {
         let reason = match placed {
             Ok(Placed::Ready { path, kept, branch }) => return Ok(Some((path, kept, branch))),
-            Ok(Placed::Busy(path, why)) => format!("the folder {path} is in the way: {why}"),
+            Ok(Placed::Busy(path, why)) => format!("the folder {path} cannot be used: {why}"),
             Err(error) => error.message().to_owned(),
         };
         self.fail_attempt(team, position, label, &reason).await?;
         Ok(None)
     }
 
-    /// The branch a fresh part builds on: its own name or the next free one, never a reset.
+    /// The branch a fresh part builds on: the next name not `tried`, never a reset.
     async fn free_branch(
         &self,
         root: &str,
         ticket_branch: &str,
         key: &str,
         label: &str,
+        tried: &[String],
     ) -> Result<String, AppError> {
         let base = part_branch(key, label);
         // a folder of an earlier attempt that stays, dirty or not, is never given to a new one
@@ -339,7 +343,7 @@ impl TeamService {
                 format!("{base}-{k}")
             };
             let folder = detached_path(root, DetachedPurpose::Build, &branch_subject(&name));
-            if folders.contains(&folder) {
+            if folders.contains(&folder) || tried.contains(&name) {
                 continue;
             }
             if self.parts.git.branch_tip(root, &name).await?.is_none()
@@ -404,19 +408,32 @@ impl TeamService {
                 format!("the branch {ticket_branch} of the ticket is not in the repository"),
             ));
         };
-        let branch = self.free_branch(root, ticket_branch, key, label).await?;
-        let subject = branch_subject(&branch);
-        let created = self
-            .create_folder(root, &subject, tip, &branch, false)
-            .await?;
-        Ok(match created {
-            DetachedCreated::Created { path, .. } => Placed::Ready {
-                path,
-                kept: false,
-                branch,
-            },
-            DetachedCreated::Busy { path, reason } => Placed::Busy(path, reason),
-        })
+        let mut tried: Vec<String> = Vec::new();
+        loop {
+            let branch = self
+                .free_branch(root, ticket_branch, key, label, &tried)
+                .await?;
+            let subject = branch_subject(&branch);
+            let created = self
+                .create_folder(root, &subject, tip.clone(), &branch, false)
+                .await?;
+            match created {
+                DetachedCreated::Created { path, .. } => {
+                    return Ok(Placed::Ready {
+                        path,
+                        kept: false,
+                        branch,
+                    });
+                }
+                // a folder git does not list, held by something: the next name gets its own
+                DetachedCreated::Busy { path, reason } => {
+                    tried.push(branch);
+                    if tried.len() >= BUSY_TRIES {
+                        return Ok(Placed::Busy(path, reason));
+                    }
+                }
+            }
+        }
     }
 
     async fn create_folder(

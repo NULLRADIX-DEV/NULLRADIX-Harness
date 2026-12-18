@@ -7975,6 +7975,28 @@ async fn a_folder_that_cannot_be_cleaned_up_blocks_and_any_other_failure_is_trie
 }
 
 #[tokio::test]
+async fn a_stale_worktree_entry_blocks_the_merge_instead_of_retrying() {
+    use nullradix_app::worktrees::{merge_worktree_stale, worktree_branch_held};
+    for error in [
+        merge_worktree_stale("/w/_merge/main"),
+        worktree_branch_held("main", "/w/gone"),
+    ] {
+        let f = fixture().await;
+        let key = f.finished_ticket().await;
+        let message = error.message().to_owned();
+        *f.git.fail_merge.lock().unwrap() = Some(error);
+        let report = f.dispatcher.pass.run().await;
+        assert!(report.errors.is_empty(), "{report:?}");
+        let record = f.record(&key).await;
+        assert_eq!(record.status, TicketStatus::Blocked, "{message}");
+        assert_eq!(
+            record.blocked_reason.as_deref(),
+            Some(format!("Merge: {message}").as_str())
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_person_starts_the_planning_of_a_ticket_in_a_detached_worktree() {
     let f = fixture().await;
     let key = f.unplanned("Plan me", None).await;
@@ -16047,39 +16069,17 @@ async fn a_builder_folder_with_unsaved_work_survives_a_stop_and_is_named() {
 }
 
 #[tokio::test]
-async fn a_question_leaves_a_blocked_team_blocked_and_its_part_waiting() {
-    use nullradix_domain::{TeamPartState, TeamState};
+async fn an_orchestrator_that_asks_leaves_the_split_unfinished() {
+    use nullradix_domain::TeamState;
     let f = fixture().await;
-    // the second part keeps building while the team is blocked by the other one
-    let (key, team) = f
-        .team_with_parts(&[
-            part_input("one", &["src/a/"]),
-            part_input("two", &["src/b/"]),
-        ])
-        .await;
-    let builders = f.open_builders(&team).await;
-    f.end_member(builders[0], RunOutcome::Succeeded, None).await;
-    f.passes(2).await;
-    let team = f.team_of(&key).await.unwrap();
-    let again: Vec<_> = f
-        .open_builders(&team)
-        .await
-        .into_iter()
-        .filter(|run| *run != builders[1])
-        .collect();
-    f.end_member(again[0], RunOutcome::Succeeded, None).await;
-    f.passes(2).await;
-    let team = f.team_of(&key).await.unwrap();
-    assert_eq!(team.state, TeamState::Blocked);
-    let before = f.parts_of(&team).await;
-    assert_eq!(before[1].state, TeamPartState::Building);
+    let (key, team) = f.team_started(&["auto", "team:default"]).await;
+    assert_eq!(team.state, TeamState::Splitting);
     f.ask_as_agent(&key).await;
-    f.end_member(builders[1], RunOutcome::Succeeded, None).await;
-    f.passes(3).await;
-    let team = f.team_of(&key).await.unwrap();
-    assert_eq!(team.state, TeamState::Blocked);
-    let part = f.parts_of(&team).await.remove(1);
-    assert_eq!((part.state, part.attempts), (TeamPartState::Waiting, 0));
+    let orchestrator = f.orchestrator_of(&team).await;
+    f.end_member(orchestrator, RunOutcome::Succeeded, None)
+        .await;
+    f.passes(2).await;
+    assert_eq!(f.team_of(&key).await.unwrap().state, TeamState::Splitting);
 }
 
 #[tokio::test]
@@ -16135,4 +16135,68 @@ async fn a_new_team_starts_its_part_although_a_stopped_one_kept_a_dirty_folder()
     let created = f.detached.created.lock().unwrap().clone();
     assert_ne!(created.last().unwrap().subject, old.subject, "{created:?}");
     assert!(f.detached.folders.lock().unwrap().contains(&old_path));
+}
+
+#[tokio::test]
+async fn a_folder_present_but_not_listed_moves_the_attempt_to_the_next_name() {
+    use nullradix_domain::TeamPartState;
+    let f = fixture().await;
+    let (key, team) = f.team_with_parts(&one_part()).await;
+    let first = f.open_builders(&team).await[0];
+    let old = f.detached.created.lock().unwrap()[0].clone();
+    let old_path = detached_path(&old.root, old.purpose, &old.subject);
+    // a locked file keeps the folder on disk while git no longer lists it
+    f.detached.dirty.lock().unwrap().insert(old_path.clone());
+    f.detached.folders.lock().unwrap().remove(&old_path);
+    f.end_member(first, RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    let part = f.parts_of(&team).await.remove(0);
+    assert_eq!((part.state, part.attempts), (TeamPartState::Building, 1));
+    let created = f.detached.created.lock().unwrap().clone();
+    assert_eq!(created.len(), 2, "{created:?}");
+    assert_ne!(created[1].subject, old.subject);
+}
+
+#[tokio::test]
+async fn a_retry_on_the_second_branch_name_resumes_in_its_own_folder_after_a_question() {
+    use nullradix_domain::TeamPartState;
+    let f = fixture().await;
+    let (key, team) = f.team_with_parts(&one_part()).await;
+    let first_branch = format!("team/{key}/1");
+    f.kept_branch(&first_branch, false);
+    let first = f.open_builders(&team).await[0];
+    f.end_member(first, RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    let part = f.parts_of(&team).await.remove(0);
+    let second_branch = format!("{first_branch}-2");
+    assert_eq!(part.branch.as_deref(), Some(second_branch.as_str()));
+    let folder = format!(
+        "{ROOT}-worktrees/build-{}",
+        nullradix_domain::branch_subject(&second_branch)
+    );
+    let run = f.open_builders(&team).await[0];
+    f.ask_as_agent(&key).await;
+    f.end_member(run, RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    f.answer_open_question(&key).await;
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    let part = f.parts_of(&team).await.remove(0);
+    assert_eq!((part.state, part.attempts), (TeamPartState::Building, 1));
+    assert_eq!(part.branch.as_deref(), Some(second_branch.as_str()));
+    let made = f.detached.created.lock().unwrap().clone();
+    assert_eq!(made.len(), 2, "{made:?}");
+    let cwds = f.started_cwds();
+    assert_eq!(
+        cwds.last().map(String::as_str),
+        Some(folder.as_str()),
+        "{cwds:?}"
+    );
+    assert_eq!(
+        cwds.iter().filter(|cwd| **cwd == folder).count(),
+        2,
+        "{cwds:?}"
+    );
 }

@@ -163,7 +163,7 @@ impl DetachedWorktreePort for LocalDetached {
         let root = Path::new(&request.root);
         // a folder deleted by hand leaves our own entry, which would hold its branch
         if !drop_entry(root, &path).await? {
-            let reason = String::from("git keeps the entry of the folder that is gone");
+            let reason = String::from("git still lists the entry of a missing folder");
             return Ok(DetachedCreated::Busy { path, reason });
         }
         if let Some(branch) = request.branch.as_deref()
@@ -222,9 +222,8 @@ impl LocalDetached {
         let mut found = Vec::new();
         for path in list
             .lines()
-            .filter_map(|line| line.trim().strip_prefix("worktree "))
+            .filter_map(|line| line.trim_end_matches('\r').strip_prefix("worktree "))
         {
-            let path = path.trim();
             if own_place(root, purpose, path).await?
                 && exists(PathBuf::from(path)).await? == present
                 && let Some(subject) = detached_subject(purpose, path)

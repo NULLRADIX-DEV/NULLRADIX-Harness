@@ -18,10 +18,11 @@ pub fn part_branch(key: &str, label: &str) -> String {
 /// The subject of the builder folder `build-<subject>`: the branch after `team/`, `/` as `-`.
 #[must_use]
 pub fn branch_subject(branch: &str) -> String {
-    branch
-        .strip_prefix("team/")
-        .unwrap_or(branch)
-        .replace('/', "-")
+    let name = branch.strip_prefix("team/").unwrap_or(branch);
+    name.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .take(64)
+        .collect()
 }
 
 /// The key a builder launch is held under while it sets up: `<KEY>#<label>`.
@@ -47,6 +48,8 @@ mod tests {
         assert_eq!(part_branch("ARC-0001", "2"), "team/ARC-0001/2");
         assert_eq!(branch_subject("team/ARC-0001/2-r2"), "ARC-0001-2-r2");
         assert_eq!(branch_subject("team/ARC-0001/1-3"), "ARC-0001-1-3");
+        assert_eq!(branch_subject("team/a b/\u{e9}.x"), "a-b---x");
+        assert_eq!(branch_subject(&"x".repeat(80)).len(), 64);
         assert_eq!(part_launch_key("ARC-0001", "2"), "ARC-0001#2");
     }
 }
