@@ -361,9 +361,9 @@ pub use team_templates::{
 };
 pub use teams::{
     MemberStepDto, MessageAuthorDto, MessageKindDto, PostTeamMessage, ReportTaken, ReportTeam,
-    RoundVerdictDto, SplitPartDto, SplitTaken, SplitTeam, TeamDto, TeamMemberDto, TeamMessageDto,
-    TeamMessageList, TeamOriginDto, TeamPartDto, TeamPartStateDto, TeamRoleDto, TeamRoundDto,
-    TeamStateDto,
+    ReviewFindingDto, ReviewTaken, ReviewTeam, RoundVerdictDto, SplitPartDto, SplitTaken,
+    SplitTeam, TeamDto, TeamMemberDto, TeamMessageDto, TeamMessageList, TeamOriginDto, TeamPartDto,
+    TeamPartStateDto, TeamRoleDto, TeamRoundDto, TeamStateDto,
 };
 pub use theme_catalog::{
     AddCatalogSource, CatalogDto, CatalogProblemDto, CatalogSourceDto, CatalogSourceListDto,
@@ -712,6 +712,7 @@ fn team_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(teams::get_team))
         .routes(routes!(teams::split_team))
         .routes(routes!(teams::report_team))
+        .routes(routes!(teams::review_team))
         .routes(routes!(teams::list_team_messages, teams::post_team_message))
 }
 

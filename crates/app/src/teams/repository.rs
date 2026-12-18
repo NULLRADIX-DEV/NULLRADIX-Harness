@@ -28,6 +28,8 @@ pub trait TeamRepository: Send + Sync {
     async fn ticket_key(&self, ticket: Id<Ticket>) -> Result<Option<TicketKey>, AppError>;
     /// The keys of the tickets whose team is not over.
     async fn active_ticket_keys(&self) -> Result<HashSet<String>, AppError>;
+    /// The keys of the tickets whose newest team passed.
+    async fn passed_ticket_keys(&self) -> Result<HashSet<String>, AppError>;
     async fn parts(&self, team: Id<Team>, round: u32) -> Result<Vec<TeamPartRecord>, AppError>;
     async fn members(&self, team: Id<Team>) -> Result<Vec<TeamMemberRecord>, AppError>;
     /// The conflict resolvers of stopped teams that are not settled yet.
@@ -66,4 +68,12 @@ pub trait TeamRepository: Send + Sync {
         round: &TeamRoundRecord,
         at: Timestamp,
     ) -> Result<Recorded<bool>, AppError>;
+    /// Writes the tip, anchor run and verdict of a round; whether the round exists.
+    async fn update_round(
+        &self,
+        round: &TeamRoundRecord,
+        at: Timestamp,
+    ) -> Result<Recorded<bool>, AppError>;
+    /// The rounds of a team in order.
+    async fn rounds(&self, team: Id<Team>) -> Result<Vec<TeamRoundRecord>, AppError>;
 }

@@ -1038,6 +1038,12 @@ impl MergeGit for LocalMergeGit {
         Ok(SessionVerdict::Resolved)
     }
 
+    async fn clean(&self, folder: &str) -> Result<bool, AppError> {
+        self.refuse_networks(&[folder])?;
+        let cwd = Path::new(folder);
+        Ok(running(cwd).await?.is_none() && blocking(&status_of(cwd).await?).is_empty())
+    }
+
     async fn branch_contains(
         &self,
         root: &str,

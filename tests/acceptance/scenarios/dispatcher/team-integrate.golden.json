@@ -380,8 +380,8 @@
   },
   {
     "field": "state",
-    "name": "the team checks",
-    "reached": "checking",
+    "name": "the team checks and reviews",
+    "reached": "reviewing",
     "wait": "/api/v1/tickets/ARC-1/team"
   },
   {
@@ -463,10 +463,10 @@
             "tip": "<COMMIT>"
           }
         ],
-        "state": "checking",
+        "state": "reviewing",
         "ticketKey": "ARC-0001",
         "updatedAt": "<TIME>",
-        "version": 6
+        "version": 7
       },
       "status": 200
     }
@@ -559,6 +559,14 @@
             "id": "<ID-20>",
             "kind": "status",
             "seq": 10
+          },
+          {
+            "authorKind": "system",
+            "body": "The checks passed; the reviewers start.",
+            "createdAt": "<TIME>",
+            "id": "<ID-21>",
+            "kind": "status",
+            "seq": 11
           }
         ],
         "more": false
@@ -591,14 +599,14 @@
         "error": null,
         "exitCode": null,
         "finishedAt": null,
-        "id": "<ID-21>",
+        "id": "<ID-22>",
         "label": "git log",
         "result": null,
         "startedAt": "<TIME>",
         "status": "running",
         "version": 2
       },
-      "location": "/api/v1/runs/<ID-21>",
+      "location": "/api/v1/runs/<ID-22>",
       "status": 201
     }
   },
@@ -606,13 +614,13 @@
     "field": "status",
     "name": "the ticket history finished",
     "reached": "succeeded",
-    "wait": "/api/v1/runs/<ID-21>"
+    "wait": "/api/v1/runs/<ID-22>"
   },
   {
     "name": "the ticket history printed",
     "request": {
       "method": "GET",
-      "path": "/api/v1/runs/<ID-21>/output"
+      "path": "/api/v1/runs/<ID-22>/output"
     },
     "response": {
       "json": {
@@ -662,14 +670,14 @@
         "error": null,
         "exitCode": null,
         "finishedAt": null,
-        "id": "<ID-22>",
+        "id": "<ID-23>",
         "label": "git branch",
         "result": null,
         "startedAt": "<TIME>",
         "status": "running",
         "version": 2
       },
-      "location": "/api/v1/runs/<ID-22>",
+      "location": "/api/v1/runs/<ID-23>",
       "status": 201
     }
   },
@@ -677,13 +685,13 @@
     "field": "status",
     "name": "the part branches finished",
     "reached": "succeeded",
-    "wait": "/api/v1/runs/<ID-22>"
+    "wait": "/api/v1/runs/<ID-23>"
   },
   {
     "name": "the part branches printed",
     "request": {
       "method": "GET",
-      "path": "/api/v1/runs/<ID-22>/output"
+      "path": "/api/v1/runs/<ID-23>/output"
     },
     "response": {
       "json": {

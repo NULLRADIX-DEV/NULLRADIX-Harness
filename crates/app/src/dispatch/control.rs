@@ -601,7 +601,7 @@ impl DispatcherService {
             minute,
         );
         // read first: a setup ending meanwhile has its run in the list read afterwards
-        let launching = self.starter.launching();
+        let launching = self.starter.launching_places().await?;
         let runs: Vec<Run> = self
             .runs
             .active()

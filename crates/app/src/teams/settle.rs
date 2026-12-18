@@ -73,6 +73,15 @@ fn cut(text: &str, max: usize) -> String {
     }
 }
 
+/// The pause a run that ended on the usage limit or a start failure asks for.
+pub(super) fn paused_kind(run: &Run) -> Option<PauseKind> {
+    match run.result()?.abort.as_ref()?.category {
+        AbortCategory::UsageLimit => Some(PauseKind::UsageLimit),
+        AbortCategory::StartFailed => Some(PauseKind::ClaudeMissing),
+        _ => None,
+    }
+}
+
 impl TeamStep {
     /// Settles an ended builder with its part in one write; false when the team is over.
     pub(super) async fn settle_builder(
@@ -225,10 +234,8 @@ impl TeamStep {
         let abort = run
             .and_then(Run::result)
             .and_then(|result| result.abort.as_ref());
-        match abort.map(|abort| abort.category) {
-            Some(AbortCategory::UsageLimit) => return Ended::Paused(PauseKind::UsageLimit),
-            Some(AbortCategory::StartFailed) => return Ended::Paused(PauseKind::ClaudeMissing),
-            _ => {}
+        if let Some(kind) = run.and_then(paused_kind) {
+            return Ended::Paused(kind);
         }
         if !questions.is_empty() {
             return Ended::Asked(questions);

@@ -264,6 +264,8 @@ fn fake_team(role: Option<&str>, part: Option<&str>) -> Output {
         .env("NULLRADIX_TICKET", "ARC-0007")
         .env_remove("NULLRADIX_TEAM_ROLE")
         .env_remove("NULLRADIX_TEAM_PART")
+        .env_remove("NULLRADIX_RUN")
+        .env_remove("FAKE_CLAUDE_TEAM_VERDICT")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -315,6 +317,27 @@ fn team_mode_answers_by_the_role_in_the_environment() {
     assert_eq!(tool, "mcp__plugin_nullradix_memory__team_review");
     assert_eq!(input["verdict"], "pass");
     assert_eq!(input["findings"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn a_reviewer_asks_for_changes_with_a_must_finding_on_request() {
+    let output = Command::new(env!("CARGO_BIN_EXE_nullradix-fake-claude"))
+        .args(["-p", "--output-format", "stream-json"])
+        .env("FAKE_CLAUDE_MODE", "team")
+        .env("FAKE_CLAUDE_TEAM_VERDICT", "changes")
+        .env("NULLRADIX_TICKET", "ARC-0007")
+        .env("NULLRADIX_TEAM_ROLE", "reviewer")
+        .env_remove("NULLRADIX_TEAM_PART")
+        .env_remove("NULLRADIX_RUN")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    let (tool, input) = team_call(&output);
+    assert_eq!(tool, "mcp__plugin_nullradix_memory__team_review");
+    assert_eq!(input["verdict"], "changes");
+    assert_eq!(input["findings"][0]["severity"], "must");
 }
 
 #[test]

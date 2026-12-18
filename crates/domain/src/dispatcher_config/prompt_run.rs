@@ -482,7 +482,7 @@ mod tests {
             ("round", "2"),
             ("maxRounds", "3"),
             ("focus", "Look for logic errors."),
-            ("diffBase", "abc123"),
+            ("diffCommand", "git diff abc123..HEAD"),
             ("findings", "- must: src/price.ts:3 wrong rounding"),
         ]);
         let text = render_role_prompt(RolePrompt::Review, None, &given).unwrap();

@@ -83,6 +83,11 @@ impl TicketStarter {
         found
     }
 
+    /// The report of the checks filed under a run, if they ran.
+    pub async fn checks_of(&self, anchor: Id<Run>) -> Result<Option<CheckReport>, AppError> {
+        self.dispatch.checks(anchor).await
+    }
+
     /// The checks of a run whose ticket is done; starts them when none ran yet.
     pub async fn checked(
         self: &Arc<Self>,
@@ -94,7 +99,19 @@ impl TicketStarter {
         let Some(dispatch) = run.dispatch().filter(|_| ticket.branch.is_some()) else {
             return Ok(Checked::Skipped);
         };
-        if let Some(report) = self.dispatch.checks(run.id()).await? {
+        self.checked_in(run.id(), &dispatch.cwd, ticket, config)
+            .await
+    }
+
+    /// The checks of a folder filed under `anchor`; starts them when none ran yet.
+    pub async fn checked_in(
+        self: &Arc<Self>,
+        anchor: Id<Run>,
+        root: &str,
+        ticket: &TicketRecord,
+        config: &DispatcherConfig,
+    ) -> Result<Checked, AppError> {
+        if let Some(report) = self.dispatch.checks(anchor).await? {
             return Ok(Checked::Report(report));
         }
         if config.checks.is_empty() {
@@ -102,7 +119,7 @@ impl TicketStarter {
         }
         let key = ticket.key.to_string();
         let request = CheckRequest {
-            root: dispatch.cwd.clone(),
+            root: root.to_owned(),
             steps: config.checks.clone(),
             git_bash: config.claude.git_bash_path.clone(),
         };
@@ -116,7 +133,7 @@ impl TicketStarter {
                 return Ok(Checked::Pending);
             }
             let checking = Checking {
-                run: run.id(),
+                run: anchor,
                 started_at: self.clock.now(),
                 steps: request.steps.len(),
             };
@@ -137,7 +154,7 @@ impl TicketStarter {
             return Ok(Checked::Pending);
         }
         let this = Arc::clone(self);
-        let run = run.id();
+        let run = anchor;
         tokio::spawn(async move {
             let _guard = guard;
             this.check_now(&key, run, &request).await;

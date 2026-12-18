@@ -161,4 +161,6 @@ pub trait MergeGit: Send + Sync {
     async fn delete_merged(&self, request: &DeleteBranch) -> Result<BranchDeletion, AppError>;
     /// Undoes the merge of `head` left under way in the folder; another merge stays.
     async fn abort_merge(&self, folder: &str, head: &str) -> Result<HalfMerge, AppError>;
+    /// Whether the folder holds no local changes and no merge under way.
+    async fn clean(&self, folder: &str) -> Result<bool, AppError>;
 }

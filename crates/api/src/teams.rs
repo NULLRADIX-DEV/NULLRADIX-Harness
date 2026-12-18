@@ -3,11 +3,11 @@ use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, StatusCode};
 use nullradix_app::AppError;
 use nullradix_app::teams::{
-    PartInput, Post, Poster, TeamDetail, TeamMemberRecord, TeamMessageRecord, TeamPartRecord,
-    TeamRoundRecord, not_member,
+    FindingInput, PartInput, Post, Poster, TeamDetail, TeamMemberRecord, TeamMessageRecord,
+    TeamPartRecord, TeamRoundRecord, not_member,
 };
 use nullradix_domain::{
-    Actor, Id, MemberStep, MessageAuthor, MessageKind, RoundVerdict, Run, TeamOrigin,
+    Actor, Id, MemberStep, MessageAuthor, MessageKind, ReviewReport, RoundVerdict, Run, TeamOrigin,
     TeamPartState, TeamRole, TeamState, Timestamp,
 };
 use serde::{Deserialize, Serialize};
@@ -462,6 +462,70 @@ pub struct ReportTaken {
     pub status: String,
 }
 
+/// One finding of a review.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviewFindingDto {
+    /// `must` (wrong or unsafe), `should` (worth fixing now) or `nit` (only recorded).
+    #[serde(default)]
+    pub severity: Option<String>,
+    /// The file the finding is about, relative to the repository root.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// The line in that file, counted from 1.
+    #[serde(default)]
+    pub line: Option<i64>,
+    /// What is wrong and what to do, at most 2000 characters.
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+/// The answer of a reviewer: a verdict with its findings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviewTeam {
+    /// `pass` when nothing must or should change, else `changes`.
+    #[serde(default)]
+    pub verdict: Option<String>,
+    /// At most 50 findings; `changes` needs a must or should, `pass` has none.
+    #[serde(default)]
+    pub findings: Vec<ReviewFindingDto>,
+}
+
+/// A review that was taken.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewTaken {
+    /// `pass` or `changes`, as the daemon took it.
+    pub verdict: String,
+    /// The findings the daemon took.
+    pub findings: u32,
+}
+
+impl ReviewTeam {
+    #[must_use]
+    pub fn into_findings(self) -> Vec<FindingInput> {
+        self.findings
+            .into_iter()
+            .map(|finding| FindingInput {
+                severity: finding.severity,
+                path: finding.path,
+                line: finding.line,
+                text: finding.text,
+            })
+            .collect()
+    }
+}
+
+impl From<ReviewReport> for ReviewTaken {
+    fn from(report: ReviewReport) -> Self {
+        Self {
+            verdict: report.verdict.as_str().to_owned(),
+            findings: u32::try_from(report.findings.len()).unwrap_or(u32::MAX),
+        }
+    }
+}
+
 impl From<SplitPartDto> for PartInput {
     fn from(part: SplitPartDto) -> Self {
         Self {
@@ -606,6 +670,51 @@ pub(crate) async fn report_team(
             nullradix_app::teams::BuildStatus::Blocked => String::from("blocked"),
         },
     }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/tickets/{ticketKey}/team/review",
+    tag = "teams",
+    params(TicketPath),
+    request_body = ReviewTeam,
+    responses(
+        (status = 200, body = ReviewTaken),
+        (status = 401, body = Problem),
+        (status = 403, description = "`team-not-member`: only the running reviewer of this \
+            ticket may answer", body = Problem),
+        (status = 404, description = "`ticket-not-found`", body = Problem),
+        (status = 409, description = "`team-run-settled`, `team-not-active` or \
+            `team-not-reviewing`", body = Problem),
+        (status = 422, description = "`team-review-invalid`: a verdict of pass or changes, at \
+            most 50 findings of at most 2000 characters, and a verdict that fits them",
+            body = Problem),
+    )
+)]
+/// The run header is self-reported, not proved; the seat of the run decides (design, section 6).
+pub(crate) async fn review_team(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    ApiPath(path): ApiPath<TicketPath>,
+    ApiJson(input): ApiJson<ReviewTeam>,
+) -> Result<Json<ReviewTaken>, ApiError> {
+    // a person has no seat; only the run named in the header answers for its review
+    let run = headers
+        .get(RUN_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|text| text.trim().parse::<Id<Run>>().ok())
+        .ok_or_else(not_member)?;
+    let verdict = input.verdict.clone();
+    let report = state
+        .team_channel
+        .report_review(
+            run,
+            Some(&path.ticket_key),
+            verdict.as_deref(),
+            &input.into_findings(),
+        )
+        .await?;
+    Ok(Json(ReviewTaken::from(report)))
 }
 
 #[utoipa::path(

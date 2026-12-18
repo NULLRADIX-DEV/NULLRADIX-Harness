@@ -1,7 +1,9 @@
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use nullradix_api::{PostTeamMessage, ReportTeam, SplitTeam, TeamDto, TeamMessageDto};
+use nullradix_api::{
+    PostTeamMessage, ReportTeam, ReviewFindingDto, ReviewTeam, SplitTeam, TeamDto, TeamMessageDto,
+};
 use nullradix_client::Client;
 use serde::Serialize;
 
@@ -23,6 +25,33 @@ pub(crate) enum TeamCommand {
     /// Answer the part of a ticket as its builder: done or blocked
     #[command(after_help = REPORT_FORMAT)]
     Report(ReportArgs),
+    /// Answer the review of a ticket as its reviewer: pass or changes, with findings
+    #[command(after_help = REVIEW_FORMAT)]
+    Review(ReviewArgs),
+}
+
+const REVIEW_FORMAT: &str = r#"File: [{"severity": "must", "path": "a.rs", "line": 4, "text": "x"}]
+Examples:
+  nullradix team review pass
+  nullradix team review changes --findings findings.json"#;
+
+/// What a reviewer thinks of the work.
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(crate) enum ReviewVerdictArg {
+    Pass,
+    Changes,
+}
+
+#[derive(Args)]
+pub(crate) struct ReviewArgs {
+    #[command(flatten)]
+    ticket: TicketArgs,
+    /// pass when nothing must or should change, else changes
+    #[arg(value_enum)]
+    verdict: ReviewVerdictArg,
+    /// JSON file with the findings, at most 50; `-` reads standard input
+    #[arg(long)]
+    findings: Option<std::path::PathBuf>,
 }
 
 const REPORT_FORMAT: &str = r#"Examples:
@@ -198,6 +227,33 @@ pub(crate) fn run(command: TeamCommand, client: &Client) -> anyhow::Result<ExitC
             let taken = client.report_team(&key, &input)?;
             println!("Report of {key} taken: {}.", taken.status);
         }
+        TeamCommand::Review(args) => {
+            let key = canonical(&args.ticket.ticket)?;
+            let findings = match &args.findings {
+                Some(from) => {
+                    let text = read_limited(from, "findings")?;
+                    serde_json::from_str::<Vec<ReviewFindingDto>>(&text).map_err(|error| {
+                        anyhow::anyhow!("the findings are not a JSON list of the shape: {error}")
+                    })?
+                }
+                None => Vec::new(),
+            };
+            let input = ReviewTeam {
+                verdict: Some(
+                    match args.verdict {
+                        ReviewVerdictArg::Pass => "pass",
+                        ReviewVerdictArg::Changes => "changes",
+                    }
+                    .to_owned(),
+                ),
+                findings,
+            };
+            let taken = client.review_team(&key, &input)?;
+            println!(
+                "Review of {key} taken: {} with {} finding(s).",
+                taken.verdict, taken.findings
+            );
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -300,6 +356,32 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn review_takes_a_verdict_and_findings_from_a_file() {
+        let cli = Cli::try_parse_from([
+            "team",
+            "review",
+            "changes",
+            "--ticket",
+            "ARC-7",
+            "--findings",
+            "f.json",
+        ])
+        .unwrap();
+        let TeamCommand::Review(args) = cli.command else {
+            panic!("review expected");
+        };
+        assert!(matches!(args.verdict, ReviewVerdictArg::Changes));
+        assert_eq!(args.findings, Some(std::path::PathBuf::from("f.json")));
+        let cli = Cli::try_parse_from(["team", "review", "pass", "--ticket", "ARC-7"]).unwrap();
+        let TeamCommand::Review(args) = cli.command else {
+            panic!("review expected");
+        };
+        assert!(matches!(args.verdict, ReviewVerdictArg::Pass));
+        assert_eq!(args.findings, None);
+        assert!(Cli::try_parse_from(["team", "review", "maybe", "--ticket", "ARC-7"]).is_err());
     }
 
     #[test]

@@ -713,6 +713,29 @@ impl Store {
             .map_err(AppError::from)
     }
 
+    /// The keys of the tickets whose newest team passed.
+    pub async fn passed_ticket_keys(&self) -> Result<Vec<String>, AppError> {
+        let rows = sqlx::query!(
+            r#"SELECT p.key AS "project!: String", t.number AS "number!: i64"
+               FROM teams x JOIN tickets t ON t.id = x.ticket_id
+               JOIN projects p ON p.id = t.project_id
+               WHERE x.state = 'passed'
+                 AND x.id = (SELECT y.id FROM teams y WHERE y.ticket_id = x.ticket_id
+                             ORDER BY y.created_at DESC, y.id DESC LIMIT 1)"#,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        rows.into_iter()
+            .map(|row| {
+                let project = ProjectKey::parse(&row.project).map_err(|_| corrupt("project"))?;
+                let number = u32::try_from(row.number).map_err(|_| corrupt("ticket"))?;
+                Ok(TicketKey::new(project, number).to_string())
+            })
+            .collect::<Result<_, StoreError>>()
+            .map_err(AppError::from)
+    }
+
     /// The parts of a round by position.
     pub async fn parts(&self, team: Id<Team>, round: u32) -> Result<Vec<TeamPartRecord>, AppError> {
         let team = team.as_uuid();
@@ -1238,6 +1261,10 @@ impl nullradix_app::teams::TeamRepository for Store {
         Ok(Store::active_ticket_keys(self).await?.into_iter().collect())
     }
 
+    async fn passed_ticket_keys(&self) -> Result<std::collections::HashSet<String>, AppError> {
+        Ok(Store::passed_ticket_keys(self).await?.into_iter().collect())
+    }
+
     async fn parts(&self, team: Id<Team>, round: u32) -> Result<Vec<TeamPartRecord>, AppError> {
         Store::parts(self, team, round).await
     }
@@ -1296,5 +1323,17 @@ impl nullradix_app::teams::TeamRepository for Store {
         at: Timestamp,
     ) -> Result<Recorded<bool>, AppError> {
         Store::insert_round(self, round, at).await
+    }
+
+    async fn update_round(
+        &self,
+        round: &TeamRoundRecord,
+        at: Timestamp,
+    ) -> Result<Recorded<bool>, AppError> {
+        Store::update_round(self, round, at).await
+    }
+
+    async fn rounds(&self, team: Id<Team>) -> Result<Vec<TeamRoundRecord>, AppError> {
+        Store::rounds(self, team).await
     }
 }

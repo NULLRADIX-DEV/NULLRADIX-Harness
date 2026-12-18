@@ -238,7 +238,7 @@ const BUILD: [RequiredPart; 4] = [
 
 const REVIEW: [RequiredPart; 5] = [
     placeholder_part!("ticketId"),
-    placeholder_part!("diffBase"),
+    placeholder_part!("diffCommand"),
     placeholder_part!("material"),
     placeholder_part!("partBriefs"),
     RequiredPart {
@@ -505,7 +505,7 @@ mod tests {
             RolePrompt::MergeParts => "{{ticketId}} {{branch}} {{part}} git merge --abort",
             RolePrompt::Build => "{{ticketId}} {{part}} {{material}} end with team_report",
             RolePrompt::Review => {
-                "{{ticketId}} {{diffBase}} {{material}} {{partBriefs}} answer with team_review"
+                "{{ticketId}} {{diffCommand}} {{material}} {{partBriefs}} answer with team_review"
             }
         };
         for role in RolePrompt::iter() {
@@ -525,13 +525,13 @@ mod tests {
         }
         // a variable of another role is unknown here
         assert_eq!(
-            unknown_role_placeholders(RolePrompt::Orchestrate, "{{diffBase}} {{focus}}"),
-            ["diffBase", "focus"]
+            unknown_role_placeholders(RolePrompt::Orchestrate, "{{diffCommand}} {{focus}}"),
+            ["diffCommand", "focus"]
         );
         assert_eq!(
             missing_role_parts(
                 RolePrompt::Review,
-                "{{ticketId}} {{diffBase}} {{material}} {{partBriefs}}"
+                "{{ticketId}} {{diffCommand}} {{material}} {{partBriefs}}"
             )
             .iter()
             .map(|part| part.id)

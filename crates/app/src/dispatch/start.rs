@@ -319,6 +319,14 @@ impl TicketStarter {
         self.launching.lock().len()
     }
 
+    /// The places of the limit that setups or checks hold: a team already holds its own.
+    pub async fn launching_places(&self) -> Result<usize, AppError> {
+        // read first: a setup ending meanwhile has its run in the list read afterwards
+        let launching = self.launching_keys();
+        let teams = self.teams.active_keys().await?;
+        Ok(launching.difference(&teams).count())
+    }
+
     /// The tickets being set up or checked right now.
     #[must_use]
     pub fn launching_keys(&self) -> HashSet<String> {

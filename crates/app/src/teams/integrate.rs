@@ -29,10 +29,10 @@ const MESSAGES_IN_PROMPT: usize = 20;
 const MESSAGE_CHARS: usize = 500;
 
 /// Where the ticket stands: its branch, its checkout and its folder.
-struct Ticket<'a> {
-    record: &'a TicketRecord,
-    branch: String,
-    root: String,
+pub(super) struct Ticket<'a> {
+    pub(super) record: &'a TicketRecord,
+    pub(super) branch: String,
+    pub(super) root: String,
 }
 
 /// The sentence of the channel that tells a part conflicts with the ticket.
@@ -115,7 +115,7 @@ impl TeamStep {
     }
 
     /// The ticket of the team where the merges go; none when it is not placed.
-    async fn ticket_of<'a>(
+    pub(super) async fn ticket_of<'a>(
         &self,
         record: &'a TicketRecord,
     ) -> Result<Option<Ticket<'a>>, AppError> {
@@ -724,6 +724,7 @@ impl TeamStep {
                     parts.len()
                 )
             }
+            TeamState::Reviewing => String::from("The checks passed; the reviewers start."),
             _ => return Ok(()),
         };
         if next == TeamState::Checking {

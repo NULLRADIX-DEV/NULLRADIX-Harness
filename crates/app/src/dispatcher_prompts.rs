@@ -187,6 +187,67 @@ pub struct MergePartsPrompt<'a> {
     pub own: Option<&'a str>,
 }
 
+/// The start of the diff a reviewer reads, as far as the daemon could resolve it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffBase<'a> {
+    /// The commit the team started from.
+    Commit(&'a str),
+    /// The tip of the base branch; the diff runs from where the ticket branch left it.
+    BaseTip(&'a str),
+    /// Nothing could be resolved; the reviewer reads the commits of the branch.
+    Unknown,
+}
+
+impl DiffBase<'_> {
+    /// The one git command that shows the change; only commands a review run may use.
+    #[must_use]
+    pub fn command(&self, branch: &str) -> String {
+        match self {
+            Self::Commit(commit) => format!("git diff {commit}..HEAD"),
+            Self::BaseTip(commit) => format!("git diff {commit}...HEAD"),
+            Self::Unknown => format!("git log --first-parent -p -n 30 {branch}"),
+        }
+    }
+}
+
+/// What the instruction of a reviewer needs besides the ticket.
+#[derive(Debug, Clone)]
+pub struct ReviewPrompt<'a> {
+    pub key: &'a str,
+    /// The branch of the ticket, checked out at the tip of the round.
+    pub branch: &'a str,
+    /// Where the diff of the round starts.
+    pub diff_base: DiffBase<'a>,
+    pub round: u32,
+    pub max_rounds: u32,
+    /// What the reviewer looks at; empty for a custom reviewer.
+    pub focus: &'a str,
+    /// The titles and briefs of the parts, one text each.
+    pub parts: Vec<String>,
+    /// The summary of the checks of the round.
+    pub checks: String,
+    /// What the builders reported, one line each.
+    pub outcomes: Vec<String>,
+    /// Findings of earlier rounds, one line each; none in the first round.
+    pub findings: Vec<String>,
+    /// `author: text` of the newest messages meant for the reviewer, oldest first.
+    pub messages: Vec<String>,
+    /// The prompt of the template member, replacing the built-in text.
+    pub own: Option<&'a str>,
+}
+
+/// Lines under a heading as bullets; nothing when there are none.
+fn bullet_lines(heading: &str, lines: &[String]) -> String {
+    if lines.is_empty() {
+        return String::new();
+    }
+    let mut text = format!("- {heading}\n");
+    for line in lines {
+        let _ = writeln!(text, "  - {line}");
+    }
+    text.trim_end().to_owned()
+}
+
 /// The messages as bullet lines of the prompt; nothing when there are none.
 fn message_lines(messages: &[String]) -> String {
     if messages.is_empty() {
@@ -617,6 +678,50 @@ impl DispatcherPromptService {
             .await
     }
 
+    /// The instruction of a reviewer on the work of the round, in the folder of the ticket.
+    pub async fn review_prompt(&self, input: &ReviewPrompt<'_>) -> Result<String, AppError> {
+        let detail = self.tickets.get(input.key).await?;
+        let record = detail.view.ticket.record();
+        let parts = if input.parts.is_empty() {
+            String::new()
+        } else {
+            format!("The parts of the team:\n{}", input.parts.join("\n"))
+        };
+        let checks = if input.checks.is_empty() {
+            String::new()
+        } else {
+            format!("- Checks of the round: {}", input.checks)
+        };
+        let values: PromptValues = [
+            ("ticketId", record.key.to_string()),
+            ("title", record.title.as_str().to_owned()),
+            ("branch", input.branch.to_owned()),
+            ("material", ticket_material(record)),
+            ("partBriefs", parts),
+            ("round", input.round.to_string()),
+            ("maxRounds", input.max_rounds.to_string()),
+            ("focus", input.focus.to_owned()),
+            ("diffCommand", input.diff_base.command(input.branch)),
+            ("checks", checks),
+            (
+                "outcomes",
+                bullet_lines("What the builders reported:", &input.outcomes),
+            ),
+            (
+                "findings",
+                bullet_lines("Findings of earlier rounds:", &input.findings),
+            ),
+            ("teamMessages", message_lines(&input.messages)),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect();
+        let prompt = render_role_prompt(RolePrompt::Review, input.own, &values)
+            .map_err(AppError::internal)?;
+        self.with_section(prompt, Some(record.project), Some(record.board))
+            .await
+    }
+
     /// The instruction of a research run on a question.
     pub async fn research_prompt(&self, key: &str) -> Result<String, AppError> {
         let config = self.config.get().await?.config;
@@ -1009,6 +1114,39 @@ mod material_tests {
         for text in [&orchestrate, &review] {
             assert!(text.contains("the folder is read-only"), "{text}");
             assert!(text.contains("team_read and team_post"), "{text}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rendered(base: DiffBase<'_>) -> String {
+        let values: PromptValues = [
+            ("ticketId", String::from("ARC-1")),
+            ("diffCommand", base.command("ticket/ARC-1")),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect();
+        render_role_prompt(RolePrompt::Review, None, &values).unwrap()
+    }
+
+    #[test]
+    fn the_diff_a_reviewer_reads_is_a_command_it_may_run() {
+        let known = rendered(DiffBase::Commit("abc123"));
+        assert!(known.contains("git diff abc123..HEAD"), "{known}");
+        let base = rendered(DiffBase::BaseTip("def456"));
+        assert!(base.contains("git diff def456...HEAD"), "{base}");
+        let unknown = rendered(DiffBase::Unknown);
+        assert!(
+            unknown.contains("git log --first-parent -p -n 30 ticket/ARC-1"),
+            "{unknown}"
+        );
+        for text in [known, base, unknown] {
+            assert!(!text.contains("$("), "{text}");
+            assert!(!text.contains("merge-base"), "{text}");
         }
     }
 }

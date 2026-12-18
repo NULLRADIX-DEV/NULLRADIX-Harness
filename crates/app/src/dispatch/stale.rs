@@ -85,6 +85,11 @@ impl PassStep for ReleaseStale {
             Some(teams) => teams.active_ticket_keys().await?,
             None => HashSet::new(),
         };
+        // a passed team leaves its ticket in progress until it is marked done
+        let with_passed = match &self.teams {
+            Some(teams) => teams.passed_ticket_keys().await?,
+            None => HashSet::new(),
+        };
         for view in self.tickets.list(&TicketFilter::default()).await? {
             let record = view.ticket.record();
             let key = record.key.to_string();
@@ -96,6 +101,7 @@ impl PassStep for ReleaseStale {
                 || with_run.contains(key.as_str())
                 || launching.contains(&key)
                 || with_team.contains(&key)
+                || (record.status == TicketStatus::InProgress && with_passed.contains(&key))
             {
                 continue;
             }

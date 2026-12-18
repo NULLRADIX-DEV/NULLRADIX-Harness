@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT p.key AS \"project!: String\", t.number AS \"number!: i64\"\n               FROM teams x JOIN tickets t ON t.id = x.ticket_id\n               JOIN projects p ON p.id = t.project_id\n               WHERE x.state = 'passed'\n                 AND x.id = (SELECT y.id FROM teams y WHERE y.ticket_id = x.ticket_id\n                             ORDER BY y.created_at DESC, y.id DESC LIMIT 1)",
+  "describe": {
+    "columns": [
+      {
+        "name": "project!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "number!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "3c1f0f3ad03f18f10bac4c2410b26b6c6f76e6102977cd2d23d24ed90a27ee1d"
+}

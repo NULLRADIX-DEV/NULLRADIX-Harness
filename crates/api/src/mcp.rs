@@ -1399,6 +1399,66 @@ mod tests {
         assert_eq!(refused["structuredContent"]["code"], "team-not-building");
     }
 
+    #[tokio::test]
+    async fn only_a_reviewing_reviewer_has_and_may_use_team_review() {
+        use nullradix_domain::{MemberStep, TeamRole};
+        let api = mcp_api().await;
+        let input = json!({ "verdict": "pass", "findings": [] });
+        let builder = team_member_at(&api, TeamRole::Builder, MemberStep::Build, 2).await;
+        let splitter = team_member_at(&api, TeamRole::Orchestrator, MemberStep::Split, 0).await;
+        for run in [&builder, &splitter] {
+            let names = names_for(&api, Some(run)).await;
+            assert!(!names.contains(&String::from("team_review")));
+            let refused = tool_as(&api, Some(run), "team_review", input.clone()).await;
+            assert_eq!(refused["isError"], true);
+            assert_eq!(refused["structuredContent"]["code"], "team-not-member");
+            let status = as_run(
+                &api,
+                run,
+                "POST",
+                "/api/v1/tickets/RUN-1/team/review",
+                input.clone(),
+            )
+            .await;
+            assert_eq!(status, 403);
+        }
+        let reviewer = team_member(&api, TeamRole::Reviewer).await;
+        assert!(
+            names_for(&api, Some(&reviewer))
+                .await
+                .contains(&String::from("team_review"))
+        );
+        let listed = rpc_tools_with(&api, &reviewer).await;
+        for tool in listed.as_array().unwrap() {
+            assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
+        }
+        // the team of the test is still splitting, so nothing is reviewed yet
+        let refused = tool_as(&api, Some(&reviewer), "team_review", input).await;
+        assert_eq!(refused["structuredContent"]["code"], "team-not-reviewing");
+    }
+
+    #[tokio::test]
+    async fn a_review_of_51_findings_over_http_is_a_422_naming_the_findings_field() {
+        let api = mcp_api().await;
+        let reviewer = team_member(&api, nullradix_domain::TeamRole::Reviewer).await;
+        let finding = json!({ "severity": "nit", "text": "x" });
+        let body = json!({ "verdict": "pass", "findings": vec![finding; 51] });
+        let request = bearer(
+            Request::post("/api/v1/tickets/RUN-1/team/review"),
+            &api.token,
+        )
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(RUN_HEADER, reviewer.as_str());
+        let (status, _, answer) = send(
+            &api.router,
+            request.body(Body::from(body.to_string())).unwrap(),
+        )
+        .await;
+        assert_eq!(status.as_u16(), 422);
+        assert_eq!(answer["code"], "team-review-invalid");
+        assert_eq!(answer["errors"][0]["field"], "findings");
+    }
+
     async fn as_run(api: &TestApi, run: &str, method: &str, path: &str, body: Value) -> u16 {
         let request = bearer(Request::builder().method(method).uri(path), &api.token)
             .header(header::CONTENT_TYPE, "application/json")

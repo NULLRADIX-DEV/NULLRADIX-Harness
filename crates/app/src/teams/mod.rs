@@ -8,6 +8,8 @@ pub mod member;
 pub mod records;
 pub mod report;
 pub mod repository;
+pub mod review;
+mod reviewing;
 mod settle;
 pub mod snapshot;
 pub mod source;
@@ -33,6 +35,10 @@ pub use report::{
     check_build,
 };
 pub use repository::TeamRepository;
+pub use review::{
+    FindingInput, check_review, finding_line, focus_text, review_invalid, review_report_json,
+    review_report_of,
+};
 pub use settle::shown_hold_reason;
 pub use source::{CodeTemplates, TeamStartPolicy, TeamTemplateSource};
 pub use split::{PartInput, check_split, parts_of_report, split_invalid, split_report};

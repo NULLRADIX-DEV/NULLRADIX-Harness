@@ -905,6 +905,10 @@ struct ScriptedGit {
     abort_fails: std::sync::atomic::AtomicBool,
     /// Merges of parts so far; the ticket branch stands at `tip-after-<n>` after the n-th.
     part_merges: std::sync::atomic::AtomicUsize,
+    /// Every folder holds changes no commit holds while set.
+    unclean: std::sync::atomic::AtomicBool,
+    /// The base branch cannot be read while set.
+    no_base: std::sync::atomic::AtomicBool,
 }
 
 #[async_trait]
@@ -968,6 +972,9 @@ impl MergeGit for ScriptedGit {
         _root: &str,
         target: Option<&str>,
     ) -> Result<Option<TargetTip>, AppError> {
+        if self.no_base.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
         let tip = self.tip.lock().unwrap().clone();
         if let Some(flag) = self.arm.lock().unwrap().take() {
             flag.store(true, Ordering::SeqCst);
@@ -1059,6 +1066,10 @@ impl MergeGit for ScriptedGit {
         } else {
             HalfMerge::Absent
         })
+    }
+
+    async fn clean(&self, _folder: &str) -> Result<bool, AppError> {
+        Ok(!self.unclean.load(Ordering::SeqCst))
     }
 
     async fn delete_merged(&self, request: &DeleteBranch) -> Result<BranchDeletion, AppError> {
@@ -16384,8 +16395,8 @@ async fn a_built_part_is_merged_once_into_the_ticket_branch_and_its_branch_and_f
         nullradix_domain::branch_subject(&branch)
     );
     assert!(f.detached.removed.lock().unwrap().contains(&folder));
-    // all parts merged: the team checks, with the tip of the ticket branch noted for the round
-    assert_eq!(team.state, TeamState::Checking);
+    // all parts merged: the team checked and reviews, with the tip noted for the round
+    assert_eq!(team.state, TeamState::Reviewing);
     let rounds = f.store.rounds(team.id).await.unwrap();
     assert_eq!(rounds.len(), 1);
     assert_eq!(
@@ -16900,4 +16911,623 @@ async fn a_waiting_overlapping_part_starts_only_after_the_merge_and_from_the_new
         .unwrap();
     assert_eq!(second.at, "tip-after-1");
     assert_eq!(f.git.part_merges.load(Ordering::SeqCst), 1);
+}
+
+impl Fixture {
+    /// A one-part team whose part is merged, so it stands in the checks of its round.
+    async fn team_checking(&self) -> (String, nullradix_app::teams::TeamRecord) {
+        let (key, mut team) = self.team_built(&one_part()).await;
+        for _ in 0..4 {
+            if team.state == nullradix_domain::TeamState::Checking {
+                break;
+            }
+            self.passes(1).await;
+            team = self.team_of(&key).await.unwrap();
+        }
+        assert_eq!(team.state, nullradix_domain::TeamState::Checking);
+        (key, team)
+    }
+
+    /// A team past its checks whose reviewers run, one run per seat of the template.
+    async fn team_reviewing(&self) -> (String, nullradix_app::teams::TeamRecord) {
+        let (key, _) = self.team_checking().await;
+        self.passes(2).await;
+        let team = self.team_of(&key).await.unwrap();
+        assert_eq!(team.state, nullradix_domain::TeamState::Reviewing);
+        assert_eq!(self.reviewers_of(&team).await.len(), 2);
+        (key, team)
+    }
+
+    async fn reviewers_of(
+        &self,
+        team: &nullradix_app::teams::TeamRecord,
+    ) -> Vec<nullradix_app::teams::TeamMemberRecord> {
+        self.members_of(team)
+            .await
+            .into_iter()
+            .filter(|member| member.role == nullradix_domain::TeamRole::Reviewer)
+            .collect()
+    }
+
+    /// The reviewer of a seat reports the verdict the way its tool does.
+    async fn review_as(
+        &self,
+        run: Id<Run>,
+        key: &str,
+        verdict: &str,
+        findings: &[nullradix_app::teams::FindingInput],
+    ) -> Result<nullradix_domain::ReviewReport, nullradix_app::AppError> {
+        self.team_channel()
+            .report_review(run, Some(key), Some(verdict), findings)
+            .await
+    }
+
+    /// Every reviewer of the team reports a pass.
+    async fn reviewers_pass(&self, team: &nullradix_app::teams::TeamRecord, key: &str) {
+        for member in self.reviewers_of(team).await {
+            self.review_as(member.run, key, "pass", &[]).await.unwrap();
+        }
+    }
+
+    async fn end_reviewers(&self, team: &nullradix_app::teams::TeamRecord) {
+        for member in self.reviewers_of(team).await {
+            if member.settled_at.is_none() {
+                self.end_member(member.run, RunOutcome::Succeeded, None)
+                    .await;
+            }
+        }
+    }
+
+    fn must_finding(text: &str) -> nullradix_app::teams::FindingInput {
+        nullradix_app::teams::FindingInput {
+            severity: Some(String::from("must")),
+            path: Some(String::from("src/lib.rs")),
+            line: Some(3),
+            text: Some(text.to_owned()),
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_checks_of_a_round_run_once_under_its_anchor_run() {
+    let f = fixture().await;
+    f.checks_on(vec![check_step("cargo test", true)]).await;
+    let (key, team) = f.team_checking().await;
+    let report = f.pass_through_checks().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    // later passes read the report and never run the checks again
+    f.passes(3).await;
+    assert_eq!(f.checks.runs.lock().unwrap().len(), 1);
+    let rounds = f.store.rounds(team.id).await.unwrap();
+    let anchor = rounds[0].anchor_run.expect("the round names its anchor");
+    let kept = f.machine.checks.lock().unwrap().get(&anchor).cloned();
+    assert!(kept.is_some());
+    // the anchor is the last member run of the round that is no reviewer: the builder
+    let builder = f
+        .members_of(&team)
+        .await
+        .into_iter()
+        .rev()
+        .find(|member| member.role == nullradix_domain::TeamRole::Builder)
+        .unwrap();
+    assert_eq!(anchor, builder.run);
+    // the checks ran in the folder of the ticket
+    let ticket = f.record(&key).await;
+    let root = f.checks.runs.lock().unwrap()[0].root.clone();
+    assert_eq!(root, ticket.worktree.unwrap());
+}
+
+#[tokio::test]
+async fn a_round_without_a_check_report_runs_them_again_and_files_them_under_the_same_run() {
+    let f = fixture().await;
+    f.checks_on(vec![check_step("cargo test", true)]).await;
+    let (_, team) = f.team_checking().await;
+    let first = f.dispatcher.pass.run().await;
+    assert!(first.errors.is_empty(), "{first:?}");
+    f.dispatcher.starter.wait_idle().await;
+    let anchor = f.store.rounds(team.id).await.unwrap()[0]
+        .anchor_run
+        .unwrap();
+    // the daemon died before the report was kept
+    f.machine.checks.lock().unwrap().remove(&anchor);
+    f.passes(1).await;
+    f.dispatcher.starter.wait_idle().await;
+    assert_eq!(f.checks.runs.lock().unwrap().len(), 2);
+    let again = f.store.rounds(team.id).await.unwrap()[0].anchor_run;
+    assert_eq!(again, Some(anchor));
+    assert!(f.machine.checks.lock().unwrap().contains_key(&anchor));
+}
+
+#[tokio::test]
+async fn a_failed_required_check_records_failed_checks_and_starts_no_reviewer() {
+    use nullradix_domain::{RoundVerdict, TeamState};
+    let f = fixture().await;
+    f.checks_on(vec![check_step("cargo test", true)]).await;
+    f.check_ends("cargo test", CheckStatus::Failed, Some(1), "1 test failed");
+    let (_, team) = f.team_checking().await;
+    let report = f.pass_through_checks().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    let team = f.team_after(&team).await;
+    assert_eq!(team.state, TeamState::Blocked);
+    let reason = team.hold_reason.clone().unwrap_or_default();
+    assert!(reason.contains("failed-checks"), "{reason}");
+    assert!(reason.contains("cargo test"), "{reason}");
+    let rounds = f.store.rounds(team.id).await.unwrap();
+    assert_eq!(rounds[0].verdict, Some(RoundVerdict::FailedChecks));
+    assert!(f.reviewers_of(&team).await.is_empty());
+    f.passes(2).await;
+    assert!(f.reviewers_of(&team).await.is_empty());
+}
+
+#[tokio::test]
+async fn reviewers_start_after_passing_checks_in_the_ticket_folder_with_their_focus() {
+    let f = fixture().await;
+    f.checks_on(vec![check_step("cargo test", true)]).await;
+    let (key, team) = f.team_checking().await;
+    // while the checks have not ended no reviewer starts
+    let gate = Arc::new(Notify::new());
+    *f.checks.release.lock().unwrap() = Some(gate.clone());
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    f.checks.entered.notified().await;
+    f.passes(2).await;
+    assert!(f.reviewers_of(&team).await.is_empty());
+    gate.notify_one();
+    f.dispatcher.starter.wait_idle().await;
+    f.passes(2).await;
+    let team = f.team_after(&team).await;
+    let reviewers = f.reviewers_of(&team).await;
+    assert_eq!(reviewers.len(), 2);
+    assert!(reviewers.iter().all(|member| {
+        member.step == nullradix_domain::MemberStep::Review && member.round == team.round
+    }));
+    assert_eq!(
+        reviewers
+            .iter()
+            .map(|member| member.slot)
+            .collect::<Vec<_>>(),
+        [0, 1]
+    );
+    // each runs in the folder of the ticket with its own focus and the diff of the round
+    let ticket = f.record(&key).await;
+    let specs = f.machine.specs.lock().unwrap().clone();
+    let prompts: Vec<String> = specs
+        .iter()
+        .rev()
+        .take(2)
+        .map(|spec| spec.stdin.clone().unwrap_or_default())
+        .collect();
+    let folder = ticket.worktree.clone().unwrap().replace('\\', "/");
+    for spec in specs.iter().rev().take(2) {
+        assert_eq!(spec.cwd.to_string_lossy().replace('\\', "/"), folder);
+    }
+    let correctness = prompts.iter().find(|text| text.contains("Correctness."));
+    let security = prompts.iter().find(|text| text.contains("Security."));
+    let (correctness, security) = (correctness.unwrap(), security.unwrap());
+    assert!(!correctness.contains("Security."));
+    assert!(!security.contains("Correctness."));
+    for prompt in &prompts {
+        assert!(prompt.contains("tip0001..HEAD"), "{prompt}");
+        assert!(prompt.contains("Build it."), "{prompt}");
+        assert!(prompt.contains("1/1 passed"), "{prompt}");
+    }
+    // builders and reviewers never run together
+    let members = f.members_of(&team).await;
+    assert!(
+        members
+            .iter()
+            .filter(|member| member.role != nullradix_domain::TeamRole::Reviewer)
+            .all(|member| member.settled_at.is_some())
+    );
+}
+
+#[tokio::test]
+async fn no_reviewer_starts_while_a_builder_or_merge_run_is_not_over() {
+    use nullradix_domain::{MemberStep, TeamRole, TeamState};
+    let f = fixture().await;
+    let (key, team) = f.team_checking().await;
+    f.passes(1).await;
+    assert_eq!(f.team_after(&team).await.state, TeamState::Reviewing);
+    // a builder seat that runs holds the reviewers back
+    let busy = f
+        .insert_member_run_of(
+            &team,
+            TeamRole::Builder,
+            MemberStep::Fix,
+            nullradix_domain::RunKind::Work,
+        )
+        .await;
+    f.passes(3).await;
+    let team = f.team_after(&team).await;
+    assert!(f.reviewers_of(&team).await.is_empty());
+    f.end_member(busy, RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    assert_eq!(f.reviewers_of(&team).await.len(), 2, "{key}");
+}
+
+#[tokio::test]
+async fn a_review_of_51_findings_is_a_422_field_problem_and_changes_nothing() {
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    let run = f.reviewers_of(&team).await[0].run;
+    let many: Vec<_> = (0..51).map(|_| Fixture::must_finding("x")).collect();
+    let error = f.review_as(run, &key, "changes", &many).await.unwrap_err();
+    assert_eq!(error.kind(), nullradix_app::ErrorKind::Invalid);
+    assert_eq!(error.code(), "team-review-invalid");
+    assert_eq!(error.fields().len(), 1);
+    let kept = f.reviewers_of(&team).await;
+    assert!(kept[0].report.is_none());
+    // 50 findings of 2000 characters are taken
+    let long = "a".repeat(2000);
+    let fifty: Vec<_> = (0..50).map(|_| Fixture::must_finding(&long)).collect();
+    f.review_as(run, &key, "changes", &fifty).await.unwrap();
+    let too_long = vec![Fixture::must_finding(&"a".repeat(2001))];
+    let error = f
+        .review_as(run, &key, "changes", &too_long)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "team-review-invalid");
+}
+
+#[tokio::test]
+async fn only_a_running_reviewer_of_the_team_may_review() {
+    use nullradix_domain::{MemberStep, TeamRole};
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    for (role, step) in [
+        (TeamRole::Builder, MemberStep::Build),
+        (TeamRole::Orchestrator, MemberStep::Split),
+        (TeamRole::Orchestrator, MemberStep::Merge),
+    ] {
+        let run = f.insert_member_run(&team, role, step).await;
+        let error = f.review_as(run, &key, "pass", &[]).await.unwrap_err();
+        assert_eq!(
+            (error.kind(), error.code()),
+            (nullradix_app::ErrorKind::Forbidden, "team-not-member"),
+            "{role:?}"
+        );
+    }
+    let stranger = Id::<Run>::from_uuid(uuid::Uuid::from_u128(0xdead_beef));
+    let error = f.review_as(stranger, &key, "pass", &[]).await.unwrap_err();
+    assert_eq!(error.code(), "team-not-member");
+    // a reviewer of another ticket does not match
+    let other = f.ready("Other", &["auto"]).await;
+    let run = f.reviewers_of(&team).await[0].run;
+    let error = f.review_as(run, &other, "pass", &[]).await.unwrap_err();
+    assert_eq!(error.code(), "team-not-member");
+}
+
+#[tokio::test]
+async fn the_findings_of_a_review_go_to_the_channel_as_finding_messages() {
+    use nullradix_domain::MessageKind;
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    let run = f.reviewers_of(&team).await[0].run;
+    let findings = [
+        Fixture::must_finding("Leaks a handle"),
+        nullradix_app::teams::FindingInput {
+            severity: Some(String::from("nit")),
+            text: Some(String::from("Rename x")),
+            ..nullradix_app::teams::FindingInput::default()
+        },
+    ];
+    f.review_as(run, &key, "changes", &findings).await.unwrap();
+    let page = f.team_channel().messages(&key, 0, Some(200)).await.unwrap();
+    let found: Vec<&str> = page
+        .items
+        .iter()
+        .filter(|item| item.kind == MessageKind::Finding)
+        .map(|item| item.body.as_str())
+        .collect();
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].contains("src/lib.rs:3") && found[0].contains("Leaks a handle"));
+    // the review is kept on the member row
+    let kept = f.reviewers_of(&team).await;
+    assert!(kept[0].report.as_deref().unwrap().contains("\"changes\""));
+}
+
+#[tokio::test]
+async fn the_reviews_are_read_only_when_no_reviewer_run_is_going() {
+    use nullradix_domain::TeamState;
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    f.reviewers_pass(&team, &key).await;
+    // both verdicts are in, but both runs still go
+    f.passes(2).await;
+    assert_eq!(f.team_after(&team).await.state, TeamState::Reviewing);
+    let seats = f.reviewers_of(&team).await;
+    f.end_member(seats[0].run, RunOutcome::Succeeded, None)
+        .await;
+    f.passes(2).await;
+    assert_eq!(f.team_after(&team).await.state, TeamState::Reviewing);
+    f.end_member(seats[1].run, RunOutcome::Succeeded, None)
+        .await;
+    f.passes(1).await;
+    assert_eq!(f.team_after(&team).await.state, TeamState::Passed);
+}
+
+#[tokio::test]
+async fn all_reviewers_passing_passes_the_team_and_leaves_the_ticket_in_progress() {
+    use nullradix_domain::{RoundVerdict, TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    f.reviewers_pass(&team, &key).await;
+    f.end_reviewers(&team).await;
+    f.passes(1).await;
+    let team = f.team_after(&team).await;
+    assert_eq!(team.state, TeamState::Passed);
+    assert!(team.finished_at.is_some());
+    let rounds = f.store.rounds(team.id).await.unwrap();
+    assert_eq!(rounds[0].verdict, Some(RoundVerdict::Pass));
+    assert!(f.channel_text(&key).await.contains("The team passed"));
+    // marking the ticket done is the work of a later slice
+    assert_eq!(f.record(&key).await.status, TicketStatus::InProgress);
+    f.passes(2).await;
+    assert_eq!(f.team_after(&team).await.state, TeamState::Passed);
+}
+
+#[tokio::test]
+async fn a_review_asking_for_changes_records_the_verdict_and_blocks_the_team() {
+    use nullradix_domain::{RoundVerdict, TeamState};
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    let seats = f.reviewers_of(&team).await;
+    f.review_as(seats[0].run, &key, "pass", &[]).await.unwrap();
+    let findings = [Fixture::must_finding("Wrong result")];
+    f.review_as(seats[1].run, &key, "changes", &findings)
+        .await
+        .unwrap();
+    f.end_reviewers(&team).await;
+    f.passes(1).await;
+    let team = f.team_after(&team).await;
+    assert_eq!(team.state, TeamState::Blocked);
+    let reason = team.hold_reason.clone().unwrap_or_default();
+    assert!(reason.contains("changes"), "{reason}");
+    let rounds = f.store.rounds(team.id).await.unwrap();
+    assert_eq!(rounds[0].verdict, Some(RoundVerdict::Changes));
+}
+
+#[tokio::test]
+async fn a_reviewer_without_a_verdict_restarts_once_and_a_second_miss_blocks_the_team() {
+    use nullradix_domain::TeamState;
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    let seats = f.reviewers_of(&team).await;
+    f.review_as(seats[0].run, &key, "pass", &[]).await.unwrap();
+    f.end_reviewers(&team).await;
+    // the second seat ended without a verdict: it starts again, the first stays
+    f.passes(2).await;
+    let team = f.team_after(&team).await;
+    assert_eq!(team.state, TeamState::Reviewing);
+    let again = f.reviewers_of(&team).await;
+    assert_eq!(again.len(), 3);
+    assert_eq!(again[2].slot, 1);
+    // it misses again: the team is blocked and no third run starts
+    f.end_reviewers(&team).await;
+    f.passes(2).await;
+    let team = f.team_after(&team).await;
+    assert_eq!(team.state, TeamState::Blocked);
+    let reason = team.hold_reason.clone().unwrap_or_default();
+    assert!(reason.contains("without a valid verdict"), "{reason}");
+    assert_eq!(f.reviewers_of(&team).await.len(), 3);
+    let rounds = f.store.rounds(team.id).await.unwrap();
+    assert_eq!(rounds[0].verdict, None);
+}
+
+#[tokio::test]
+async fn a_dirty_folder_after_the_reviews_voids_the_verdict_and_blocks_the_team() {
+    use nullradix_domain::TeamState;
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    f.reviewers_pass(&team, &key).await;
+    f.end_reviewers(&team).await;
+    f.git.unclean.store(true, Ordering::SeqCst);
+    f.passes(1).await;
+    let team = f.team_after(&team).await;
+    assert_eq!(team.state, TeamState::Blocked);
+    let reason = team.hold_reason.clone().unwrap_or_default();
+    assert!(reason.contains("not committed"), "{reason}");
+    let rounds = f.store.rounds(team.id).await.unwrap();
+    assert_eq!(rounds[0].verdict, None);
+}
+
+#[tokio::test]
+async fn a_moved_tip_after_the_reviews_voids_the_verdict_and_blocks_the_team() {
+    use nullradix_domain::TeamState;
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    f.reviewers_pass(&team, &key).await;
+    f.end_reviewers(&team).await;
+    f.git.part_merges.store(7, Ordering::SeqCst);
+    f.passes(1).await;
+    let team = f.team_after(&team).await;
+    assert_eq!(team.state, TeamState::Blocked);
+    let reason = team.hold_reason.clone().unwrap_or_default();
+    assert!(
+        reason.contains("moved from tip-after-1 to tip-after-7"),
+        "{reason}"
+    );
+    let rounds = f.store.rounds(team.id).await.unwrap();
+    assert_eq!(rounds[0].verdict, None);
+}
+
+#[tokio::test]
+async fn an_orchestrator_that_leaves_the_folder_dirty_or_moves_the_tip_blocks_the_team() {
+    use nullradix_domain::TeamState;
+    for moved in [false, true] {
+        let f = fixture().await;
+        let (key, team) = f.team_started(&["auto", "team:default"]).await;
+        let run = f.orchestrator_of(&team).await;
+        f.team_channel()
+            .report_split(run, None, &one_part())
+            .await
+            .unwrap();
+        f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+        if moved {
+            f.git.part_merges.store(2, Ordering::SeqCst);
+        } else {
+            f.git.unclean.store(true, Ordering::SeqCst);
+        }
+        f.passes(1).await;
+        let team = f.team_after(&team).await;
+        assert_eq!(team.state, TeamState::Blocked, "moved {moved}");
+        let reason = team.hold_reason.clone().unwrap_or_default();
+        assert!(reason.contains("the split changed the ticket"), "{reason}");
+        assert!(f.parts_of(&team).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_team_in_its_checks_holds_one_place_of_the_limit_not_two() {
+    let f = fixture().await;
+    f.checks_on(vec![check_step("cargo test", true)]).await;
+    f.configure(|config| config.wip = 2).await;
+    let (_, _team) = f.team_checking().await;
+    let gate = Arc::new(Notify::new());
+    *f.checks.release.lock().unwrap() = Some(gate.clone());
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    f.checks.entered.notified().await;
+    // the checks run behind the gate: the team still counts once, so a second ticket starts
+    let second = f.ready("Other", &["auto"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [second], "{report:?}");
+    gate.notify_one();
+    f.dispatcher.starter.wait_idle().await;
+}
+
+#[tokio::test]
+async fn a_passed_team_keeps_its_ticket_in_progress_past_the_stale_limit() {
+    use nullradix_domain::{TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    f.reviewers_pass(&team, &key).await;
+    f.end_reviewers(&team).await;
+    f.passes(1).await;
+    assert_eq!(f.team_after(&team).await.state, TeamState::Passed);
+    f.advance(151);
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.released.is_empty(), "{report:?}");
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::InProgress);
+    assert!(record.assignee.is_some());
+    assert!(f.abort_bodies(&key).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_reviewer_that_ended_on_the_usage_limit_keeps_its_restart() {
+    reviewer_keeps_its_restart_after(limit_abort()).await;
+}
+
+#[tokio::test]
+async fn a_reviewer_that_ended_on_a_start_failure_keeps_its_restart() {
+    let failed = abort_of(
+        AbortCategory::StartFailed,
+        "claude could not be started: not found",
+    );
+    reviewer_keeps_its_restart_after(failed).await;
+}
+
+#[tokio::test]
+async fn reviewers_get_a_diff_command_they_may_run_when_the_team_has_no_base_commit() {
+    for unresolved in [false, true] {
+        let f = fixture().await;
+        let (key, mut team) = f.team_checking().await;
+        team.base_commit = None;
+        nullradix_app::teams::TeamRepository::update_team(f.store.as_ref(), &team, f.clock.now())
+            .await
+            .unwrap();
+        f.git.no_base.store(unresolved, Ordering::SeqCst);
+        f.passes(3).await;
+        let team = f.team_of(&key).await.unwrap();
+        assert_eq!(f.reviewers_of(&team).await.len(), 2, "{unresolved}");
+        let branch = f.record(&key).await.branch.unwrap();
+        let specs = f.machine.specs.lock().unwrap().clone();
+        for spec in specs.iter().rev().take(2) {
+            let prompt = spec.stdin.clone().unwrap_or_default();
+            assert!(!prompt.contains("$("), "{prompt}");
+            assert!(!prompt.contains("merge-base"), "{prompt}");
+            if unresolved {
+                assert!(
+                    prompt.contains(&format!("git log --first-parent -p -n 30 {branch}")),
+                    "{prompt}"
+                );
+            } else {
+                assert!(prompt.contains("git diff head0001...HEAD"), "{prompt}");
+            }
+        }
+    }
+}
+
+async fn reviewer_keeps_its_restart_after(abort: Abort) {
+    use nullradix_domain::{RunOutcome, TeamState};
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    let seats = f.reviewers_of(&team).await;
+    f.review_as(seats[0].run, &key, "pass", &[]).await.unwrap();
+    f.end_member(seats[0].run, RunOutcome::Succeeded, None)
+        .await;
+    // the limit ends the second reviewer twice: neither end spends the restart
+    for round in 0..2 {
+        let team = f.team_after(&team).await;
+        let open = f
+            .reviewers_of(&team)
+            .await
+            .into_iter()
+            .find(|member| member.slot == 1 && member.settled_at.is_none())
+            .unwrap_or_else(|| panic!("a second reviewer runs in round {round}"));
+        f.end_member(open.run, RunOutcome::Failed, Some(abort.clone()))
+            .await;
+        // the limit pauses the dispatcher; the restart waits until the pause is over
+        f.passes(1).await;
+        f.advance(24 * 60);
+        f.passes(2).await;
+    }
+    let team = f.team_after(&team).await;
+    assert_eq!(team.state, TeamState::Reviewing);
+    assert_eq!(f.reviewers_of(&team).await.len(), 4);
+    // a miss without a limit is a real one: one restart, then the block
+    let open = f
+        .reviewers_of(&team)
+        .await
+        .into_iter()
+        .find(|member| member.slot == 1 && member.settled_at.is_none())
+        .unwrap();
+    f.end_member(open.run, RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    let team = f.team_after(&team).await;
+    assert_eq!(team.state, TeamState::Reviewing);
+    let open = f
+        .reviewers_of(&team)
+        .await
+        .into_iter()
+        .find(|member| member.slot == 1 && member.settled_at.is_none())
+        .unwrap();
+    f.end_member(open.run, RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    assert_eq!(f.team_after(&team).await.state, TeamState::Blocked);
+}
+
+#[tokio::test]
+async fn the_same_review_twice_posts_its_findings_once() {
+    use nullradix_domain::MessageKind;
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    let run = f.reviewers_of(&team).await[0].run;
+    let findings = [Fixture::must_finding("Leaks a handle")];
+    f.review_as(run, &key, "changes", &findings).await.unwrap();
+    f.review_as(run, &key, "changes", &findings).await.unwrap();
+    let count = |page: &nullradix_app::teams::MessagePage| {
+        page.items
+            .iter()
+            .filter(|item| item.kind == MessageKind::Finding)
+            .count()
+    };
+    let page = f.team_channel().messages(&key, 0, Some(200)).await.unwrap();
+    assert_eq!(count(&page), 1);
+    // another review of the same seat is news again
+    let other = [Fixture::must_finding("Wrong result")];
+    f.review_as(run, &key, "changes", &other).await.unwrap();
+    let page = f.team_channel().messages(&key, 0, Some(200)).await.unwrap();
+    assert_eq!(count(&page), 2);
 }
