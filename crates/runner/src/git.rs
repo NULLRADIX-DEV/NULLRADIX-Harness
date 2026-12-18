@@ -555,6 +555,17 @@ mod tests {
 
     #[test]
     fn roots_and_keys_follow_the_legacy_rules() {
+        #[cfg(unix)]
+        {
+            let dir = nullradix_testkit::tempdir();
+            let real = dir.path().join("real");
+            std::fs::create_dir_all(&real).unwrap();
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            let missing = link.join("gone").join("child");
+            let wanted = real_path(&real).unwrap().join("gone").join("child");
+            assert_eq!(resolved(&missing), wanted);
+        }
         assert_eq!(root_of("/tmp/My Project/.git"), "/tmp/My Project");
         assert_eq!(root_of("C:\\Projects\\x\\.git"), "C:/Projects/x");
         assert_eq!(root_of("/.git"), "/");

@@ -13,6 +13,7 @@ use nullradix_app::dispatch::detached::{
 use nullradix_domain::NetworkShares;
 
 use crate::cleanup::{blocking, remove_links};
+use crate::entries::{drop_entry, entry_at, held_by_stale, stale_holder};
 use crate::git::local_key;
 use crate::worktree::{LONG_PATHS, attempt, ensure_long_paths, exists, git};
 
@@ -51,6 +52,23 @@ async fn own_place(root: &str, purpose: DetachedPurpose, path: &str) -> Result<b
     blocking(move || local_key(Path::new(&path)) == local_key(Path::new(&expected))).await
 }
 
+/// What a builder folder holds that no commit has, with its branch; none when it is clean.
+async fn unsaved_work(folder: &Path) -> Result<Option<String>, AppError> {
+    let status = attempt(folder, &["status", "--porcelain"]).await?;
+    // a folder git cannot read is kept as well: nothing is known of what is in it
+    let dirty = status.as_ref().is_none_or(|text| !text.is_empty());
+    if !dirty {
+        return Ok(None);
+    }
+    let branch = attempt(folder, &["branch", "--show-current"])
+        .await?
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| String::from("no branch"));
+    Ok(Some(format!(
+        "uncommitted or untracked changes are kept (branch {branch})"
+    )))
+}
+
 async fn remove(request: &DetachedRemove) -> Result<DetachedRemoved, AppError> {
     let label = request.purpose.label();
     if !own_place(&request.root, request.purpose, &request.path).await? {
@@ -61,6 +79,12 @@ async fn remove(request: &DetachedRemove) -> Result<DetachedRemoved, AppError> {
     }
     let folder = PathBuf::from(&request.path);
     let present = exists(folder.clone()).await?;
+    if present
+        && request.purpose == DetachedPurpose::Build
+        && let Some(why) = unsaved_work(&folder).await?
+    {
+        return Ok(DetachedRemoved::Kept(why));
+    }
     if present {
         // links go first, as git could follow a junction and delete what it points to
         let links = blocking(move || remove_links(&folder)).await?;
@@ -77,17 +101,21 @@ async fn remove(request: &DetachedRemove) -> Result<DetachedRemoved, AppError> {
         }
     }
     let root = Path::new(&request.root);
-    // git drops the entry of a missing folder with it, and only this entry
+    // git drops the entry of a missing folder with it, and only this entry, spelled as git has it
+    let listed = entry_at(root, &request.path).await?;
+    let spelled = listed
+        .as_ref()
+        .map_or(request.path.as_str(), |entry| entry.path.as_str());
     let args: &[&str] = if present {
-        &["worktree", "remove", "--force", &request.path]
+        &["worktree", "remove", "--force", spelled]
     } else {
-        &["worktree", "remove", &request.path]
+        &["worktree", "remove", spelled]
     };
-    let removed = git(root, args).await;
-    match removed {
+    match git(root, args).await {
         Ok(_) => Ok(DetachedRemoved::Removed),
         Err(error) => {
-            if exists(PathBuf::from(&request.path)).await? {
+            let still_listed = entry_at(root, &request.path).await?.is_some();
+            if still_listed || exists(PathBuf::from(&request.path)).await? {
                 Ok(DetachedRemoved::Kept(format!(
                     "{label} {} not removed: {}",
                     request.path,
@@ -121,8 +149,13 @@ impl DetachedWorktreePort for LocalDetached {
         }
         let root = Path::new(&request.root);
         // a folder deleted by hand leaves our own entry, which would hold its branch
-        if own_place(&request.root, request.purpose, &path).await? {
-            let _ = git(root, &["worktree", "remove", &path]).await;
+        if !drop_entry(root, &path).await? {
+            return Ok(DetachedCreated::Busy { path });
+        }
+        if let Some(branch) = request.branch.as_deref()
+            && let Some(entry) = stale_holder(root, branch, &path).await?
+        {
+            return Err(held_by_stale(branch, &entry));
         }
         let long_paths_enabled = ensure_long_paths(root, cfg!(windows)).await?;
         let mut args: Vec<&str> = LONG_PATHS.to_vec();
@@ -519,6 +552,104 @@ mod tests {
             entries.contains("foreign") && !entries.contains("build-ARC-1-1"),
             "{entries}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_build_folder_with_unsaved_work_is_kept_and_a_clean_one_is_removed() {
+        let dir = nullradix_testkit::tempdir();
+        let root = repository(dir.path());
+        let at = git_sync(&root, &["rev-parse", "HEAD"]);
+        let port = LocalDetached::new(None);
+        let request = DetachedCreate {
+            purpose: DetachedPurpose::Build,
+            branch: Some(String::from("team/ARC-1/1")),
+            ..create(&root, "ARC-1-1", &at)
+        };
+        let path = created_path(port.create(&request).await.unwrap());
+        let remove = DetachedRemove {
+            root: text(&root),
+            purpose: DetachedPurpose::Build,
+            path: path.clone(),
+        };
+        for name in ["untracked.txt", "tracked.txt"] {
+            fs::write(Path::new(&path).join(name), "work\n").unwrap();
+        }
+        git_sync(Path::new(&path), &["add", "tracked.txt"]);
+        let kept = port.remove(&remove).await.unwrap();
+        let DetachedRemoved::Kept(reason) = kept else {
+            panic!("a dirty folder was removed");
+        };
+        assert!(reason.contains("team/ARC-1/1"), "{reason}");
+        assert!(Path::new(&path).join("untracked.txt").is_file());
+        // committed and clean, it goes
+        git_sync(Path::new(&path), &["add", "untracked.txt"]);
+        git_sync(Path::new(&path), &["commit", "-q", "-m", "work"]);
+        assert_eq!(
+            port.remove(&remove).await.unwrap(),
+            DetachedRemoved::Removed
+        );
+        assert!(!Path::new(&path).exists());
+    }
+
+    #[tokio::test]
+    async fn an_existing_branch_held_by_a_foreign_stale_entry_is_named() {
+        let dir = nullradix_testkit::tempdir();
+        let root = repository(dir.path());
+        let at = git_sync(&root, &["rev-parse", "HEAD"]);
+        git_sync(&root, &["branch", "team/ARC-2/1", &at]);
+        let foreign = dir.path().join("foreign");
+        git_sync(
+            &root,
+            &["worktree", "add", "-q", &text(&foreign), "team/ARC-2/1"],
+        );
+        fs::remove_dir_all(&foreign).unwrap();
+        let request = DetachedCreate {
+            purpose: DetachedPurpose::Build,
+            branch: Some(String::from("team/ARC-2/1")),
+            existing: true,
+            ..create(&root, "ARC-2-1", &at)
+        };
+        let error = LocalDetached::new(None)
+            .create(&request)
+            .await
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(error.code(), "worktree-branch-held");
+        assert!(error.message().contains("foreign"), "{}", error.message());
+        let entries = git_sync(&root, &["worktree", "list", "--porcelain"]);
+        assert!(entries.contains("foreign"), "{entries}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_root_reached_through_a_link_still_frees_our_entry() {
+        let dir = nullradix_testkit::tempdir();
+        let real = dir.path().join("real");
+        fs::create_dir_all(&real).unwrap();
+        let root = repository(&real);
+        let at = git_sync(&root, &["rev-parse", "HEAD"]);
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        let port = LocalDetached::new(None);
+        let request = DetachedCreate {
+            purpose: DetachedPurpose::Build,
+            branch: Some(String::from("team/ARC-1/1")),
+            ..create(&root, "ARC-1-1", &at)
+        };
+        let path = created_path(port.create(&request).await.unwrap());
+        fs::remove_dir_all(&path).unwrap();
+        // the same checkout through its link spells every path differently
+        let through = detached_path(&text(&link), DetachedPurpose::Build, "ARC-1-1");
+        let removed = port
+            .remove(&DetachedRemove {
+                root: text(&link),
+                purpose: DetachedPurpose::Build,
+                path: through,
+            })
+            .await
+            .unwrap();
+        assert_eq!(removed, DetachedRemoved::Removed);
+        git_sync(&root, &["branch", "-D", "team/ARC-1/1"]);
     }
 
     #[tokio::test]

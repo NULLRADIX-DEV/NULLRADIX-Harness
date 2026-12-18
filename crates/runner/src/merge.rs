@@ -13,6 +13,7 @@ use nullradix_app::worktrees::git_failed;
 use nullradix_domain::{HoldKind, MergeStrategy, NetworkShares, SQUASH_LIST_MAX, hold_files};
 use tokio::io::AsyncReadExt;
 
+use crate::entries::{drop_entry, held_by_stale, stale_holder};
 use crate::git::local_key;
 use crate::worktree::{LONG_PATHS, attempt, ensure_target, exists, git, output};
 
@@ -169,7 +170,7 @@ async fn place_of(
     };
     let at = match checked_out_at(root, target).await? {
         Some(path) if exists(PathBuf::from(&path)).await? => Some(path),
-        // a listed gone folder counts as not checked out; prune clears it
+        // a listed gone folder counts as not checked out; a foreign one is named when it blocks
         _ => None,
     };
     let own = merge_worktree_path(root, target);
@@ -229,7 +230,18 @@ async fn open_merge_worktree(
         ));
     }
     // a folder deleted by hand leaves its own entry, which is the only one dropped
-    let _ = git(root, &["worktree", "remove", path]).await;
+    if !drop_entry(root, path).await? {
+        return Err(AppError::invalid(
+            "merge-worktree-foreign",
+            format!(
+                "git keeps the entry of the missing folder {path}; free it with \
+                 `git worktree remove`"
+            ),
+        ));
+    }
+    if let Some(entry) = stale_holder(root, target, path).await? {
+        return Err(held_by_stale(target, &entry));
+    }
     let mut args: Vec<&str> = LONG_PATHS.to_vec();
     args.extend(["worktree", "add", path, target]);
     git(root, &args).await?;
@@ -1672,6 +1684,45 @@ exit 1
             .unwrap();
         let entries = git_sync(&root, &["worktree", "list", "--porcelain"]);
         assert!(entries.contains("foreign"), "{entries}");
+    }
+
+    #[tokio::test]
+    async fn a_foreign_stale_entry_holding_the_target_is_named_and_left_alone() {
+        let (dir, root) = repository();
+        git_sync(&root, &["branch", "release", "main"]);
+        let foreign = slashed(&dir.path().join("foreign"));
+        git_sync(&root, &["worktree", "add", "-q", &foreign, "release"]);
+        fs::remove_dir_all(&foreign).unwrap();
+        let path = slashed(&dir.path().join("arches-worktrees/_merge/release"));
+        let error = open_merge_worktree(&root, "release", &path, None)
+            .await
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(error.code(), "worktree-branch-held");
+        let message = error.message();
+        assert!(
+            message.contains("release") && message.contains("foreign"),
+            "{message}"
+        );
+        assert!(message.contains("git worktree remove"), "{message}");
+        // it is the owner's entry: nothing removed it
+        let entries = git_sync(&root, &["worktree", "list", "--porcelain"]);
+        assert!(entries.contains("foreign"), "{entries}");
+    }
+
+    #[tokio::test]
+    async fn our_own_stale_merge_entry_is_dropped_and_the_worktree_opens_again() {
+        let (dir, root) = repository();
+        git_sync(&root, &["branch", "release", "main"]);
+        let path = slashed(&dir.path().join("arches-worktrees/_merge/release"));
+        open_merge_worktree(&root, "release", &path, None)
+            .await
+            .unwrap();
+        fs::remove_dir_all(&path).unwrap();
+        open_merge_worktree(&root, "release", &path, None)
+            .await
+            .unwrap();
+        assert!(Path::new(&path).join(".git").exists());
     }
 
     #[tokio::test]

@@ -542,6 +542,8 @@ struct Detached {
     fail_create: std::sync::atomic::AtomicBool,
     /// Entries git still lists whose folder was deleted by hand.
     missing: Mutex<HashSet<String>>,
+    /// Folders with changes no commit holds: removing one is refused.
+    dirty: Mutex<HashSet<String>>,
 }
 
 #[async_trait]
@@ -565,6 +567,11 @@ impl DetachedWorktreePort for Detached {
     async fn remove(&self, request: &DetachedRemove) -> Result<DetachedRemoved, AppError> {
         if self.keep.load(Ordering::SeqCst) {
             return Ok(DetachedRemoved::Kept(String::from("a file is locked")));
+        }
+        if self.dirty.lock().unwrap().contains(&request.path) {
+            return Ok(DetachedRemoved::Kept(String::from(
+                "uncommitted or untracked changes are kept (branch team/ARC-1/1)",
+            )));
         }
         self.folders.lock().unwrap().remove(&request.path);
         self.missing.lock().unwrap().remove(&request.path);
@@ -16000,4 +16007,75 @@ async fn a_hold_made_stays_alone_when_its_mark_is_still_on_the_team() {
             .unwrap_or_default()
             .contains("not held yet")
     );
+}
+
+#[tokio::test]
+async fn a_builder_folder_with_unsaved_work_survives_a_stop_and_is_named() {
+    let f = fixture().await;
+    let (key, team) = f.team_with_parts(&one_part()).await;
+    let folder = f
+        .detached
+        .folders
+        .lock()
+        .unwrap()
+        .iter()
+        .next()
+        .cloned()
+        .unwrap();
+    f.detached.dirty.lock().unwrap().insert(folder.clone());
+    f.dispatcher.teams.stop(&team, "a test").await.unwrap();
+    assert!(f.detached.folders.lock().unwrap().contains(&folder));
+    let comments = f.comments.list(&key).await.unwrap();
+    let named = comments.iter().any(|line| {
+        let body = line.comment.body();
+        body.contains(&folder) && body.contains("team/ARC-1/1") && body.contains("uncommitted")
+    });
+    assert!(
+        named,
+        "{:?}",
+        comments
+            .iter()
+            .map(|c| c.comment.body())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn a_question_leaves_a_blocked_team_blocked_and_a_splitting_one_splitting() {
+    use nullradix_domain::TeamState;
+    let f = fixture().await;
+    // blocked: the second part keeps building, asks, and ends
+    let (key, team) = f
+        .team_with_parts(&[
+            part_input("one", &["src/a/"]),
+            part_input("two", &["src/b/"]),
+        ])
+        .await;
+    let builders = f.open_builders(&team).await;
+    f.end_member(builders[0], RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    let again: Vec<_> = f
+        .open_builders(&team)
+        .await
+        .into_iter()
+        .filter(|run| *run != builders[1])
+        .collect();
+    f.end_member(again[0], RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    assert_eq!(f.team_of(&key).await.unwrap().state, TeamState::Blocked);
+    f.ask_as_agent(&key).await;
+    f.end_member(builders[1], RunOutcome::Succeeded, None).await;
+    f.passes(3).await;
+    assert_eq!(f.team_of(&key).await.unwrap().state, TeamState::Blocked);
+    // splitting: an orchestrator that asks leaves the split unfinished
+    let g = fixture().await;
+    let (gkey, gteam) = g.team_started(&["auto", "team:default"]).await;
+    assert_eq!(gteam.state, TeamState::Splitting);
+    g.ask_as_agent(&gkey).await;
+    let orchestrator = g.orchestrator_of(&gteam).await;
+    g.end_member(orchestrator, RunOutcome::Succeeded, None)
+        .await;
+    g.passes(2).await;
+    assert_eq!(g.team_of(&gkey).await.unwrap().state, TeamState::Splitting);
 }

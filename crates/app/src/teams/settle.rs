@@ -19,7 +19,7 @@ use crate::tickets::{TicketPatch, WriteOptions};
 const HOLD_REASON_MAX: usize = 500;
 /// Starts the mark that ends the hold reason while the ticket of the team is not held yet.
 const HOLD_PENDING: &str = " [the ticket is not held yet";
-/// Room kept for the whole mark: the start, the time of the block and the closing bracket.
+/// Characters the text gives up for the mark: its start, ` @`, a 13 digit time and `]`.
 const HOLD_MARK_ROOM: usize = 50;
 /// Longest summary a status message quotes, in characters.
 const QUOTE_MAX: usize = 300;
@@ -140,8 +140,8 @@ impl TeamStep {
             }
             Ended::Asked(questions) => {
                 next.state = TeamPartState::Waiting;
-                // a blocked team stays blocked; only building and splitting wait
-                if matches!(team.state, TeamState::Building | TeamState::Splitting) {
+                // a blocked team stays blocked; a building one waits and resumes as building
+                if team.state == TeamState::Building {
                     let mut waiting = team.clone();
                     waiting.state = TeamState::Waiting;
                     team_next = Some(waiting);
