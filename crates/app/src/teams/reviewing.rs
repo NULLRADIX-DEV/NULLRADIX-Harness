@@ -20,12 +20,10 @@ use crate::AppError;
 use crate::dispatch::checks::Checked;
 use crate::dispatch::pass::{PassContext, PassReport};
 use crate::dispatch::runs::StartDispatchRun;
-use crate::dispatcher_prompts::ReviewPrompt;
+use crate::dispatcher_prompts::{DiffBase, ReviewPrompt};
 
 /// Messages of the channel a reviewer gets in its instruction.
 const MESSAGES_IN_PROMPT: usize = 20;
-/// The diff base of a team that noted no base commit: where the branch left the remote head.
-const DIFF_BASE_UNKNOWN: &str = "$(git merge-base HEAD origin/HEAD)";
 /// Longest message in the instruction, in characters.
 const MESSAGE_CHARS: usize = 500;
 
@@ -633,12 +631,15 @@ impl TeamStep {
             }
         };
         let slot = u32::try_from(seat.slot).unwrap_or(u32::MAX);
+        let base = self.diff_base_of(&fresh, record).await;
         let prompt = services
             .prompts
             .review_prompt(&ReviewPrompt {
                 key: place.key,
                 branch: place.branch,
-                diff_base: team.base_commit.as_deref().unwrap_or(DIFF_BASE_UNKNOWN),
+                diff_base: base
+                    .as_ref()
+                    .map_or(DiffBase::Unknown, |found| found.as_base()),
                 round: team.round,
                 max_rounds: team.max_rounds,
                 focus: seat.focus.map_or("", focus_text),
@@ -694,6 +695,21 @@ impl TeamStep {
         };
         services.accounts.record_start(run.id(), &chosen).await;
         Ok(Some(run.id()))
+    }
+
+    /// Where the diff of the round starts: the commit the team began at, else the base branch.
+    async fn diff_base_of(&self, team: &TeamRecord, record: &TicketRecord) -> Option<Found> {
+        if let Some(commit) = &team.base_commit {
+            return Some(Found::Commit(commit.clone()));
+        }
+        let root = self.service.root_of(record).await.ok().flatten()?;
+        match self.service.parts.git.target_tip(&root, None).await {
+            Ok(tip) => tip.map(|tip| Found::BaseTip(tip.tip)),
+            Err(error) => {
+                tracing::warn!(error = %error.message(), "the base branch of a review was not read");
+                None
+            }
+        }
     }
 
     /// The newest messages of the channel meant for a reviewer as `author: text` lines.
@@ -766,6 +782,21 @@ struct Place<'a> {
     branch: &'a str,
     cwd: &'a str,
     agent: &'a str,
+}
+
+/// A resolved start of the diff of a round.
+enum Found {
+    Commit(String),
+    BaseTip(String),
+}
+
+impl Found {
+    fn as_base(&self) -> DiffBase<'_> {
+        match self {
+            Self::Commit(commit) => DiffBase::Commit(commit),
+            Self::BaseTip(tip) => DiffBase::BaseTip(tip),
+        }
+    }
 }
 
 /// The texts of a round that every reviewer prompt holds.

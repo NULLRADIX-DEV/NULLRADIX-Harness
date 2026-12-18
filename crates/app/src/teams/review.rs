@@ -134,9 +134,9 @@ pub const fn focus_text(focus: ReviewFocus) -> &'static str {
 }
 
 const CORRECTNESS_FOCUS: &str = "Correctness. Check that the change does what the ticket and its \
-acceptance criteria ask, that the logic and the edge cases hold, that errors are handled, and \
-that every new rule has a test that fails without it. Judge from the diff whether each new rule \
-has a test that would fail without it; you cannot run builds or tests.";
+acceptance criteria ask, that the logic and the edge cases hold, and that errors are handled. \
+Judge from the diff whether each new rule has a test that would fail without it; you cannot run \
+builds or tests.";
 
 const SECURITY_FOCUS: &str = "Security. Check input bounds and validation, secrets and tokens in \
 code or logs, injection through commands, paths or queries, permission and trust boundaries, and \

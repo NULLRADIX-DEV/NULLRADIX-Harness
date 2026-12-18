@@ -907,6 +907,8 @@ struct ScriptedGit {
     part_merges: std::sync::atomic::AtomicUsize,
     /// Every folder holds changes no commit holds while set.
     unclean: std::sync::atomic::AtomicBool,
+    /// The base branch cannot be read while set.
+    no_base: std::sync::atomic::AtomicBool,
 }
 
 #[async_trait]
@@ -970,6 +972,9 @@ impl MergeGit for ScriptedGit {
         _root: &str,
         target: Option<&str>,
     ) -> Result<Option<TargetTip>, AppError> {
+        if self.no_base.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
         let tip = self.tip.lock().unwrap().clone();
         if let Some(flag) = self.arm.lock().unwrap().take() {
             flag.store(true, Ordering::SeqCst);
@@ -17411,6 +17416,50 @@ async fn a_passed_team_keeps_its_ticket_in_progress_past_the_stale_limit() {
 
 #[tokio::test]
 async fn a_reviewer_that_ended_on_the_usage_limit_keeps_its_restart() {
+    reviewer_keeps_its_restart_after(limit_abort()).await;
+}
+
+#[tokio::test]
+async fn a_reviewer_that_ended_on_a_start_failure_keeps_its_restart() {
+    let failed = abort_of(
+        AbortCategory::StartFailed,
+        "claude could not be started: not found",
+    );
+    reviewer_keeps_its_restart_after(failed).await;
+}
+
+#[tokio::test]
+async fn reviewers_get_a_diff_command_they_may_run_when_the_team_has_no_base_commit() {
+    for unresolved in [false, true] {
+        let f = fixture().await;
+        let (key, mut team) = f.team_checking().await;
+        team.base_commit = None;
+        nullradix_app::teams::TeamRepository::update_team(f.store.as_ref(), &team, f.clock.now())
+            .await
+            .unwrap();
+        f.git.no_base.store(unresolved, Ordering::SeqCst);
+        f.passes(3).await;
+        let team = f.team_of(&key).await.unwrap();
+        assert_eq!(f.reviewers_of(&team).await.len(), 2, "{unresolved}");
+        let branch = f.record(&key).await.branch.unwrap();
+        let specs = f.machine.specs.lock().unwrap().clone();
+        for spec in specs.iter().rev().take(2) {
+            let prompt = spec.stdin.clone().unwrap_or_default();
+            assert!(!prompt.contains("$("), "{prompt}");
+            assert!(!prompt.contains("merge-base"), "{prompt}");
+            if unresolved {
+                assert!(
+                    prompt.contains(&format!("git log --first-parent -p {branch}")),
+                    "{prompt}"
+                );
+            } else {
+                assert!(prompt.contains("git diff head0001...HEAD"), "{prompt}");
+            }
+        }
+    }
+}
+
+async fn reviewer_keeps_its_restart_after(abort: Abort) {
     use nullradix_domain::{RunOutcome, TeamState};
     let f = fixture().await;
     let (key, team) = f.team_reviewing().await;
@@ -17427,7 +17476,7 @@ async fn a_reviewer_that_ended_on_the_usage_limit_keeps_its_restart() {
             .into_iter()
             .find(|member| member.slot == 1 && member.settled_at.is_none())
             .unwrap_or_else(|| panic!("a second reviewer runs in round {round}"));
-        f.end_member(open.run, RunOutcome::Failed, Some(limit_abort()))
+        f.end_member(open.run, RunOutcome::Failed, Some(abort.clone()))
             .await;
         // the limit pauses the dispatcher; the restart waits until the pause is over
         f.passes(1).await;

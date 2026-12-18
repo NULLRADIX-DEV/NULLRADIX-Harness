@@ -209,7 +209,10 @@ const REVIEW_PLACEHOLDERS: [PlaceholderInfo; 13] = [
     ROUND,
     MAX_ROUNDS,
     info("focus", "What this reviewer looks at"),
-    info("diffBase", "Commit the diff of the review starts from"),
+    info(
+        "diffCommand",
+        "The git command that shows the change of the round",
+    ),
     CHECKS,
     info(
         "outcomes",
@@ -327,7 +330,7 @@ mod tests {
             "findings",
             "teamMessages",
             "focus",
-            "diffBase",
+            "diffCommand",
             "checks",
             "outcomes",
         ];

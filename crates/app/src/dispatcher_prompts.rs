@@ -187,14 +187,37 @@ pub struct MergePartsPrompt<'a> {
     pub own: Option<&'a str>,
 }
 
+/// The start of the diff a reviewer reads, as far as the daemon could resolve it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffBase<'a> {
+    /// The commit the team started from.
+    Commit(&'a str),
+    /// The tip of the base branch; the diff runs from where the ticket branch left it.
+    BaseTip(&'a str),
+    /// Nothing could be resolved; the reviewer reads the commits of the branch.
+    Unknown,
+}
+
+impl DiffBase<'_> {
+    /// The one git command that shows the change; only commands a review run may use.
+    #[must_use]
+    pub fn command(&self, branch: &str) -> String {
+        match self {
+            Self::Commit(commit) => format!("git diff {commit}..HEAD"),
+            Self::BaseTip(commit) => format!("git diff {commit}...HEAD"),
+            Self::Unknown => format!("git log --first-parent -p {branch}"),
+        }
+    }
+}
+
 /// What the instruction of a reviewer needs besides the ticket.
 #[derive(Debug, Clone)]
 pub struct ReviewPrompt<'a> {
     pub key: &'a str,
     /// The branch of the ticket, checked out at the tip of the round.
     pub branch: &'a str,
-    /// The commit the team started from; the diff runs from it to the tip.
-    pub diff_base: &'a str,
+    /// Where the diff of the round starts.
+    pub diff_base: DiffBase<'a>,
     pub round: u32,
     pub max_rounds: u32,
     /// What the reviewer looks at; empty for a custom reviewer.
@@ -678,7 +701,7 @@ impl DispatcherPromptService {
             ("round", input.round.to_string()),
             ("maxRounds", input.max_rounds.to_string()),
             ("focus", input.focus.to_owned()),
-            ("diffBase", input.diff_base.to_owned()),
+            ("diffCommand", input.diff_base.command(input.branch)),
             ("checks", checks),
             (
                 "outcomes",
@@ -1091,6 +1114,39 @@ mod material_tests {
         for text in [&orchestrate, &review] {
             assert!(text.contains("the folder is read-only"), "{text}");
             assert!(text.contains("team_read and team_post"), "{text}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rendered(base: DiffBase<'_>) -> String {
+        let values: PromptValues = [
+            ("ticketId", String::from("ARC-1")),
+            ("diffCommand", base.command("ticket/ARC-1")),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect();
+        render_role_prompt(RolePrompt::Review, None, &values).unwrap()
+    }
+
+    #[test]
+    fn the_diff_a_reviewer_reads_is_a_command_it_may_run() {
+        let known = rendered(DiffBase::Commit("abc123"));
+        assert!(known.contains("git diff abc123..HEAD"), "{known}");
+        let base = rendered(DiffBase::BaseTip("def456"));
+        assert!(base.contains("git diff def456...HEAD"), "{base}");
+        let unknown = rendered(DiffBase::Unknown);
+        assert!(
+            unknown.contains("git log --first-parent -p ticket/ARC-1"),
+            "{unknown}"
+        );
+        for text in [known, base, unknown] {
+            assert!(!text.contains("$("), "{text}");
+            assert!(!text.contains("merge-base"), "{text}");
         }
     }
 }
