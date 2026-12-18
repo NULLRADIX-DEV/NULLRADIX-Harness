@@ -646,7 +646,8 @@ mod tests {
         let root = repository(&real);
         let at = git_sync(&root, &["rev-parse", "HEAD"]);
         let link = dir.path().join("link");
-        std::os::unix::fs::symlink(&root, &link).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let linked = link.join("arches");
         let port = LocalDetached::new(None);
         let request = DetachedCreate {
             purpose: DetachedPurpose::Build,
@@ -656,10 +657,10 @@ mod tests {
         let path = created_path(port.create(&request).await.unwrap());
         fs::remove_dir_all(&path).unwrap();
         // the same checkout through its link spells every path differently
-        let through = detached_path(&text(&link), DetachedPurpose::Build, "ARC-1-1");
+        let through = detached_path(&text(&linked), DetachedPurpose::Build, "ARC-1-1");
         let removed = port
             .remove(&DetachedRemove {
-                root: text(&link),
+                root: text(&linked),
                 purpose: DetachedPurpose::Build,
                 path: through,
             })
