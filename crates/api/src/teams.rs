@@ -329,7 +329,9 @@ impl From<TeamDetail> for TeamDto {
             round: team.round,
             max_rounds: team.max_rounds,
             base_commit: team.base_commit,
-            hold_reason: team.hold_reason,
+            hold_reason: team
+                .hold_reason
+                .map(|text| nullradix_app::teams::shown_hold_reason(&text).to_owned()),
             budget_cents: team.budget_cents,
             budget_tokens: team.budget_tokens,
             created_at: team.created_at.as_millis(),
@@ -437,6 +439,29 @@ pub struct SplitTaken {
     pub parts: u32,
 }
 
+/// The answer of a builder: its part is done or blocked.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReportTeam {
+    /// `done` when the part is built and committed, `blocked` when it cannot be built.
+    #[serde(default)]
+    pub status: Option<String>,
+    /// What the builder built or tried, at most 4000 characters.
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// Why the part is blocked, at most 1000 characters; needed when blocked.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// A report that was taken.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportTaken {
+    /// `done` or `blocked`, as the daemon took it.
+    pub status: String,
+}
+
 impl From<SplitPartDto> for PartInput {
     fn from(part: SplitPartDto) -> Self {
         Self {
@@ -462,6 +487,23 @@ pub(crate) struct TeamMessagesQuery {
     after: Option<i64>,
     /// At most this many; 50 when left out, 200 at most.
     limit: Option<u32>,
+}
+
+/// Marks the request of a team member run, so the ticket writes of the app refuse its status.
+pub(crate) async fn member_scope(
+    State(state): State<ApiState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let run = request
+        .headers()
+        .get(RUN_HEADER)
+        .and_then(|value| value.to_str().ok());
+    match state.team_channel.is_member(run).await {
+        Ok(true) => nullradix_app::teams::as_member(next.run(request)).await,
+        Ok(false) => next.run(request).await,
+        Err(error) => axum::response::IntoResponse::into_response(ApiError::from(error)),
+    }
 }
 
 /// Who posts: the run the request names, or the person when no agent sends it.
@@ -517,6 +559,52 @@ pub(crate) async fn split_team(
         .await?;
     Ok(Json(SplitTaken {
         parts: u32::try_from(parts.len()).unwrap_or(u32::MAX),
+    }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/tickets/{ticketKey}/team/report",
+    tag = "teams",
+    params(TicketPath),
+    request_body = ReportTeam,
+    responses(
+        (status = 200, body = ReportTaken),
+        (status = 401, body = Problem),
+        (status = 403, description = "`team-not-member`: only the running builder of this ticket may answer", body = Problem),
+        (status = 404, description = "`ticket-not-found`", body = Problem),
+        (status = 409, description = "`team-run-settled`, `team-not-active` or `team-not-building`", body = Problem),
+        (status = 422, description = "`team-report-invalid`: a status of done or blocked, a summary, and a reason when blocked", body = Problem),
+    )
+)]
+/// The run header is self-reported, not proved; the seat of the run decides (design, section 6).
+pub(crate) async fn report_team(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    ApiPath(path): ApiPath<TicketPath>,
+    ApiJson(input): ApiJson<ReportTeam>,
+) -> Result<Json<ReportTaken>, ApiError> {
+    // a person has no seat; only the run named in the header answers for its part
+    let run = headers
+        .get(RUN_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|text| text.trim().parse::<Id<Run>>().ok())
+        .ok_or_else(not_member)?;
+    let report = state
+        .team_channel
+        .report_builder(
+            run,
+            Some(&path.ticket_key),
+            input.status.as_deref(),
+            input.summary.as_deref(),
+            input.reason.as_deref(),
+        )
+        .await?;
+    Ok(Json(ReportTaken {
+        status: match report.status {
+            nullradix_app::teams::BuildStatus::Done => String::from("done"),
+            nullradix_app::teams::BuildStatus::Blocked => String::from("blocked"),
+        },
     }))
 }
 
@@ -617,6 +705,44 @@ mod tests {
     use uuid::Uuid;
 
     use crate::tests::{TestApi, bearer, send, test_api};
+
+    #[test]
+    fn the_dto_hides_the_mark_of_a_hold_that_is_not_made_yet() {
+        use nullradix_app::teams::{TeamDetail, TeamRecord};
+        let team = |reason: &str| TeamRecord {
+            id: Id::from_uuid(Uuid::from_u128(1)),
+            ticket: Id::from_uuid(Uuid::from_u128(2)),
+            template_id: None,
+            template: String::from("{}"),
+            origin: TeamOrigin::Dispatcher,
+            state: nullradix_domain::TeamState::Blocked,
+            round: 1,
+            max_rounds: 3,
+            base_commit: None,
+            hold_reason: Some(reason.to_owned()),
+            budget_cents: None,
+            budget_tokens: None,
+            budget_warned_at: None,
+            created_at: Timestamp::from_millis(1),
+            updated_at: Timestamp::from_millis(1),
+            finished_at: None,
+            version: Version::INITIAL,
+        };
+        let shown = |reason: &str| {
+            super::TeamDto::from(TeamDetail {
+                key: TicketKey::parse("ARC-1").unwrap(),
+                team: team(reason),
+                parts: Vec::new(),
+                members: Vec::new(),
+                rounds: Vec::new(),
+            })
+            .hold_reason
+        };
+        let pending = shown("part 1 failed: no access [the ticket is not held yet @5]");
+        assert_eq!(pending.as_deref(), Some("part 1 failed: no access"));
+        let made = shown("part 1 failed: no access");
+        assert_eq!(made.as_deref(), Some("part 1 failed: no access"));
+    }
 
     async fn with_ticket() -> TestApi {
         let api = test_api().await;

@@ -414,6 +414,13 @@ fn team() -> ExitCode {
         let _ = io::stderr().write_all(problem.as_bytes());
         return ExitCode::from(3);
     }
+    if tool == "team_report"
+        && env::var_os("NULLRADIX_RUN").is_some()
+        && let Err(problem) = build_part(&part).and_then(|()| answer_report(&input))
+    {
+        let _ = io::stderr().write_all(problem.as_bytes());
+        return ExitCode::from(3);
+    }
     let mut events = working_events(&ticket());
     events.push(json!({
         "type": "assistant", "session_id": "fake-session-1",
@@ -432,15 +439,66 @@ fn team() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Sends the split to the daemon with `nullradix team split`, as a model would.
-fn answer_split(input: &Value) -> Result<(), String> {
-    let program = env::var_os("FAKE_CLAUDE_NULLRADIX")
+/// The nullradix program the fake calls, as a model would from its shell.
+fn nullradix_program() -> Result<std::path::PathBuf, String> {
+    env::var_os("FAKE_CLAUDE_NULLRADIX")
         .map(std::path::PathBuf::from)
         .or_else(|| {
             let dir = env::current_exe().ok()?.parent()?.to_path_buf();
             Some(dir.join(format!("nullradix{}", env::consts::EXE_SUFFIX)))
         })
-        .ok_or_else(|| String::from("no nullradix program found"))?;
+        .ok_or_else(|| String::from("no nullradix program found"))
+}
+
+/// Commits a small change of the part on the branch of the working folder.
+fn build_part(part: &str) -> Result<(), String> {
+    let file = format!("team-part-{part}.txt");
+    std::fs::write(
+        &file,
+        format!("Part {part} was built by the fake builder.\n"),
+    )
+    .map_err(|error| format!("cannot write {file}: {error}"))?;
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .args(["-c", "user.name=fake", "-c", "user.email=fake@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .map_err(|error| error.to_string())
+            .and_then(|output| {
+                if output.status.success() {
+                    Ok(())
+                } else {
+                    Err(String::from_utf8_lossy(&output.stderr).into_owned())
+                }
+            })
+    };
+    git(&["add", &file])?;
+    git(&["commit", "-q", "-m", &format!("Build part {part}")])
+}
+
+/// Sends the report to the daemon with `nullradix team report`, as a model would.
+fn answer_report(input: &Value) -> Result<(), String> {
+    let program = nullradix_program()?;
+    let status = input["status"].as_str().unwrap_or("done");
+    let summary = input["summary"].as_str().unwrap_or("Built the part.");
+    let output = Command::new(&program)
+        .args(["team", "report", status, "--summary", summary])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|error| format!("cannot run {}: {error}", program.display()))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).into_owned())
+    }
+}
+
+/// Sends the split to the daemon with `nullradix team split`, as a model would.
+fn answer_split(input: &Value) -> Result<(), String> {
+    let program = nullradix_program()?;
     let mut child = Command::new(&program)
         .args(["team", "split", "--from", "-"])
         .stdin(Stdio::piped())

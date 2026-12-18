@@ -41,6 +41,7 @@ enum Paused {
     Ticket,
     Research,
     Plan,
+    Member,
 }
 
 impl Paused {
@@ -49,6 +50,7 @@ impl Paused {
             Self::Ticket => "ticket back to planned",
             Self::Research => "research not stored",
             Self::Plan => "plan not saved",
+            Self::Member => "part back to waiting",
         }
     }
 
@@ -57,12 +59,13 @@ impl Paused {
             Self::Ticket => "The ticket starts on the next pass with another free account.",
             Self::Research => "Start the research again to use another free account.",
             Self::Plan => "Start the planning again to use another free account.",
+            Self::Member => "The part starts again on the next pass with another free account.",
         }
     }
 
     fn counting(self) -> &'static str {
         match self {
-            Self::Ticket => "Does not count as an attempt.",
+            Self::Ticket | Self::Member => "Does not count as an attempt.",
             Self::Research => "Start the research again afterwards.",
             Self::Plan => "Start the planning again afterwards.",
         }
@@ -596,6 +599,24 @@ impl PauseHook for DispatchPauses {
             "[dispatch] research-empty:",
             1,
         )))
+    }
+
+    async fn paused_member(
+        &self,
+        run: &Run,
+        ticket: &TicketRecord,
+        kind: PauseKind,
+        config: &DispatcherConfig,
+    ) -> Result<Option<String>, AppError> {
+        let posted = match kind {
+            PauseKind::UsageLimit => self.pause_for_limit(run, config, Paused::Member).await?,
+            PauseKind::ClaudeMissing => self.pause_for_missing(run, config, Paused::Member).await?,
+        };
+        self.log
+            .info(&posted.body, Some(&ticket.key.to_string()))
+            .await;
+        self.toast(ticket, posted.toast).await;
+        Ok(Some(posted.body))
     }
 
     async fn paused_plan(

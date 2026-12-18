@@ -12,6 +12,7 @@ use super::records::{
     AppendError, AppendLimits, NewTeamMessage, TeamMemberRecord, TeamMessageRecord, TeamPartRecord,
     TeamRecord, TeamRoundRecord, Written,
 };
+use super::report::{BuildReport, build_report_json, check_build};
 use super::split::{PartInput, check_split, split_invalid, split_report};
 use super::writes::{MemberReport, Recorded};
 use crate::runs::RunRepository;
@@ -28,6 +29,8 @@ pub const CHANNEL_MAX: u32 = 5000;
 pub const PAGE_DEFAULT: u32 = 50;
 /// Most messages a page holds.
 pub const PAGE_MAX: u32 = 200;
+/// Pages of messages read from the end to find the reason of a failed part.
+const FAILURE_PAGES: usize = 3;
 
 /// The kinds a person posts.
 pub const PERSON_KINDS: &[MessageKind] = &[MessageKind::Chat];
@@ -141,6 +144,13 @@ pub trait TeamChannelRepository: Send + Sync {
         &self,
         ticket: Id<Ticket>,
         after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<TeamMessageRecord>, AppError>;
+    /// Messages of the ticket before `before_seq`, the newest `limit` of them, oldest first.
+    async fn messages_before(
+        &self,
+        ticket: Id<Ticket>,
+        before_seq: i64,
         limit: u32,
     ) -> Result<Vec<TeamMessageRecord>, AppError>;
     /// Stores the report of a member that is not settled; says why nothing was stored.
@@ -399,11 +409,153 @@ impl TeamChannel {
         }
     }
 
+    /// Whether the run named by a request header sits in a team.
+    pub async fn is_member(&self, run: Option<&str>) -> Result<bool, AppError> {
+        let Some(run) = run.and_then(|text| text.trim().parse::<Id<Run>>().ok()) else {
+            return Ok(false);
+        };
+        Ok(self.repository.member(run).await?.is_some())
+    }
+
+    /// The newest person and member messages meant for a seat, oldest first.
+    pub async fn recent_for(
+        &self,
+        ticket: Id<Ticket>,
+        role: TeamRole,
+        slot: u32,
+        limit: usize,
+    ) -> Result<Vec<TeamMessageRecord>, AppError> {
+        let mut kept: Vec<TeamMessageRecord> = Vec::new();
+        let mut before = i64::MAX;
+        loop {
+            let page = self
+                .repository
+                .messages_before(ticket, before, PAGE_MAX)
+                .await?;
+            let Some(first) = page.first() else {
+                break;
+            };
+            before = first.seq;
+            let full = page.len() >= usize::try_from(PAGE_MAX).unwrap_or(usize::MAX);
+            let mut older: Vec<TeamMessageRecord> = page
+                .into_iter()
+                .filter(|message| {
+                    message.author != MessageAuthor::System
+                        && message.kind == MessageKind::Chat
+                        && message.to_role.is_none_or(|to| to == role)
+                        && message.to_slot.is_none_or(|to| to == slot)
+                })
+                .collect();
+            older.append(&mut kept);
+            kept = older;
+            if !full || kept.len() >= limit {
+                break;
+            }
+        }
+        let skip = kept.len().saturating_sub(limit);
+        Ok(kept.split_off(skip))
+    }
+
+    /// Takes the answer of the builder run as the report of its seat; a key must match.
+    pub async fn report_builder(
+        &self,
+        run: Id<Run>,
+        ticket: Option<&str>,
+        status: Option<&str>,
+        summary: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<BuildReport, AppError> {
+        let ticket = match ticket {
+            Some(key) => Some(self.ticket(key).await?.1),
+            None => None,
+        };
+        let seat = self.run_seat(run, ticket).await?;
+        let builds = matches!(seat.member.step, MemberStep::Build | MemberStep::Fix);
+        if seat.member.role != TeamRole::Builder || !builds {
+            return Err(not_member());
+        }
+        if !matches!(
+            seat.team.state,
+            TeamState::Building | TeamState::Waiting | TeamState::Blocked
+        ) {
+            return Err(AppError::conflict(
+                "team-not-building",
+                "the team of this ticket builds no more",
+            ));
+        }
+        let checked = check_build(status, summary, reason)?;
+        let stored = self
+            .repository
+            .report_member(run, &build_report_json(&checked), self.clock.now())
+            .await?;
+        if let Some(change) = &stored.change {
+            self.signal.notify(change);
+        }
+        match stored.value {
+            MemberReport::Recorded => Ok(checked),
+            MemberReport::Settled => Err(run_settled()),
+            MemberReport::NotMember => Err(not_member()),
+        }
+    }
+
     /// A status message of the system in the channel of the team.
     pub async fn status(
         &self,
         team: &TeamRecord,
         body: &str,
+    ) -> Result<TeamMessageRecord, AppError> {
+        self.status_with(team, body, None).await
+    }
+
+    /// A status message that says a part failed, keeping the reason for the block of the team.
+    pub async fn failure(
+        &self,
+        team: &TeamRecord,
+        body: &str,
+        position: u32,
+        reason: &str,
+    ) -> Result<TeamMessageRecord, AppError> {
+        let data = serde_json::json!({ "failedPart": position, "reason": reason });
+        self.status_with(team, body, Some(data.to_string())).await
+    }
+
+    /// The reason the newest failed attempt of a part gave, when its message is still there.
+    pub async fn last_failure(
+        &self,
+        ticket: Id<Ticket>,
+        position: u32,
+    ) -> Result<Option<String>, AppError> {
+        let mut before = i64::MAX;
+        for _ in 0..FAILURE_PAGES {
+            let page = self
+                .repository
+                .messages_before(ticket, before, PAGE_MAX)
+                .await?;
+            let Some(first) = page.first() else {
+                break;
+            };
+            before = first.seq;
+            let found = page.iter().rev().find_map(|message| {
+                let data: serde_json::Value =
+                    serde_json::from_str(message.data.as_deref()?).ok()?;
+                (data["failedPart"].as_u64() == Some(u64::from(position)))
+                    .then(|| data["reason"].as_str().map(str::to_owned))?
+            });
+            if found.is_some() {
+                return Ok(found);
+            }
+            if page.len() < usize::try_from(PAGE_MAX).unwrap_or(usize::MAX) {
+                break;
+            }
+        }
+        Ok(None)
+    }
+
+    async fn status_with(
+        &self,
+        team: &TeamRecord,
+        body: &str,
+        data: Option<String>,
     ) -> Result<TeamMessageRecord, AppError> {
         let message = NewTeamMessage {
             id: self.ids.next::<TeamMessage>(),
@@ -417,7 +569,7 @@ impl TeamChannel {
             to_slot: None,
             kind: MessageKind::Status,
             body: body.to_owned(),
-            data: None,
+            data,
             at: self.clock.now(),
         };
         let limits = AppendLimits {

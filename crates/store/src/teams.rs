@@ -258,7 +258,8 @@ async fn insert_team_in(
            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)
            RETURNING id AS "id: Uuid", ticket_id AS "ticket_id: Uuid",
                      template_id AS "template_id: Uuid", template, origin, state, round,
-                     max_rounds, base_commit, hold_reason, budget_cents, budget_tokens,
+                     max_rounds, base_commit AS "base_commit?", hold_reason AS "hold_reason?",
+                     budget_cents AS "budget_cents?", budget_tokens AS "budget_tokens?",
                      budget_warned_at, created_at, updated_at, finished_at, version"#,
         id,
         ticket,
@@ -299,6 +300,80 @@ async fn read_team_in(connection: &mut SqliteConnection, id: Uuid) -> Result<Tea
     .await
     .map_err(database)?;
     Ok(row.into_team()?)
+}
+
+/// Writes the state, branch, tip and attempts of `part` at its version; none when stale.
+async fn write_part_in(
+    connection: &mut SqliteConnection,
+    part: &TeamPartRecord,
+) -> Result<Option<TeamPartRecord>, AppError> {
+    let team = part.team.as_uuid();
+    let round = i64::from(part.round);
+    let position = i64::from(part.position);
+    let state = part.state.as_str();
+    let attempts = i64::from(part.attempts);
+    let version = part.version.value();
+    let row = sqlx::query_as!(
+        PartRow,
+        r#"UPDATE team_parts SET state = ?, branch = ?, tip = ?, attempts = ?,
+                  version = version + 1
+           WHERE team_id = ? AND round = ? AND position = ? AND version = ?
+           RETURNING team_id AS "team_id: Uuid", round, position, title, brief, touches,
+                     state, branch AS "branch?", tip AS "tip?", attempts, version"#,
+        state,
+        part.branch,
+        part.tip,
+        attempts,
+        team,
+        round,
+        position,
+        version,
+    )
+    .fetch_optional(connection)
+    .await
+    .map_err(database)?;
+    Ok(row.map(PartRow::into_part).transpose()?)
+}
+
+/// Writes the mutable fields of `team` at its version; a stale or gone team refuses.
+async fn write_team_in(
+    connection: &mut SqliteConnection,
+    team: &TeamRecord,
+    at: Timestamp,
+) -> Result<(), AppError> {
+    let id = team.id.as_uuid();
+    let state = team.state.as_str();
+    let round = i64::from(team.round);
+    let max_rounds = i64::from(team.max_rounds);
+    let warned = team.budget_warned_at.map(Timestamp::as_millis);
+    let finished = team.finished_at.map(Timestamp::as_millis);
+    let at = at.as_millis();
+    let version = team.version.value();
+    let written = sqlx::query!(
+        "UPDATE teams SET state = ?, round = ?, max_rounds = ?, base_commit = ?,
+                hold_reason = ?, budget_cents = ?, budget_tokens = ?, budget_warned_at = ?,
+                finished_at = ?, updated_at = ?, version = version + 1
+         WHERE id = ? AND version = ?",
+        state,
+        round,
+        max_rounds,
+        team.base_commit,
+        team.hold_reason,
+        team.budget_cents,
+        team.budget_tokens,
+        warned,
+        finished,
+        at,
+        id,
+        version,
+    )
+    .execute(connection)
+    .await
+    .map_err(database)?;
+    if written.rows_affected() == 0 {
+        return Err(AppError::version_conflict("team", team.id));
+    }
+    Ok(())
 }
 
 /// A guarded write that matched no row: a stale version, or `None` when the row is gone.
@@ -423,7 +498,8 @@ impl Store {
                WHERE id = ? AND version = ?
                RETURNING id AS "id: Uuid", ticket_id AS "ticket_id: Uuid",
                          template_id AS "template_id: Uuid", template, origin, state, round,
-                         max_rounds, base_commit, hold_reason, budget_cents, budget_tokens,
+                         max_rounds, base_commit AS "base_commit?", hold_reason AS "hold_reason?",
+                         budget_cents AS "budget_cents?", budget_tokens AS "budget_tokens?",
                          budget_warned_at, created_at, updated_at, finished_at, version"#,
             state,
             round,
@@ -535,7 +611,8 @@ impl Store {
                WHERE id = ? AND version = ?
                RETURNING id AS "id: Uuid", ticket_id AS "ticket_id: Uuid",
                          template_id AS "template_id: Uuid", template, origin, state, round,
-                         max_rounds, base_commit, hold_reason, budget_cents, budget_tokens,
+                         max_rounds, base_commit AS "base_commit?", hold_reason AS "hold_reason?",
+                         budget_cents AS "budget_cents?", budget_tokens AS "budget_tokens?",
                          budget_warned_at, created_at, updated_at, finished_at, version"#,
             state,
             round,
@@ -673,7 +750,7 @@ impl Store {
                       version = version + 1
                WHERE team_id = ? AND round = ? AND position = ? AND version = ?
                RETURNING team_id AS "team_id: Uuid", round, position, title, brief, touches,
-                         state, branch, tip, attempts, version"#,
+                         state, branch AS "branch?", tip AS "tip?", attempts, version"#,
             state,
             part.branch,
             part.tip,
@@ -725,6 +802,19 @@ impl Store {
         expected: Option<Version>,
         new_team: Option<&NewTeam>,
     ) -> Result<MemberStarted, TeamInsertError> {
+        self.insert_member_run_with(run, member, expected, new_team, None)
+            .await
+    }
+
+    /// Like `insert_member_run_at`, with the state of the part the run builds in the same write.
+    pub async fn insert_member_run_with(
+        &self,
+        run: &Run,
+        member: &NewMember,
+        expected: Option<Version>,
+        new_team: Option<&NewTeam>,
+        part_state: Option<&TeamPartRecord>,
+    ) -> Result<MemberStarted, TeamInsertError> {
         let id = run.id().as_uuid();
         let team = member.team.as_uuid();
         let role = member.role.as_str();
@@ -754,6 +844,11 @@ impl Store {
             if moved.rows_affected() == 0 {
                 return Err(TeamInsertError::Stale(member.team));
             }
+        }
+        if let Some(part) = part_state
+            && write_part_in(&mut tx, part).await?.is_none()
+        {
+            return Err(TeamInsertError::Stale(member.team));
         }
         let started = runs::insert_run(&mut tx, run).await?;
         sqlx::query!(
@@ -921,6 +1016,50 @@ impl Store {
         })
     }
 
+    /// Settles a member run and writes its part and team, all or nothing; false when settled.
+    pub async fn settle_member_with(
+        &self,
+        run: Id<Run>,
+        at: Timestamp,
+        part: Option<&TeamPartRecord>,
+        team: Option<&TeamRecord>,
+    ) -> Result<Recorded<bool>, AppError> {
+        let id = run.as_uuid();
+        let moment = at;
+        let at = at.as_millis();
+        let mut tx = self.begin().await?;
+        let written = sqlx::query!(
+            "UPDATE team_members SET settled_at = ? WHERE run_id = ? AND settled_at IS NULL",
+            at,
+            id,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
+        if written.rows_affected() == 0 {
+            tx.commit().await.map_err(database)?;
+            return Ok(Recorded {
+                value: false,
+                change: None,
+            });
+        }
+        if let Some(part) = part
+            && write_part_in(&mut tx, part).await?.is_none()
+        {
+            let name = format!("{}/{}/{}", part.team, part.round, part.position);
+            return Err(AppError::version_conflict("team part", name));
+        }
+        if let Some(next) = team {
+            write_team_in(&mut tx, next, moment).await?;
+        }
+        let change = touch_member(&mut tx, id, moment).await?;
+        tx.commit().await.map_err(database)?;
+        Ok(Recorded {
+            value: true,
+            change,
+        })
+    }
+
     /// Opens a round; whether it was new, so a repeated step changes nothing.
     pub async fn insert_round(
         &self,
@@ -1057,6 +1196,24 @@ impl nullradix_app::teams::TeamRepository for Store {
 
     async fn settle_member(&self, run: Id<Run>, at: Timestamp) -> Result<Recorded<bool>, AppError> {
         Store::settle_member(self, run, at).await
+    }
+
+    async fn settle_member_with(
+        &self,
+        run: Id<Run>,
+        at: Timestamp,
+        part: Option<&TeamPartRecord>,
+        team: Option<&TeamRecord>,
+    ) -> Result<Recorded<bool>, AppError> {
+        Store::settle_member_with(self, run, at, part, team).await
+    }
+
+    async fn update_part(
+        &self,
+        part: &TeamPartRecord,
+        at: Timestamp,
+    ) -> Result<Option<Recorded<TeamPartRecord>>, AppError> {
+        Store::update_part(self, part, at).await
     }
 
     async fn give_parts(

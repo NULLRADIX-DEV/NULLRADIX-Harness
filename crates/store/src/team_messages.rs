@@ -231,6 +231,37 @@ impl Store {
         Ok(written)
     }
 
+    /// The newest `limit` messages with a number below `before_seq`, oldest first.
+    pub async fn team_messages_before(
+        &self,
+        ticket: Id<Ticket>,
+        before_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<TeamMessageRecord>, AppError> {
+        let ticket = ticket.as_uuid();
+        let limit = i64::from(limit);
+        let rows = sqlx::query_as!(
+            Row,
+            r#"SELECT id AS "id: Uuid", ticket_id AS "ticket_id: Uuid",
+                      team_id AS "team_id: Uuid", seq, author_kind,
+                      run_id AS "run_id: Uuid", actor_id AS "actor_id: Uuid", role, to_role,
+                      to_slot, kind, body, data, created_at
+               FROM team_messages WHERE ticket_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?"#,
+            ticket,
+            before_seq,
+            limit,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        let mut found = rows
+            .into_iter()
+            .map(Row::into_message)
+            .collect::<Result<Vec<_>, _>>()?;
+        found.reverse();
+        Ok(found)
+    }
+
     /// Messages of the ticket after `after_seq` in order, at most `limit`.
     pub async fn team_messages(
         &self,

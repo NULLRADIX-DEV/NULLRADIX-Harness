@@ -11,6 +11,7 @@ mod codex_accounts;
 mod curl;
 mod detached;
 mod ensure;
+mod entries;
 mod git;
 // only Windows starts through it; its rules are tested everywhere
 #[cfg_attr(not(windows), allow(dead_code))]

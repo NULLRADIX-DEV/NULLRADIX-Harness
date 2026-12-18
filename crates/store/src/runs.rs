@@ -509,11 +509,12 @@ impl RunRepository for Store {
         run: &Run,
         seating: &nullradix_app::teams::Seating,
     ) -> Result<nullradix_app::teams::MemberStarted, nullradix_app::teams::TeamInsertError> {
-        self.insert_member_run_at(
+        self.insert_member_run_with(
             run,
             &seating.member,
             seating.expected,
             seating.new_team.as_ref(),
+            seating.part_state.as_ref(),
         )
         .await
     }

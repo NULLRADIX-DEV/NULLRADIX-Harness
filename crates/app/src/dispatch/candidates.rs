@@ -320,9 +320,7 @@ impl Candidates {
                 continue;
             }
             let (fact, root) = self.repository(board).await?;
-            let templates = self.teams.templates(board.project()).await?;
-            let by_default =
-                self.policy.automatic && self.teams.by_default(board.project()).await?;
+            let (templates, by_default) = self.team_facts(board.project()).await;
             let mut planned: Vec<&TicketView> = views
                 .iter()
                 .filter(|view| {
@@ -394,6 +392,24 @@ impl Candidates {
             }
         }
         Ok(found)
+    }
+
+    /// The team templates of a project and its team switch; a store that fails leaves no teams.
+    async fn team_facts(&self, project: Id<Project>) -> (Vec<TeamTemplate>, bool) {
+        let templates = self.teams.templates(project).await.unwrap_or_else(|error| {
+            tracing::warn!(error = %error.message(), "team templates were not read");
+            Vec::new()
+        });
+        let by_default = self.policy.automatic
+            && self
+                .teams
+                .by_default(project)
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!(error = %error.message(), "the team switch was not read");
+                    false
+                });
+        (templates, by_default)
     }
 
     /// The estimate state of every planned ticket and the confirm switch of every project.

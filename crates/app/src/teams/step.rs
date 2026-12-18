@@ -1,4 +1,4 @@
-//! The pass phase that moves teams on: the split is the only phase it executes so far.
+//! The pass phase that moves teams on: the split and the building of the parts.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -7,28 +7,32 @@ use async_trait::async_trait;
 use nullradix_domain::{
     ChecksFact, DispatcherConfig, Id, MemberStep, MergeFact, ReviewsFact, Run, SplitFact, StepPart,
     TeamAction, TeamBudgetCheck, TeamFacts, TeamPart, TeamPartState, TeamRole, TeamState,
-    TicketStatus, Timestamp, Version, fallback_part, team_step,
+    TicketStatus, Timestamp, Version, fallback_part, part_label, part_launch_key, team_step,
 };
 
+use super::build::{BUILDER_ATTEMPTS, PartStart};
 use super::records::{TeamMemberRecord, TeamPartRecord, TeamRecord};
 use super::snapshot::template_of;
 use super::split::parts_of_report;
 use super::start::TeamService;
 use crate::AppError;
+use crate::dispatch::evaluate::EvaluateRuns;
 use crate::dispatch::log::DispatchLog;
 use crate::dispatch::pass::{PassContext, PassReport, PassStep};
+use crate::dispatch::pause::{NoPauseHook, PauseHook};
 use crate::dispatch::start::TicketStarter;
+use crate::notifier::{NoNotifier, Notifier};
 use crate::runs::RunService;
 
-/// Builder runs one part may use up; the building phase reads it.
-const BUILDER_ATTEMPTS: u32 = 2;
-
 pub struct TeamStep {
-    service: Arc<TeamService>,
-    runs: Arc<RunService>,
+    pub(super) service: Arc<TeamService>,
+    pub(super) runs: Arc<RunService>,
     /// Tells which tickets a start is still working on; their teams are left alone.
-    starter: Arc<TicketStarter>,
-    log: Arc<DispatchLog>,
+    pub(super) starter: Arc<TicketStarter>,
+    pub(super) log: Arc<DispatchLog>,
+    /// Holds the pause hook that takes builders ended on the usage limit.
+    pub(super) evaluate: Option<Arc<EvaluateRuns>>,
+    pub(super) notifier: Arc<dyn Notifier>,
 }
 
 impl std::fmt::Debug for TeamStep {
@@ -120,7 +124,30 @@ impl TeamStep {
             runs,
             starter,
             log,
+            evaluate: None,
+            notifier: Arc::new(NoNotifier),
         }
+    }
+
+    /// Takes the pause hook of the evaluation, so a builder ended on the usage limit pauses.
+    #[must_use]
+    pub fn with_pauses(mut self, evaluate: Arc<EvaluateRuns>) -> Self {
+        self.evaluate = Some(evaluate);
+        self
+    }
+
+    /// Shows the notice of a blocked team.
+    #[must_use]
+    pub fn with_notifier(mut self, notifier: Arc<dyn Notifier>) -> Self {
+        self.notifier = notifier;
+        self
+    }
+
+    pub(super) fn pause_hook(&self) -> Arc<dyn PauseHook> {
+        self.evaluate.as_ref().map_or_else(
+            || Arc::new(NoPauseHook) as Arc<dyn PauseHook>,
+            |found| found.pause_hook(),
+        )
     }
 
     /// Stops the team of a ticket that left in progress or lost the team agent; true if so.
@@ -133,9 +160,10 @@ impl TeamStep {
         let detail = self.service.parts.tickets.get(key).await?;
         let record = detail.view.ticket.record();
         let agent = config.team_agent(key);
-        if record.status == TicketStatus::InProgress
-            && record.assignee.as_deref() == Some(agent.as_str())
-        {
+        let ours = record.assignee.as_deref() == Some(agent.as_str());
+        // a blocked team holds its ticket blocked, still with the team agent
+        let held = team.state == TeamState::Blocked && record.status == TicketStatus::Blocked;
+        if ours && (record.status == TicketStatus::InProgress || held) {
             return Ok(false);
         }
         // the version may have moved while the members settled; the stop is made at the read one
@@ -148,36 +176,91 @@ impl TeamStep {
         Ok(true)
     }
 
-    /// Settles the member runs that ended, so their rows count as over.
+    /// Settles the member runs that ended; a builder settles with its part in one write.
     async fn settle_ended(
         &self,
+        team: &TeamRecord,
         members: &mut [TeamMemberRecord],
         active: &HashSet<Id<Run>>,
-        now: Timestamp,
+        key: &str,
+        context: &PassContext,
     ) -> Result<(), AppError> {
         for member in members {
             if member.settled_at.is_some() || active.contains(&member.run) {
                 continue;
             }
-            let settled = self
-                .service
-                .parts
-                .teams
-                .settle_member(member.run, now)
-                .await?;
-            if let Some(change) = &settled.change {
-                self.service.parts.signal.notify(change);
+            // a run seated after the snapshot may be live; only a missing one is gone
+            let run = match self.runs.get(member.run).await {
+                Ok(run) => Some(run),
+                Err(error) if error.code() == "run-not-found" => None,
+                Err(error) => return Err(error),
+            };
+            if run.as_ref().is_some_and(|run| run.status().is_active()) {
+                continue;
             }
-            member.settled_at = Some(now);
+            if member.role == TeamRole::Builder {
+                if !self.settle_builder(team, member, run, key, context).await? {
+                    continue;
+                }
+            } else {
+                let settled = self
+                    .service
+                    .parts
+                    .teams
+                    .settle_member(member.run, context.now)
+                    .await?;
+                if let Some(change) = &settled.change {
+                    self.service.parts.signal.notify(change);
+                }
+            }
+            member.settled_at = Some(context.now);
         }
         Ok(())
+    }
+
+    /// Takes a team waiting for answers back to building once no question is open.
+    async fn resume_waiting(
+        &self,
+        team: TeamRecord,
+        key: &str,
+        context: &PassContext,
+    ) -> Result<TeamRecord, AppError> {
+        if team.state != TeamState::Waiting {
+            return Ok(team);
+        }
+        let detail = self.service.parts.tickets.get(key).await?;
+        if !detail.view.open_questions.is_empty() {
+            return Ok(team);
+        }
+        let mut next = team.clone();
+        next.state = TeamState::Building;
+        let Some(written) = self
+            .service
+            .parts
+            .teams
+            .update_team(&next, context.now)
+            .await?
+        else {
+            return Ok(team);
+        };
+        if let Some(change) = &written.change {
+            self.service.parts.signal.notify(change);
+        }
+        self.service
+            .parts
+            .channel
+            .status(
+                &written.value,
+                "The questions are answered; building goes on.",
+            )
+            .await?;
+        Ok(written.value)
     }
 
     async fn team(
         &self,
         team: &TeamRecord,
         context: &PassContext,
-        active: &HashSet<Id<Run>>,
         report: &mut PassReport,
     ) -> Result<(), AppError> {
         let teams = &self.service.parts.teams;
@@ -193,17 +276,43 @@ impl TeamStep {
             return Ok(());
         }
         let mut members = teams.members(team.id).await?;
-        self.settle_ended(&mut members, active, context.now).await?;
+        // read after the members: a run seated since is in the rows and so in the list
+        let active: HashSet<Id<Run>> = self.runs.active().await?.iter().map(Run::id).collect();
+        self.settle_ended(team, &mut members, &active, &key, context)
+            .await?;
+        // the settling may have moved the team and its parts on
+        let Some(team) = teams.team(team.id).await? else {
+            return Ok(());
+        };
+        if !team.state.is_active() {
+            return Ok(());
+        }
+        let team = self.resume_waiting(team, &key, context).await?;
+        // the hold is made once; a person's move back after it is left alone
+        if team.state == TeamState::Blocked {
+            return self.hold_pending(&team, &key, context).await;
+        }
+        let team = &team;
         let parts = teams.parts(team.id, team.round).await?;
         let template = template_of(&team.template)?;
-        let split = split_of(team, &members, &parts, active);
+        let split = split_of(team, &members, &parts, &active);
+        let launching = self.service.launching_parts();
         let step_parts: Vec<StepPart<'_>> = parts
             .iter()
-            .map(|part| StepPart {
-                position: part.position as usize,
-                state: part.state,
-                attempts: part.attempts,
-                touches: &part.touches,
+            .map(|part| {
+                let label = part_label(part.position, team.round);
+                let setting_up = launching.contains(&part_launch_key(&key, &label));
+                StepPart {
+                    position: part.position as usize,
+                    // a part whose worktree is being set up holds its place and its area
+                    state: if setting_up && part.state == TeamPartState::Waiting {
+                        TeamPartState::Building
+                    } else {
+                        part.state
+                    },
+                    attempts: part.attempts,
+                    touches: &part.touches,
+                }
             })
             .collect();
         let facts = TeamFacts {
@@ -237,20 +346,50 @@ impl TeamStep {
                     let given = fallback.take().or(split.given.clone()).unwrap_or_default();
                     return self.give(team, given, context.now).await;
                 }
-                // the phases after the split are the work of later slices
+                TeamAction::StartBuilder { position } => {
+                    if context.idle.is_none() {
+                        self.start_builder(team, position, context, report).await?;
+                    }
+                }
+                TeamAction::Block { reason } => {
+                    return self.block(team, &reason, &key, context).await;
+                }
+                // the merge and the phases after it are the work of later slices
                 TeamAction::WarnBudget
                 | TeamAction::Hold
                 | TeamAction::AdvanceTo(_)
-                | TeamAction::StartBuilder { .. }
                 | TeamAction::MergePart { .. }
                 | TeamAction::ResolveConflict { .. }
                 | TeamAction::RunChecks
                 | TeamAction::StartReviewers
                 | TeamAction::RestartReviewers
                 | TeamAction::StartRound(_)
-                | TeamAction::Pass
-                | TeamAction::Block { .. } => {}
+                | TeamAction::Pass => {}
             }
+        }
+        Ok(())
+    }
+
+    async fn start_builder(
+        &self,
+        team: &TeamRecord,
+        position: usize,
+        context: &PassContext,
+        report: &mut PassReport,
+    ) -> Result<(), AppError> {
+        let position = u32::try_from(position).unwrap_or(u32::MAX);
+        let started = self
+            .service
+            .start_part(team.id, position, &context.config)
+            .await?;
+        match started {
+            PartStart::Started(run) => {
+                report.started.push(format!("team builder {}", run.id()));
+            }
+            PartStart::SettingUp => report
+                .started
+                .push(format!("team part {} sets up", position + 1)),
+            PartStart::Waits(_) | PartStart::Skipped => {}
         }
         Ok(())
     }
@@ -327,9 +466,8 @@ impl PassStep for TeamStep {
         if teams.is_empty() {
             return Ok(());
         }
-        let active: HashSet<Id<Run>> = self.runs.active().await?.iter().map(Run::id).collect();
         for team in teams {
-            if let Err(error) = self.team(&team, context, &active, report).await {
+            if let Err(error) = self.team(&team, context, report).await {
                 let message = format!("team {}: {}", team.id, error.message());
                 self.log.error(&message, None).await;
                 report.errors.push(message);

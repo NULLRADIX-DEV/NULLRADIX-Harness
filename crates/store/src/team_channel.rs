@@ -52,6 +52,15 @@ impl TeamChannelRepository for Store {
         self.team_messages(ticket, after_seq, limit).await
     }
 
+    async fn messages_before(
+        &self,
+        ticket: Id<Ticket>,
+        before_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<TeamMessageRecord>, AppError> {
+        self.team_messages_before(ticket, before_seq, limit).await
+    }
+
     async fn report_member(
         &self,
         run: Id<Run>,

@@ -1,0 +1,146 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE team_parts SET state = ?, branch = ?, tip = ?, attempts = ?,\n                  version = version + 1\n           WHERE team_id = ? AND round = ? AND position = ? AND version = ?\n           RETURNING team_id AS \"team_id: Uuid\", round, position, title, brief, touches,\n                     state, branch AS \"branch?\", tip AS \"tip?\", attempts, version",
+  "describe": {
+    "columns": [
+      {
+        "name": "team_id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "team_parts",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "name": "round",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_parts",
+            "name": "round"
+          }
+        }
+      },
+      {
+        "name": "position",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_parts",
+            "name": "position"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_parts",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "brief",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_parts",
+            "name": "brief"
+          }
+        }
+      },
+      {
+        "name": "touches",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_parts",
+            "name": "touches"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_parts",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "branch?",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_parts",
+            "name": "branch"
+          }
+        }
+      },
+      {
+        "name": "tip?",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_parts",
+            "name": "tip"
+          }
+        }
+      },
+      {
+        "name": "attempts",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_parts",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "name": "version",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_parts",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c8ed5611005f1fd716894faa1662eabedc8a9dff3f9ee65eee1f1c0b1b1af8d5"
+}

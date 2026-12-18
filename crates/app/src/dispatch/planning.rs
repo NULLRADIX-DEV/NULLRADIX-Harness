@@ -344,12 +344,14 @@ impl PlanningRuns {
                 purpose: DetachedPurpose::Plan,
                 subject: text.to_owned(),
                 at: String::from("HEAD"),
+                branch: None,
+                existing: false,
             })
             .await?;
         let path = match created {
             DetachedCreated::Created { path, .. } => path,
-            DetachedCreated::Busy { path } => {
-                return Err(detached_busy(DetachedPurpose::Plan, &path));
+            DetachedCreated::Busy { path, reason } => {
+                return Err(detached_busy(DetachedPurpose::Plan, &path, &reason));
             }
         };
         let started = match self.prompt(text, resolved.agent).await {

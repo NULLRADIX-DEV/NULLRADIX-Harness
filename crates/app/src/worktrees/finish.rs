@@ -49,6 +49,8 @@ impl WorktreeService {
         request: DoneRequest<'_>,
         actor: &Actor,
     ) -> Result<Finished, AppError> {
+        // done changes the status and cleans up first: a member is refused before both
+        crate::teams::member::refuse_member()?;
         let ticket = self.tickets.get(key).await?.view.ticket;
         let place = self.place(&ticket, runner, cwd).await?;
         let view = self

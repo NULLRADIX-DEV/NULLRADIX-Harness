@@ -7,6 +7,7 @@ use nullradix_app::AppError;
 use nullradix_app::worktrees::{EnsureWorktree, EnsuredWorktree, worktree_mismatch};
 
 use crate::cleanup::{blocking, listed};
+use crate::entries::{drop_entry, held_by_stale, stale_holder};
 use crate::git::local_key;
 use crate::worktree::{LONG_PATHS, ensure_long_paths, exists, git, has_ref};
 
@@ -28,7 +29,17 @@ pub(crate) async fn ensure(
         }
         moved_aside = clear_rest(root, request).await?;
     }
-    git(root, &["worktree", "prune"]).await?;
+    // a folder deleted by hand leaves its own entry, which is the only one dropped
+    if !exists(path.clone()).await? && !drop_entry(root, &request.path).await? {
+        return Err(worktree_mismatch(
+            &request.path,
+            &request.branch,
+            "git keeps the entry of the missing folder; free it with `git worktree remove`",
+        ));
+    }
+    if let Some(entry) = stale_holder(root, &request.branch, &request.path).await? {
+        return Err(held_by_stale(&request.branch, &entry));
+    }
     ensure_long_paths(root, cfg!(windows)).await?;
     let mut args: Vec<&str> = LONG_PATHS.to_vec();
     args.extend(["worktree", "add", "--", &request.path, &request.branch]);
@@ -211,6 +222,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn restoring_keeps_a_foreign_entry_of_a_missing_folder() {
+        let dir = nullradix_testkit::tempdir();
+        let (root, path) = setup(dir.path());
+        let foreign = dir.path().join("foreign");
+        git_sync(
+            &root,
+            &["worktree", "add", "-q", "--detach", &text(&foreign), "main"],
+        );
+        fs::remove_dir_all(&foreign).unwrap();
+        fs::remove_dir_all(&path).unwrap();
+        let ensured = ensure(&request(&root, &path), None).await.unwrap();
+        assert_eq!(ensured, EnsuredWorktree::Restored { moved_aside: None });
+        let entries = git_sync(&root, &["worktree", "list", "--porcelain"]);
+        assert!(entries.contains("foreign"), "{entries}");
+    }
+
+    #[tokio::test]
+    async fn a_foreign_stale_entry_holding_the_branch_is_named_and_left_alone() {
+        let dir = nullradix_testkit::tempdir();
+        let (root, path) = setup(dir.path());
+        git_sync(&root, &["worktree", "remove", "--force", &text(&path)]);
+        let foreign = dir.path().join("foreign");
+        git_sync(
+            &root,
+            &["worktree", "add", "-q", &text(&foreign), "ticket/a"],
+        );
+        fs::remove_dir_all(&foreign).unwrap();
+        let error = ensure(&request(&root, &path), None).await.unwrap_err();
+        assert_eq!(error.code(), "worktree-branch-held");
+        assert!(error.message().contains("foreign"), "{}", error.message());
+        let entries = git_sync(&root, &["worktree", "list", "--porcelain"]);
+        assert!(entries.contains("foreign"), "{entries}");
+    }
+
+    #[tokio::test]
     async fn a_worktree_removed_through_git_comes_back_too() {
         let dir = nullradix_testkit::tempdir();
         let (root, path) = setup(dir.path());
@@ -266,7 +312,6 @@ mod tests {
         assert!(!Path::new(&format!("{}.rest", text(&path))).exists());
         // the worktree of another branch in the place
         fs::remove_dir_all(&path).unwrap();
-        git_sync(&root, &["worktree", "prune"]);
         git_sync(
             &root,
             &["worktree", "add", "-q", "-b", "other", &text(&path)],

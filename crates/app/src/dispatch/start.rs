@@ -507,6 +507,12 @@ impl TicketStarter {
         }
         let actor = self.actor().await?;
         let text = key.to_string();
+        // a team never builds in a worktree other tickets work in as well; nothing is claimed
+        if fresh.team.is_some() && record.branch.is_some() && self.worktrees.shared(&text).await? {
+            return Ok(StartOutcome::NotReady(String::from(
+                "the ticket shares a worktree; a team needs its own",
+            )));
+        }
         let comments = self.tickets.get(&text).await?.comments;
         let earlier = failed_attempts(
             comments.iter().map(|line| line.comment.record()),

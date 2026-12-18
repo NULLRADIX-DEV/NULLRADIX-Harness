@@ -268,6 +268,43 @@ pub fn worktree_mismatch(path: &str, branch: &str, reason: &str) -> AppError {
     )
 }
 
+/// Another folder's entry holds the branch and its folder is missing or unreachable.
+#[must_use]
+pub fn worktree_branch_held(branch: &str, path: &str) -> AppError {
+    AppError::invalid(
+        "worktree-branch-held",
+        format!(
+            "branch {branch} is held by the worktree entry of {path}, a folder that is missing \
+             or unreachable; reconnect the drive, or free the entry with \
+             `git worktree remove \"{path}\"`, then try again"
+        ),
+    )
+}
+
+/// A folder is in the place of the merge worktree and is no worktree of the target.
+#[must_use]
+pub fn merge_worktree_foreign(path: &str, target: &str) -> AppError {
+    AppError::invalid(
+        "merge-worktree-foreign",
+        format!(
+            "the folder {path} exists already and is no worktree of branch {target}; check it \
+             and clean it up by hand"
+        ),
+    )
+}
+
+/// Git keeps the entry of the merge worktree whose folder is gone, and refuses to drop it.
+#[must_use]
+pub fn merge_worktree_stale(path: &str) -> AppError {
+    AppError::invalid(
+        "merge-worktree-stale",
+        format!(
+            "git keeps the entry of the missing merge worktree {path}; free it with \
+             `git worktree remove \"{path}\"`"
+        ),
+    )
+}
+
 /// Longest git error output a problem carries; the log keeps all of it.
 const GIT_DETAIL_LIMIT: usize = 1000;
 
@@ -345,6 +382,21 @@ pub fn link_only_clears() -> AppError {
 mod tests {
     use super::*;
     use crate::ErrorKind;
+
+    #[test]
+    fn a_held_branch_names_the_folder_and_the_quoted_removal_but_never_a_prune() {
+        let error = worktree_branch_held("team/ARC-1/1", "/w/build-ARC-1-1");
+        assert_eq!(error.code(), "worktree-branch-held");
+        let message = error.message();
+        assert!(message.contains("missing or unreachable"), "{message}");
+        assert!(message.contains("git worktree remove \"/w/build-ARC-1-1\""));
+        assert!(!message.contains("prune"), "{message}");
+        assert_eq!(merge_worktree_stale("/w/m").code(), "merge-worktree-stale");
+        assert_eq!(
+            merge_worktree_foreign("/w/m", "main").code(),
+            "merge-worktree-foreign"
+        );
+    }
 
     #[test]
     fn link_errors_are_bad_input_as_in_legacy() {

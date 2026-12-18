@@ -1339,6 +1339,123 @@ mod tests {
         assert_eq!(answer["parts"], 1);
     }
 
+    async fn report_over_http(api: &TestApi, ticket: &str, run: Option<&str>) -> (u16, Value) {
+        let mut request = bearer(
+            Request::post(format!("/api/v1/tickets/{ticket}/team/report")),
+            &api.token,
+        )
+        .header(header::CONTENT_TYPE, "application/json");
+        if let Some(run) = run {
+            request = request.header(RUN_HEADER, run);
+        }
+        let body = json!({ "status": "done", "summary": "Built it." });
+        let (status, _, json) = send(
+            &api.router,
+            request.body(Body::from(body.to_string())).unwrap(),
+        )
+        .await;
+        (status.as_u16(), json)
+    }
+
+    #[tokio::test]
+    async fn only_a_building_builder_has_and_may_use_team_report() {
+        use nullradix_domain::{MemberStep, TeamRole};
+        let api = mcp_api().await;
+        let input = json!({ "status": "done", "summary": "Built it." });
+        // orchestrators and reviewers neither see the tool nor get an answer through it
+        let splitter = team_member_at(&api, TeamRole::Orchestrator, MemberStep::Split, 0).await;
+        let reviewer = team_member(&api, TeamRole::Reviewer).await;
+        for run in [&splitter, &reviewer] {
+            let names = names_for(&api, Some(run)).await;
+            assert!(!names.contains(&String::from("team_report")));
+            let refused = tool_as(&api, Some(run), "team_report", input.clone()).await;
+            assert_eq!(refused["isError"], true);
+            assert_eq!(refused["structuredContent"]["code"], "team-not-member");
+            let (status, answer) = report_over_http(&api, "RUN-1", Some(run)).await;
+            assert_eq!(
+                (status, answer["code"].as_str()),
+                (403, Some("team-not-member"))
+            );
+        }
+        // a person has no seat either
+        let (status, answer) = report_over_http(&api, "RUN-1", None).await;
+        assert_eq!(
+            (status, answer["code"].as_str()),
+            (403, Some("team-not-member"))
+        );
+        // a builder that builds has the tool
+        let builder = team_member_at(&api, TeamRole::Builder, MemberStep::Build, 2).await;
+        assert!(
+            names_for(&api, Some(&builder))
+                .await
+                .contains(&String::from("team_report"))
+        );
+        let listed = rpc_tools_with(&api, &builder).await;
+        for tool in listed.as_array().unwrap() {
+            assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
+        }
+        // the team of the test is still splitting, so nothing is built yet
+        let refused = tool_as(&api, Some(&builder), "team_report", input).await;
+        assert_eq!(refused["structuredContent"]["code"], "team-not-building");
+    }
+
+    async fn as_run(api: &TestApi, run: &str, method: &str, path: &str, body: Value) -> u16 {
+        let request = bearer(Request::builder().method(method).uri(path), &api.token)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(RUN_HEADER, run)
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        send(&api.router, request).await.0.as_u16()
+    }
+
+    #[tokio::test]
+    async fn a_team_member_run_cannot_change_the_status_of_its_ticket() {
+        use nullradix_domain::{MemberStep, TeamRole};
+        let api = mcp_api().await;
+        let builder = team_member_at(&api, TeamRole::Builder, MemberStep::Build, 2).await;
+        let patch = json!({ "version": 1, "status": "done" });
+        for (method, path, body) in [
+            ("PATCH", "/api/v1/tickets/RUN-1", patch),
+            (
+                "PUT",
+                "/api/v1/tickets/RUN-1/plan",
+                json!({ "plan": "A new plan." }),
+            ),
+            (
+                "POST",
+                "/api/v1/tickets/RUN-1/move",
+                json!({ "status": "done" }),
+            ),
+            (
+                "POST",
+                "/api/v1/tickets/RUN-1/done",
+                json!({ "runnerId": uuid::Uuid::nil(), "cwd": "/work", "force": false }),
+            ),
+        ] {
+            let request = bearer(Request::builder().method(method).uri(path), &api.token)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(RUN_HEADER, builder.as_str())
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let (status, _, answer) = send(&api.router, request).await;
+            assert_eq!(
+                (status.as_u16(), answer["code"].as_str()),
+                (403, Some("team-member-status-refused")),
+                "{method} {path}"
+            );
+        }
+        // a run that is no member passes the check and meets the ordinary rules
+        let status = as_run(
+            &api,
+            &api.run,
+            "PATCH",
+            "/api/v1/tickets/RUN-1",
+            json!({ "version": 1, "title": "Renamed" }),
+        )
+        .await;
+        assert_ne!(status, 403);
+    }
+
     async fn rpc_tools_with(api: &McpApi, run: &str) -> Value {
         let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
         let (_, answer) = post_as(api, list.to_string(), Some(run)).await;

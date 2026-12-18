@@ -3,7 +3,7 @@
 use nullradix_domain::{Id, MemberStep, Team, TeamOrigin, TeamRole, Ticket, Timestamp, Version};
 use uuid::Uuid;
 
-use super::records::TeamRecord;
+use super::records::{TeamPartRecord, TeamRecord};
 use crate::{AppError, Change};
 
 /// A team that starts in round 1 with its split.
@@ -99,4 +99,6 @@ pub struct Seating {
     pub expected: Option<Version>,
     /// A team the same write inserts first, for the run that starts it.
     pub new_team: Option<NewTeam>,
+    /// The part the run builds, as the write leaves it; written at the version it carries.
+    pub part_state: Option<TeamPartRecord>,
 }

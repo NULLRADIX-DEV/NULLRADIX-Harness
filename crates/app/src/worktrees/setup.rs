@@ -19,6 +19,16 @@ impl WorktreeService {
             .map(|entry| (entry.worktree.id(), entry.worktree.record().setup)))
     }
 
+    /// Whether more than one ticket still works in the worktree of the ticket.
+    pub async fn shared(&self, key: &str) -> Result<bool, AppError> {
+        let ticket = self.tickets.get(key).await?.view.ticket;
+        Ok(self
+            .worktrees
+            .of_ticket(ticket.id())
+            .await?
+            .is_some_and(|entry| entry.tickets.iter().filter(|joined| joined.live()).count() > 1))
+    }
+
     /// Records the setup state of a worktree.
     pub async fn mark_setup(
         &self,

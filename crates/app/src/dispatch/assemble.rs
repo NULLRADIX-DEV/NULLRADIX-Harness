@@ -229,6 +229,12 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         templates: deps.team_templates.clone(),
         prompts: deps.prompts.clone(),
         git: deps.merge_git.clone(),
+        setup: deps.setup.clone(),
+        detached: deps.detached.clone(),
+        comments: deps.comments.clone(),
+        actors: deps.actors.clone(),
+        boards: deps.boards.clone(),
+        runners: deps.runners.clone(),
         clock: deps.clock.clone(),
         ids: deps.ids.clone(),
         signal: deps.signal.clone(),
@@ -405,12 +411,16 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
     pass.set_step(PassPhase::Evaluate, evaluate.clone());
     pass.set_step(
         PassPhase::Teams,
-        Arc::new(TeamStep::new(
-            teams.clone(),
-            deps.runs.clone(),
-            starter.clone(),
-            log.clone(),
-        )),
+        Arc::new(
+            TeamStep::new(
+                teams.clone(),
+                deps.runs.clone(),
+                starter.clone(),
+                log.clone(),
+            )
+            .with_pauses(evaluate.clone())
+            .with_notifier(deps.notifier.clone()),
+        ),
     );
     pass.set_step(
         PassPhase::ResearchOrphans,

@@ -905,6 +905,11 @@ impl TicketService {
             drop(write);
             return self.get(&key.to_string()).await;
         }
+        // a member of a team is refused before any other check speaks
+        let now = self.clock.now();
+        let revised = before.revised(after.clone(), now);
+        let history = self.history(&before, &revised, actor, now, None);
+        crate::teams::member::refuse_member_write(&history)?;
         let mut index = checked.map_or_else(
             || WriteIndex::around(before.record(), &after),
             WriteIndex::known,
@@ -918,12 +923,9 @@ impl TicketService {
         )
         .await?;
         check_change(write.as_mut(), &before, &after, &mut index, options).await?;
-        let now = self.clock.now();
         if patch.clear_link {
             write.release_link(before.id(), now).await?;
         }
-        let revised = before.revised(after, now);
-        let history = self.history(&before, &revised, actor, now, None);
         let change = write.update(&revised, expected, &history).await?;
         write.commit().await?;
         self.signal.notify(&change);
@@ -949,6 +951,11 @@ impl TicketService {
             drop(write);
             return Ok(self.get(&key.to_string()).await?.view);
         }
+        // a member of a team is refused before any other check speaks
+        let now = self.clock.now();
+        let revised = before.revised(after.clone(), now);
+        let history = self.history(&before, &revised, actor, now, Some("moved"));
+        crate::teams::member::refuse_member_write(&history)?;
         let mut index = WriteIndex::around(before.record(), &after);
         guard_agent_write(
             write.as_mut(),
@@ -959,9 +966,6 @@ impl TicketService {
         )
         .await?;
         check_change(write.as_mut(), &before, &after, &mut index, options).await?;
-        let now = self.clock.now();
-        let revised = before.revised(after, now);
-        let history = self.history(&before, &revised, actor, now, Some("moved"));
         let change = write
             .update(&revised, before.record().version, &history)
             .await?;
@@ -1327,6 +1331,11 @@ impl TicketService {
         note: Option<&str>,
         options: WriteOptions,
     ) -> Result<TicketView, AppError> {
+        // a member of a team is refused before any other check speaks
+        let now = self.clock.now();
+        let revised = before.revised(after.clone(), now);
+        let history = self.history(before, &revised, actor, now, note);
+        crate::teams::member::refuse_member_write(&history)?;
         let mut index = WriteIndex::around(before.record(), &after);
         guard_agent_write(
             write.as_mut(),
@@ -1339,9 +1348,6 @@ impl TicketService {
         if before.status() != after.status {
             check_change(write.as_mut(), before, &after, &mut index, options).await?;
         }
-        let now = self.clock.now();
-        let revised = before.revised(after, now);
-        let history = self.history(before, &revised, actor, now, note);
         let change = write
             .update(&revised, before.record().version, &history)
             .await?;

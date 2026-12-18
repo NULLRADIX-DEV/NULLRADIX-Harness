@@ -9,6 +9,7 @@ use crate::AppError;
 pub enum DetachedPurpose {
     Research,
     Plan,
+    Build,
 }
 
 impl DetachedPurpose {
@@ -18,6 +19,7 @@ impl DetachedPurpose {
         match self {
             Self::Research => "research",
             Self::Plan => "plan",
+            Self::Build => "build",
         }
     }
 
@@ -27,6 +29,7 @@ impl DetachedPurpose {
         match self {
             Self::Research => "research worktree",
             Self::Plan => "plan worktree",
+            Self::Build => "build worktree",
         }
     }
 
@@ -36,6 +39,7 @@ impl DetachedPurpose {
         match self {
             Self::Research => "research-worktree-busy",
             Self::Plan => "plan-worktree-busy",
+            Self::Build => "build-worktree-busy",
         }
     }
 }
@@ -91,6 +95,10 @@ pub struct DetachedCreate {
     pub subject: String,
     /// The commit or branch the folder starts at.
     pub at: String,
+    /// A branch the folder is created on, reset to `at` when it exists.
+    pub branch: Option<String>,
+    /// The branch exists and is checked out as it is, without a reset to `at`.
+    pub existing: bool,
 }
 
 /// The runner's answer to a create.
@@ -101,8 +109,8 @@ pub enum DetachedCreated {
         /// Whether `core.longpaths` was just switched on in the repository.
         long_paths_enabled: bool,
     },
-    /// The folder exists and could not be removed; it stays untouched.
-    Busy { path: String },
+    /// The folder exists and could not be removed, for this reason; it stays untouched.
+    Busy { path: String, reason: String },
 }
 
 /// What the runner needs to remove one detached worktree.
@@ -130,14 +138,22 @@ pub trait DetachedWorktreePort: Send + Sync {
     async fn remove(&self, request: &DetachedRemove) -> Result<DetachedRemoved, AppError>;
     /// The folders git lists for the checkout, sitting at the expected place of `purpose`.
     async fn list(&self, root: &str, purpose: DetachedPurpose) -> Result<Vec<String>, AppError>;
+    /// Our own entries git still lists whose folder is gone; removing them frees their branches.
+    async fn list_missing(
+        &self,
+        _root: &str,
+        _purpose: DetachedPurpose,
+    ) -> Result<Vec<String>, AppError> {
+        Ok(Vec::new())
+    }
 }
 
 /// The refusal for a folder failing to become free.
 #[must_use]
-pub fn detached_busy(purpose: DetachedPurpose, path: &str) -> AppError {
+pub fn detached_busy(purpose: DetachedPurpose, path: &str, reason: &str) -> AppError {
     AppError::conflict(
         purpose.busy_code(),
-        format!("the folder {path} exists and is not a removable worktree - check it by hand"),
+        format!("the folder {path} cannot be used ({reason}) - check it by hand"),
     )
 }
 
@@ -204,6 +220,24 @@ mod tests {
         assert_eq!(root("/w/arches-worktrees/plan-ARC-7"), None);
         let path = detached_path("/w/arches", DetachedPurpose::Research, "ARC-Q7");
         assert_eq!(root(&path).map(|found| found.0), Some("/w/arches".into()));
+    }
+
+    #[test]
+    fn a_branch_subject_is_always_a_subject_of_our_own_folder() {
+        use nullradix_domain::branch_subject;
+        for branch in [
+            "team/ARC-1/1",
+            "team/ARC-1/1-2",
+            "team/a b/\u{e9}.x",
+            &"x".repeat(90),
+        ] {
+            let path = detached_path("/w/a", DetachedPurpose::Build, &branch_subject(branch));
+            assert_eq!(
+                detached_subject(DetachedPurpose::Build, &path),
+                Some(branch_subject(branch)),
+                "{branch}"
+            );
+        }
     }
 
     #[test]

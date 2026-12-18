@@ -803,6 +803,7 @@ struct Dispatching {
     scheduler: task::JoinHandle<()>,
     pass: Arc<DispatchPass>,
     starter: Arc<TicketStarter>,
+    teams: Arc<nullradix_app::teams::TeamService>,
 }
 
 impl Dispatching {
@@ -822,6 +823,7 @@ impl Dispatching {
             tracing::warn!("a dispatcher pass did not end in time");
         }
         self.starter.shutdown(SHUTDOWN_GRACE).await;
+        self.teams.shutdown(SHUTDOWN_GRACE).await;
     }
 }
 
@@ -912,6 +914,7 @@ fn start_dispatcher(
         scheduler,
         pass: dispatcher.pass,
         starter: dispatcher.starter,
+        teams: dispatcher.teams,
     };
     (
         dispatcher.service,

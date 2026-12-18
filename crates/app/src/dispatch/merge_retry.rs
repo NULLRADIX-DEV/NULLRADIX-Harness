@@ -88,6 +88,8 @@ impl MergeRetry {
         actor: &Actor,
         expected: Option<Version>,
     ) -> Result<MergeRetried, AppError> {
+        // the task below runs outside the request, so a member is refused first
+        crate::teams::member::refuse_member()?;
         let this = Arc::clone(self);
         let key = key.to_owned();
         let actor = actor.clone();
