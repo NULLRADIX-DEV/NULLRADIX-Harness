@@ -166,13 +166,22 @@ const ORCHESTRATE_PLACEHOLDERS: [PlaceholderInfo; 7] = [
     TEAM_MESSAGES,
 ];
 
-const MERGE_PARTS_PLACEHOLDERS: [PlaceholderInfo; 7] = [
+const MERGE_PARTS_PLACEHOLDERS: [PlaceholderInfo; 10] = [
     TICKET_ID,
     TITLE,
     BRANCH,
+    info(
+        "partBranch",
+        "Branch of the part that conflicts, such as team/ARC-9/2",
+    ),
     PART,
     PART_BRIEF,
+    MATERIAL,
     TOUCHES,
+    info(
+        "conflicts",
+        "The files that conflict, in a sentence; empty when none are named",
+    ),
     TEAM_MESSAGES,
 ];
 

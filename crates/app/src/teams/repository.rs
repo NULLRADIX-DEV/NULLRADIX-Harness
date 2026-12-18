@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use async_trait::async_trait;
 use nullradix_domain::{Id, Run, Team, Ticket, TicketKey, Timestamp};
 
-use super::records::{TeamMemberRecord, TeamPartRecord, TeamRecord};
-use super::writes::{NewTeam, Recorded, TeamInsertError};
+use super::records::{TeamMemberRecord, TeamPartRecord, TeamRecord, TeamRoundRecord};
+use super::writes::{MergedPart, NewTeam, PartMerged, Recorded, TeamInsertError};
 use crate::AppError;
 
 #[async_trait]
@@ -56,4 +56,12 @@ pub trait TeamRepository: Send + Sync {
         next: &TeamRecord,
         at: Timestamp,
     ) -> Result<Option<Recorded<TeamRecord>>, AppError>;
+    /// Writes a merged part with its resolver and message in one write; none when stale or gone.
+    async fn merge_part(&self, merged: &MergedPart<'_>) -> Result<Option<PartMerged>, AppError>;
+    /// Opens a round; whether it was new, so a repeated step changes nothing.
+    async fn insert_round(
+        &self,
+        round: &TeamRoundRecord,
+        at: Timestamp,
+    ) -> Result<Recorded<bool>, AppError>;
 }

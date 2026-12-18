@@ -551,13 +551,10 @@ impl TeamChannel {
         Ok(None)
     }
 
-    async fn status_with(
-        &self,
-        team: &TeamRecord,
-        body: &str,
-        data: Option<String>,
-    ) -> Result<TeamMessageRecord, AppError> {
-        let message = NewTeamMessage {
+    /// A status message of the system, to be written together with something else.
+    #[must_use]
+    pub fn status_message(&self, team: &TeamRecord, body: &str) -> NewTeamMessage {
+        NewTeamMessage {
             id: self.ids.next::<TeamMessage>(),
             ticket: team.ticket,
             team: Some(team.id),
@@ -569,8 +566,20 @@ impl TeamChannel {
             to_slot: None,
             kind: MessageKind::Status,
             body: body.to_owned(),
-            data,
+            data: None,
             at: self.clock.now(),
+        }
+    }
+
+    async fn status_with(
+        &self,
+        team: &TeamRecord,
+        body: &str,
+        data: Option<String>,
+    ) -> Result<TeamMessageRecord, AppError> {
+        let message = NewTeamMessage {
+            data,
+            ..self.status_message(team, body)
         };
         let limits = AppendLimits {
             run: None,

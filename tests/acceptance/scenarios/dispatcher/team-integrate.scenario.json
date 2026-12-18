@@ -1,0 +1,357 @@
+{
+  "title": "A team builds two parts and merges both into the ticket branch",
+  "env": {
+    "FAKE_CLAUDE_MODE": "team",
+    "FAKE_CLAUDE_TEAM_PARTS": "2"
+  },
+  "steps": [
+    {
+      "name": "project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects",
+        "body": {
+          "key": "ARC",
+          "name": "Arches"
+        }
+      },
+      "save": {
+        "project": "json.id"
+      }
+    },
+    {
+      "name": "board",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/projects/{{project}}/boards",
+        "body": {
+          "name": "Main"
+        }
+      },
+      "save": {
+        "board": "json.id"
+      }
+    },
+    {
+      "name": "init a repository",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git init",
+          "program": "git",
+          "args": ["init", "-q", "-b", "main", "arches"],
+          "cwd": "{{WORK}}",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "init": "json.id"
+      }
+    },
+    {
+      "name": "initialized",
+      "wait": {
+        "path": "/api/v1/runs/{{init}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "first commit",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git commit",
+          "program": "git",
+          "args": [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init"
+          ],
+          "cwd": "{{WORK}}/arches",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "commit": "json.id"
+      }
+    },
+    {
+      "name": "committed",
+      "wait": {
+        "path": "/api/v1/runs/{{commit}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "long paths on already, so every platform prints the same",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git config",
+          "program": "git",
+          "args": ["config", "core.longpaths", "true"],
+          "cwd": "{{WORK}}/arches",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "config": "json.id"
+      }
+    },
+    {
+      "name": "configured",
+      "wait": {
+        "path": "/api/v1/runs/{{config}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "bind the board",
+      "cli": {
+        "args": ["board", "repo", "{{board}}", "{{WORK}}/arches"]
+      }
+    },
+    {
+      "name": "a ready ticket asking for the default team",
+      "cli": {
+        "args": [
+          "ticket",
+          "create",
+          "Build the login",
+          "--board",
+          "{{board}}",
+          "--label",
+          "auto",
+          "--acceptance",
+          "Login works",
+          "--planned",
+          "--label",
+          "team:default"
+        ]
+      }
+    },
+    {
+      "name": "plan the first",
+      "cli": {
+        "args": ["plan", "write", "ARC-1", "--plan", "Build it", "--handbook", "cargo test"]
+      }
+    },
+    {
+      "name": "the dispatcher is off",
+      "cli": {
+        "args": ["dispatcher", "status"]
+      }
+    },
+    {
+      "name": "no estimates, so the tickets start at once",
+      "file": {
+        "path": "{{WORK}}/no-estimates.json",
+        "lines": [
+          {
+            "estimator": {
+              "enabled": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "save the estimator off",
+      "cli": {
+        "args": ["dispatcher", "config", "set", "--file", "{{WORK}}/no-estimates.json"]
+      }
+    },
+    {
+      "name": "a pass while off starts nothing",
+      "cli": {
+        "args": ["dispatcher", "run"]
+      }
+    },
+    {
+      "name": "switch on",
+      "cli": {
+        "args": ["dispatcher", "enable"]
+      }
+    },
+    {
+      "name": "a pass starts the ready ticket",
+      "cli": {
+        "args": ["dispatcher", "run"]
+      }
+    },
+    {
+      "name": "the orchestrator ran",
+      "wait": {
+        "path": "/api/v1/runs?ticketKey=ARC-0001&kind=orchestrate",
+        "field": "items.0.status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "a pass reads the split",
+      "cli": {
+        "args": ["dispatcher", "run"]
+      }
+    },
+    {
+      "name": "its split was taken and the team builds",
+      "wait": {
+        "path": "/api/v1/tickets/ARC-1/team",
+        "field": "state",
+        "equals": "building"
+      }
+    },
+    {
+      "name": "a second pass starts both builders",
+      "cli": {
+        "args": ["dispatcher", "run"]
+      }
+    },
+    {
+      "name": "the first builder reported",
+      "wait": {
+        "path": "/api/v1/runs?ticketKey=ARC-0001&kind=work",
+        "field": "items.0.status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "the second builder reported",
+      "wait": {
+        "path": "/api/v1/runs?ticketKey=ARC-0001&kind=work",
+        "field": "items.1.status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "a third pass settles the builders",
+      "cli": {
+        "args": ["dispatcher", "run"]
+      }
+    },
+    {
+      "name": "both parts are built",
+      "wait": {
+        "path": "/api/v1/tickets/ARC-1/team",
+        "field": "parts.1.state",
+        "equals": "built"
+      }
+    },
+    {
+      "name": "a pass merges the first part",
+      "cli": {
+        "args": ["dispatcher", "run"]
+      }
+    },
+    {
+      "name": "a pass merges the second part",
+      "cli": {
+        "args": ["dispatcher", "run"]
+      }
+    },
+    {
+      "name": "a pass moves the team on",
+      "cli": {
+        "args": ["dispatcher", "run"]
+      }
+    },
+    {
+      "name": "the team checks",
+      "wait": {
+        "path": "/api/v1/tickets/ARC-1/team",
+        "field": "state",
+        "equals": "checking"
+      }
+    },
+    {
+      "name": "the team and its parts",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/tickets/ARC-1/team"
+      }
+    },
+    {
+      "name": "the channel",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/tickets/ARC-1/team-messages"
+      }
+    },
+    {
+      "name": "the ticket history",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git log",
+          "program": "git",
+          "args": ["log", "--format=%s", "--first-parent", "ticket/ARC-0001-build-the-login"],
+          "cwd": "{{WORK}}/arches",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "history": "json.id"
+      }
+    },
+    {
+      "name": "the ticket history finished",
+      "wait": {
+        "path": "/api/v1/runs/{{history}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "the ticket history printed",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/runs/{{history}}/output"
+      }
+    },
+    {
+      "name": "the part branches",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/runs",
+        "body": {
+          "label": "git branch",
+          "program": "git",
+          "args": ["branch", "--list", "team/*"],
+          "cwd": "{{WORK}}/arches",
+          "timeoutSeconds": 30
+        }
+      },
+      "save": {
+        "branches": "json.id"
+      }
+    },
+    {
+      "name": "the part branches finished",
+      "wait": {
+        "path": "/api/v1/runs/{{branches}}",
+        "field": "status",
+        "equals": "succeeded"
+      }
+    },
+    {
+      "name": "the part branches printed",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/runs/{{branches}}/output"
+      }
+    }
+  ]
+}

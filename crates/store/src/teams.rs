@@ -3,8 +3,8 @@
 use std::str::FromStr;
 
 pub use nullradix_app::teams::{
-    MemberReport, MemberStarted, NewMember, NewTeam, Recorded, TeamInsertError, TeamMemberRecord,
-    TeamPartRecord, TeamRecord, TeamRoundRecord,
+    MemberReport, MemberStarted, MergedPart, NewMember, NewTeam, PartMerged, Recorded,
+    TeamInsertError, TeamMemberRecord, TeamPartRecord, TeamRecord, TeamRoundRecord,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
@@ -783,6 +783,43 @@ impl Store {
         }))
     }
 
+    /// Writes a merged part with its resolver and message in one write; none when stale.
+    pub async fn merge_part(
+        &self,
+        merged: &MergedPart<'_>,
+    ) -> Result<Option<PartMerged>, AppError> {
+        let part = merged.part;
+        let team = part.team.as_uuid();
+        let at = merged.at;
+        let mut tx = self.begin().await?;
+        if let Some(run) = merged.resolver {
+            let run = run.as_uuid();
+            let settled = at.as_millis();
+            sqlx::query!(
+                "UPDATE team_members SET settled_at = ? WHERE run_id = ? AND settled_at IS NULL",
+                settled,
+                run,
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(database)?;
+        }
+        let Some(written) = write_part_in(&mut tx, part).await? else {
+            return Ok(None);
+        };
+        let change = touch_team(&mut tx, team, at).await?;
+        let message = match merged.message {
+            Some(message) => crate::team_messages::append_status_in(&mut tx, message).await?,
+            None => None,
+        };
+        tx.commit().await.map_err(database)?;
+        Ok(Some(PartMerged {
+            part: written,
+            team: change,
+            message,
+        }))
+    }
+
     /// Inserts the run and its member row together; neither stays when one fails.
     pub async fn insert_member_run(
         &self,
@@ -1224,5 +1261,17 @@ impl nullradix_app::teams::TeamRepository for Store {
         at: Timestamp,
     ) -> Result<Option<Recorded<TeamRecord>>, AppError> {
         Store::give_parts(self, team, parts, next, at).await
+    }
+
+    async fn merge_part(&self, merged: &MergedPart<'_>) -> Result<Option<PartMerged>, AppError> {
+        Store::merge_part(self, merged).await
+    }
+
+    async fn insert_round(
+        &self,
+        round: &TeamRoundRecord,
+        at: Timestamp,
+    ) -> Result<Recorded<bool>, AppError> {
+        Store::insert_round(self, round, at).await
     }
 }

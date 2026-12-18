@@ -59,6 +59,57 @@ pub enum MergeFact {
     },
 }
 
+/// How one conflict resolver run of a part stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolverState {
+    Running,
+    /// It ended and the conflict is still there.
+    Failed,
+    /// It ended on a usage limit or a missing agent; no attempt is counted.
+    Paused,
+}
+
+/// One conflict resolver run and the part it works on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolverRun {
+    pub position: usize,
+    pub state: ResolverState,
+}
+
+/// The merge fact for the part next in line, from the resolver runs of the team.
+#[must_use]
+pub fn merge_fact(next: Option<usize>, runs: &[ResolverRun]) -> MergeFact {
+    // merges go into one folder, so any running resolver holds all of them
+    if runs.iter().any(|run| run.state == ResolverState::Running) {
+        return MergeFact::Running;
+    }
+    let Some(position) = next else {
+        return MergeFact::Idle;
+    };
+    let failed = runs
+        .iter()
+        .filter(|run| run.position == position && run.state == ResolverState::Failed)
+        .count();
+    match u32::try_from(failed) {
+        Ok(0) => MergeFact::Idle,
+        Ok(failed) => MergeFact::Conflict { position, failed },
+        Err(_) => MergeFact::Conflict {
+            position,
+            failed: u32::MAX,
+        },
+    }
+}
+
+/// The built part with the lowest position, which the next merge takes.
+#[must_use]
+pub fn next_merge_of(parts: &[StepPart<'_>]) -> Option<usize> {
+    parts
+        .iter()
+        .filter(|part| part.state == TeamPartState::Built)
+        .map(|part| part.position)
+        .min()
+}
+
 /// One part as the step sees it.
 #[derive(Debug, Clone, Copy)]
 pub struct StepPart<'a> {
@@ -210,12 +261,7 @@ fn is_pending(facts: &TeamFacts<'_>, part: &StepPart<'_>) -> bool {
 
 /// The built part with the lowest position; merges go one at a time into the ticket worktree.
 fn next_merge(facts: &TeamFacts<'_>) -> Option<usize> {
-    facts
-        .parts
-        .iter()
-        .filter(|part| part.state == TeamPartState::Built)
-        .map(|part| part.position)
-        .min()
+    next_merge_of(facts.parts)
 }
 
 /// The merge to do now: a clean merge, a conflict to resolve, or a block after failed resolutions.
@@ -710,6 +756,72 @@ mod tests {
         let mut restart = Fixture::new(TeamState::Reviewing);
         restart.reviews = settled(false, 1, 0);
         assert_eq!(held(restart), only_hold);
+    }
+
+    fn resolver(position: usize, state: ResolverState) -> ResolverRun {
+        ResolverRun { position, state }
+    }
+
+    #[test]
+    fn no_resolver_run_leaves_the_merge_idle() {
+        assert_eq!(merge_fact(Some(0), &[]), MergeFact::Idle);
+        assert_eq!(merge_fact(None, &[]), MergeFact::Idle);
+    }
+
+    #[test]
+    fn one_running_resolver_holds_every_merge_of_the_team() {
+        let runs = [
+            resolver(2, ResolverState::Failed),
+            resolver(1, ResolverState::Running),
+        ];
+        assert_eq!(merge_fact(Some(0), &runs), MergeFact::Running);
+        assert_eq!(merge_fact(None, &runs), MergeFact::Running);
+    }
+
+    #[test]
+    fn failed_resolvers_of_the_next_part_count_and_paused_ones_do_not() {
+        let runs = [
+            resolver(0, ResolverState::Failed),
+            resolver(1, ResolverState::Failed),
+            resolver(0, ResolverState::Paused),
+        ];
+        assert_eq!(
+            merge_fact(Some(0), &runs),
+            MergeFact::Conflict {
+                position: 0,
+                failed: 1
+            }
+        );
+        let twice = [runs[0], runs[0], runs[2]];
+        assert_eq!(
+            merge_fact(Some(0), &twice),
+            MergeFact::Conflict {
+                position: 0,
+                failed: CONFLICT_ATTEMPTS_MAX
+            }
+        );
+        // a part never tried has no conflict yet; paused runs alone leave it idle
+        assert_eq!(merge_fact(Some(2), &runs), MergeFact::Idle);
+        assert_eq!(merge_fact(Some(0), &[runs[2]]), MergeFact::Idle);
+    }
+
+    #[test]
+    fn the_next_merge_is_the_built_part_with_the_lowest_position() {
+        let touches: Vec<String> = Vec::new();
+        let part = |position, state| StepPart {
+            position,
+            state,
+            attempts: 1,
+            touches: &touches,
+        };
+        let parts = [
+            part(0, Merged),
+            part(2, Built),
+            part(1, Built),
+            part(3, Waiting),
+        ];
+        assert_eq!(next_merge_of(&parts), Some(1));
+        assert_eq!(next_merge_of(&parts[..1]), None);
     }
 
     #[test]

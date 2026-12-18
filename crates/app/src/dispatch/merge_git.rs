@@ -148,4 +148,6 @@ pub trait MergeGit: Send + Sync {
     async fn merge(&self, request: &MergeRequest) -> Result<MergeOutcome, AppError>;
     /// Deletes the branch when it is merged, still at `tip` and checked out nowhere.
     async fn delete_merged(&self, request: &DeleteBranch) -> Result<BranchDeletion, AppError>;
+    /// Undoes a merge an agent left under way in the folder; false when none was under way.
+    async fn abort_merge(&self, folder: &str) -> Result<bool, AppError>;
 }

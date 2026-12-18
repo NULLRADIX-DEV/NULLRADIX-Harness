@@ -1,0 +1,729 @@
+[
+  {
+    "name": "project",
+    "request": {
+      "body": {
+        "key": "ARC",
+        "name": "Arches"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "estimateConfirm": true,
+        "id": "<ID-1>",
+        "key": "ARC",
+        "name": "Arches",
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>",
+      "status": 201
+    }
+  },
+  {
+    "name": "board",
+    "request": {
+      "body": {
+        "name": "Main"
+      },
+      "method": "POST",
+      "path": "/api/v1/projects/<ID-1>/boards"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatchEnabled": true,
+        "id": "<ID-2>",
+        "name": "Main",
+        "openTickets": 0,
+        "ownerId": "<ID-3>",
+        "ownerName": "tester",
+        "projectId": "<ID-1>",
+        "projectKey": "ARC",
+        "repositoryId": null,
+        "repositoryName": null,
+        "updatedAt": "<TIME>",
+        "version": 1
+      },
+      "location": "/api/v1/projects/<ID-1>/boards/<ID-2>",
+      "status": 201
+    }
+  },
+  {
+    "name": "init a repository",
+    "request": {
+      "body": {
+        "args": [
+          "init",
+          "-q",
+          "-b",
+          "main",
+          "arches"
+        ],
+        "cwd": "<WORK>",
+        "label": "git init",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-4>",
+        "label": "git init",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-4>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "initialized",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-4>"
+  },
+  {
+    "name": "first commit",
+    "request": {
+      "body": {
+        "args": [
+          "-c",
+          "user.name=t",
+          "-c",
+          "user.email=t@example.com",
+          "commit",
+          "-q",
+          "--allow-empty",
+          "-m",
+          "init"
+        ],
+        "cwd": "<WORK>/arches",
+        "label": "git commit",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-5>",
+        "label": "git commit",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-5>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "committed",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-5>"
+  },
+  {
+    "name": "long paths on already, so every platform prints the same",
+    "request": {
+      "body": {
+        "args": [
+          "config",
+          "core.longpaths",
+          "true"
+        ],
+        "cwd": "<WORK>/arches",
+        "label": "git config",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-6>",
+        "label": "git config",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-6>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "configured",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-6>"
+  },
+  {
+    "cli": [
+      "board",
+      "repo",
+      "<ID-2>",
+      "<WORK>/arches"
+    ],
+    "exitCode": 0,
+    "name": "bind the board",
+    "stderr": "",
+    "stdout": "board <ID-2> works in arches at <WORK>/arches\n"
+  },
+  {
+    "cli": [
+      "ticket",
+      "create",
+      "Build the login",
+      "--board",
+      "<ID-2>",
+      "--label",
+      "auto",
+      "--acceptance",
+      "Login works",
+      "--planned",
+      "--label",
+      "team:default"
+    ],
+    "exitCode": 0,
+    "name": "a ready ticket asking for the default team",
+    "stderr": "",
+    "stdout": "ARC-0001 created: Build the login\n"
+  },
+  {
+    "cli": [
+      "plan",
+      "write",
+      "ARC-1",
+      "--plan",
+      "Build it",
+      "--handbook",
+      "cargo test"
+    ],
+    "exitCode": 0,
+    "name": "plan the first",
+    "stderr": "",
+    "stdout": "ARC-0001 planned (planned)\n"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "status"
+    ],
+    "exitCode": 0,
+    "name": "the dispatcher is off",
+    "stderr": "",
+    "stdout": "off: The dispatcher is off\n0 of 1 places in use, 0 planning\n  ARC-0001 Build the login: no estimate yet\n"
+  },
+  {
+    "file": "<WORK>/no-estimates.json",
+    "lines": 1,
+    "name": "no estimates, so the tickets start at once"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "config",
+      "set",
+      "--file",
+      "<WORK>/no-estimates.json"
+    ],
+    "exitCode": 0,
+    "name": "save the estimator off",
+    "stderr": "",
+    "stdout": "saved dispatcher configuration, version 2 (99addd3c3d25a566)\n"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "run"
+    ],
+    "exitCode": 0,
+    "name": "a pass while off starts nothing",
+    "stderr": "",
+    "stdout": "idle: The dispatcher is off\n"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "enable"
+    ],
+    "exitCode": 0,
+    "name": "switch on",
+    "stderr": "",
+    "stdout": "idle: Idle\n0 of 1 places in use, 0 planning\n  ARC-0001 Build the login: ready\n"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "run"
+    ],
+    "exitCode": 0,
+    "name": "a pass starts the ready ticket",
+    "stderr": "",
+    "stdout": "started: ARC-0001\n"
+  },
+  {
+    "field": "items.0.status",
+    "name": "the orchestrator ran",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs?ticketKey=ARC-0001&kind=orchestrate"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "run"
+    ],
+    "exitCode": 0,
+    "name": "a pass reads the split",
+    "stderr": "",
+    "stdout": "nothing to do\n"
+  },
+  {
+    "field": "state",
+    "name": "its split was taken and the team builds",
+    "reached": "building",
+    "wait": "/api/v1/tickets/ARC-1/team"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "run"
+    ],
+    "exitCode": 0,
+    "name": "a second pass starts both builders",
+    "stderr": "",
+    "stdout": "started: team builder <ID-7>, team builder <ID-8>\n"
+  },
+  {
+    "field": "items.0.status",
+    "name": "the first builder reported",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs?ticketKey=ARC-0001&kind=work"
+  },
+  {
+    "field": "items.1.status",
+    "name": "the second builder reported",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs?ticketKey=ARC-0001&kind=work"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "run"
+    ],
+    "exitCode": 0,
+    "name": "a third pass settles the builders",
+    "stderr": "",
+    "stdout": "nothing to do\n"
+  },
+  {
+    "field": "parts.1.state",
+    "name": "both parts are built",
+    "reached": "built",
+    "wait": "/api/v1/tickets/ARC-1/team"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "run"
+    ],
+    "exitCode": 0,
+    "name": "a pass merges the first part",
+    "stderr": "",
+    "stdout": "nothing to do\n"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "run"
+    ],
+    "exitCode": 0,
+    "name": "the second part conflicts and a merge run starts",
+    "stderr": "",
+    "stdout": "started: team merge run <ID-9>\n"
+  },
+  {
+    "field": "items.0.status",
+    "name": "the merge run resolved the conflict",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs?ticketKey=ARC-0001&kind=merge"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "run"
+    ],
+    "exitCode": 0,
+    "name": "a pass merges the resolved part",
+    "stderr": "",
+    "stdout": "nothing to do\n"
+  },
+  {
+    "cli": [
+      "dispatcher",
+      "run"
+    ],
+    "exitCode": 0,
+    "name": "a pass moves the team on",
+    "stderr": "",
+    "stdout": "nothing to do\n"
+  },
+  {
+    "field": "state",
+    "name": "the team checks",
+    "reached": "checking",
+    "wait": "/api/v1/tickets/ARC-1/team"
+  },
+  {
+    "name": "the team and its parts",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tickets/ARC-1/team"
+    },
+    "response": {
+      "json": {
+        "baseCommit": "<COMMIT>",
+        "createdAt": "<TIME>",
+        "id": "<ID-10>",
+        "maxRounds": 3,
+        "members": [
+          {
+            "reportedAt": "<TIME>",
+            "role": "orchestrator",
+            "round": 1,
+            "runId": "<ID-11>",
+            "settledAt": "<TIME>",
+            "slot": 0,
+            "step": "split"
+          },
+          {
+            "part": 0,
+            "reportedAt": "<TIME>",
+            "role": "builder",
+            "round": 1,
+            "runId": "<ID-7>",
+            "settledAt": "<TIME>",
+            "slot": 0,
+            "step": "build"
+          },
+          {
+            "part": 1,
+            "reportedAt": "<TIME>",
+            "role": "builder",
+            "round": 1,
+            "runId": "<ID-8>",
+            "settledAt": "<TIME>",
+            "slot": 1,
+            "step": "build"
+          },
+          {
+            "part": 1,
+            "role": "orchestrator",
+            "round": 1,
+            "runId": "<ID-9>",
+            "settledAt": "<TIME>",
+            "slot": 0,
+            "step": "merge"
+          }
+        ],
+        "origin": "dispatcher",
+        "parts": [
+          {
+            "attempts": 0,
+            "branch": "team/ARC-0001/1",
+            "brief": "Build the first half.",
+            "position": 0,
+            "round": 1,
+            "state": "merged",
+            "tip": "<COMMIT>",
+            "title": "The first half",
+            "touches": [
+              "src/a"
+            ]
+          },
+          {
+            "attempts": 0,
+            "branch": "team/ARC-0001/2",
+            "brief": "Build the second half.",
+            "position": 1,
+            "round": 1,
+            "state": "merged",
+            "tip": "<COMMIT>",
+            "title": "The second half",
+            "touches": [
+              "src/b"
+            ]
+          }
+        ],
+        "round": 1,
+        "rounds": [
+          {
+            "round": 1,
+            "tip": "<COMMIT>"
+          }
+        ],
+        "state": "checking",
+        "ticketKey": "ARC-0001",
+        "updatedAt": "<TIME>",
+        "version": 7
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the channel",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tickets/ARC-1/team-messages"
+    },
+    "response": {
+      "json": {
+        "items": [
+          {
+            "authorKind": "system",
+            "body": "Team default started on ARC-0001; the orchestrator splits the ticket.",
+            "createdAt": "<TIME>",
+            "id": "<ID-12>",
+            "kind": "status",
+            "seq": 1
+          },
+          {
+            "authorKind": "system",
+            "body": "The ticket is split into 2 part(s); building starts.",
+            "createdAt": "<TIME>",
+            "id": "<ID-13>",
+            "kind": "status",
+            "seq": 2
+          },
+          {
+            "authorKind": "system",
+            "body": "Part 1 starts on builder 1.",
+            "createdAt": "<TIME>",
+            "id": "<ID-14>",
+            "kind": "status",
+            "seq": 3
+          },
+          {
+            "authorKind": "system",
+            "body": "Part 2 starts on builder 2.",
+            "createdAt": "<TIME>",
+            "id": "<ID-15>",
+            "kind": "status",
+            "seq": 4
+          },
+          {
+            "authorKind": "system",
+            "body": "Part 1 is built: Built part 1.",
+            "createdAt": "<TIME>",
+            "id": "<ID-16>",
+            "kind": "status",
+            "seq": 5
+          },
+          {
+            "authorKind": "system",
+            "body": "Part 2 is built: Built part 2.",
+            "createdAt": "<TIME>",
+            "id": "<ID-17>",
+            "kind": "status",
+            "seq": 6
+          },
+          {
+            "authorKind": "system",
+            "body": "All parts are built; the rest is merged.",
+            "createdAt": "<TIME>",
+            "id": "<ID-18>",
+            "kind": "status",
+            "seq": 7
+          },
+          {
+            "authorKind": "system",
+            "body": "Part 1 is merged into ticket/ARC-0001-build-the-login.",
+            "createdAt": "<TIME>",
+            "id": "<ID-19>",
+            "kind": "status",
+            "seq": 8
+          },
+          {
+            "authorKind": "system",
+            "body": "Part 2 conflicts with the ticket in team-shared.txt; the orchestrator resolves it.",
+            "createdAt": "<TIME>",
+            "id": "<ID-20>",
+            "kind": "status",
+            "seq": 9
+          },
+          {
+            "authorKind": "system",
+            "body": "The conflict of part 2 is resolved; it is merged.",
+            "createdAt": "<TIME>",
+            "id": "<ID-21>",
+            "kind": "status",
+            "seq": 10
+          },
+          {
+            "authorKind": "system",
+            "body": "All 2 part(s) are merged; the checks come next.",
+            "createdAt": "<TIME>",
+            "id": "<ID-22>",
+            "kind": "status",
+            "seq": 11
+          }
+        ],
+        "more": false
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the ticket history",
+    "request": {
+      "body": {
+        "args": [
+          "log",
+          "--format=%s",
+          "--first-parent",
+          "ticket/ARC-0001-build-the-login"
+        ],
+        "cwd": "<WORK>/arches",
+        "label": "git log",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-23>",
+        "label": "git log",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-23>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "the ticket history finished",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-23>"
+  },
+  {
+    "name": "the ticket history printed",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/runs/<ID-23>/output"
+    },
+    "response": {
+      "json": {
+        "finished": true,
+        "lines": [
+          {
+            "seq": 1,
+            "stream": "stdout",
+            "text": "Merge branch 'team/ARC-0001/2' into ticket/ARC-0001-build-the-login"
+          },
+          {
+            "seq": 2,
+            "stream": "stdout",
+            "text": "Merge part 1 of ARC-0001 (team/ARC-0001/1)"
+          },
+          {
+            "seq": 3,
+            "stream": "stdout",
+            "text": "init"
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  {
+    "name": "the part branches",
+    "request": {
+      "body": {
+        "args": [
+          "branch",
+          "--list",
+          "team/*"
+        ],
+        "cwd": "<WORK>/arches",
+        "label": "git branch",
+        "program": "git",
+        "timeoutSeconds": 30
+      },
+      "method": "POST",
+      "path": "/api/v1/runs"
+    },
+    "response": {
+      "json": {
+        "createdAt": "<TIME>",
+        "dispatch": null,
+        "error": null,
+        "exitCode": null,
+        "finishedAt": null,
+        "id": "<ID-24>",
+        "label": "git branch",
+        "result": null,
+        "startedAt": "<TIME>",
+        "status": "running",
+        "version": 2
+      },
+      "location": "/api/v1/runs/<ID-24>",
+      "status": 201
+    }
+  },
+  {
+    "field": "status",
+    "name": "the part branches finished",
+    "reached": "succeeded",
+    "wait": "/api/v1/runs/<ID-24>"
+  },
+  {
+    "name": "the part branches printed",
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/runs/<ID-24>/output"
+    },
+    "response": {
+      "json": {
+        "finished": true,
+        "lines": []
+      },
+      "status": 200
+    }
+  }
+]

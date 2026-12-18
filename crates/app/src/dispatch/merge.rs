@@ -52,7 +52,7 @@ pub struct MergeParts {
 const MILLIS_PER_MINUTE: i64 = 60_000;
 
 /// Codes of a merge whose failure needs a person; any other failure is tried again.
-const BLOCKING_CODES: [&str; 4] = [
+pub(crate) const BLOCKING_CODES: [&str; 4] = [
     "merge-abort-failed",
     "merge-worktree-foreign",
     "merge-worktree-stale",

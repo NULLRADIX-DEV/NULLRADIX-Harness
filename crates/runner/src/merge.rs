@@ -1116,6 +1116,20 @@ impl MergeGit for LocalMergeGit {
         .await?;
         Ok(BranchDeletion::Deleted)
     }
+
+    async fn abort_merge(&self, folder: &str) -> Result<bool, AppError> {
+        self.refuse_networks(&[folder])?;
+        let cwd = Path::new(folder);
+        if !exists(cwd.to_path_buf()).await? {
+            return Ok(false);
+        }
+        // only a merge is undone; a rebase or cherry-pick is somebody's work
+        if running(cwd).await? != Some("a merge") {
+            return Ok(false);
+        }
+        abort(cwd, MergeStrategy::Merge).await?;
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
@@ -1511,6 +1525,28 @@ theirs
             "{outcome:?}"
         );
         assert!(root.join(".git/MERGE_HEAD").exists());
+    }
+
+    #[tokio::test]
+    async fn a_half_merge_of_an_agent_is_undone_and_a_clean_folder_is_left_alone() {
+        let (_dir, root) = repository();
+        let git = LocalMergeGit::new(None);
+        // nothing under way: nothing to undo, and nothing is touched
+        assert!(!git.abort_merge(&slashed(&root)).await.unwrap());
+        conflicting(&root);
+        let started = Command::new("git")
+            .args(["merge", "ticket/x"])
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(!started.status.success());
+        assert!(root.join(".git/MERGE_HEAD").exists());
+        assert!(git.abort_merge(&slashed(&root)).await.unwrap());
+        assert!(!root.join(".git/MERGE_HEAD").exists());
+        assert_eq!(git_sync(&root, &["status", "--porcelain"]), "");
+        // a folder that is gone is no error
+        let gone = slashed(&root.join("missing"));
+        assert!(!git.abort_merge(&gone).await.unwrap());
     }
 
     fn hook_that_fails(root: &Path) {

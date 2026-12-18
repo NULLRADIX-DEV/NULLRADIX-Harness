@@ -1,9 +1,11 @@
 //! What a write to the team tables takes and what it reports back.
 
-use nullradix_domain::{Id, MemberStep, Team, TeamOrigin, TeamRole, Ticket, Timestamp, Version};
+use nullradix_domain::{
+    Id, MemberStep, Run, Team, TeamOrigin, TeamRole, Ticket, Timestamp, Version,
+};
 use uuid::Uuid;
 
-use super::records::{TeamPartRecord, TeamRecord};
+use super::records::{NewTeamMessage, TeamPartRecord, TeamRecord, Written};
 use crate::{AppError, Change};
 
 /// A team that starts in round 1 with its split.
@@ -101,4 +103,24 @@ pub struct Seating {
     pub new_team: Option<NewTeam>,
     /// The part the run builds, as the write leaves it; written at the version it carries.
     pub part_state: Option<TeamPartRecord>,
+}
+
+/// A part that was merged into the ticket branch, with what is written beside it.
+#[derive(Debug, Clone)]
+pub struct MergedPart<'a> {
+    /// The part as the write leaves it: state merged, the merged tip; at its read version.
+    pub part: &'a TeamPartRecord,
+    /// The conflict resolver run that ended the merge, settled in the same write.
+    pub resolver: Option<Id<Run>>,
+    /// The status message of the merge; a full channel skips it and keeps the write.
+    pub message: Option<&'a NewTeamMessage>,
+    pub at: Timestamp,
+}
+
+/// What a merged part write left behind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartMerged {
+    pub part: TeamPartRecord,
+    pub team: Option<Change>,
+    pub message: Option<Written>,
 }

@@ -891,6 +891,15 @@ struct ScriptedGit {
     switched: std::sync::atomic::AtomicBool,
     /// The `team/` branches that exist, each with whether the ticket branch holds it.
     team_branches: Mutex<std::collections::BTreeMap<String, bool>>,
+    /// Where a `team/` branch stands; a missing one stands at `ptip-<branch>`.
+    team_tips: Mutex<HashMap<String, String>>,
+    /// The part tips the ticket branch holds; a merge of a part adds its tip.
+    contained: Mutex<HashSet<String>>,
+    /// The folders `abort_merge` was asked about, and whether it finds a merge to undo.
+    aborts: Mutex<Vec<String>>,
+    abort_finds: std::sync::atomic::AtomicBool,
+    /// Merges of parts so far; the ticket branch stands at `tip-after-<n>` after the n-th.
+    part_merges: std::sync::atomic::AtomicUsize,
 }
 
 #[async_trait]
@@ -915,9 +924,15 @@ impl MergeGit for ScriptedGit {
         self.probes.fetch_add(1, Ordering::SeqCst);
         if branch.starts_with("team/") {
             let found = self.team_branches.lock().unwrap().contains_key(branch);
-            return Ok(found.then(|| String::from("tip0001")));
+            let tip = self.team_tips.lock().unwrap().get(branch).cloned();
+            return Ok(found.then(|| tip.unwrap_or_else(|| format!("ptip-{branch}"))));
         }
-        Ok((!self.gone.load(Ordering::SeqCst)).then(|| String::from("tip0001")))
+        let merged = self.part_merges.load(Ordering::SeqCst);
+        let tip = match merged {
+            0 => String::from("tip0001"),
+            merged => format!("tip-after-{merged}"),
+        };
+        Ok((!self.gone.load(Ordering::SeqCst)).then_some(tip))
     }
 
     async fn integrated(
@@ -978,8 +993,12 @@ impl MergeGit for ScriptedGit {
         &self,
         _root: &str,
         _branch: &str,
-        _commit: &str,
+        commit: &str,
     ) -> Result<bool, AppError> {
+        // a part tip is in the ticket branch only when a merge or the test put it there
+        if commit.starts_with("ptip-") {
+            return Ok(self.contained.lock().unwrap().contains(commit));
+        }
         Ok(!self.switched.load(Ordering::SeqCst))
     }
 
@@ -997,25 +1016,47 @@ impl MergeGit for ScriptedGit {
             gate.notified().await;
         }
         let scripted = self.merges.lock().unwrap().pop_front();
-        Ok(scripted.unwrap_or_else(|| MergeOutcome::Merged {
+        let tip = if request.branch.starts_with("team/") {
+            let known = self.team_tips.lock().unwrap().get(&request.branch).cloned();
+            known.unwrap_or_else(|| format!("ptip-{}", request.branch))
+        } else {
+            String::from("tip0001")
+        };
+        let merged = scripted.unwrap_or_else(|| MergeOutcome::Merged {
             into: request
                 .target
                 .clone()
                 .unwrap_or_else(|| String::from("main")),
             commit: String::from("abc1234"),
-            tip: String::from("tip0001"),
+            tip,
             warning: None,
-        }))
+        });
+        if let MergeOutcome::Merged { tip, .. } = &merged
+            && request.branch.starts_with("team/")
+        {
+            self.contained.lock().unwrap().insert(tip.clone());
+            self.part_merges.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(merged)
+    }
+
+    async fn abort_merge(&self, folder: &str) -> Result<bool, AppError> {
+        self.aborts.lock().unwrap().push(folder.to_owned());
+        Ok(self.abort_finds.load(Ordering::SeqCst))
     }
 
     async fn delete_merged(&self, request: &DeleteBranch) -> Result<BranchDeletion, AppError> {
         self.deleted.lock().unwrap().push(request.clone());
-        Ok(self
+        let deletion = self
             .deletion
             .lock()
             .unwrap()
             .clone()
-            .unwrap_or(BranchDeletion::Deleted))
+            .unwrap_or(BranchDeletion::Deleted);
+        if deletion == BranchDeletion::Deleted {
+            self.team_branches.lock().unwrap().remove(&request.branch);
+        }
+        Ok(deletion)
     }
 }
 
@@ -14897,6 +14938,7 @@ async fn overlapping_parts_never_build_together() {
     assert_eq!(parts[1].state, TeamPartState::Waiting);
     assert_eq!(f.open_builders(&team).await.len(), 1);
     // a built part still holds its area until it is merged, so the second part keeps waiting
+    f.hold_merges(3);
     let run = f.open_builders(&team).await[0];
     f.team_channel()
         .report_builder(run, None, Some("done"), Some("built one"), None)
@@ -15214,6 +15256,18 @@ impl Fixture {
         let gate = Arc::new(Notify::new());
         *self.setup.release.lock().unwrap() = Some(gate.clone());
         gate
+    }
+
+    /// The next `count` merges wait for a clean ticket folder.
+    fn hold_merges(&self, count: usize) {
+        let mut merges = self.git.merges.lock().unwrap();
+        for _ in 0..count {
+            merges.push_back(MergeOutcome::Held {
+                kind: nullradix_domain::HoldKind::Staged,
+                place: String::from("the ticket folder"),
+                text: String::from("changes are staged"),
+            });
+        }
     }
 
     /// Records a branch the git double knows, with whether the ticket branch holds it.
@@ -16211,4 +16265,454 @@ async fn a_retry_on_the_second_branch_name_resumes_in_its_own_folder_after_a_que
         2,
         "{cwds:?}"
     );
+}
+
+impl Fixture {
+    /// The builders of the team report done and end; their branches exist for the git double.
+    async fn finish_builders(&self, team: &nullradix_app::teams::TeamRecord) {
+        for part in self.parts_of(team).await {
+            if let Some(branch) = &part.branch {
+                self.kept_branch(branch, false);
+            }
+        }
+        for run in self.open_builders(team).await {
+            self.team_channel()
+                .report_builder(run, None, Some("done"), Some("built"), None)
+                .await
+                .unwrap();
+            self.end_member(run, RunOutcome::Succeeded, None).await;
+        }
+    }
+
+    /// A team whose builders are done and settled by one pass, so its parts are built.
+    async fn team_built(
+        &self,
+        parts: &[nullradix_app::teams::PartInput],
+    ) -> (String, nullradix_app::teams::TeamRecord) {
+        let (key, team) = self.team_with_parts(parts).await;
+        self.finish_builders(&team).await;
+        self.passes(1).await;
+        let team = self.team_of(&key).await.unwrap();
+        (key, team)
+    }
+
+    /// The text of the channel of the ticket, one message per line.
+    async fn channel_text(&self, key: &str) -> String {
+        let page = self
+            .team_channel()
+            .messages(key, 0, Some(200))
+            .await
+            .unwrap();
+        let lines: Vec<String> = page.items.iter().map(|item| item.body.clone()).collect();
+        lines.join("\n")
+    }
+
+    /// The merge runs of the team and their runs, oldest first.
+    async fn resolvers_of(
+        &self,
+        team: &nullradix_app::teams::TeamRecord,
+    ) -> Vec<nullradix_app::teams::TeamMemberRecord> {
+        self.members_of(team)
+            .await
+            .into_iter()
+            .filter(|member| member.step == nullradix_domain::MemberStep::Merge)
+            .collect()
+    }
+
+    /// The merge requests the git double got for the branches of the parts.
+    fn part_merges(&self) -> Vec<MergeRequest> {
+        self.git
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request.branch.starts_with("team/"))
+            .cloned()
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn a_built_part_is_merged_once_into_the_ticket_branch_and_its_branch_and_folder_go() {
+    use nullradix_domain::{TeamPartState, TeamState};
+    let f = fixture().await;
+    let (key, team) = f.team_built(&one_part()).await;
+    let part = f.parts_of(&team).await.remove(0);
+    assert_eq!(part.state, TeamPartState::Built);
+    let branch = part.branch.clone().unwrap();
+    let tip = format!("ptip-{branch}");
+    f.passes(4).await;
+    let team = f.team_of(&key).await.unwrap();
+    let part = f.parts_of(&team).await.remove(0);
+    assert_eq!(
+        (part.state, part.tip.as_deref()),
+        (TeamPartState::Merged, Some(tip.as_str()))
+    );
+    // one merge into the ticket branch, whatever the number of passes
+    let ticket_branch = f.record(&key).await.branch.unwrap();
+    let merges = f.part_merges();
+    assert_eq!(merges.len(), 1, "{merges:?}");
+    assert_eq!(merges[0].branch, branch);
+    assert_eq!(merges[0].target.as_deref(), Some(ticket_branch.as_str()));
+    assert_eq!(merges[0].strategy, nullradix_domain::MergeStrategy::Merge);
+    // the branch goes at the tip that was merged, and the folder with it
+    let deleted = f.git.deleted.lock().unwrap().clone();
+    assert_eq!(deleted.len(), 1, "{deleted:?}");
+    assert_eq!(
+        (deleted[0].branch.as_str(), deleted[0].tip.as_str()),
+        (branch.as_str(), tip.as_str())
+    );
+    assert_eq!(deleted[0].into, ticket_branch);
+    let folder = format!(
+        "{ROOT}-worktrees/build-{}",
+        nullradix_domain::branch_subject(&branch)
+    );
+    assert!(f.detached.removed.lock().unwrap().contains(&folder));
+    // all parts merged: the team checks, with the tip of the ticket branch noted for the round
+    assert_eq!(team.state, TeamState::Checking);
+    let rounds = f.store.rounds(team.id).await.unwrap();
+    assert_eq!(rounds.len(), 1);
+    assert_eq!(
+        (rounds[0].round, rounds[0].tip.as_deref()),
+        (1, Some("tip-after-1"))
+    );
+    assert!(f.channel_text(&key).await.contains("is merged into"));
+}
+
+#[tokio::test]
+async fn a_tip_the_ticket_branch_holds_is_marked_merged_without_a_merge() {
+    use nullradix_domain::TeamPartState;
+    let f = fixture().await;
+    let (key, team) = f.team_built(&one_part()).await;
+    let part = f.parts_of(&team).await.remove(0);
+    // the daemon died between the merge and the write
+    f.git
+        .contained
+        .lock()
+        .unwrap()
+        .insert(part.tip.clone().unwrap());
+    f.passes(3).await;
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(f.parts_of(&team).await[0].state, TeamPartState::Merged);
+    assert!(f.part_merges().is_empty());
+    assert!(f.channel_text(&key).await.contains("is in "));
+    // later passes neither merge nor write it again
+    f.passes(2).await;
+    assert!(f.part_merges().is_empty());
+}
+
+#[tokio::test]
+async fn a_pass_that_lost_its_write_to_another_writer_marks_the_part_merged_once() {
+    use nullradix_domain::TeamPartState;
+    let f = fixture().await;
+    let (key, team) = f.team_built(&one_part()).await;
+    // the merge stops at the gate while another writer touches the part
+    let gate = Arc::new(Notify::new());
+    *f.git.hold_merge.lock().unwrap() = Some(gate.clone());
+    let pass = {
+        let pass = f.dispatcher.pass.clone();
+        tokio::spawn(async move { pass.run().await })
+    };
+    f.git.merge_entered.notified().await;
+    let part = f.parts_of(&team).await.remove(0);
+    nullradix_app::teams::TeamRepository::update_part(
+        f.store.as_ref(),
+        &part,
+        Timestamp::from_millis(START),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    gate.notify_one();
+    let report = pass.await.unwrap();
+    assert!(report.errors.is_empty(), "{report:?}");
+    // the stale write took nothing; the next pass finds the tip in the branch and writes it
+    assert_eq!(f.parts_of(&team).await[0].state, TeamPartState::Built);
+    f.passes(2).await;
+    assert_eq!(f.parts_of(&team).await[0].state, TeamPartState::Merged);
+    assert_eq!(f.part_merges().len(), 1);
+    let text = f.channel_text(&key).await;
+    assert_eq!(text.matches("already").count(), 1, "{text}");
+    assert!(!text.contains("is merged into"), "{text}");
+}
+
+#[tokio::test]
+async fn a_dirty_ticket_folder_holds_the_merge_without_counting_an_attempt() {
+    use nullradix_domain::{TeamPartState, TeamState};
+    let f = fixture().await;
+    let (key, team) = f.team_built(&one_part()).await;
+    let attempts = f.parts_of(&team).await[0].attempts;
+    f.hold_merges(3);
+    f.passes(3).await;
+    let team = f.team_of(&key).await.unwrap();
+    let part = f.parts_of(&team).await.remove(0);
+    assert_eq!(
+        (part.state, part.attempts),
+        (TeamPartState::Built, attempts)
+    );
+    assert_ne!(team.state, TeamState::Blocked);
+    assert!(f.resolvers_of(&team).await.is_empty());
+    // the folder is clean again: the merge goes through
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(f.parts_of(&team).await[0].state, TeamPartState::Merged);
+}
+
+#[tokio::test]
+async fn a_conflict_starts_one_merge_run_and_its_resolution_merges_the_part() {
+    use nullradix_domain::{MemberStep, RunKind, TeamPartState, TeamRole};
+    let f = fixture().await;
+    let (key, team) = f.team_built(&one_part()).await;
+    let part = f.parts_of(&team).await.remove(0);
+    f.git
+        .merges
+        .lock()
+        .unwrap()
+        .push_back(MergeOutcome::Conflict {
+            files: vec![String::from("src/lib.rs")],
+        });
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    let resolvers = f.resolvers_of(&team).await;
+    assert_eq!(resolvers.len(), 1, "one run per conflict");
+    let seat = &resolvers[0];
+    assert_eq!((seat.role, seat.part), (TeamRole::Orchestrator, Some(0)));
+    assert_eq!(seat.step, MemberStep::Merge);
+    let run = f.run_of(seat.run).await;
+    assert_eq!(
+        run.dispatch().map(|dispatch| dispatch.kind),
+        Some(RunKind::Merge)
+    );
+    // it works in the ticket folder with the files, the part and the branch in its instruction
+    let ticket = f.record(&key).await;
+    let spec = f.machine.specs.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(
+        spec.cwd.to_string_lossy().replace('\\', "/"),
+        ticket.worktree.clone().unwrap().replace('\\', "/")
+    );
+    let prompt = spec.stdin.clone().unwrap_or_default();
+    assert!(prompt.contains("src/lib.rs"), "{prompt}");
+    assert!(prompt.contains(part.branch.as_deref().unwrap()), "{prompt}");
+    assert!(prompt.contains("Build it."), "{prompt}");
+    // a running resolver holds every other merge: nothing is started twice
+    f.passes(2).await;
+    assert_eq!(f.resolvers_of(&team).await.len(), 1);
+    // the resolver commits the merge: the tip is in the branch, the part is merged
+    f.git
+        .contained
+        .lock()
+        .unwrap()
+        .insert(part.tip.clone().unwrap());
+    f.end_member(seat.run, RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    let part = f.parts_of(&team).await.remove(0);
+    assert_eq!(part.state, TeamPartState::Merged);
+    let seat = f.resolvers_of(&team).await.remove(0);
+    assert!(seat.settled_at.is_some());
+    assert_eq!(f.resolvers_of(&team).await.len(), 1);
+    assert!(f.channel_text(&key).await.contains("is resolved"));
+}
+
+#[tokio::test]
+async fn a_second_failed_resolution_blocks_the_team_and_undoes_the_half_merge() {
+    use nullradix_domain::{TeamPartState, TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, team) = f.team_built(&one_part()).await;
+    f.git.abort_finds.store(true, Ordering::SeqCst);
+    for _ in 0..2 {
+        f.git
+            .merges
+            .lock()
+            .unwrap()
+            .push_back(MergeOutcome::Conflict {
+                files: vec![String::from("src/lib.rs")],
+            });
+    }
+    f.passes(2).await;
+    let first = f.resolvers_of(&team).await;
+    assert_eq!(first.len(), 1);
+    // the first resolver ends with the conflict still there: one more is tried
+    f.end_member(first[0].run, RunOutcome::Succeeded, None)
+        .await;
+    f.passes(1).await;
+    let team = f.team_of(&key).await.unwrap();
+    let both = f.resolvers_of(&team).await;
+    assert_eq!(both.len(), 2);
+    assert_eq!(f.git.aborts.lock().unwrap().len(), 1);
+    f.end_member(both[1].run, RunOutcome::Succeeded, None).await;
+    f.passes(3).await;
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(team.state, TeamState::Blocked);
+    let hold = team.hold_reason.clone().unwrap_or_default();
+    assert!(
+        hold.contains("part 1") && hold.contains("conflict"),
+        "{hold}"
+    );
+    assert_eq!(f.record(&key).await.status, TicketStatus::Blocked);
+    assert_eq!(f.parts_of(&team).await[0].state, TeamPartState::Built);
+    // the folder was cleaned after each failed run and no third resolver started
+    assert_eq!(f.git.aborts.lock().unwrap().len(), 2);
+    assert_eq!(f.resolvers_of(&team).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_merge_run_that_vanished_counts_one_attempt() {
+    use nullradix_domain::TeamPartState;
+    let f = fixture().await;
+    let (key, team) = f.team_built(&one_part()).await;
+    for _ in 0..3 {
+        f.git
+            .merges
+            .lock()
+            .unwrap()
+            .push_back(MergeOutcome::Conflict { files: Vec::new() });
+    }
+    f.passes(2).await;
+    let seat = f.resolvers_of(&team).await.remove(0);
+    // the daemon was down and the runner lost the process
+    let row = f.run_of(seat.run).await;
+    let now = Timestamp::from_millis(f.clock.now().as_millis());
+    let lost = row.lost(now).unwrap();
+    nullradix_app::runs::RunRepository::update(f.store.as_ref(), &lost, row.version())
+        .await
+        .unwrap();
+    f.passes(1).await;
+    let team = f.team_of(&key).await.unwrap();
+    // one miss: a second resolver starts, and a further pass does not count it again
+    assert_eq!(f.resolvers_of(&team).await.len(), 2);
+    f.passes(2).await;
+    assert_eq!(f.resolvers_of(&team).await.len(), 2);
+    assert_eq!(f.parts_of(&team).await[0].state, TeamPartState::Built);
+}
+
+#[tokio::test]
+async fn a_moved_branch_and_a_dirty_folder_stay_and_are_named() {
+    use nullradix_domain::TeamPartState;
+    let f = fixture().await;
+    let (key, team) = f.team_built(&one_part()).await;
+    let part = f.parts_of(&team).await.remove(0);
+    let branch = part.branch.clone().unwrap();
+    let folder = format!(
+        "{ROOT}-worktrees/build-{}",
+        nullradix_domain::branch_subject(&branch)
+    );
+    f.detached.dirty.lock().unwrap().insert(folder.clone());
+    *f.git.deletion.lock().unwrap() = Some(BranchDeletion::Kept(String::from("it moved on")));
+    f.passes(3).await;
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(f.parts_of(&team).await[0].state, TeamPartState::Merged);
+    let text = f.channel_text(&key).await;
+    assert!(
+        text.contains(&folder) && text.contains("these stay"),
+        "{text}"
+    );
+    assert!(text.contains(&format!("{branch} (it moved on)")), "{text}");
+    // the folder was not forced out
+    assert!(!f.detached.removed.lock().unwrap().contains(&folder));
+}
+
+#[tokio::test]
+async fn failed_attempts_of_a_merged_part_go_when_merged_and_stay_when_not() {
+    let f = fixture().await;
+    let (key, team) = f.team_built(&one_part()).await;
+    let base = f.parts_of(&team).await[0].branch.clone().unwrap();
+    let (gone, kept) = (format!("{base}-2"), format!("{base}-3"));
+    f.kept_branch(&gone, true);
+    f.kept_branch(&kept, false);
+    f.passes(3).await;
+    let deleted: Vec<String> = f
+        .git
+        .deleted
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|request| request.branch.clone())
+        .collect();
+    assert!(
+        deleted.contains(&base) && deleted.contains(&gone),
+        "{deleted:?}"
+    );
+    assert!(!deleted.contains(&kept), "{deleted:?}");
+    let text = f.channel_text(&key).await;
+    assert!(
+        text.contains(&format!("{kept} (an earlier attempt, not merged)")),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn two_built_parts_merge_one_per_pass_in_position_order() {
+    use nullradix_domain::TeamPartState;
+    let f = fixture().await;
+    let (key, team) = f
+        .team_built(&[
+            part_input("one", &["src/a/"]),
+            part_input("two", &["src/b/"]),
+        ])
+        .await;
+    let parts = f.parts_of(&team).await;
+    assert!(parts.iter().all(|part| part.state == TeamPartState::Built));
+    // the pass that settled both only moved the team on
+    assert!(f.part_merges().is_empty());
+    f.passes(1).await;
+    let merged = f.part_merges();
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].branch, format!("team/{key}/1"));
+    f.passes(1).await;
+    let merged = f.part_merges();
+    let branches: Vec<_> = merged
+        .iter()
+        .map(|request| request.branch.clone())
+        .collect();
+    assert_eq!(branches, [format!("team/{key}/1"), format!("team/{key}/2")]);
+    f.passes(2).await;
+    assert_eq!(f.part_merges().len(), 2);
+    let team = f.team_of(&key).await.unwrap();
+    assert!(
+        f.parts_of(&team)
+            .await
+            .iter()
+            .all(|part| part.state == TeamPartState::Merged)
+    );
+}
+
+#[tokio::test]
+async fn a_waiting_overlapping_part_starts_only_after_the_merge_and_from_the_new_tip() {
+    use nullradix_domain::TeamPartState;
+    let f = fixture().await;
+    f.hold_merges(2);
+    let (key, team) = f
+        .team_built(&[
+            part_input("one", &["src/a/"]),
+            part_input("two", &["src/a/b/"]),
+        ])
+        .await;
+    let parts = f.parts_of(&team).await;
+    assert_eq!(
+        (parts[0].state, parts[1].state),
+        (TeamPartState::Built, TeamPartState::Waiting)
+    );
+    // the built part holds its area until it is merged: while the folder is busy nothing starts
+    f.passes(1).await;
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(f.parts_of(&team).await[0].state, TeamPartState::Built);
+    assert_eq!(f.builder_started_for(&team).await, 1);
+    f.passes(1).await;
+    let team = f.team_of(&key).await.unwrap();
+    let parts = f.parts_of(&team).await;
+    assert_eq!(parts[0].state, TeamPartState::Merged);
+    assert_eq!(parts[1].state, TeamPartState::Waiting);
+    // the next pass builds it from the ticket branch as the merge left it
+    f.passes(1).await;
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(f.parts_of(&team).await[1].state, TeamPartState::Building);
+    assert_eq!(f.builder_started_for(&team).await, 2);
+    let made = f.detached.created.lock().unwrap().clone();
+    let second = made
+        .iter()
+        .find(|made| made.branch.as_deref() == Some(format!("team/{key}/2").as_str()))
+        .unwrap();
+    assert_eq!(second.at, "tip-after-1");
+    assert_eq!(f.git.part_merges.load(Ordering::SeqCst), 1);
 }

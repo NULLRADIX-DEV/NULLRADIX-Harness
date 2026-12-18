@@ -186,6 +186,25 @@ async fn make_room(
     Ok(())
 }
 
+/// Appends a status message inside a write that goes on; a message that cannot go is skipped.
+pub(crate) async fn append_status_in(
+    connection: &mut SqliteConnection,
+    message: &NewTeamMessage,
+) -> Result<Option<Written>, AppError> {
+    // a savepoint, so a full channel takes back its own drops and leaves the write alone
+    let mut nested = sqlx::Connection::begin(&mut *connection)
+        .await
+        .map_err(database)?;
+    let written = insert(&mut nested, message).await?;
+    match make_room(&mut nested, message, CHANNEL_MAX).await {
+        Ok(()) => {}
+        Err(AppendError::Store(error)) => return Err(error),
+        Err(_) => return Ok(None),
+    }
+    nested.commit().await.map_err(database)?;
+    Ok(Some(written))
+}
+
 impl Store {
     /// Appends a message with the standard limits; system messages and tests go this way.
     pub async fn append_team_message(&self, message: &NewTeamMessage) -> Result<Written, AppError> {
