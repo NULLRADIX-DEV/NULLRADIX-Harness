@@ -17449,7 +17449,7 @@ async fn reviewers_get_a_diff_command_they_may_run_when_the_team_has_no_base_com
             assert!(!prompt.contains("merge-base"), "{prompt}");
             if unresolved {
                 assert!(
-                    prompt.contains(&format!("git log --first-parent -p {branch}")),
+                    prompt.contains(&format!("git log --first-parent -p -n 30 {branch}")),
                     "{prompt}"
                 );
             } else {

@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use nullradix_domain::{
     ChecksFact, Id, MemberStep, ReviewReport, ReviewVerdict, ReviewsFact, RoundVerdict, Run,
-    RunKind, RunTrigger, TeamAction, TeamMember, TeamRole, TeamState, TicketRecord, TicketStatus,
+    RunKind, RunTrigger, TargetBranch, TeamAction, TeamMember, TeamRole, TeamState, TicketRecord,
+    TicketStatus,
 };
 
 use super::records::{TeamMemberRecord, TeamRecord, TeamRoundRecord};
@@ -703,10 +704,11 @@ impl TeamStep {
             return Some(Found::Commit(commit.clone()));
         }
         let root = self.service.root_of(record).await.ok().flatten()?;
-        match self.service.parts.git.target_tip(&root, None).await {
+        let target = record.target_branch.as_ref().map(TargetBranch::as_str);
+        match self.service.parts.git.target_tip(&root, target).await {
             Ok(tip) => tip.map(|tip| Found::BaseTip(tip.tip)),
             Err(error) => {
-                tracing::warn!(error = %error.message(), "the base branch of a review was not read");
+                tracing::warn!(error = %error.message(), "a review base branch was not read");
                 None
             }
         }

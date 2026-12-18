@@ -205,7 +205,7 @@ impl DiffBase<'_> {
         match self {
             Self::Commit(commit) => format!("git diff {commit}..HEAD"),
             Self::BaseTip(commit) => format!("git diff {commit}...HEAD"),
-            Self::Unknown => format!("git log --first-parent -p {branch}"),
+            Self::Unknown => format!("git log --first-parent -p -n 30 {branch}"),
         }
     }
 }
@@ -1141,7 +1141,7 @@ mod tests {
         assert!(base.contains("git diff def456...HEAD"), "{base}");
         let unknown = rendered(DiffBase::Unknown);
         assert!(
-            unknown.contains("git log --first-parent -p ticket/ARC-1"),
+            unknown.contains("git log --first-parent -p -n 30 ticket/ARC-1"),
             "{unknown}"
         );
         for text in [known, base, unknown] {
