@@ -507,6 +507,19 @@ impl TeamChannel {
         self.status_with(team, body, None).await
     }
 
+    /// A status message unless the newest message of the channel says the same already.
+    pub async fn status_once(&self, team: &TeamRecord, body: &str) -> Result<(), AppError> {
+        let newest = self
+            .repository
+            .messages_before(team.ticket, i64::MAX, 1)
+            .await?;
+        if newest.last().is_some_and(|message| message.body == body) {
+            return Ok(());
+        }
+        self.status(team, body).await?;
+        Ok(())
+    }
+
     /// A status message that says a part failed, keeping the reason for the block of the team.
     pub async fn failure(
         &self,

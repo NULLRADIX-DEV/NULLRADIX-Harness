@@ -898,6 +898,8 @@ struct ScriptedGit {
     /// The folders `abort_merge` was asked about, and whether it finds a merge to undo.
     aborts: Mutex<Vec<String>>,
     abort_finds: std::sync::atomic::AtomicBool,
+    /// Makes `abort_merge` fail while set.
+    abort_fails: std::sync::atomic::AtomicBool,
     /// Merges of parts so far; the ticket branch stands at `tip-after-<n>` after the n-th.
     part_merges: std::sync::atomic::AtomicUsize,
 }
@@ -1042,6 +1044,9 @@ impl MergeGit for ScriptedGit {
 
     async fn abort_merge(&self, folder: &str) -> Result<bool, AppError> {
         self.aborts.lock().unwrap().push(folder.to_owned());
+        if self.abort_fails.load(Ordering::SeqCst) {
+            return Err(AppError::unavailable("abort-failed", "git is busy"));
+        }
         Ok(self.abort_finds.load(Ordering::SeqCst))
     }
 
@@ -16554,6 +16559,106 @@ async fn a_second_failed_resolution_blocks_the_team_and_undoes_the_half_merge() 
     // the folder was cleaned after each failed run and no third resolver started
     assert_eq!(f.git.aborts.lock().unwrap().len(), 2);
     assert_eq!(f.resolvers_of(&team).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_stop_leaves_a_running_resolver_to_end_then_undoes_its_merge_and_closes_its_run() {
+    let f = fixture().await;
+    let (key, _team) = f.team_built(&one_part()).await;
+    f.git
+        .merges
+        .lock()
+        .unwrap()
+        .push_back(MergeOutcome::Conflict {
+            files: vec![String::from("src/lib.rs")],
+        });
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    let seat = f.resolvers_of(&team).await.remove(0);
+    f.dispatcher.teams.stop(&team, "a test").await.unwrap();
+    // the run is cancelled but still running: nothing is undone under it
+    assert!(f.machine.cancelled.lock().unwrap().contains(&seat.run));
+    f.passes(2).await;
+    assert!(f.git.aborts.lock().unwrap().is_empty());
+    let team = f.team_of(&key).await.unwrap_or(team);
+    assert!(f.resolvers_of(&team).await[0].settled_at.is_none());
+    // the run has ended: the half merge goes, the member settles, the run gets its outcome
+    f.end_member(seat.run, RunOutcome::Cancelled, None).await;
+    f.passes(2).await;
+    let ticket = f.record(&key).await;
+    assert_eq!(
+        *f.git.aborts.lock().unwrap(),
+        vec![ticket.worktree.unwrap()]
+    );
+    assert!(f.resolvers_of(&team).await[0].settled_at.is_some());
+    assert!(f.run_of(seat.run).await.outcome().is_some());
+    f.passes(2).await;
+    assert_eq!(f.git.aborts.lock().unwrap().len(), 1, "asked once");
+}
+
+#[tokio::test]
+async fn the_resolver_of_a_stopped_team_does_not_hold_a_merge_job() {
+    let f = fixture().await;
+    let (key, _team) = f.team_built(&one_part()).await;
+    f.git
+        .merges
+        .lock()
+        .unwrap()
+        .push_back(MergeOutcome::Conflict { files: Vec::new() });
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    let seat = f.resolvers_of(&team).await.remove(0);
+    f.dispatcher.teams.stop(&team, "a test").await.unwrap();
+    f.end_member(seat.run, RunOutcome::Cancelled, None).await;
+    // no pass yet: the run has no outcome, and still no merge session is open for the ticket
+    assert!(f.run_of(seat.run).await.outcome().is_none());
+    let open = nullradix_app::dispatch::merge_jobs::merge_session_open(&f.runs, [key.clone()])
+        .await
+        .unwrap();
+    assert!(!open);
+}
+
+#[tokio::test]
+async fn a_failed_undo_settles_nothing_and_is_asked_again_before_an_attempt_counts() {
+    let f = fixture().await;
+    let (key, team) = f.team_built(&one_part()).await;
+    for _ in 0..2 {
+        f.git
+            .merges
+            .lock()
+            .unwrap()
+            .push_back(MergeOutcome::Conflict { files: Vec::new() });
+    }
+    f.passes(2).await;
+    let first = f.resolvers_of(&team).await.remove(0);
+    f.end_member(first.run, RunOutcome::Succeeded, None).await;
+    f.git.abort_fails.store(true, Ordering::SeqCst);
+    let report = f.dispatcher.pass.run().await;
+    assert!(!report.errors.is_empty(), "{report:?}");
+    assert_eq!(f.git.aborts.lock().unwrap().len(), 1);
+    let team = f.team_of(&key).await.unwrap();
+    assert!(f.resolvers_of(&team).await[0].settled_at.is_none());
+    assert_eq!(f.resolvers_of(&team).await.len(), 1, "no second resolver");
+    // git works again: the undo goes through and the miss settles
+    f.git.abort_fails.store(false, Ordering::SeqCst);
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    assert!(f.resolvers_of(&team).await[0].settled_at.is_some());
+    assert_eq!(f.git.aborts.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_held_merge_says_where_and_why_once() {
+    let f = fixture().await;
+    let (key, _team) = f.team_built(&one_part()).await;
+    f.hold_merges(4);
+    f.passes(4).await;
+    let text = f.channel_text(&key).await;
+    assert_eq!(text.matches("waits to merge").count(), 1, "{text}");
+    assert!(
+        text.contains("the ticket folder") && text.contains("changes are staged"),
+        "{text}"
+    );
 }
 
 #[tokio::test]

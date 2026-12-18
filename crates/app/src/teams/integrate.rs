@@ -136,6 +136,7 @@ impl TeamStep {
         team: &TeamRecord,
         position: usize,
         key: &str,
+        held: bool,
         context: &PassContext,
         report: &mut PassReport,
     ) -> Result<(), AppError> {
@@ -196,7 +197,8 @@ impl TeamStep {
                 Ok(())
             }
             MergeOutcome::Conflict { files } => {
-                if context.idle.is_some() {
+                // a held budget starts no run, and a merge alone is no start
+                if context.idle.is_some() || held {
                     return Ok(());
                 }
                 self.start_resolver(team, &part, &files, &ticket, key, context, report)
@@ -205,6 +207,10 @@ impl TeamStep {
             // the folder takes the merge once it is clean; no attempt is counted meanwhile
             MergeOutcome::Held { kind, place, text } => {
                 tracing::info!(part = %label, ?kind, %place, %text, "the merge of a part waits");
+                let body = format!("Part {label} waits to merge; {place}: {text}.");
+                if let Err(error) = services.channel.status_once(team, &body).await {
+                    tracing::warn!(team = %team.id, error = %error.message(), "cannot post hold");
+                }
                 Ok(())
             }
             MergeOutcome::Refused { reason } => {
@@ -261,7 +267,7 @@ impl TeamStep {
     async fn clear_part(&self, part: &TeamPartRecord, ticket: &Ticket<'_>, key: &str) -> Cleaned {
         let mut cleaned = Cleaned::default();
         if let Err(error) = self.clear_in(part, ticket, key, &mut cleaned).await {
-            tracing::warn!(error = %error.message(), "the folders of a merged part were not cleared");
+            tracing::warn!(error = %error.message(), "merged part folders not cleared");
             cleaned
                 .kept
                 .push(format!("cleanup stopped: {}", error.message()));
@@ -508,15 +514,15 @@ impl TeamStep {
     ) -> Result<bool, AppError> {
         let services = &self.service.parts;
         let teams = &services.teams;
-        let Some(team) = teams
-            .team(team.id)
-            .await?
-            .filter(|team| team.state.is_active())
-        else {
+        let Some(team) = teams.team(team.id).await? else {
             return Ok(false);
         };
         let detail = services.tickets.get(key).await?;
         let record = detail.view.ticket.record();
+        if !team.state.is_active() {
+            let cwd = record.worktree.as_deref();
+            return self.settle_stopped(member, run, cwd, context).await;
+        }
         let part = match member.part {
             Some(position) => teams
                 .parts(team.id, member.round)
@@ -564,15 +570,8 @@ impl TeamStep {
             }
             return Ok(written);
         }
-        // nothing stays half merged: the next merge starts from a clean folder
-        if let Some(cwd) = record.worktree.as_deref() {
-            match self.service.parts.git.abort_merge(cwd).await {
-                Ok(_) => {}
-                Err(error) => {
-                    tracing::warn!(error = %error.message(), "a half merge was not undone");
-                }
-            }
-        }
+        // a failed undo settles nothing, so the next pass asks again before an attempt counts
+        self.undo_half_merge(record.worktree.as_deref()).await?;
         let settled = teams.settle_member(member.run, context.now).await?;
         if let Some(change) = &settled.change {
             services.signal.notify(change);
@@ -600,6 +599,38 @@ impl TeamStep {
             }
         }
         Ok(true)
+    }
+
+    /// Settles the resolver of a stopped team once its run is over: undo, settle, close.
+    pub(super) async fn settle_stopped(
+        &self,
+        member: &TeamMemberRecord,
+        run: Option<Run>,
+        cwd: Option<&str>,
+        context: &PassContext,
+    ) -> Result<bool, AppError> {
+        self.undo_half_merge(cwd).await?;
+        let services = &self.service.parts;
+        let settled = services
+            .teams
+            .settle_member(member.run, context.now)
+            .await?;
+        if let Some(change) = &settled.change {
+            services.signal.notify(change);
+        }
+        if settled.value {
+            self.close_resolver(run.as_ref(), DispatchOutcome::Abort)
+                .await;
+        }
+        Ok(true)
+    }
+
+    /// Undoes a merge a resolver left half done in the ticket folder.
+    async fn undo_half_merge(&self, cwd: Option<&str>) -> Result<(), AppError> {
+        if let Some(cwd) = cwd {
+            self.service.parts.git.abort_merge(cwd).await?;
+        }
+        Ok(())
     }
 
     /// The tip of the part branch now, else the one the part recorded.
@@ -716,7 +747,7 @@ impl TeamStep {
         let detail = match self.service.parts.tickets.get(key).await {
             Ok(detail) => detail,
             Err(error) => {
-                tracing::warn!(error = %error.message(), "cannot read the ticket to clear the parts");
+                tracing::warn!(error = %error.message(), "ticket unread, parts not cleared");
                 return;
             }
         };

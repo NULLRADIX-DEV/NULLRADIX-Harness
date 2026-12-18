@@ -226,6 +226,8 @@ pub struct RunFilter {
     /// Ticket or question key, upper case.
     pub subject_key: Option<String>,
     pub kind: Option<RunKind>,
+    /// Leaves out the runs of team members; read with a ticket key only.
+    pub without_team: bool,
     /// Runs of this Claude session or with this run id.
     pub link: Option<RunLink>,
 }

@@ -249,6 +249,34 @@ impl TeamStep {
         Ok(())
     }
 
+    /// Settles a resolver of a stopped team once its run has ended; a live one is left to end.
+    async fn settle_stopped_merger(
+        &self,
+        member: &TeamMemberRecord,
+        context: &PassContext,
+    ) -> Result<(), AppError> {
+        let teams = &self.service.parts.teams;
+        let run = match self.runs.get(member.run).await {
+            Ok(run) => Some(run),
+            Err(error) if error.code() == "run-not-found" => None,
+            Err(error) => return Err(error),
+        };
+        if run.as_ref().is_some_and(|run| run.status().is_active()) {
+            return Ok(());
+        }
+        let Some(team) = teams.team(member.team).await? else {
+            return Ok(());
+        };
+        let Some(key) = teams.ticket_key(team.ticket).await? else {
+            return Ok(());
+        };
+        let detail = self.service.parts.tickets.get(&key.to_string()).await?;
+        let cwd = detail.view.ticket.record().worktree.clone();
+        self.settle_stopped(member, run, cwd.as_deref(), context)
+            .await?;
+        Ok(())
+    }
+
     /// Takes a team waiting for answers back to building once no question is open.
     async fn resume_waiting(
         &self,
@@ -377,7 +405,8 @@ impl TeamStep {
                     return self.advance(team, next, &key, context).await;
                 }
                 TeamAction::MergePart { position } | TeamAction::ResolveConflict { position } => {
-                    self.integrate(team, position, &key, context, report)
+                    let held = facts.budget == TeamBudgetCheck::Hold;
+                    self.integrate(team, position, &key, held, context, report)
                         .await?;
                 }
                 // the checks and the reviews are the work of later slices
@@ -486,12 +515,16 @@ impl TeamStep {
 impl PassStep for TeamStep {
     async fn run(&self, context: &PassContext, report: &mut PassReport) -> Result<(), AppError> {
         let teams = self.service.parts.teams.active_teams().await?;
-        if teams.is_empty() {
-            return Ok(());
-        }
         for team in teams {
             if let Err(error) = self.team(&team, context, report).await {
                 let message = format!("team {}: {}", team.id, error.message());
+                self.log.error(&message, None).await;
+                report.errors.push(message);
+            }
+        }
+        for member in self.service.parts.teams.open_mergers().await? {
+            if let Err(error) = self.settle_stopped_merger(&member, context).await {
+                let message = format!("resolver {}: {}", member.run, error.message());
                 self.log.error(&message, None).await;
                 report.errors.push(message);
             }

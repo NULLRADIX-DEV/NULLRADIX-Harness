@@ -551,7 +551,8 @@ fn split_input() -> Value {
     if env::var("FAKE_CLAUDE_TEAM_PARTS").is_ok_and(|parts| parts == "2") {
         return json!({ "parts": [
             { "title": "The first half", "brief": "Build the first half.", "touches": ["src/a/"] },
-            { "title": "The second half", "brief": "Build the second half.", "touches": ["src/b/"] },
+            { "title": "The second half", "brief": "Build the second half.",
+              "touches": ["src/b/"] },
         ] });
     }
     json!({ "parts": [{

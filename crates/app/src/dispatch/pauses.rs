@@ -217,6 +217,7 @@ impl DispatchPauses {
         let filter = RunFilter {
             subject_key: Some(key.to_owned()),
             kind: Some(RunKind::Work),
+            without_team: false,
             link: None,
         };
         let mut count = 0;

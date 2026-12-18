@@ -934,6 +934,25 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
+    /// The conflict resolvers of stopped teams that are not settled yet.
+    pub async fn open_mergers(&self) -> Result<Vec<TeamMemberRecord>, AppError> {
+        let rows = sqlx::query_as!(
+            MemberRow,
+            r#"SELECT m.run_id AS "run_id: Uuid", m.team_id AS "team_id: Uuid", m.role, m.slot,
+                      m.part, m.round, m.step, m.report, m.reported_at, m.settled_at
+               FROM team_members m JOIN teams t ON t.id = m.team_id
+               WHERE m.step = 'merge' AND m.settled_at IS NULL AND t.state = 'stopped'
+               ORDER BY m.rowid"#,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        Ok(rows
+            .into_iter()
+            .map(MemberRow::into_member)
+            .collect::<Result<_, _>>()?)
+    }
+
     /// The member row of a run, if it belongs to a team.
     pub async fn member(&self, run: Id<Run>) -> Result<Option<TeamMemberRecord>, AppError> {
         let run = run.as_uuid();
@@ -1225,6 +1244,10 @@ impl nullradix_app::teams::TeamRepository for Store {
 
     async fn members(&self, team: Id<Team>) -> Result<Vec<TeamMemberRecord>, AppError> {
         Store::members(self, team).await
+    }
+
+    async fn open_mergers(&self) -> Result<Vec<TeamMemberRecord>, AppError> {
+        Store::open_mergers(self).await
     }
 
     async fn member(&self, run: Id<Run>) -> Result<Option<TeamMemberRecord>, AppError> {

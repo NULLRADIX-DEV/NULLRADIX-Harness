@@ -472,6 +472,7 @@ impl DispatchRuns {
         let filter = RunFilter {
             subject_key,
             kind,
+            without_team: false,
             link,
         };
         self.runs.find(&filter, limit).await

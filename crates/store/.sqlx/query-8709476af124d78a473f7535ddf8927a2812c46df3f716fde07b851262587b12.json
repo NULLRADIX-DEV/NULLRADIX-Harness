@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT rowid AS \"rowid!\" FROM runs WHERE subject_key = ?1\n             AND (?2 IS NULL OR kind = ?2)\n             AND (?3 IS NULL OR claude_session_id = ?3 OR id = ?4)\n             AND (?5 = 0 OR id NOT IN (SELECT run_id FROM team_members))\n           ORDER BY created_at DESC, id DESC LIMIT ?6",
+  "describe": {
+    "columns": [
+      {
+        "name": "rowid!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "rowid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8709476af124d78a473f7535ddf8927a2812c46df3f716fde07b851262587b12"
+}

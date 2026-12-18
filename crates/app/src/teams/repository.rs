@@ -30,6 +30,8 @@ pub trait TeamRepository: Send + Sync {
     async fn active_ticket_keys(&self) -> Result<HashSet<String>, AppError>;
     async fn parts(&self, team: Id<Team>, round: u32) -> Result<Vec<TeamPartRecord>, AppError>;
     async fn members(&self, team: Id<Team>) -> Result<Vec<TeamMemberRecord>, AppError>;
+    /// The conflict resolvers of stopped teams that are not settled yet.
+    async fn open_mergers(&self) -> Result<Vec<TeamMemberRecord>, AppError>;
     /// The member row of a run, if it belongs to a team.
     async fn member(&self, run: Id<Run>) -> Result<Option<TeamMemberRecord>, AppError>;
     /// Settles a member run; whether it was not settled before.
