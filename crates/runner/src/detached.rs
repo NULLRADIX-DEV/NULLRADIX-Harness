@@ -54,7 +54,16 @@ async fn own_place(root: &str, purpose: DetachedPurpose, path: &str) -> Result<b
 
 /// What a builder folder holds that no commit has, with its branch; none when it is clean.
 async fn unsaved_work(folder: &Path) -> Result<Option<String>, AppError> {
-    let status = attempt(folder, &["status", "--porcelain"]).await?;
+    let status = attempt(
+        folder,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+        ],
+    )
+    .await?;
     // a folder git cannot read is kept as well: nothing is known of what is in it
     let dirty = status.as_ref().is_none_or(|text| !text.is_empty());
     if !dirty {
@@ -143,14 +152,19 @@ impl DetachedWorktreePort for LocalDetached {
                 path: path.clone(),
             })
             .await?;
-            if matches!(cleared, DetachedRemoved::Kept(_)) || exists(PathBuf::from(&path)).await? {
-                return Ok(DetachedCreated::Busy { path });
+            if let DetachedRemoved::Kept(reason) = cleared {
+                return Ok(DetachedCreated::Busy { path, reason });
+            }
+            if exists(PathBuf::from(&path)).await? {
+                let reason = String::from("the folder is still there after its removal");
+                return Ok(DetachedCreated::Busy { path, reason });
             }
         }
         let root = Path::new(&request.root);
         // a folder deleted by hand leaves our own entry, which would hold its branch
         if !drop_entry(root, &path).await? {
-            return Ok(DetachedCreated::Busy { path });
+            let reason = String::from("git keeps the entry of the folder that is gone");
+            return Ok(DetachedCreated::Busy { path, reason });
         }
         if let Some(branch) = request.branch.as_deref()
             && let Some(entry) = stale_holder(root, branch, &path).await?
@@ -275,7 +289,7 @@ mod tests {
     fn created_path(created: DetachedCreated) -> String {
         match created {
             DetachedCreated::Created { path, .. } => path,
-            DetachedCreated::Busy { path } => panic!("busy: {path}"),
+            DetachedCreated::Busy { path, .. } => panic!("busy: {path}"),
         }
     }
 
@@ -369,10 +383,10 @@ mod tests {
             .create(&create(&root, "ARC-Q0002", "HEAD"))
             .await
             .unwrap();
-        assert!(
-            matches!(created, DetachedCreated::Busy { .. }),
-            "{created:?}"
-        );
+        let DetachedCreated::Busy { reason, .. } = created else {
+            panic!("not busy: {created:?}");
+        };
+        assert_ne!(reason, "");
         assert!(place.join("mine.txt").exists());
     }
 

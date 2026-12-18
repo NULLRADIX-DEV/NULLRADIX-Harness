@@ -16,7 +16,7 @@ mod template;
 
 pub use choice::{TeamChoice, choose_team, team_label_keywords, template_not_ready};
 pub use message::{MessageAuthor, MessageKind, Team, TeamMessage};
-pub use names::{part_branch, part_label, part_launch_key, part_subject};
+pub use names::{branch_subject, part_branch, part_label, part_launch_key};
 pub use problem::FieldProblem;
 pub use review::{
     FINDING_PATH_MAX, FINDING_TEXT_MAX, FINDINGS_MAX, FindingFields, FindingSeverity, ReviewError,

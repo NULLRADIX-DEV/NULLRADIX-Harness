@@ -15,10 +15,13 @@ pub fn part_branch(key: &str, label: &str) -> String {
     format!("team/{key}/{label}")
 }
 
-/// The subject of the builder folder `build-<subject>`: `<KEY>-<label>`.
+/// The subject of the builder folder `build-<subject>`: the branch after `team/`, `/` as `-`.
 #[must_use]
-pub fn part_subject(key: &str, label: &str) -> String {
-    format!("{key}-{label}")
+pub fn branch_subject(branch: &str) -> String {
+    branch
+        .strip_prefix("team/")
+        .unwrap_or(branch)
+        .replace('/', "-")
 }
 
 /// The key a builder launch is held under while it sets up: `<KEY>#<label>`.
@@ -42,7 +45,8 @@ mod tests {
     #[test]
     fn branch_folder_subject_and_launch_key_share_the_label() {
         assert_eq!(part_branch("ARC-0001", "2"), "team/ARC-0001/2");
-        assert_eq!(part_subject("ARC-0001", "2-r2"), "ARC-0001-2-r2");
+        assert_eq!(branch_subject("team/ARC-0001/2-r2"), "ARC-0001-2-r2");
+        assert_eq!(branch_subject("team/ARC-0001/1-3"), "ARC-0001-1-3");
         assert_eq!(part_launch_key("ARC-0001", "2"), "ARC-0001#2");
     }
 }

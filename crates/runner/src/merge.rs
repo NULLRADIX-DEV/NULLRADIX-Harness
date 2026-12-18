@@ -9,7 +9,7 @@ use nullradix_app::dispatch::merge_git::{
     SessionCheck, SessionVerdict, TargetTip,
 };
 use nullradix_app::review::check_branch;
-use nullradix_app::worktrees::git_failed;
+use nullradix_app::worktrees::{git_failed, merge_worktree_foreign, merge_worktree_stale};
 use nullradix_domain::{HoldKind, MergeStrategy, NetworkShares, SQUASH_LIST_MAX, hold_files};
 use tokio::io::AsyncReadExt;
 
@@ -221,23 +221,11 @@ async fn open_merge_worktree(
             crate::plugin::enable(Path::new(path), plugin).await;
             return Ok(place(true));
         }
-        return Err(AppError::invalid(
-            "merge-worktree-foreign",
-            format!(
-                "the folder {path} exists already and is no worktree of branch {target}; check \
-                 it and clean it up by hand"
-            ),
-        ));
+        return Err(merge_worktree_foreign(path, target));
     }
     // a folder deleted by hand leaves its own entry, which is the only one dropped
     if !drop_entry(root, path).await? {
-        return Err(AppError::invalid(
-            "merge-worktree-foreign",
-            format!(
-                "git keeps the entry of the missing folder {path}; free it with \
-                 `git worktree remove`"
-            ),
-        ));
+        return Err(merge_worktree_stale(path));
     }
     if let Some(entry) = stale_holder(root, target, path).await? {
         return Err(held_by_stale(target, &entry));

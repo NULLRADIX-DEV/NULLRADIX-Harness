@@ -531,6 +531,9 @@ impl RunFilesPort for Machine {
     }
 }
 
+/// Why a folder with unsaved work is kept.
+const DIRTY_REASON: &str = "uncommitted or untracked changes are kept (branch team/ARC-1/1)";
+
 /// Detached worktrees the test sees: created folders exist until removed.
 #[derive(Default)]
 struct Detached {
@@ -554,7 +557,12 @@ impl DetachedWorktreePort for Detached {
         }
         let path = detached_path(&request.root, request.purpose, &request.subject);
         if self.busy.load(Ordering::SeqCst) {
-            return Ok(DetachedCreated::Busy { path });
+            let reason = String::from("a file is locked");
+            return Ok(DetachedCreated::Busy { path, reason });
+        }
+        if self.dirty.lock().unwrap().contains(&path) {
+            let reason = String::from(DIRTY_REASON);
+            return Ok(DetachedCreated::Busy { path, reason });
         }
         self.created.lock().unwrap().push(request.clone());
         self.folders.lock().unwrap().insert(path.clone());
@@ -569,9 +577,7 @@ impl DetachedWorktreePort for Detached {
             return Ok(DetachedRemoved::Kept(String::from("a file is locked")));
         }
         if self.dirty.lock().unwrap().contains(&request.path) {
-            return Ok(DetachedRemoved::Kept(String::from(
-                "uncommitted or untracked changes are kept (branch team/ARC-1/1)",
-            )));
+            return Ok(DetachedRemoved::Kept(String::from(DIRTY_REASON)));
         }
         self.folders.lock().unwrap().remove(&request.path);
         self.missing.lock().unwrap().remove(&request.path);
@@ -16041,10 +16047,10 @@ async fn a_builder_folder_with_unsaved_work_survives_a_stop_and_is_named() {
 }
 
 #[tokio::test]
-async fn a_question_leaves_a_blocked_team_blocked_and_a_splitting_one_splitting() {
-    use nullradix_domain::TeamState;
+async fn a_question_leaves_a_blocked_team_blocked_and_its_part_waiting() {
+    use nullradix_domain::{TeamPartState, TeamState};
     let f = fixture().await;
-    // blocked: the second part keeps building, asks, and ends
+    // the second part keeps building while the team is blocked by the other one
     let (key, team) = f
         .team_with_parts(&[
             part_input("one", &["src/a/"]),
@@ -16063,19 +16069,70 @@ async fn a_question_leaves_a_blocked_team_blocked_and_a_splitting_one_splitting(
         .collect();
     f.end_member(again[0], RunOutcome::Succeeded, None).await;
     f.passes(2).await;
-    assert_eq!(f.team_of(&key).await.unwrap().state, TeamState::Blocked);
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(team.state, TeamState::Blocked);
+    let before = f.parts_of(&team).await;
+    assert_eq!(before[1].state, TeamPartState::Building);
     f.ask_as_agent(&key).await;
     f.end_member(builders[1], RunOutcome::Succeeded, None).await;
     f.passes(3).await;
-    assert_eq!(f.team_of(&key).await.unwrap().state, TeamState::Blocked);
-    // splitting: an orchestrator that asks leaves the split unfinished
-    let g = fixture().await;
-    let (gkey, gteam) = g.team_started(&["auto", "team:default"]).await;
-    assert_eq!(gteam.state, TeamState::Splitting);
-    g.ask_as_agent(&gkey).await;
-    let orchestrator = g.orchestrator_of(&gteam).await;
-    g.end_member(orchestrator, RunOutcome::Succeeded, None)
-        .await;
-    g.passes(2).await;
-    assert_eq!(g.team_of(&gkey).await.unwrap().state, TeamState::Splitting);
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(team.state, TeamState::Blocked);
+    let part = f.parts_of(&team).await.remove(1);
+    assert_eq!((part.state, part.attempts), (TeamPartState::Waiting, 0));
+}
+
+#[tokio::test]
+async fn a_retry_after_a_failed_attempt_with_unsaved_work_builds_in_a_new_folder() {
+    use nullradix_domain::TeamPartState;
+    let f = fixture().await;
+    let (key, team) = f.team_with_parts(&one_part()).await;
+    let first = f.open_builders(&team).await[0];
+    let old = f.detached.created.lock().unwrap()[0].clone();
+    let old_path = detached_path(&old.root, old.purpose, &old.subject);
+    f.detached.dirty.lock().unwrap().insert(old_path.clone());
+    f.end_member(first, RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    let part = f.parts_of(&team).await.remove(0);
+    assert_eq!((part.state, part.attempts), (TeamPartState::Building, 1));
+    let created = f.detached.created.lock().unwrap().clone();
+    assert_eq!(created.len(), 2);
+    assert_ne!(created[1].subject, old.subject, "{created:?}");
+    assert!(f.detached.folders.lock().unwrap().contains(&old_path));
+    assert_eq!(f.open_builders(&team).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_new_team_starts_its_part_although_a_stopped_one_kept_a_dirty_folder() {
+    use nullradix_domain::TeamPartState;
+    let f = fixture().await;
+    let (key, team) = f.team_with_parts(&one_part()).await;
+    let old = f.detached.created.lock().unwrap()[0].clone();
+    let old_path = detached_path(&old.root, old.purpose, &old.subject);
+    f.detached.dirty.lock().unwrap().insert(old_path.clone());
+    f.dispatcher.teams.stop(&team, "a test").await.unwrap();
+    assert!(f.detached.folders.lock().unwrap().contains(&old_path));
+    for run in f.active_runs().await {
+        f.end_member(run.id(), RunOutcome::Cancelled, None).await;
+    }
+    f.tickets
+        .release(&key, Some("planned"), &f.person, None, FORCE)
+        .await
+        .unwrap();
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [key.clone()], "{report:?}");
+    let second = f.team_of(&key).await.unwrap();
+    let run = f.orchestrator_of(&second).await;
+    f.team_channel()
+        .report_split(run, None, &one_part())
+        .await
+        .unwrap();
+    f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    f.passes(2).await;
+    let part = f.parts_of(&second).await.remove(0);
+    assert_eq!((part.state, part.attempts), (TeamPartState::Building, 0));
+    let created = f.detached.created.lock().unwrap().clone();
+    assert_ne!(created.last().unwrap().subject, old.subject, "{created:?}");
+    assert!(f.detached.folders.lock().unwrap().contains(&old_path));
 }

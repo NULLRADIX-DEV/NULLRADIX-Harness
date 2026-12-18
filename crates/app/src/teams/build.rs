@@ -9,8 +9,8 @@ use tokio_util::sync::CancellationToken;
 
 use nullradix_domain::{
     DispatcherConfig, Id, MemberStep, Run, RunKind, RunTrigger, SchedulePart, Team, TeamPartState,
-    TeamRole, TeamState, TicketRecord, TicketStatus, part_branch, part_label, part_launch_key,
-    part_subject, parts_to_start,
+    TeamRole, TeamState, TicketRecord, TicketStatus, branch_subject, part_branch, part_label,
+    part_launch_key, parts_to_start,
 };
 
 use super::records::{TeamMemberRecord, TeamPartRecord, TeamRecord};
@@ -78,8 +78,8 @@ enum Placed {
         kept: bool,
         branch: String,
     },
-    /// A folder is in the way that cannot be replaced.
-    Busy(String),
+    /// A folder is in the way that cannot be replaced, and why.
+    Busy(String, String),
 }
 
 /// How long a stop waits for the setups it cancelled to end.
@@ -310,7 +310,7 @@ impl TeamService {
     ) -> Result<Option<(String, bool, String)>, AppError> {
         let reason = match placed {
             Ok(Placed::Ready { path, kept, branch }) => return Ok(Some((path, kept, branch))),
-            Ok(Placed::Busy(path)) => format!("the folder {path} is in the way"),
+            Ok(Placed::Busy(path, why)) => format!("the folder {path} is in the way: {why}"),
             Err(error) => error.message().to_owned(),
         };
         self.fail_attempt(team, position, label, &reason).await?;
@@ -326,12 +326,22 @@ impl TeamService {
         label: &str,
     ) -> Result<String, AppError> {
         let base = part_branch(key, label);
+        // a folder of an earlier attempt that stays, dirty or not, is never given to a new one
+        let folders = self
+            .parts
+            .detached
+            .list(root, DetachedPurpose::Build)
+            .await?;
         for k in 1..=BRANCH_TRIES {
             let name = if k == 1 {
                 base.clone()
             } else {
                 format!("{base}-{k}")
             };
+            let folder = detached_path(root, DetachedPurpose::Build, &branch_subject(&name));
+            if folders.contains(&folder) {
+                continue;
+            }
             if self.parts.git.branch_tip(root, &name).await?.is_none()
                 || self
                     .parts
@@ -357,10 +367,10 @@ impl TeamService {
         label: &str,
         known: Option<&str>,
     ) -> Result<Placed, AppError> {
-        let subject = part_subject(key, label);
-        let folder = detached_path(root, DetachedPurpose::Build, &subject);
         let git = &self.parts.git;
         if let Some(branch) = known {
+            let subject = branch_subject(branch);
+            let folder = detached_path(root, DetachedPurpose::Build, &subject);
             let listed = self
                 .parts
                 .detached
@@ -384,7 +394,7 @@ impl TeamService {
                         kept: false,
                         branch: branch.to_owned(),
                     },
-                    DetachedCreated::Busy { path } => Placed::Busy(path),
+                    DetachedCreated::Busy { path, reason } => Placed::Busy(path, reason),
                 });
             }
         }
@@ -395,6 +405,7 @@ impl TeamService {
             ));
         };
         let branch = self.free_branch(root, ticket_branch, key, label).await?;
+        let subject = branch_subject(&branch);
         let created = self
             .create_folder(root, &subject, tip, &branch, false)
             .await?;
@@ -404,7 +415,7 @@ impl TeamService {
                 kept: false,
                 branch,
             },
-            DetachedCreated::Busy { path } => Placed::Busy(path),
+            DetachedCreated::Busy { path, reason } => Placed::Busy(path, reason),
         })
     }
 

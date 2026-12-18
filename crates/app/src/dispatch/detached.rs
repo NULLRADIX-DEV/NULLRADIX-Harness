@@ -109,8 +109,8 @@ pub enum DetachedCreated {
         /// Whether `core.longpaths` was just switched on in the repository.
         long_paths_enabled: bool,
     },
-    /// The folder exists and could not be removed; it stays untouched.
-    Busy { path: String },
+    /// The folder exists and could not be removed, for this reason; it stays untouched.
+    Busy { path: String, reason: String },
 }
 
 /// What the runner needs to remove one detached worktree.

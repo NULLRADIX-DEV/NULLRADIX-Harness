@@ -373,7 +373,7 @@ impl ResearchRuns {
             .await?;
         let path = match created {
             DetachedCreated::Created { path, .. } => path,
-            DetachedCreated::Busy { path } => {
+            DetachedCreated::Busy { path, .. } => {
                 return Err(detached_busy(DetachedPurpose::Research, &path));
             }
         };
