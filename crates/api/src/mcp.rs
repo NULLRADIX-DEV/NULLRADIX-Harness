@@ -1399,6 +1399,44 @@ mod tests {
         assert_eq!(refused["structuredContent"]["code"], "team-not-building");
     }
 
+    #[tokio::test]
+    async fn only_a_reviewing_reviewer_has_and_may_use_team_review() {
+        use nullradix_domain::{MemberStep, TeamRole};
+        let api = mcp_api().await;
+        let input = json!({ "verdict": "pass", "findings": [] });
+        let builder = team_member_at(&api, TeamRole::Builder, MemberStep::Build, 2).await;
+        let splitter = team_member_at(&api, TeamRole::Orchestrator, MemberStep::Split, 0).await;
+        for run in [&builder, &splitter] {
+            let names = names_for(&api, Some(run)).await;
+            assert!(!names.contains(&String::from("team_review")));
+            let refused = tool_as(&api, Some(run), "team_review", input.clone()).await;
+            assert_eq!(refused["isError"], true);
+            assert_eq!(refused["structuredContent"]["code"], "team-not-member");
+            let status = as_run(
+                &api,
+                run,
+                "POST",
+                "/api/v1/tickets/RUN-1/team/review",
+                input.clone(),
+            )
+            .await;
+            assert_eq!(status, 403);
+        }
+        let reviewer = team_member(&api, TeamRole::Reviewer).await;
+        assert!(
+            names_for(&api, Some(&reviewer))
+                .await
+                .contains(&String::from("team_review"))
+        );
+        let listed = rpc_tools_with(&api, &reviewer).await;
+        for tool in listed.as_array().unwrap() {
+            assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
+        }
+        // the team of the test is still splitting, so nothing is reviewed yet
+        let refused = tool_as(&api, Some(&reviewer), "team_review", input).await;
+        assert_eq!(refused["structuredContent"]["code"], "team-not-reviewing");
+    }
+
     async fn as_run(api: &TestApi, run: &str, method: &str, path: &str, body: Value) -> u16 {
         let request = bearer(Request::builder().method(method).uri(path), &api.token)
             .header(header::CONTENT_TYPE, "application/json")

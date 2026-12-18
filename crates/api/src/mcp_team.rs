@@ -10,12 +10,12 @@ use serde_json::{Map, Value, json};
 use crate::mcp::{arguments_problem, number_argument, string_schema, text_argument};
 use crate::mcp_code::{Answer, Origin};
 use crate::{ApiState, MessageKindDto};
-use crate::{SplitTeam, TeamMessageDto};
+use crate::{ReviewTeam, SplitTeam, TeamMessageDto};
 
 pub(crate) fn is_team_tool(name: &str) -> bool {
     matches!(
         name,
-        "team_read" | "team_post" | "team_split" | "team_report"
+        "team_read" | "team_post" | "team_split" | "team_report" | "team_review"
     )
 }
 
@@ -46,7 +46,49 @@ pub(crate) fn tools(role: TeamRole, step: MemberStep) -> Value {
     {
         list.push(report_tool());
     }
+    if role == TeamRole::Reviewer
+        && step == MemberStep::Review
+        && let Some(list) = list.as_array_mut()
+    {
+        list.push(review_tool());
+    }
     list
+}
+
+fn review_tool() -> Value {
+    json!({
+        "name": "team_review",
+        "title": "Answer with your review",
+        "description": "Answers the run: your verdict on the work of the team with its findings. \
+            Call it once at the end; if it refuses the review, fix what it names and call it again.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "verdict": { "type": "string", "enum": ["pass", "changes"],
+                    "description": "pass when nothing must or should change, else changes" },
+                "findings": {
+                    "type": "array", "maxItems": 50,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "severity": { "type": "string", "enum": ["must", "should", "nit"],
+                                "description": "must is wrong or unsafe, should is worth fixing now, nit is only recorded" },
+                            "path": string_schema("The file the finding is about, relative to the repository root"),
+                            "line": { "type": "integer", "minimum": 1,
+                                "description": "The line in that file" },
+                            "text": string_schema("What is wrong and what to do, at most 2000 characters")
+                        },
+                        "required": ["severity", "text"],
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "required": ["verdict"],
+            "additionalProperties": false
+        },
+        "annotations": { "readOnlyHint": false, "destructiveHint": false,
+            "idempotentHint": true, "openWorldHint": false }
+    })
 }
 
 fn report_tool() -> Value {
@@ -264,6 +306,24 @@ async fn report(
     })
 }
 
+async fn review(
+    state: &ApiState,
+    run: Id<Run>,
+    arguments: &Map<String, Value>,
+) -> Result<Answer, AppError> {
+    let input: ReviewTeam = serde_json::from_value(Value::Object(arguments.clone()))
+        .map_err(|error| arguments_problem(&error.to_string()))?;
+    let verdict = input.verdict.clone();
+    let report = state
+        .team_channel
+        .report_review(run, None, verdict.as_deref(), &input.into_findings())
+        .await?;
+    Ok(Answer {
+        text: String::from("Your review is taken."),
+        data: json!({ "verdict": report.verdict.as_str(), "findings": report.findings.len() }),
+    })
+}
+
 /// Runs a team tool for the run the origin names.
 pub(crate) async fn call(
     state: &ApiState,
@@ -278,6 +338,7 @@ pub(crate) async fn call(
         "team_read" => read(state, run, arguments).await,
         "team_split" => split(state, run, arguments).await,
         "team_report" => report(state, run, arguments).await,
+        "team_review" => review(state, run, arguments).await,
         _ => post(state, run, arguments).await,
     }
 }

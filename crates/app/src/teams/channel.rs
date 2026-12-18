@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    Actor, Id, MemberStep, MessageAuthor, MessageKind, Run, SLOTS_MAX, Team, TeamMessage, TeamPart,
-    TeamRole, TeamState, Ticket, TicketKey, Timestamp, required_text,
+    Actor, Id, MemberStep, MessageAuthor, MessageKind, ReviewReport, Run, SLOTS_MAX, Team,
+    TeamMessage, TeamPart, TeamRole, TeamState, Ticket, TicketKey, Timestamp, required_text,
 };
 
 use super::records::{
@@ -13,6 +13,7 @@ use super::records::{
     TeamRecord, TeamRoundRecord, Written,
 };
 use super::report::{BuildReport, build_report_json, check_build};
+use super::review::{FindingInput, check_review, finding_line, review_report_json};
 use super::split::{PartInput, check_split, split_invalid, split_report};
 use super::writes::{MemberReport, Recorded};
 use crate::runs::RunRepository;
@@ -495,6 +496,82 @@ impl TeamChannel {
             MemberReport::Recorded => Ok(checked),
             MemberReport::Settled => Err(run_settled()),
             MemberReport::NotMember => Err(not_member()),
+        }
+    }
+
+    /// Takes the verdict of the reviewer run as the report of its seat; a key must match.
+    pub async fn report_review(
+        &self,
+        run: Id<Run>,
+        ticket: Option<&str>,
+        verdict: Option<&str>,
+        findings: &[FindingInput],
+    ) -> Result<ReviewReport, AppError> {
+        let ticket = match ticket {
+            Some(key) => Some(self.ticket(key).await?.1),
+            None => None,
+        };
+        let seat = self.run_seat(run, ticket).await?;
+        if seat.member.role != TeamRole::Reviewer || seat.member.step != MemberStep::Review {
+            return Err(not_member());
+        }
+        if seat.team.state != TeamState::Reviewing {
+            return Err(AppError::conflict(
+                "team-not-reviewing",
+                "the team of this ticket reviews no more",
+            ));
+        }
+        let checked = check_review(verdict, findings)?;
+        let stored = self
+            .repository
+            .report_member(run, &review_report_json(&checked), self.clock.now())
+            .await?;
+        if let Some(change) = &stored.change {
+            self.signal.notify(change);
+        }
+        match stored.value {
+            MemberReport::Recorded => {}
+            MemberReport::Settled => return Err(run_settled()),
+            MemberReport::NotMember => return Err(not_member()),
+        }
+        self.post_findings(&seat, &checked).await;
+        Ok(checked)
+    }
+
+    /// Posts the findings of a taken review as messages; a full channel never undoes the review.
+    async fn post_findings(&self, seat: &Seat, report: &ReviewReport) {
+        let limits = AppendLimits {
+            run: None,
+            channel: CHANNEL_MAX,
+        };
+        for finding in &report.findings {
+            let data = serde_json::json!({
+                "severity": finding.severity.as_str(),
+                "path": finding.path,
+                "line": finding.line,
+            });
+            let message = NewTeamMessage {
+                id: self.ids.next::<TeamMessage>(),
+                ticket: seat.team.ticket,
+                team: Some(seat.team.id),
+                author: MessageAuthor::Member,
+                run: Some(seat.member.run),
+                actor: None,
+                role: Some(TeamRole::Reviewer),
+                to_role: None,
+                to_slot: None,
+                kind: MessageKind::Finding,
+                body: finding_line(finding),
+                data: Some(data.to_string()),
+                at: self.clock.now(),
+            };
+            match self.repository.append(&message, limits).await {
+                Ok(written) => self.signal.notify(&written.change),
+                Err(error) => {
+                    tracing::warn!(team = %seat.team.id, "a finding was not posted: {error}");
+                    break;
+                }
+            }
         }
     }
 

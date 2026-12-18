@@ -1,14 +1,13 @@
-//! The pass phase that moves teams on: the split and the building of the parts.
+//! The pass phase that moves teams on: the split, the parts, the checks and the reviews.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    ChecksFact, DispatcherConfig, Id, MemberStep, ReviewsFact, Run, SplitFact, StepPart,
-    TeamAction, TeamBudgetCheck, TeamFacts, TeamPart, TeamPartState, TeamRole, TeamState,
-    TicketStatus, Timestamp, Version, fallback_part, next_merge_of, part_label, part_launch_key,
-    team_step,
+    DispatcherConfig, Id, MemberStep, Run, SplitFact, StepPart, TeamAction, TeamBudgetCheck,
+    TeamFacts, TeamPart, TeamPartState, TeamRole, TeamState, TicketStatus, Timestamp, Version,
+    fallback_part, next_merge_of, part_label, part_launch_key, team_step,
 };
 
 use super::build::{BUILDER_ATTEMPTS, PartStart};
@@ -316,6 +315,27 @@ impl TeamStep {
         Ok(written.value)
     }
 
+    /// Settles the ended members and reads the team again; none when it is over.
+    async fn settled_team(
+        &self,
+        team: &TeamRecord,
+        members: &mut [TeamMemberRecord],
+        active: &HashSet<Id<Run>>,
+        key: &str,
+        context: &PassContext,
+    ) -> Result<Option<TeamRecord>, AppError> {
+        self.settle_ended(team, members, active, key, context)
+            .await?;
+        // the settling may have moved the team and its parts on
+        let Some(team) = self.service.parts.teams.team(team.id).await? else {
+            return Ok(None);
+        };
+        if !team.state.is_active() {
+            return Ok(None);
+        }
+        Ok(Some(self.resume_waiting(team, key, context).await?))
+    }
+
     async fn team(
         &self,
         team: &TeamRecord,
@@ -323,10 +343,10 @@ impl TeamStep {
         report: &mut PassReport,
     ) -> Result<(), AppError> {
         let teams = &self.service.parts.teams;
-        let Some(key) = teams.ticket_key(team.ticket).await? else {
+        let key = teams.ticket_key(team.ticket).await?;
+        let Some(key) = key.map(|key| key.to_string()) else {
             return Ok(());
         };
-        let key = key.to_string();
         // a start that is still setting up the ticket seats the orchestrator itself
         if self.starter.launching_keys().contains(&key) {
             return Ok(());
@@ -337,16 +357,12 @@ impl TeamStep {
         let mut members = teams.members(team.id).await?;
         // read after the members: a run seated since is in the rows and so in the list
         let active: HashSet<Id<Run>> = self.runs.active().await?.iter().map(Run::id).collect();
-        self.settle_ended(team, &mut members, &active, &key, context)
-            .await?;
-        // the settling may have moved the team and its parts on
-        let Some(team) = teams.team(team.id).await? else {
+        let Some(team) = self
+            .settled_team(team, &mut members, &active, &key, context)
+            .await?
+        else {
             return Ok(());
         };
-        if !team.state.is_active() {
-            return Ok(());
-        }
-        let team = self.resume_waiting(team, &key, context).await?;
         // the hold is made once; a person's move back after it is left alone
         if team.state == TeamState::Blocked {
             return self.hold_pending(&team, &key, context).await;
@@ -360,6 +376,9 @@ impl TeamStep {
         let merge = self
             .merge_fact_of(team, &members, next_merge_of(&step_parts))
             .await?;
+        let phase = self
+            .phase_of(team, &key, &members, &active, context)
+            .await?;
         let facts = TeamFacts {
             state: team.state,
             round: team.round,
@@ -370,19 +389,16 @@ impl TeamStep {
             split: split.fact,
             parts: &step_parts,
             merge,
-            // later phases have no facts yet: they read as nothing started
-            checks: ChecksFact::NotRun,
-            reviews: ReviewsFact::NotStarted,
-            tree_changed: false,
+            checks: phase.checks,
+            reviews: phase.reviews,
+            tree_changed: phase.tree_changed,
             budget: TeamBudgetCheck::Within,
         };
         let mut fallback = None;
         for action in team_step(&facts) {
             match action {
-                TeamAction::StartOrchestrator => {
-                    if context.idle.is_none() {
-                        self.restart(team, report).await?;
-                    }
+                TeamAction::StartOrchestrator if context.idle.is_none() => {
+                    self.restart(team, report).await?;
                 }
                 TeamAction::FallBackToOnePart => {
                     fallback = Some(self.fallback(team).await?);
@@ -391,15 +407,10 @@ impl TeamStep {
                     if team.state == TeamState::Splitting =>
                 {
                     let given = fallback.take().or(split.given.clone()).unwrap_or_default();
-                    return self.give(team, given, context.now).await;
+                    return self.give_split(team, given, &key, context).await;
                 }
-                TeamAction::StartBuilder { position } => {
-                    if context.idle.is_none() {
-                        self.start_builder(team, position, context, report).await?;
-                    }
-                }
-                TeamAction::Block { reason } => {
-                    return self.block(team, &reason, &key, context).await;
+                TeamAction::StartBuilder { position } if context.idle.is_none() => {
+                    self.start_builder(team, position, context, report).await?;
                 }
                 TeamAction::AdvanceTo(next) => {
                     return self.advance(team, next, &key, context).await;
@@ -409,14 +420,25 @@ impl TeamStep {
                     self.integrate(team, position, &key, held, context, report)
                         .await?;
                 }
-                // the checks and the reviews are the work of later slices
-                TeamAction::WarnBudget
-                | TeamAction::Hold
-                | TeamAction::RunChecks
+                TeamAction::RunChecks
                 | TeamAction::StartReviewers
                 | TeamAction::RestartReviewers
                 | TeamAction::StartRound(_)
-                | TeamAction::Pass => {}
+                | TeamAction::Block { .. }
+                | TeamAction::Pass => {
+                    let done = self
+                        .review_action(
+                            &action, team, &key, &members, &active, &phase, context, report,
+                        )
+                        .await?;
+                    if done {
+                        return Ok(());
+                    }
+                }
+                TeamAction::StartOrchestrator
+                | TeamAction::StartBuilder { .. }
+                | TeamAction::WarnBudget
+                | TeamAction::Hold => {}
             }
         }
         Ok(())
@@ -472,6 +494,22 @@ impl TeamStep {
             &record.plan,
             &record.touches,
         )])
+    }
+
+    /// Gives the parts of a split unless the orchestrator changed the branch or its folder.
+    async fn give_split(
+        &self,
+        team: &TeamRecord,
+        parts: Vec<TeamPart>,
+        key: &str,
+        context: &PassContext,
+    ) -> Result<(), AppError> {
+        // the orchestrator reads only: the branch and its folder must be as they were
+        if let Some(problem) = self.tree_problem(team, key).await? {
+            let reason = format!("Team: the split changed the ticket: {problem}");
+            return self.block(team, &reason, key, context).await;
+        }
+        self.give(team, parts, context.now).await
     }
 
     /// Gives the parts and moves the team to building in one write at its version.

@@ -291,7 +291,7 @@
       "wait": {
         "path": "/api/v1/tickets/ARC-1/team",
         "field": "state",
-        "equals": "checking"
+        "equals": "reviewing"
       }
     },
     {

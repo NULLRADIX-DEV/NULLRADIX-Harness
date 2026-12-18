@@ -66,4 +66,12 @@ pub trait TeamRepository: Send + Sync {
         round: &TeamRoundRecord,
         at: Timestamp,
     ) -> Result<Recorded<bool>, AppError>;
+    /// Writes the tip, anchor run and verdict of a round; whether the round exists.
+    async fn update_round(
+        &self,
+        round: &TeamRoundRecord,
+        at: Timestamp,
+    ) -> Result<Recorded<bool>, AppError>;
+    /// The rounds of a team in order.
+    async fn rounds(&self, team: Id<Team>) -> Result<Vec<TeamRoundRecord>, AppError>;
 }

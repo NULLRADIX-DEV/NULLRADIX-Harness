@@ -19,14 +19,14 @@ use nullradix_api::{
     PromptPreviewDto, QuestionCommentDto, QuestionDetailDto, QuestionList, RUN_HEADER,
     RebaseCustomization, ReleaseBudget, ReleaseTicket, RenameBoard, ReportTaken, ReportTeam,
     RepositoryList, ResolveDocComment, RestoreBackup, RestoreStarted, RetryMerge, ReturnReview,
-    RunDto, RunList, RunOutput, RunnerList, SESSION_HEADER, SaveThemeSettings, SecretsHealth,
-    SeenNote, SessionChangesDto, SessionDetailDto, SessionDto, SessionList, SetBoardRepository,
-    SetPrompt, SetQuestionDependencies, SetQuestionTickets, SetRunToken, SplitTaken, SplitTeam,
-    StartLogin, StartRun, StartTicket, StartedTicket, StepUpCode, SubmitResearch, TeamDto,
-    TeamMessageDto, TeamMessageList, ThemeDto, ThemeListDto, ThemeSettingsDto, TicketDetailDto,
-    TicketDto, TicketList, TranscriptPageDto, TurnOffCode, UpdateAccount, UpdateCustomization,
-    UpdateDispatcher, UpdateDispatcherConfig, UpdateProject, UpdateTicket, WritePlan,
-    cwd_header_value,
+    ReviewTaken, ReviewTeam, RunDto, RunList, RunOutput, RunnerList, SESSION_HEADER,
+    SaveThemeSettings, SecretsHealth, SeenNote, SessionChangesDto, SessionDetailDto, SessionDto,
+    SessionList, SetBoardRepository, SetPrompt, SetQuestionDependencies, SetQuestionTickets,
+    SetRunToken, SplitTaken, SplitTeam, StartLogin, StartRun, StartTicket, StartedTicket,
+    StepUpCode, SubmitResearch, TeamDto, TeamMessageDto, TeamMessageList, ThemeDto, ThemeListDto,
+    ThemeSettingsDto, TicketDetailDto, TicketDto, TicketList, TranscriptPageDto, TurnOffCode,
+    UpdateAccount, UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig, UpdateProject,
+    UpdateTicket, WritePlan, cwd_header_value,
 };
 use nullradix_app::auth::Secret;
 use serde::de::DeserializeOwned;
@@ -1245,6 +1245,11 @@ impl Client {
     /// The report of the builder run named by `NULLRADIX_RUN`; the daemon checks it.
     pub fn report_team(&self, key: &str, input: &ReportTeam) -> Result<ReportTaken, ClientError> {
         self.post_json(&format!("/tickets/{key}/team/report"), input, 200)
+    }
+
+    /// The review of the reviewer run named by `NULLRADIX_RUN`; the daemon checks it.
+    pub fn review_team(&self, key: &str, input: &ReviewTeam) -> Result<ReviewTaken, ClientError> {
+        self.post_json(&format!("/tickets/{key}/team/review"), input, 200)
     }
 
     pub fn post_team_message(

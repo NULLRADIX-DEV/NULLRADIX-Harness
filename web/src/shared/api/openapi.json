@@ -21279,6 +21279,96 @@
         }
       }
     },
+    "/api/v1/tickets/{ticketKey}/team/review": {
+      "post": {
+        "tags": [
+          "teams"
+        ],
+        "summary": "The run header is self-reported, not proved; the seat of the run decides (design, section 6).",
+        "operationId": "review_team",
+        "parameters": [
+          {
+            "name": "ticketKey",
+            "in": "path",
+            "description": "Ticket key such as `ARC-0007`; case and padding do not matter.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewTeam"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewTaken"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`team-not-member`: only the running reviewer of this ticket may answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`ticket-not-found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`team-run-settled`, `team-not-active` or `team-not-reviewing`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`team-review-invalid`: a verdict of pass or changes, at most 50 findings of at most 2000 characters, and a verdict that fits them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tickets/{ticketKey}/team/split": {
       "post": {
         "tags": [
@@ -34232,6 +34322,42 @@
           }
         }
       },
+      "ReviewFindingDto": {
+        "type": "object",
+        "description": "One finding of a review.",
+        "properties": {
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The line in that file, counted from 1."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The file the finding is about, relative to the repository root."
+          },
+          "severity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`must` (wrong or unsafe), `should` (worth fixing now) or `nit` (only recorded)."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What is wrong and what to do, at most 2000 characters."
+          }
+        },
+        "additionalProperties": false
+      },
       "ReviewFocusDto": {
         "type": "string",
         "description": "What a reviewer looks at; `custom` uses only the prompt of the seat.",
@@ -34292,6 +34418,47 @@
           "approved",
           "returned"
         ]
+      },
+      "ReviewTaken": {
+        "type": "object",
+        "description": "A review that was taken.",
+        "required": [
+          "verdict",
+          "findings"
+        ],
+        "properties": {
+          "findings": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The findings the daemon took.",
+            "minimum": 0
+          },
+          "verdict": {
+            "type": "string",
+            "description": "`pass` or `changes`, as the daemon took it."
+          }
+        }
+      },
+      "ReviewTeam": {
+        "type": "object",
+        "description": "The answer of a reviewer: a verdict with its findings.",
+        "properties": {
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewFindingDto"
+            },
+            "description": "At most 50 findings; `changes` needs a must or should, `pass` has none."
+          },
+          "verdict": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`pass` when nothing must or should change, else `changes`."
+          }
+        },
+        "additionalProperties": false
       },
       "RoundVerdictDto": {
         "type": "string",

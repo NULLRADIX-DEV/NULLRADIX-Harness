@@ -1297,4 +1297,16 @@ impl nullradix_app::teams::TeamRepository for Store {
     ) -> Result<Recorded<bool>, AppError> {
         Store::insert_round(self, round, at).await
     }
+
+    async fn update_round(
+        &self,
+        round: &TeamRoundRecord,
+        at: Timestamp,
+    ) -> Result<Recorded<bool>, AppError> {
+        Store::update_round(self, round, at).await
+    }
+
+    async fn rounds(&self, team: Id<Team>) -> Result<Vec<TeamRoundRecord>, AppError> {
+        Store::rounds(self, team).await
+    }
 }

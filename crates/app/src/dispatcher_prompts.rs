@@ -187,6 +187,44 @@ pub struct MergePartsPrompt<'a> {
     pub own: Option<&'a str>,
 }
 
+/// What the instruction of a reviewer needs besides the ticket.
+#[derive(Debug, Clone)]
+pub struct ReviewPrompt<'a> {
+    pub key: &'a str,
+    /// The branch of the ticket, checked out at the tip of the round.
+    pub branch: &'a str,
+    /// The commit the team started from; the diff runs from it to the tip.
+    pub diff_base: &'a str,
+    pub round: u32,
+    pub max_rounds: u32,
+    /// What the reviewer looks at; empty for a custom reviewer.
+    pub focus: &'a str,
+    /// The titles and briefs of the parts, one text each.
+    pub parts: Vec<String>,
+    /// The summary of the checks of the round.
+    pub checks: String,
+    /// What the builders reported, one line each.
+    pub outcomes: Vec<String>,
+    /// Findings of earlier rounds, one line each; none in the first round.
+    pub findings: Vec<String>,
+    /// `author: text` of the newest messages meant for the reviewer, oldest first.
+    pub messages: Vec<String>,
+    /// The prompt of the template member, replacing the built-in text.
+    pub own: Option<&'a str>,
+}
+
+/// Lines under a heading as bullets; nothing when there are none.
+fn bullet_lines(heading: &str, lines: &[String]) -> String {
+    if lines.is_empty() {
+        return String::new();
+    }
+    let mut text = format!("- {heading}\n");
+    for line in lines {
+        let _ = writeln!(text, "  - {line}");
+    }
+    text.trim_end().to_owned()
+}
+
 /// The messages as bullet lines of the prompt; nothing when there are none.
 fn message_lines(messages: &[String]) -> String {
     if messages.is_empty() {
@@ -612,6 +650,50 @@ impl DispatcherPromptService {
         .map(|(name, value)| (name.to_owned(), value))
         .collect();
         let prompt = render_role_prompt(RolePrompt::Build, input.own, &values)
+            .map_err(AppError::internal)?;
+        self.with_section(prompt, Some(record.project), Some(record.board))
+            .await
+    }
+
+    /// The instruction of a reviewer on the work of the round, in the folder of the ticket.
+    pub async fn review_prompt(&self, input: &ReviewPrompt<'_>) -> Result<String, AppError> {
+        let detail = self.tickets.get(input.key).await?;
+        let record = detail.view.ticket.record();
+        let parts = if input.parts.is_empty() {
+            String::new()
+        } else {
+            format!("The parts of the team:\n{}", input.parts.join("\n"))
+        };
+        let checks = if input.checks.is_empty() {
+            String::new()
+        } else {
+            format!("- Checks of the round: {}", input.checks)
+        };
+        let values: PromptValues = [
+            ("ticketId", record.key.to_string()),
+            ("title", record.title.as_str().to_owned()),
+            ("branch", input.branch.to_owned()),
+            ("material", ticket_material(record)),
+            ("partBriefs", parts),
+            ("round", input.round.to_string()),
+            ("maxRounds", input.max_rounds.to_string()),
+            ("focus", input.focus.to_owned()),
+            ("diffBase", input.diff_base.to_owned()),
+            ("checks", checks),
+            (
+                "outcomes",
+                bullet_lines("What the builders reported:", &input.outcomes),
+            ),
+            (
+                "findings",
+                bullet_lines("Findings of earlier rounds:", &input.findings),
+            ),
+            ("teamMessages", message_lines(&input.messages)),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect();
+        let prompt = render_role_prompt(RolePrompt::Review, input.own, &values)
             .map_err(AppError::internal)?;
         self.with_section(prompt, Some(record.project), Some(record.board))
             .await

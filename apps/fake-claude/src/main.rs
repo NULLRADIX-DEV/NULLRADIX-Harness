@@ -414,6 +414,13 @@ fn team() -> ExitCode {
         let _ = io::stderr().write_all(problem.as_bytes());
         return ExitCode::from(3);
     }
+    if tool == "team_review"
+        && env::var_os("NULLRADIX_RUN").is_some()
+        && let Err(problem) = answer_review(&input)
+    {
+        let _ = io::stderr().write_all(problem.as_bytes());
+        return ExitCode::from(3);
+    }
     if tool == "team_report"
         && env::var_os("NULLRADIX_RUN").is_some()
         && let Err(problem) = build_part(&part).and_then(|()| answer_report(&input))
@@ -505,6 +512,37 @@ fn answer_report(input: &Value) -> Result<(), String> {
     }
 }
 
+/// Sends the review to the daemon with `nullradix team review`, as a model would.
+fn answer_review(input: &Value) -> Result<(), String> {
+    let program = nullradix_program()?;
+    let verdict = input["verdict"].as_str().unwrap_or("pass");
+    let findings = input["findings"].as_array().filter(|list| !list.is_empty());
+    let mut command = Command::new(&program);
+    command.args(["team", "review", verdict]);
+    if findings.is_some() {
+        command.args(["--findings", "-"]);
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("cannot run {}: {error}", program.display()))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(input["findings"].to_string().as_bytes())
+            .map_err(|error| error.to_string())?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).into_owned())
+    }
+}
+
 /// Sends the split to the daemon with `nullradix team split`, as a model would.
 fn answer_split(input: &Value) -> Result<(), String> {
     let program = nullradix_program()?;
@@ -540,10 +578,21 @@ fn team_answer(role: &str, part: &str) -> Option<(&'static str, Value)> {
             "team_report",
             json!({ "status": "done", "summary": format!("Built part {part}.") }),
         )),
-        // a pass without findings
-        "reviewer" => Some(("team_review", json!({ "verdict": "pass", "findings": [] }))),
+        // a pass, or changes with one finding when `FAKE_CLAUDE_TEAM_VERDICT=changes`
+        "reviewer" => Some(("team_review", review_input())),
         _ => None,
     }
+}
+
+/// The review a reviewer gives.
+fn review_input() -> Value {
+    if env::var("FAKE_CLAUDE_TEAM_VERDICT").is_ok_and(|verdict| verdict == "changes") {
+        return json!({ "verdict": "changes", "findings": [
+            { "severity": "must", "path": "team-part-1.txt", "line": 1,
+              "text": "The part needs another look." },
+        ] });
+    }
+    json!({ "verdict": "pass", "findings": [] })
 }
 
 /// The split the orchestrator gives: the whole tree, or two parts that do not overlap.

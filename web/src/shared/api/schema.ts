@@ -3748,6 +3748,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tickets/{ticketKey}/team/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The run header is self-reported, not proved; the seat of the run decides (design, section 6). */
+        post: operations["review_team"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tickets/{ticketKey}/team/split": {
         parameters: {
             query?: never;
@@ -8068,6 +8085,20 @@ export interface components {
             /** @description The first letter of git's status: A, M, D, R, C or T. */
             status: string;
         };
+        /** @description One finding of a review. */
+        ReviewFindingDto: {
+            /**
+             * Format: int64
+             * @description The line in that file, counted from 1.
+             */
+            line?: number | null;
+            /** @description The file the finding is about, relative to the repository root. */
+            path?: string | null;
+            /** @description `must` (wrong or unsafe), `should` (worth fixing now) or `nit` (only recorded). */
+            severity?: string | null;
+            /** @description What is wrong and what to do, at most 2000 characters. */
+            text?: string | null;
+        };
         /**
          * @description What a reviewer looks at; `custom` uses only the prompt of the seat.
          * @enum {string}
@@ -8095,6 +8126,23 @@ export interface components {
         };
         /** @enum {string} */
         ReviewStateDto: "pending" | "approved" | "returned";
+        /** @description A review that was taken. */
+        ReviewTaken: {
+            /**
+             * Format: int32
+             * @description The findings the daemon took.
+             */
+            findings: number;
+            /** @description `pass` or `changes`, as the daemon took it. */
+            verdict: string;
+        };
+        /** @description The answer of a reviewer: a verdict with its findings. */
+        ReviewTeam: {
+            /** @description At most 50 findings; `changes` needs a must or should, `pass` has none. */
+            findings?: components["schemas"]["ReviewFindingDto"][];
+            /** @description `pass` when nothing must or should change, else `changes`. */
+            verdict?: string | null;
+        };
         /** @enum {string} */
         RoundVerdictDto: "pass" | "changes" | "failed-checks";
         /** @description Conditions of a rule; all set ones must hold. */
@@ -26183,6 +26231,76 @@ export interface operations {
                 };
             };
             /** @description `team-report-invalid`: a status of done or blocked, a summary, and a reason when blocked */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    review_team: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ticket key such as `ARC-0007`; case and padding do not matter. */
+                ticketKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewTeam"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewTaken"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-not-member`: only the running reviewer of this ticket may answer */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-run-settled`, `team-not-active` or `team-not-reviewing` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-review-invalid`: a verdict of pass or changes, at most 50 findings of at most 2000 characters, and a verdict that fits them */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -1,0 +1,876 @@
+//! The checks and the reviews of a team: run once per round, read when they ended, then judged.
+
+use std::collections::HashSet;
+use std::fmt::Write;
+use std::path::PathBuf;
+
+use nullradix_domain::{
+    ChecksFact, Id, MemberStep, ReviewReport, ReviewVerdict, ReviewsFact, RoundVerdict, Run,
+    RunKind, RunTrigger, TeamAction, TeamMember, TeamRole, TeamState, TicketRecord, TicketStatus,
+};
+
+use super::records::{TeamMemberRecord, TeamRecord, TeamRoundRecord};
+use super::report::build_report_of;
+use super::review::{finding_line, focus_text, review_report_of};
+use super::snapshot::template_of;
+use super::step::TeamStep;
+use super::writes::{NewMember, Seating};
+use crate::AppError;
+use crate::dispatch::checks::Checked;
+use crate::dispatch::pass::{PassContext, PassReport};
+use crate::dispatch::runs::StartDispatchRun;
+use crate::dispatcher_prompts::ReviewPrompt;
+
+/// Messages of the channel a reviewer gets in its instruction.
+const MESSAGES_IN_PROMPT: usize = 20;
+/// Longest message in the instruction, in characters.
+const MESSAGE_CHARS: usize = 500;
+
+/// What the checks, the reviews and the tree of the round stand at.
+#[derive(Debug)]
+pub(super) struct Phase {
+    pub(super) checks: ChecksFact,
+    pub(super) reviews: ReviewsFact,
+    pub(super) tree_changed: bool,
+    /// Why the tree counts as changed, for the block.
+    pub(super) tree_problem: Option<String>,
+    /// The checks in one line, once they ran.
+    pub(super) check_note: Option<String>,
+}
+
+impl Phase {
+    pub(super) const fn none() -> Self {
+        Self {
+            checks: ChecksFact::NotRun,
+            reviews: ReviewsFact::NotStarted,
+            tree_changed: false,
+            tree_problem: None,
+            check_note: None,
+        }
+    }
+}
+
+/// Which reviewers a start is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reviewers {
+    /// The seats that never started.
+    Fresh,
+    /// The seats whose runs ended without a valid verdict.
+    Missing,
+}
+
+/// The reviewer rows of a round, by slot, oldest first.
+fn rows_of(members: &[TeamMemberRecord], round: u32, slot: usize) -> Vec<&TeamMemberRecord> {
+    members
+        .iter()
+        .filter(|member| {
+            member.role == TeamRole::Reviewer
+                && member.step == MemberStep::Review
+                && member.round == round
+                && member.slot as usize == slot
+        })
+        .collect()
+}
+
+/// The newest valid review of a seat.
+fn valid_of(rows: &[&TeamMemberRecord]) -> Option<ReviewReport> {
+    rows.iter()
+        .rev()
+        .find_map(|row| row.report.as_deref().and_then(review_report_of))
+}
+
+/// How the reviews of the round stand; a review is read only once no reviewer run is going.
+pub(super) fn reviews_fact_of(
+    round: u32,
+    slots: &[usize],
+    members: &[TeamMemberRecord],
+    active: &HashSet<Id<Run>>,
+) -> ReviewsFact {
+    let reviewers = || {
+        members.iter().filter(|member| {
+            member.role == TeamRole::Reviewer
+                && member.step == MemberStep::Review
+                && member.round == round
+        })
+    };
+    if reviewers().any(|member| active.contains(&member.run) || member.settled_at.is_none()) {
+        return ReviewsFact::Running;
+    }
+    let mut changes = false;
+    let mut missing = 0;
+    let mut restarts = 0_u32;
+    for slot in slots {
+        let rows = rows_of(members, round, *slot);
+        if rows.is_empty() {
+            return ReviewsFact::NotStarted;
+        }
+        let spent = u32::try_from(rows.len() - 1).unwrap_or(u32::MAX);
+        restarts = restarts.max(spent);
+        match valid_of(&rows) {
+            Some(report) => changes |= report.verdict == ReviewVerdict::Changes,
+            None => missing += 1,
+        }
+    }
+    ReviewsFact::Settled {
+        changes,
+        missing,
+        restarts,
+    }
+}
+
+/// The last member run of the round that is no reviewer: the run the checks are filed under.
+fn anchor_of(members: &[TeamMemberRecord], round: u32) -> Option<Id<Run>> {
+    let of_round = || members.iter().rev().filter(|member| member.round == round);
+    of_round()
+        .find(|member| member.role != TeamRole::Reviewer)
+        .or_else(|| of_round().next())
+        .or(members.last())
+        .map(|member| member.run)
+}
+
+/// What a round that ended without a pass is called in a reason.
+const fn verdict_word(verdict: RoundVerdict) -> &'static str {
+    match verdict {
+        RoundVerdict::Pass => "pass",
+        RoundVerdict::Changes => "changes",
+        RoundVerdict::FailedChecks => "failed-checks",
+    }
+}
+
+/// The verdict the facts decide, once the round can be judged.
+pub(super) fn decided(state: TeamState, phase: &Phase) -> Option<RoundVerdict> {
+    match (state, phase.checks, phase.reviews) {
+        (TeamState::Checking, ChecksFact::Failed, _) => Some(RoundVerdict::FailedChecks),
+        (
+            TeamState::Reviewing,
+            _,
+            ReviewsFact::Settled {
+                missing: 0,
+                changes,
+                ..
+            },
+        ) if !phase.tree_changed => Some(if changes {
+            RoundVerdict::Changes
+        } else {
+            RoundVerdict::Pass
+        }),
+        _ => None,
+    }
+}
+
+impl TeamStep {
+    /// The checks, the reviews and the tree of the round as the step reads them.
+    pub(super) async fn phase_of(
+        &self,
+        team: &TeamRecord,
+        key: &str,
+        members: &[TeamMemberRecord],
+        active: &HashSet<Id<Run>>,
+        context: &PassContext,
+    ) -> Result<Phase, AppError> {
+        let teams = &self.service.parts.teams;
+        let mut phase = Phase::none();
+        match team.state {
+            TeamState::Checking => {
+                let detail = self.service.parts.tickets.get(key).await?;
+                let record = detail.view.ticket.record();
+                let nothing = context.config.checks.is_empty()
+                    || record.branch.is_none()
+                    || record.worktree.is_none();
+                if nothing {
+                    phase.checks = ChecksFact::Passed;
+                    return Ok(phase);
+                }
+                let rounds = teams.rounds(team.id).await?;
+                let anchor = rounds
+                    .iter()
+                    .find(|row| row.round == team.round)
+                    .and_then(|row| row.anchor_run);
+                let found = match anchor {
+                    Some(anchor) => self.starter.checks_of(anchor).await?,
+                    None => None,
+                };
+                if let Some(found) = found {
+                    phase.check_note = Some(found.summary());
+                    phase.checks = if found.required_failure().is_some() {
+                        ChecksFact::Failed
+                    } else {
+                        ChecksFact::Passed
+                    };
+                }
+            }
+            TeamState::Reviewing => {
+                let template = template_of(&team.template)?;
+                let slots: Vec<usize> = template
+                    .members_of(TeamRole::Reviewer)
+                    .iter()
+                    .map(|member| member.slot)
+                    .collect();
+                phase.reviews = reviews_fact_of(team.round, &slots, members, active);
+                if matches!(phase.reviews, ReviewsFact::Settled { .. }) {
+                    phase.tree_problem = self.tree_problem(team, key).await?;
+                    phase.tree_changed = phase.tree_problem.is_some();
+                }
+            }
+            _ => {}
+        }
+        Ok(phase)
+    }
+
+    /// Why the ticket branch or its folder is not as the round left it; none when it is.
+    pub(super) async fn tree_problem(
+        &self,
+        team: &TeamRecord,
+        key: &str,
+    ) -> Result<Option<String>, AppError> {
+        let services = &self.service.parts;
+        let detail = services.tickets.get(key).await?;
+        let record = detail.view.ticket.record();
+        let expected = if team.state == TeamState::Reviewing {
+            let rounds = services.teams.rounds(team.id).await?;
+            rounds
+                .iter()
+                .find(|row| row.round == team.round)
+                .and_then(|row| row.tip.clone())
+        } else {
+            team.base_commit.clone()
+        };
+        if let (Some(branch), Some(expected), Some(root)) = (
+            record.branch.as_deref(),
+            expected.as_deref(),
+            self.service.root_of(record).await?,
+        ) {
+            let tip = services.git.branch_tip(&root, branch).await?;
+            if tip.as_deref() != Some(expected) {
+                let now = tip.as_deref().unwrap_or("none");
+                return Ok(Some(format!(
+                    "the branch {branch} moved from {expected} to {now}"
+                )));
+            }
+        }
+        if let Some(folder) = record.worktree.as_deref()
+            && !services.git.clean(folder).await?
+        {
+            return Ok(Some(format!(
+                "the ticket folder {folder} has changes that are not committed"
+            )));
+        }
+        Ok(None)
+    }
+
+    /// Runs the checks of the round once, in the ticket folder, under the anchor run.
+    pub(super) async fn run_checks(
+        &self,
+        team: &TeamRecord,
+        key: &str,
+        members: &[TeamMemberRecord],
+        context: &PassContext,
+    ) -> Result<(), AppError> {
+        let services = &self.service.parts;
+        let detail = services.tickets.get(key).await?;
+        let record = detail.view.ticket.record();
+        let Some(folder) = record.worktree.clone() else {
+            return Ok(());
+        };
+        let Some(anchor) = anchor_of(members, team.round) else {
+            return Ok(());
+        };
+        let rounds = services.teams.rounds(team.id).await?;
+        let known = rounds.into_iter().find(|row| row.round == team.round);
+        let row = match known {
+            Some(row) => row,
+            None => TeamRoundRecord {
+                tip: self.ticket_tip(record).await?,
+                ..Self::empty_round(team)
+            },
+        };
+        // the anchor is chosen once, so a report is always found under the same run
+        let anchor = row.anchor_run.unwrap_or(anchor);
+        if row.anchor_run.is_none() {
+            self.write_round(
+                &TeamRoundRecord {
+                    anchor_run: Some(anchor),
+                    ..row
+                },
+                context,
+            )
+            .await?;
+        }
+        match self
+            .starter
+            .checked_in(anchor, &folder, record, &context.config)
+            .await?
+        {
+            Checked::Skipped | Checked::Pending | Checked::Report(_) => Ok(()),
+        }
+    }
+
+    /// The tip of the ticket branch; none when the ticket has no branch to read.
+    async fn ticket_tip(&self, record: &TicketRecord) -> Result<Option<String>, AppError> {
+        let Some(ticket) = self.ticket_of(record).await? else {
+            return Ok(None);
+        };
+        self.service
+            .parts
+            .git
+            .branch_tip(&ticket.root, &ticket.branch)
+            .await
+    }
+
+    fn empty_round(team: &TeamRecord) -> TeamRoundRecord {
+        TeamRoundRecord {
+            team: team.id,
+            round: team.round,
+            tip: None,
+            anchor_run: None,
+            verdict: None,
+        }
+    }
+
+    /// Writes the row of a round, opening it when it is not there yet.
+    async fn write_round(
+        &self,
+        round: &TeamRoundRecord,
+        context: &PassContext,
+    ) -> Result<(), AppError> {
+        let teams = &self.service.parts.teams;
+        let opened = teams.insert_round(round, context.now).await?;
+        let written = if opened.value {
+            opened
+        } else {
+            teams.update_round(round, context.now).await?
+        };
+        if let Some(change) = &written.change {
+            self.service.parts.signal.notify(change);
+        }
+        Ok(())
+    }
+
+    /// Records the verdict of the round once; a repeat changes nothing.
+    pub(super) async fn record_verdict(
+        &self,
+        team: &TeamRecord,
+        verdict: RoundVerdict,
+        context: &PassContext,
+    ) -> Result<(), AppError> {
+        let rounds = self.service.parts.teams.rounds(team.id).await?;
+        let row = rounds
+            .into_iter()
+            .find(|row| row.round == team.round)
+            .unwrap_or_else(|| Self::empty_round(team));
+        if row.verdict == Some(verdict) {
+            return Ok(());
+        }
+        self.write_round(
+            &TeamRoundRecord {
+                verdict: Some(verdict),
+                ..row
+            },
+            context,
+        )
+        .await
+    }
+
+    /// Does the checks and reviews action of the step; true when the step of the team is done.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn review_action(
+        &self,
+        action: &TeamAction,
+        team: &TeamRecord,
+        key: &str,
+        members: &[TeamMemberRecord],
+        active: &HashSet<Id<Run>>,
+        phase: &Phase,
+        context: &PassContext,
+        report: &mut PassReport,
+    ) -> Result<bool, AppError> {
+        match action {
+            TeamAction::RunChecks => self.run_checks(team, key, members, context).await?,
+            TeamAction::StartReviewers | TeamAction::RestartReviewers => {
+                let which = if *action == TeamAction::StartReviewers {
+                    Reviewers::Fresh
+                } else {
+                    Reviewers::Missing
+                };
+                if context.idle.is_none() {
+                    self.start_reviewers(team, key, members, active, which, context, report)
+                        .await?;
+                }
+            }
+            // new rounds with fix builders come later: the verdict is kept and the team blocked
+            TeamAction::StartRound(_) => {
+                if let Some(verdict) = decided(team.state, phase) {
+                    self.end_round(team, verdict, phase, key, context).await?;
+                    return Ok(true);
+                }
+            }
+            TeamAction::Pass => {
+                self.pass_team(team, context).await?;
+                return Ok(true);
+            }
+            TeamAction::Block { reason } => {
+                self.block_round(team, reason, phase, key, context).await?;
+                return Ok(true);
+            }
+            _ => {}
+        }
+        Ok(false)
+    }
+
+    /// Blocks the team at the end of a round, keeping the verdict and naming a moved tree.
+    pub(super) async fn block_round(
+        &self,
+        team: &TeamRecord,
+        reason: &str,
+        phase: &Phase,
+        key: &str,
+        context: &PassContext,
+    ) -> Result<(), AppError> {
+        if let Some(verdict) = decided(team.state, phase) {
+            self.record_verdict(team, verdict, context).await?;
+        }
+        let reason = match &phase.tree_problem {
+            Some(problem) if phase.tree_changed => format!("{reason}: {problem}"),
+            _ => reason.to_owned(),
+        };
+        self.block(team, &reason, key, context).await
+    }
+
+    /// Ends a round that cannot go on yet: its verdict is kept and the team is blocked.
+    pub(super) async fn end_round(
+        &self,
+        team: &TeamRecord,
+        verdict: RoundVerdict,
+        phase: &Phase,
+        key: &str,
+        context: &PassContext,
+    ) -> Result<(), AppError> {
+        self.record_verdict(team, verdict, context).await?;
+        let mut reason = format!(
+            "Team: round {} ended with {}; a new round is not available yet",
+            team.round,
+            verdict_word(verdict)
+        );
+        if let Some(note) = phase
+            .check_note
+            .as_deref()
+            .filter(|_| verdict == RoundVerdict::FailedChecks)
+        {
+            let _ = write!(reason, " (checks: {note})");
+        }
+        self.block(team, &reason, key, context).await
+    }
+
+    /// Passes the team: the verdict is kept and the team ends; the ticket is left to T9.
+    pub(super) async fn pass_team(
+        &self,
+        team: &TeamRecord,
+        context: &PassContext,
+    ) -> Result<(), AppError> {
+        self.record_verdict(team, RoundVerdict::Pass, context)
+            .await?;
+        let services = &self.service.parts;
+        let mut next = team.clone();
+        next.state = TeamState::Passed;
+        next.finished_at = Some(context.now);
+        let Some(written) = services.teams.update_team(&next, context.now).await? else {
+            return Ok(());
+        };
+        if let Some(change) = &written.change {
+            services.signal.notify(change);
+        }
+        let note = format!("The team passed in round {}.", team.round);
+        if let Err(error) = services.channel.status(&written.value, &note).await {
+            tracing::warn!(team = %team.id, error = %error.message(), "cannot post the pass");
+        }
+        Ok(())
+    }
+
+    /// The reviewers a start is for: the seats of the template without a run, or without a verdict.
+    fn seats_to_start(
+        slots: &[usize],
+        members: &[TeamMemberRecord],
+        round: u32,
+        which: Reviewers,
+    ) -> Vec<usize> {
+        slots
+            .iter()
+            .copied()
+            .filter(|slot| {
+                let rows = rows_of(members, round, *slot);
+                match which {
+                    Reviewers::Fresh => rows.is_empty(),
+                    Reviewers::Missing => !rows.is_empty() && valid_of(&rows).is_none(),
+                }
+            })
+            .collect()
+    }
+
+    /// Starts the reviewers of the round in the ticket folder, each with its focus.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn start_reviewers(
+        &self,
+        team: &TeamRecord,
+        key: &str,
+        members: &[TeamMemberRecord],
+        active: &HashSet<Id<Run>>,
+        which: Reviewers,
+        context: &PassContext,
+        report: &mut PassReport,
+    ) -> Result<(), AppError> {
+        // builders and reviewers never run together
+        let busy = members.iter().any(|member| {
+            member.role != TeamRole::Reviewer
+                && (member.settled_at.is_none() || active.contains(&member.run))
+        });
+        if busy {
+            tracing::warn!(team = %team.id, "reviewers wait: a builder or merge run is not over");
+            return Ok(());
+        }
+        let services = &self.service.parts;
+        let template = template_of(&team.template)?;
+        let seats = template.members_of(TeamRole::Reviewer);
+        let slots: Vec<usize> = seats.iter().map(|seat| seat.slot).collect();
+        let wanted = Self::seats_to_start(&slots, members, team.round, which);
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        let detail = services.tickets.get(key).await?;
+        let record = detail.view.ticket.record();
+        let agent = context.config.team_agent(key);
+        if record.status != TicketStatus::InProgress
+            || record.assignee.as_deref() != Some(agent.as_str())
+        {
+            return Ok(());
+        }
+        let (Some(cwd), Some(branch)) = (record.worktree.clone(), record.branch.clone()) else {
+            return Ok(());
+        };
+        let rounds = services.teams.rounds(team.id).await?;
+        let row = rounds.into_iter().find(|row| row.round == team.round);
+        let material = self.prompt_material(team, members, row.as_ref()).await?;
+        let place = Place {
+            key,
+            branch: &branch,
+            cwd: &cwd,
+            agent: &agent,
+        };
+        for seat in seats.iter().filter(|seat| wanted.contains(&seat.slot)) {
+            let started = self
+                .start_reviewer(team, seat, record, &place, &material, context)
+                .await?;
+            match started {
+                Some(run) => report.started.push(format!("team reviewer {run}")),
+                None => return Ok(()),
+            }
+        }
+        Ok(())
+    }
+
+    /// Starts the reviewer of one seat; none when the team moved on or no account is free.
+    async fn start_reviewer(
+        &self,
+        team: &TeamRecord,
+        seat: &TeamMember,
+        record: &TicketRecord,
+        place: &Place<'_>,
+        material: &Material,
+        context: &PassContext,
+    ) -> Result<Option<Id<Run>>, AppError> {
+        let services = &self.service.parts;
+        // each start moves the team on, so it is read again for its version
+        let Some(fresh) = services
+            .teams
+            .team(team.id)
+            .await?
+            .filter(|fresh| fresh.state == TeamState::Reviewing)
+        else {
+            return Ok(None);
+        };
+        let (picked, chosen) = match self
+            .service
+            .pick(&context.config, record, Some(seat))
+            .await?
+        {
+            Ok(picked) => picked,
+            Err(reason) => {
+                tracing::info!(%reason, "a reviewer waits for an account");
+                return Ok(None);
+            }
+        };
+        let slot = u32::try_from(seat.slot).unwrap_or(u32::MAX);
+        let prompt = services
+            .prompts
+            .review_prompt(&ReviewPrompt {
+                key: place.key,
+                branch: place.branch,
+                diff_base: team.base_commit.as_deref().unwrap_or("HEAD"),
+                round: team.round,
+                max_rounds: team.max_rounds,
+                focus: seat.focus.map_or("", focus_text),
+                parts: material.parts.clone(),
+                checks: material.checks.clone(),
+                outcomes: material.outcomes.clone(),
+                findings: material.findings.clone(),
+                messages: self.reviewer_lines(&fresh, slot).await?,
+                own: seat.prompt.as_deref(),
+            })
+            .await?;
+        let seating = Seating {
+            member: NewMember {
+                team: team.id,
+                role: TeamRole::Reviewer,
+                slot,
+                part: None,
+                round: team.round,
+                step: MemberStep::Review,
+            },
+            part: None,
+            expected: Some(fresh.version),
+            new_team: None,
+            part_state: None,
+        };
+        let started = services
+            .dispatch
+            .start_seated(
+                StartDispatchRun {
+                    kind: RunKind::Review,
+                    trigger: RunTrigger::Dispatcher,
+                    subject: place.key.to_owned(),
+                    prompt,
+                    cwd: PathBuf::from(place.cwd),
+                    profile: Some(picked.choice.profile.clone()),
+                    account: Some(chosen.account),
+                    extra_tools: Vec::new(),
+                    agent: Some(place.agent.to_owned()),
+                    overrides: picked.overrides.clone(),
+                    resolved: Some(picked.resolved.clone()),
+                    fallback_from: picked.fallback_from.clone(),
+                },
+                Some(&seating),
+            )
+            .await;
+        let run = match started {
+            Ok(run) => run,
+            // the team moved on or no account is free: the next pass reads it all again
+            Err(error) if ["version-conflict", "dispatch-no-account"].contains(&error.code()) => {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        services.accounts.record_start(run.id(), &chosen).await;
+        Ok(Some(run.id()))
+    }
+
+    /// The newest messages of the channel meant for a reviewer as `author: text` lines.
+    async fn reviewer_lines(&self, team: &TeamRecord, slot: u32) -> Result<Vec<String>, AppError> {
+        let found = self
+            .service
+            .parts
+            .channel
+            .recent_for(team.ticket, TeamRole::Reviewer, slot, MESSAGES_IN_PROMPT)
+            .await?;
+        Ok(found
+            .iter()
+            .map(|message| {
+                let who = message
+                    .role
+                    .map_or_else(|| String::from("person"), |role| role.as_str().to_owned());
+                let text: String = message.body.chars().take(MESSAGE_CHARS).collect();
+                format!("{who}: {}", text.replace('\n', " "))
+            })
+            .collect())
+    }
+
+    /// What every reviewer of the round reads besides its focus.
+    async fn prompt_material(
+        &self,
+        team: &TeamRecord,
+        members: &[TeamMemberRecord],
+        row: Option<&TeamRoundRecord>,
+    ) -> Result<Material, AppError> {
+        let services = &self.service.parts;
+        let parts = services
+            .teams
+            .parts(team.id, team.round)
+            .await?
+            .iter()
+            .map(|part| format!("- {}: {}", part.title, part.brief))
+            .collect();
+        let checks = match row.and_then(|row| row.anchor_run) {
+            Some(anchor) => services
+                .dispatch
+                .checks(anchor)
+                .await?
+                .map_or_else(String::new, |found| found.summary()),
+            None => String::new(),
+        };
+        let outcomes = members
+            .iter()
+            .filter(|member| member.round == team.round && member.role == TeamRole::Builder)
+            .filter_map(|member| member.report.as_deref().and_then(build_report_of))
+            .map(|built| built.summary.replace('\n', " "))
+            .collect();
+        let findings = members
+            .iter()
+            .filter(|member| member.round < team.round && member.role == TeamRole::Reviewer)
+            .filter_map(|member| member.report.as_deref().and_then(review_report_of))
+            .flat_map(|review| review.findings.iter().map(finding_line).collect::<Vec<_>>())
+            .collect();
+        Ok(Material {
+            parts,
+            checks,
+            outcomes,
+            findings,
+        })
+    }
+}
+
+/// Where the reviewers of a ticket work.
+struct Place<'a> {
+    key: &'a str,
+    branch: &'a str,
+    cwd: &'a str,
+    agent: &'a str,
+}
+
+/// The texts of a round that every reviewer prompt holds.
+struct Material {
+    parts: Vec<String>,
+    checks: String,
+    outcomes: Vec<String>,
+    findings: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use nullradix_domain::Timestamp;
+    use uuid::Uuid;
+
+    use super::*;
+
+    const PASS: &str = r#"{"verdict":"pass","findings":[]}"#;
+    const CHANGES: &str = r#"{"verdict":"changes","findings":[{"severity":"must","text":"x"}]}"#;
+
+    fn row(n: u128, slot: u32, report: Option<&str>, settled: bool) -> TeamMemberRecord {
+        TeamMemberRecord {
+            run: Id::from_uuid(Uuid::from_u128(n)),
+            team: Id::from_uuid(Uuid::from_u128(1)),
+            role: TeamRole::Reviewer,
+            slot,
+            part: None,
+            round: 1,
+            step: MemberStep::Review,
+            report: report.map(str::to_owned),
+            reported_at: None,
+            settled_at: settled.then(|| Timestamp::from_millis(2)),
+        }
+    }
+
+    fn fact(members: &[TeamMemberRecord], active: &[u128]) -> ReviewsFact {
+        let active = active
+            .iter()
+            .map(|n| Id::from_uuid(Uuid::from_u128(*n)))
+            .collect();
+        reviews_fact_of(1, &[0, 1], members, &active)
+    }
+
+    #[test]
+    fn no_row_for_a_seat_reads_as_not_started() {
+        assert_eq!(fact(&[], &[]), ReviewsFact::NotStarted);
+        let one = [row(10, 0, Some(PASS), true)];
+        assert_eq!(fact(&one, &[]), ReviewsFact::NotStarted);
+    }
+
+    #[test]
+    fn a_running_reviewer_holds_back_every_verdict_already_in() {
+        let rows = [
+            row(10, 0, Some(CHANGES), true),
+            row(11, 1, Some(PASS), false),
+        ];
+        assert_eq!(fact(&rows, &[11]), ReviewsFact::Running);
+        // an ended run that is not settled yet is read next pass
+        assert_eq!(fact(&rows, &[]), ReviewsFact::Running);
+    }
+
+    #[test]
+    fn settled_reviews_count_changes_misses_and_restarts() {
+        let rows = [
+            row(10, 0, Some(PASS), true),
+            row(11, 1, Some(CHANGES), true),
+        ];
+        assert_eq!(
+            fact(&rows, &[]),
+            ReviewsFact::Settled {
+                changes: true,
+                missing: 0,
+                restarts: 0
+            }
+        );
+        let rows = [
+            row(10, 0, Some(PASS), true),
+            row(11, 1, None, true),
+            row(12, 1, Some("not a review"), true),
+        ];
+        assert_eq!(
+            fact(&rows, &[]),
+            ReviewsFact::Settled {
+                changes: false,
+                missing: 1,
+                restarts: 1
+            }
+        );
+        // the restart that gave a verdict closes the miss
+        let rows = [
+            row(10, 0, Some(PASS), true),
+            row(11, 1, None, true),
+            row(12, 1, Some(PASS), true),
+        ];
+        assert_eq!(
+            fact(&rows, &[]),
+            ReviewsFact::Settled {
+                changes: false,
+                missing: 0,
+                restarts: 1
+            }
+        );
+    }
+
+    #[test]
+    fn the_anchor_is_the_last_run_that_is_no_reviewer() {
+        let mut builder = row(5, 0, None, true);
+        builder.role = TeamRole::Builder;
+        builder.step = MemberStep::Build;
+        let rows = [builder, row(6, 0, None, true)];
+        assert_eq!(anchor_of(&rows, 1), Some(Id::from_uuid(Uuid::from_u128(5))));
+        assert_eq!(anchor_of(&[], 1), None);
+    }
+
+    #[test]
+    fn a_verdict_is_decided_only_for_a_round_that_can_be_judged() {
+        let mut phase = Phase::none();
+        phase.checks = ChecksFact::Failed;
+        assert_eq!(
+            decided(TeamState::Checking, &phase),
+            Some(RoundVerdict::FailedChecks)
+        );
+        phase.reviews = ReviewsFact::Settled {
+            changes: true,
+            missing: 0,
+            restarts: 0,
+        };
+        assert_eq!(
+            decided(TeamState::Reviewing, &phase),
+            Some(RoundVerdict::Changes)
+        );
+        phase.tree_changed = true;
+        assert_eq!(decided(TeamState::Reviewing, &phase), None);
+        phase.tree_changed = false;
+        phase.reviews = ReviewsFact::Settled {
+            changes: false,
+            missing: 1,
+            restarts: 1,
+        };
+        assert_eq!(decided(TeamState::Reviewing, &phase), None);
+    }
+}
