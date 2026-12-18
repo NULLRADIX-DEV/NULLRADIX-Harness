@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT 1 AS \"one!: i64\" FROM team_members m JOIN runs r ON r.id = m.run_id\n         JOIN teams t ON t.id = m.team_id\n         WHERE m.run_id = ? AND m.settled_at IS NULL AND r.status IN ('starting', 'running')\n           AND t.state NOT IN ('passed', 'stopped')",
+  "describe": {
+    "columns": [
+      {
+        "name": "one!: i64",
+        "ordinal": 0,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "001d317256591316cb396555e721ef0ff94fbf62a6f1cf8d5dc0753a781177e1"
+}

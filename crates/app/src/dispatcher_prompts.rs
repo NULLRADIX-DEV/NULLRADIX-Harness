@@ -166,6 +166,27 @@ pub struct BuildPrompt<'a> {
     pub own: Option<&'a str>,
 }
 
+/// What the instruction of the conflict resolver of a part needs besides the ticket.
+#[derive(Debug, Clone)]
+pub struct MergePartsPrompt<'a> {
+    pub key: &'a str,
+    /// The branch of the ticket, checked out in the folder of the run.
+    pub branch: &'a str,
+    /// The branch of the part that conflicts.
+    pub part_branch: &'a str,
+    /// The part as its folder and branch name it, such as `2`.
+    pub part: &'a str,
+    pub title: &'a str,
+    pub brief: &'a str,
+    pub touches: &'a [String],
+    /// The files git named as conflicting.
+    pub files: &'a [String],
+    /// `author: text` of the newest messages of the channel, oldest first.
+    pub messages: Vec<String>,
+    /// The prompt of the template member, replacing the built-in text.
+    pub own: Option<&'a str>,
+}
+
 /// The messages as bullet lines of the prompt; nothing when there are none.
 fn message_lines(messages: &[String]) -> String {
     if messages.is_empty() {
@@ -520,6 +541,47 @@ impl DispatcherPromptService {
         .map(|(name, value)| (name.to_owned(), value))
         .collect();
         let prompt = render_role_prompt(RolePrompt::Orchestrate, own, &values)
+            .map_err(AppError::internal)?;
+        self.with_section(prompt, Some(record.project), Some(record.board))
+            .await
+    }
+
+    /// The instruction of the orchestrator resolving the conflict of one part.
+    pub async fn merge_parts_prompt(
+        &self,
+        input: &MergePartsPrompt<'_>,
+    ) -> Result<String, AppError> {
+        let detail = self.tickets.get(input.key).await?;
+        let record = detail.view.ticket.record();
+        let touches = if input.touches.is_empty() {
+            String::new()
+        } else {
+            format!("The part touches: {}.", input.touches.join(", "))
+        };
+        let conflicts = if input.files.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "Git named these conflicting files: {}.",
+                input.files.join(", ")
+            )
+        };
+        let values: PromptValues = [
+            ("ticketId", record.key.to_string()),
+            ("title", record.title.as_str().to_owned()),
+            ("branch", input.branch.to_owned()),
+            ("partBranch", input.part_branch.to_owned()),
+            ("part", input.part.to_owned()),
+            ("partBrief", format!("{}\n{}", input.title, input.brief)),
+            ("material", ticket_material(record)),
+            ("touches", touches),
+            ("conflicts", conflicts),
+            ("teamMessages", message_lines(&input.messages)),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect();
+        let prompt = render_role_prompt(RolePrompt::MergeParts, input.own, &values)
             .map_err(AppError::internal)?;
         self.with_section(prompt, Some(record.project), Some(record.board))
             .await

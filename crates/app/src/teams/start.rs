@@ -425,6 +425,10 @@ impl TeamService {
                     Err(error) => return Err(error),
                 }
             }
+            // a resolver is settled by the pass once its run is over, after its merge is undone
+            if cancel && member.step == MemberStep::Merge {
+                continue;
+            }
             let settled = self.parts.teams.settle_member(member.run, now).await?;
             if let Some(change) = &settled.change {
                 self.parts.signal.notify(change);

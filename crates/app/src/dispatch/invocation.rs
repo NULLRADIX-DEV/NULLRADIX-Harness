@@ -386,10 +386,10 @@ fn denied_tools(input: &InvocationInput<'_>) -> Vec<String> {
     denied
 }
 
-/// The denials of a work or merge run; a seated builder never answers as another role.
+/// The denials of a work or merge run; a seated member never answers as another role.
 fn work_denied(input: &InvocationInput<'_>) -> Vec<String> {
     let mut denied = strings(&WORK_DENIED_TOOLS);
-    if input.kind == RunKind::Work && input.team.is_some() {
+    if input.team.is_some() {
         denied.extend(strings(&[
             TEAM_SPLIT_TOOL,
             TEAM_REVIEW_TOOL,
@@ -397,10 +397,23 @@ fn work_denied(input: &InvocationInput<'_>) -> Vec<String> {
             TEAM_RESUME_TOOL,
         ]));
         denied.extend(strings(&TEAM_BUILDER_DENIED_TOOLS));
+        // a conflict merge answers nowhere, so the builder answer is denied to it as well
+        if input.kind == RunKind::Merge {
+            denied.push(TEAM_REPORT_TOOL.to_owned());
+        }
+        let others: &[TeamRole] = if input.kind == RunKind::Merge {
+            &[
+                TeamRole::Orchestrator,
+                TeamRole::Reviewer,
+                TeamRole::Builder,
+            ]
+        } else {
+            &[TeamRole::Orchestrator, TeamRole::Reviewer]
+        };
         denied.extend(
-            [TeamRole::Orchestrator, TeamRole::Reviewer]
-                .into_iter()
-                .filter_map(|role| mcp_answer(input.memory_plugin, role)),
+            others
+                .iter()
+                .filter_map(|role| mcp_answer(input.memory_plugin, *role)),
         );
     }
     denied
@@ -1489,7 +1502,29 @@ mod tests {
             &config,
             Some(seat(TeamRole::Orchestrator, Some("2"))),
         );
-        assert_eq!(listed(&merge, "--disallowedTools"), WORK_DENIED_TOOLS);
+        assert_eq!(listed(&plain, "--disallowedTools"), WORK_DENIED_TOOLS);
+        // the ticket is not the resolver's: no status, plan or comment commands, no other answer
+        let denied = listed(&merge, "--disallowedTools");
+        assert_eq!(denied[..WORK_DENIED_TOOLS.len()], WORK_DENIED_TOOLS);
+        for tool in TEAM_BUILDER_DENIED_TOOLS {
+            assert!(denied.contains(&tool.to_owned()), "{tool}");
+        }
+        for tool in [
+            TEAM_SPLIT_TOOL.to_owned(),
+            TEAM_REVIEW_TOOL.to_owned(),
+            TEAM_REPORT_TOOL.to_owned(),
+            TEAM_STOP_TOOL.to_owned(),
+            TEAM_RESUME_TOOL.to_owned(),
+            mcp("team_split"),
+            mcp("team_review"),
+            mcp("team_report"),
+        ] {
+            assert!(denied.contains(&tool), "{tool}");
+        }
+        // it still edits and commits in the ticket folder
+        for tool in ["Edit", "Write", "Bash(git commit:*)"] {
+            assert!(!denied.contains(&tool.to_owned()), "{tool}");
+        }
         let allowed = listed(&merge, "--allowedTools");
         for tool in listed(&plain, "--allowedTools") {
             assert!(allowed.contains(tool), "{tool}");

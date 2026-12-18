@@ -326,3 +326,30 @@ fn team_mode_without_a_known_role_fails() {
         assert!(!output.stderr.is_empty(), "{role:?}");
     }
 }
+
+#[test]
+fn team_mode_splits_into_two_parts_that_do_not_overlap_on_request() {
+    let output = Command::new(env!("CARGO_BIN_EXE_nullradix-fake-claude"))
+        .args(["-p", "--output-format", "stream-json"])
+        .env("FAKE_CLAUDE_MODE", "team")
+        .env("FAKE_CLAUDE_TEAM_PARTS", "2")
+        .env("NULLRADIX_TICKET", "ARC-0007")
+        .env("NULLRADIX_TEAM_ROLE", "orchestrator")
+        .env_remove("NULLRADIX_TEAM_PART")
+        .env_remove("NULLRADIX_RUN")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    let (tool, input) = team_call(&output);
+    assert_eq!(tool, "mcp__plugin_nullradix_memory__team_split");
+    let parts = input["parts"].as_array().unwrap();
+    assert_eq!(parts.len(), 2);
+    assert_ne!(parts[0]["touches"], parts[1]["touches"]);
+    assert!(
+        parts
+            .iter()
+            .all(|part| part["touches"].as_array().unwrap().len() == 1)
+    );
+}

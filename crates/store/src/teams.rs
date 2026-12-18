@@ -3,8 +3,8 @@
 use std::str::FromStr;
 
 pub use nullradix_app::teams::{
-    MemberReport, MemberStarted, NewMember, NewTeam, Recorded, TeamInsertError, TeamMemberRecord,
-    TeamPartRecord, TeamRecord, TeamRoundRecord,
+    MemberReport, MemberStarted, MergedPart, NewMember, NewTeam, PartMerged, Recorded,
+    TeamInsertError, TeamMemberRecord, TeamPartRecord, TeamRecord, TeamRoundRecord,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
@@ -783,6 +783,43 @@ impl Store {
         }))
     }
 
+    /// Writes a merged part with its resolver and message in one write; none when stale.
+    pub async fn merge_part(
+        &self,
+        merged: &MergedPart<'_>,
+    ) -> Result<Option<PartMerged>, AppError> {
+        let part = merged.part;
+        let team = part.team.as_uuid();
+        let at = merged.at;
+        let mut tx = self.begin().await?;
+        if let Some(run) = merged.resolver {
+            let run = run.as_uuid();
+            let settled = at.as_millis();
+            sqlx::query!(
+                "UPDATE team_members SET settled_at = ? WHERE run_id = ? AND settled_at IS NULL",
+                settled,
+                run,
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(database)?;
+        }
+        let Some(written) = write_part_in(&mut tx, part).await? else {
+            return Ok(None);
+        };
+        let change = touch_team(&mut tx, team, at).await?;
+        let message = match merged.message {
+            Some(message) => crate::team_messages::append_status_in(&mut tx, message).await?,
+            None => None,
+        };
+        tx.commit().await.map_err(database)?;
+        Ok(Some(PartMerged {
+            part: written,
+            team: change,
+            message,
+        }))
+    }
+
     /// Inserts the run and its member row together; neither stays when one fails.
     pub async fn insert_member_run(
         &self,
@@ -887,6 +924,25 @@ impl Store {
                       round, step, report, reported_at, settled_at
                FROM team_members WHERE team_id = ? ORDER BY rowid"#,
             team,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        Ok(rows
+            .into_iter()
+            .map(MemberRow::into_member)
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// The conflict resolvers of stopped teams that are not settled yet.
+    pub async fn open_mergers(&self) -> Result<Vec<TeamMemberRecord>, AppError> {
+        let rows = sqlx::query_as!(
+            MemberRow,
+            r#"SELECT m.run_id AS "run_id: Uuid", m.team_id AS "team_id: Uuid", m.role, m.slot,
+                      m.part, m.round, m.step, m.report, m.reported_at, m.settled_at
+               FROM team_members m JOIN teams t ON t.id = m.team_id
+               WHERE m.step = 'merge' AND m.settled_at IS NULL AND t.state = 'stopped'
+               ORDER BY m.rowid"#,
         )
         .fetch_all(&self.reader)
         .await
@@ -1190,6 +1246,10 @@ impl nullradix_app::teams::TeamRepository for Store {
         Store::members(self, team).await
     }
 
+    async fn open_mergers(&self) -> Result<Vec<TeamMemberRecord>, AppError> {
+        Store::open_mergers(self).await
+    }
+
     async fn member(&self, run: Id<Run>) -> Result<Option<TeamMemberRecord>, AppError> {
         Store::member(self, run).await
     }
@@ -1224,5 +1284,17 @@ impl nullradix_app::teams::TeamRepository for Store {
         at: Timestamp,
     ) -> Result<Option<Recorded<TeamRecord>>, AppError> {
         Store::give_parts(self, team, parts, next, at).await
+    }
+
+    async fn merge_part(&self, merged: &MergedPart<'_>) -> Result<Option<PartMerged>, AppError> {
+        Store::merge_part(self, merged).await
+    }
+
+    async fn insert_round(
+        &self,
+        round: &TeamRoundRecord,
+        at: Timestamp,
+    ) -> Result<Recorded<bool>, AppError> {
+        Store::insert_round(self, round, at).await
     }
 }

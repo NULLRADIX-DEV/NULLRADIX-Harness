@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use async_trait::async_trait;
 use nullradix_domain::{Id, Run, Team, Ticket, TicketKey, Timestamp};
 
-use super::records::{TeamMemberRecord, TeamPartRecord, TeamRecord};
-use super::writes::{NewTeam, Recorded, TeamInsertError};
+use super::records::{TeamMemberRecord, TeamPartRecord, TeamRecord, TeamRoundRecord};
+use super::writes::{MergedPart, NewTeam, PartMerged, Recorded, TeamInsertError};
 use crate::AppError;
 
 #[async_trait]
@@ -30,6 +30,8 @@ pub trait TeamRepository: Send + Sync {
     async fn active_ticket_keys(&self) -> Result<HashSet<String>, AppError>;
     async fn parts(&self, team: Id<Team>, round: u32) -> Result<Vec<TeamPartRecord>, AppError>;
     async fn members(&self, team: Id<Team>) -> Result<Vec<TeamMemberRecord>, AppError>;
+    /// The conflict resolvers of stopped teams that are not settled yet.
+    async fn open_mergers(&self) -> Result<Vec<TeamMemberRecord>, AppError>;
     /// The member row of a run, if it belongs to a team.
     async fn member(&self, run: Id<Run>) -> Result<Option<TeamMemberRecord>, AppError>;
     /// Settles a member run; whether it was not settled before.
@@ -56,4 +58,12 @@ pub trait TeamRepository: Send + Sync {
         next: &TeamRecord,
         at: Timestamp,
     ) -> Result<Option<Recorded<TeamRecord>>, AppError>;
+    /// Writes a merged part with its resolver and message in one write; none when stale or gone.
+    async fn merge_part(&self, merged: &MergedPart<'_>) -> Result<Option<PartMerged>, AppError>;
+    /// Opens a round; whether it was new, so a repeated step changes nothing.
+    async fn insert_round(
+        &self,
+        round: &TeamRoundRecord,
+        at: Timestamp,
+    ) -> Result<Recorded<bool>, AppError>;
 }

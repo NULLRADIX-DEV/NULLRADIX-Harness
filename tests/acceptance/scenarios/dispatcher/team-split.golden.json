@@ -393,10 +393,10 @@
         ],
         "round": 1,
         "rounds": [],
-        "state": "building",
+        "state": "integrating",
         "ticketKey": "ARC-0001",
         "updatedAt": "<TIME>",
-        "version": 3
+        "version": 4
       },
       "status": 200
     }
@@ -441,6 +441,14 @@
             "id": "<ID-13>",
             "kind": "status",
             "seq": 4
+          },
+          {
+            "authorKind": "system",
+            "body": "All parts are built; the rest is merged.",
+            "createdAt": "<TIME>",
+            "id": "<ID-14>",
+            "kind": "status",
+            "seq": 5
           }
         ],
         "more": false
@@ -458,12 +466,12 @@
       "json": {
         "comments": [
           {
-            "authorId": "<ID-14>",
+            "authorId": "<ID-15>",
             "authorKind": "dispatcher",
             "authorName": "dispatcher",
             "body": "[dispatch] start: handed to worker-ARC-0001-team. Branch ticket/ARC-0001-build-the-login, profile medium (model opus, effort high, max 80 turns, 90 min). Reason: team profile medium.\nAccount: default (all accounts -> default; reserve 5 h 10 %, week 2 % (buffer)).",
             "createdAt": "<TIME>",
-            "id": "<ID-15>",
+            "id": "<ID-16>",
             "systemMarker": "start",
             "ticketKey": "ARC-0001"
           }
@@ -515,7 +523,7 @@
             "to": "10 characters"
           },
           {
-            "actorId": "<ID-14>",
+            "actorId": "<ID-15>",
             "actorName": "dispatcher",
             "at": "<TIME>",
             "field": "assignee",
@@ -524,7 +532,7 @@
             "to": "worker-ARC-0001-team"
           },
           {
-            "actorId": "<ID-14>",
+            "actorId": "<ID-15>",
             "actorName": "dispatcher",
             "at": "<TIME>",
             "field": "status",
@@ -533,7 +541,7 @@
             "to": "in-progress"
           },
           {
-            "actorId": "<ID-14>",
+            "actorId": "<ID-15>",
             "actorName": "dispatcher",
             "at": "<TIME>",
             "field": "branch",
@@ -542,7 +550,7 @@
             "to": "ticket/ARC-0001-build-the-login"
           },
           {
-            "actorId": "<ID-14>",
+            "actorId": "<ID-15>",
             "actorName": "dispatcher",
             "at": "<TIME>",
             "field": "worktree",
@@ -569,7 +577,7 @@
           "description": "",
           "diagram": "",
           "handbook": "cargo test",
-          "id": "<ID-16>",
+          "id": "<ID-17>",
           "key": "ARC-0001",
           "labels": [
             "auto",

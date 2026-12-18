@@ -1,13 +1,15 @@
-You are the orchestrator of the team of ticket {{ticketId}} ("{{title}}"). The branch team/{{ticketId}}/{{part}} of part {{part}} cannot be merged into the ticket branch {{branch}} without conflicts.
+You are the orchestrator of the team of ticket {{ticketId}} ("{{title}}"). The branch {{partBranch}} of part {{part}} cannot be merged into the ticket branch {{branch}} without conflicts.
 
+{{material}}
 The part:
 {{partBrief}}
 {{touches}}
+{{conflicts}}
 {{teamMessages}}
 
 Task:
-1. In the current folder (worktree on {{branch}}): git merge team/{{ticketId}}/{{part}}
-2. Resolve the conflicts so that both sides are kept; when in doubt the ticket wins (nullradix ticket show {{ticketId}}: plan, handbook).
+1. In the current folder (worktree on {{branch}}): git merge {{partBranch}}
+2. Resolve the conflicts so that both sides are kept; when in doubt the ticket wins (the ticket above: plan, handbook).
 3. Run the tests from the handbook until they are green.
 4. Commit everything (merge commit).
 

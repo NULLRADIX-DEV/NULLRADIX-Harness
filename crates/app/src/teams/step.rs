@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    ChecksFact, DispatcherConfig, Id, MemberStep, MergeFact, ReviewsFact, Run, SplitFact, StepPart,
+    ChecksFact, DispatcherConfig, Id, MemberStep, ReviewsFact, Run, SplitFact, StepPart,
     TeamAction, TeamBudgetCheck, TeamFacts, TeamPart, TeamPartState, TeamRole, TeamState,
-    TicketStatus, Timestamp, Version, fallback_part, part_label, part_launch_key, team_step,
+    TicketStatus, Timestamp, Version, fallback_part, next_merge_of, part_label, part_launch_key,
+    team_step,
 };
 
 use super::build::{BUILDER_ATTEMPTS, PartStart};
@@ -89,6 +90,32 @@ fn split_of(
         },
         given: None,
     }
+}
+
+/// The parts as the step sees them; a part whose worktree is being set up holds its place.
+fn step_parts_of<'a>(
+    team: &TeamRecord,
+    parts: &'a [TeamPartRecord],
+    key: &str,
+    launching: &HashSet<String>,
+) -> Vec<StepPart<'a>> {
+    parts
+        .iter()
+        .map(|part| {
+            let label = part_label(part.position, team.round);
+            let setting_up = launching.contains(&part_launch_key(key, &label));
+            StepPart {
+                position: part.position as usize,
+                state: if setting_up && part.state == TeamPartState::Waiting {
+                    TeamPartState::Building
+                } else {
+                    part.state
+                },
+                attempts: part.attempts,
+                touches: &part.touches,
+            }
+        })
+        .collect()
 }
 
 fn records_of(team: &TeamRecord, parts: Vec<TeamPart>) -> Vec<TeamPartRecord> {
@@ -202,6 +229,10 @@ impl TeamStep {
                 if !self.settle_builder(team, member, run, key, context).await? {
                     continue;
                 }
+            } else if member.role == TeamRole::Orchestrator && member.step == MemberStep::Merge {
+                if !self.settle_merger(team, member, run, key, context).await? {
+                    continue;
+                }
             } else {
                 let settled = self
                     .service
@@ -215,6 +246,34 @@ impl TeamStep {
             }
             member.settled_at = Some(context.now);
         }
+        Ok(())
+    }
+
+    /// Settles a resolver of a stopped team once its run has ended; a live one is left to end.
+    async fn settle_stopped_merger(
+        &self,
+        member: &TeamMemberRecord,
+        context: &PassContext,
+    ) -> Result<(), AppError> {
+        let teams = &self.service.parts.teams;
+        let run = match self.runs.get(member.run).await {
+            Ok(run) => Some(run),
+            Err(error) if error.code() == "run-not-found" => None,
+            Err(error) => return Err(error),
+        };
+        if run.as_ref().is_some_and(|run| run.status().is_active()) {
+            return Ok(());
+        }
+        let Some(team) = teams.team(member.team).await? else {
+            return Ok(());
+        };
+        let Some(key) = teams.ticket_key(team.ticket).await? else {
+            return Ok(());
+        };
+        let detail = self.service.parts.tickets.get(&key.to_string()).await?;
+        let record = detail.view.ticket.record();
+        self.settle_stopped(&team, member, run, record, context)
+            .await?;
         Ok(())
     }
 
@@ -297,24 +356,10 @@ impl TeamStep {
         let template = template_of(&team.template)?;
         let split = split_of(team, &members, &parts, &active);
         let launching = self.service.launching_parts();
-        let step_parts: Vec<StepPart<'_>> = parts
-            .iter()
-            .map(|part| {
-                let label = part_label(part.position, team.round);
-                let setting_up = launching.contains(&part_launch_key(&key, &label));
-                StepPart {
-                    position: part.position as usize,
-                    // a part whose worktree is being set up holds its place and its area
-                    state: if setting_up && part.state == TeamPartState::Waiting {
-                        TeamPartState::Building
-                    } else {
-                        part.state
-                    },
-                    attempts: part.attempts,
-                    touches: &part.touches,
-                }
-            })
-            .collect();
+        let step_parts = step_parts_of(team, &parts, &key, &launching);
+        let merge = self
+            .merge_fact_of(team, &members, next_merge_of(&step_parts))
+            .await?;
         let facts = TeamFacts {
             state: team.state,
             round: team.round,
@@ -324,8 +369,8 @@ impl TeamStep {
             max_attempts: BUILDER_ATTEMPTS,
             split: split.fact,
             parts: &step_parts,
+            merge,
             // later phases have no facts yet: they read as nothing started
-            merge: MergeFact::Idle,
             checks: ChecksFact::NotRun,
             reviews: ReviewsFact::NotStarted,
             tree_changed: false,
@@ -342,7 +387,9 @@ impl TeamStep {
                 TeamAction::FallBackToOnePart => {
                     fallback = Some(self.fallback(team).await?);
                 }
-                TeamAction::AdvanceTo(TeamState::Building) => {
+                TeamAction::AdvanceTo(TeamState::Building)
+                    if team.state == TeamState::Splitting =>
+                {
                     let given = fallback.take().or(split.given.clone()).unwrap_or_default();
                     return self.give(team, given, context.now).await;
                 }
@@ -354,12 +401,17 @@ impl TeamStep {
                 TeamAction::Block { reason } => {
                     return self.block(team, &reason, &key, context).await;
                 }
-                // the merge and the phases after it are the work of later slices
+                TeamAction::AdvanceTo(next) => {
+                    return self.advance(team, next, &key, context).await;
+                }
+                TeamAction::MergePart { position } | TeamAction::ResolveConflict { position } => {
+                    let held = facts.budget == TeamBudgetCheck::Hold;
+                    self.integrate(team, position, &key, held, context, report)
+                        .await?;
+                }
+                // the checks and the reviews are the work of later slices
                 TeamAction::WarnBudget
                 | TeamAction::Hold
-                | TeamAction::AdvanceTo(_)
-                | TeamAction::MergePart { .. }
-                | TeamAction::ResolveConflict { .. }
                 | TeamAction::RunChecks
                 | TeamAction::StartReviewers
                 | TeamAction::RestartReviewers
@@ -463,12 +515,16 @@ impl TeamStep {
 impl PassStep for TeamStep {
     async fn run(&self, context: &PassContext, report: &mut PassReport) -> Result<(), AppError> {
         let teams = self.service.parts.teams.active_teams().await?;
-        if teams.is_empty() {
-            return Ok(());
-        }
         for team in teams {
             if let Err(error) = self.team(&team, context, report).await {
                 let message = format!("team {}: {}", team.id, error.message());
+                self.log.error(&message, None).await;
+                report.errors.push(message);
+            }
+        }
+        for member in self.service.parts.teams.open_mergers().await? {
+            if let Err(error) = self.settle_stopped_merger(&member, context).await {
+                let message = format!("resolver {}: {}", member.run, error.message());
                 self.log.error(&message, None).await;
                 report.errors.push(message);
             }

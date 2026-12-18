@@ -277,19 +277,20 @@ async fn by_subject(
     connection: &mut SqliteConnection,
     subject: &str,
     kind: Option<&str>,
-    session: Option<&str>,
-    run: Option<Uuid>,
-    limit: u32,
+    (session, run): (Option<&str>, Option<Uuid>),
+    (without_team, limit): (bool, u32),
 ) -> Result<Vec<i64>, sqlx::Error> {
     sqlx::query_scalar!(
         r#"SELECT rowid AS "rowid!" FROM runs WHERE subject_key = ?1
              AND (?2 IS NULL OR kind = ?2)
              AND (?3 IS NULL OR claude_session_id = ?3 OR id = ?4)
-           ORDER BY created_at DESC, id DESC LIMIT ?5"#,
+             AND (?5 = 0 OR id NOT IN (SELECT run_id FROM team_members))
+           ORDER BY created_at DESC, id DESC LIMIT ?6"#,
         subject,
         kind,
         session,
         run,
+        without_team,
         limit,
     )
     .fetch_all(connection)
@@ -637,7 +638,10 @@ impl RunRepository for Store {
         let mut read = self.reader.begin().await.map_err(database)?;
         // one id query per leading filter, so each takes its index instead of a scan
         let rowids = match (subject, session) {
-            (Some(subject), _) => by_subject(&mut read, subject, kind, session, run, limit).await,
+            (Some(subject), _) => {
+                let team = filter.without_team;
+                by_subject(&mut read, subject, kind, (session, run), (team, limit)).await
+            }
             (None, Some(session)) => by_session(&mut read, session, run, kind, limit).await,
             (None, None) => newest(&mut read, kind, limit).await,
         }

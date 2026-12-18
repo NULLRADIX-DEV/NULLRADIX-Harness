@@ -507,6 +507,24 @@ impl TeamChannel {
         self.status_with(team, body, None).await
     }
 
+    /// A status message unless the newest status of the team says the same already.
+    pub async fn status_once(&self, team: &TeamRecord, body: &str) -> Result<(), AppError> {
+        let recent = self
+            .repository
+            .messages_before(team.ticket, i64::MAX, PAGE_MAX)
+            .await?;
+        let newest = recent.iter().rev().find(|message| {
+            message.kind == MessageKind::Status
+                && message.author == MessageAuthor::System
+                && message.team == Some(team.id)
+        });
+        if newest.is_some_and(|message| message.body == body) {
+            return Ok(());
+        }
+        self.status(team, body).await?;
+        Ok(())
+    }
+
     /// A status message that says a part failed, keeping the reason for the block of the team.
     pub async fn failure(
         &self,
@@ -551,13 +569,10 @@ impl TeamChannel {
         Ok(None)
     }
 
-    async fn status_with(
-        &self,
-        team: &TeamRecord,
-        body: &str,
-        data: Option<String>,
-    ) -> Result<TeamMessageRecord, AppError> {
-        let message = NewTeamMessage {
+    /// A status message of the system, to be written together with something else.
+    #[must_use]
+    pub fn status_message(&self, team: &TeamRecord, body: &str) -> NewTeamMessage {
+        NewTeamMessage {
             id: self.ids.next::<TeamMessage>(),
             ticket: team.ticket,
             team: Some(team.id),
@@ -569,8 +584,20 @@ impl TeamChannel {
             to_slot: None,
             kind: MessageKind::Status,
             body: body.to_owned(),
-            data,
+            data: None,
             at: self.clock.now(),
+        }
+    }
+
+    async fn status_with(
+        &self,
+        team: &TeamRecord,
+        body: &str,
+        data: Option<String>,
+    ) -> Result<TeamMessageRecord, AppError> {
+        let message = NewTeamMessage {
+            data,
+            ..self.status_message(team, body)
         };
         let limits = AppendLimits {
             run: None,

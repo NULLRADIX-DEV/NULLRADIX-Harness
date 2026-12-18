@@ -31,6 +31,7 @@ pub async fn merge_session_open(
         let filter = RunFilter {
             subject_key: Some(subject),
             kind: Some(RunKind::Merge),
+            without_team: true,
             ..RunFilter::default()
         };
         let found = runs.find(&filter, SESSION_RUNS_LOOKED_AT).await?;

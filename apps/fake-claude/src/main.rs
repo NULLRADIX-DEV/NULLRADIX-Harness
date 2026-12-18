@@ -473,7 +473,16 @@ fn build_part(part: &str) -> Result<(), String> {
                 }
             })
     };
-    git(&["add", &file])?;
+    let mut files = vec![file];
+    // every part writes the same file, so the second merge of the team conflicts
+    if env::var_os("FAKE_CLAUDE_TEAM_CONFLICT").is_some() {
+        std::fs::write("team-shared.txt", format!("Part {part} wrote this line.\n"))
+            .map_err(|error| format!("cannot write team-shared.txt: {error}"))?;
+        files.push(String::from("team-shared.txt"));
+    }
+    for file in &files {
+        git(&["add", file])?;
+    }
     git(&["commit", "-q", "-m", &format!("Build part {part}")])
 }
 
@@ -524,14 +533,8 @@ fn answer_split(input: &Value) -> Result<(), String> {
 /// The tool a role calls and its input; none for a name that is no role.
 fn team_answer(role: &str, part: &str) -> Option<(&'static str, Value)> {
     match role {
-        // one part over the whole tree
-        "orchestrator" => Some((
-            "team_split",
-            json!({ "parts": [{
-                "title": "The whole ticket", "brief": "Build the ticket as one part.",
-                "touches": ["src/"]
-            }] }),
-        )),
+        // one part over the whole tree, or two apart ones with `FAKE_CLAUDE_TEAM_PARTS=2`
+        "orchestrator" => Some(("team_split", split_input())),
         // done, naming the part the builder was given
         "builder" => Some((
             "team_report",
@@ -541,6 +544,21 @@ fn team_answer(role: &str, part: &str) -> Option<(&'static str, Value)> {
         "reviewer" => Some(("team_review", json!({ "verdict": "pass", "findings": [] }))),
         _ => None,
     }
+}
+
+/// The split the orchestrator gives: the whole tree, or two parts that do not overlap.
+fn split_input() -> Value {
+    if env::var("FAKE_CLAUDE_TEAM_PARTS").is_ok_and(|parts| parts == "2") {
+        return json!({ "parts": [
+            { "title": "The first half", "brief": "Build the first half.", "touches": ["src/a/"] },
+            { "title": "The second half", "brief": "Build the second half.",
+              "touches": ["src/b/"] },
+        ] });
+    }
+    json!({ "parts": [{
+        "title": "The whole ticket", "brief": "Build the ticket as one part.",
+        "touches": ["src/"]
+    }] })
 }
 
 fn ticket() -> String {

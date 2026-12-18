@@ -34,8 +34,9 @@ pub use split::{
 };
 pub use state::{MemberStep, RoundVerdict, TeamOrigin, TeamPartState, TeamState};
 pub use step::{
-    CONFLICT_ATTEMPTS_MAX, ChecksFact, MergeFact, REVIEW_RESTARTS_MAX, ReviewsFact,
-    SPLIT_ATTEMPTS_MAX, SplitFact, StepPart, TeamAction, TeamFacts, team_step,
+    CONFLICT_ATTEMPTS_MAX, ChecksFact, MergeFact, REVIEW_RESTARTS_MAX, ResolverRun, ResolverState,
+    ReviewsFact, SPLIT_ATTEMPTS_MAX, SplitFact, StepPart, TeamAction, TeamFacts, merge_fact,
+    next_merge_of, team_step,
 };
 pub use template::{
     BUILDERS_MAX, BUILDERS_MIN, PROFILE_GONE, REVIEWERS_MAX, ROUNDS_DEFAULT, ROUNDS_MAX,

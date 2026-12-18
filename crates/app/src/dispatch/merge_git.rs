@@ -46,6 +46,17 @@ pub enum MergeOutcome {
     },
 }
 
+/// What `abort_merge` found in the folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HalfMerge {
+    /// The merge of the expected head was under way and is undone.
+    Undone,
+    /// No merge was under way.
+    Absent,
+    /// A merge of another head is under way; it was left alone. Holds that head.
+    Foreign(String),
+}
+
 /// The branch a merge goes into and the commit it stands at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetTip {
@@ -148,4 +159,6 @@ pub trait MergeGit: Send + Sync {
     async fn merge(&self, request: &MergeRequest) -> Result<MergeOutcome, AppError>;
     /// Deletes the branch when it is merged, still at `tip` and checked out nowhere.
     async fn delete_merged(&self, request: &DeleteBranch) -> Result<BranchDeletion, AppError>;
+    /// Undoes the merge of `head` left under way in the folder; another merge stays.
+    async fn abort_merge(&self, folder: &str, head: &str) -> Result<HalfMerge, AppError>;
 }

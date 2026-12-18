@@ -126,8 +126,10 @@ async fn check_run(
         return Err(AppendError::Settled);
     };
     let open = sqlx::query_scalar!(
-        "SELECT 1 FROM team_members m JOIN runs r ON r.id = m.run_id
-         WHERE m.run_id = ? AND m.settled_at IS NULL AND r.status IN ('starting', 'running')",
+        r#"SELECT 1 AS "one!: i64" FROM team_members m JOIN runs r ON r.id = m.run_id
+         JOIN teams t ON t.id = m.team_id
+         WHERE m.run_id = ? AND m.settled_at IS NULL AND r.status IN ('starting', 'running')
+           AND t.state NOT IN ('passed', 'stopped')"#,
         run,
     )
     .fetch_optional(&mut *connection)
@@ -184,6 +186,25 @@ async fn make_room(
         return Err(AppendError::Full);
     }
     Ok(())
+}
+
+/// Appends a status message inside a write that goes on; a message that cannot go is skipped.
+pub(crate) async fn append_status_in(
+    connection: &mut SqliteConnection,
+    message: &NewTeamMessage,
+) -> Result<Option<Written>, AppError> {
+    // a savepoint, so a full channel takes back its own drops and leaves the write alone
+    let mut nested = sqlx::Connection::begin(&mut *connection)
+        .await
+        .map_err(database)?;
+    let written = insert(&mut nested, message).await?;
+    match make_room(&mut nested, message, CHANNEL_MAX).await {
+        Ok(()) => {}
+        Err(AppendError::Store(error)) => return Err(error),
+        Err(_) => return Ok(None),
+    }
+    nested.commit().await.map_err(database)?;
+    Ok(Some(written))
 }
 
 impl Store {

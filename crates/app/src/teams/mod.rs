@@ -3,6 +3,7 @@
 pub mod build;
 pub mod catalog;
 pub mod channel;
+mod integrate;
 pub mod member;
 pub mod records;
 pub mod report;
@@ -38,5 +39,6 @@ pub use split::{PartInput, check_split, parts_of_report, split_invalid, split_re
 pub use start::{TeamAccount, TeamParts, TeamRequest, TeamService, TeamStarted};
 pub use step::TeamStep;
 pub use writes::{
-    MemberReport, MemberStarted, NewMember, NewTeam, Recorded, Seating, TeamInsertError,
+    MemberReport, MemberStarted, MergedPart, NewMember, NewTeam, PartMerged, Recorded, Seating,
+    TeamInsertError,
 };

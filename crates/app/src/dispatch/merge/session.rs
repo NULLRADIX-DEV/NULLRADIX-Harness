@@ -111,6 +111,7 @@ impl MergeAll {
             let filter = RunFilter {
                 subject_key: Some(link.key.to_string()),
                 kind: Some(RunKind::Merge),
+                without_team: true,
                 ..RunFilter::default()
             };
             // manual runs come in between: look at a bounded number of the newest
