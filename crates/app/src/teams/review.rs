@@ -25,7 +25,9 @@ pub fn review_invalid(error: &ReviewError) -> AppError {
             position, field, ..
         } => Some(format!("findings[{position}].{field}")),
         ReviewError::TooManyFindings(_) => Some(String::from("findings")),
-        _ => None,
+        ReviewError::Verdict
+        | ReviewError::PassWithBlocking
+        | ReviewError::ChangesWithoutBlocking => Some(String::from("verdict")),
     };
     let refused = AppError::invalid("team-review-invalid", error.to_string());
     match field {
@@ -133,7 +135,8 @@ pub const fn focus_text(focus: ReviewFocus) -> &'static str {
 
 const CORRECTNESS_FOCUS: &str = "Correctness. Check that the change does what the ticket and its \
 acceptance criteria ask, that the logic and the edge cases hold, that errors are handled, and \
-that every new rule has a test that fails without it. Run the tests you need to be sure.";
+that every new rule has a test that fails without it. Judge from the diff whether each new rule \
+has a test that would fail without it; you cannot run builds or tests.";
 
 const SECURITY_FOCUS: &str = "Security. Check input bounds and validation, secrets and tokens in \
 code or logs, injection through commands, paths or queries, permission and trust boundaries, and \
@@ -198,5 +201,27 @@ mod tests {
         assert!(focus_text(ReviewFocus::Correctness).contains("Correctness"));
         assert!(focus_text(ReviewFocus::Security).contains("Security"));
         assert_eq!(focus_text(ReviewFocus::Custom), "");
+    }
+
+    #[test]
+    fn the_correctness_focus_does_not_ask_for_runs_a_review_cannot_make() {
+        let text = focus_text(ReviewFocus::Correctness);
+        assert!(!text.contains("Run the tests"));
+        assert!(text.contains("you cannot run builds or tests"));
+    }
+
+    #[test]
+    fn a_verdict_that_does_not_fit_its_findings_names_the_verdict_field() {
+        let cases = [
+            check_review(Some("maybe"), &[]),
+            check_review(Some("pass"), &[input("must", "x")]),
+            check_review(Some("changes"), &[input("nit", "x")]),
+        ];
+        for case in cases {
+            let error = case.unwrap_err();
+            assert_eq!(error.code(), "team-review-invalid");
+            let fields: Vec<&str> = error.fields().iter().map(|f| f.field.as_str()).collect();
+            assert_eq!(fields, ["verdict"]);
+        }
     }
 }

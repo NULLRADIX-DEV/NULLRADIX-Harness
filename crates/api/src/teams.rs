@@ -681,10 +681,14 @@ pub(crate) async fn report_team(
     responses(
         (status = 200, body = ReviewTaken),
         (status = 401, body = Problem),
-        (status = 403, description = "`team-not-member`: only the running reviewer of this ticket may answer", body = Problem),
+        (status = 403, description = "`team-not-member`: only the running reviewer of this \
+            ticket may answer", body = Problem),
         (status = 404, description = "`ticket-not-found`", body = Problem),
-        (status = 409, description = "`team-run-settled`, `team-not-active` or `team-not-reviewing`", body = Problem),
-        (status = 422, description = "`team-review-invalid`: a verdict of pass or changes, at most 50 findings of at most 2000 characters, and a verdict that fits them", body = Problem),
+        (status = 409, description = "`team-run-settled`, `team-not-active` or \
+            `team-not-reviewing`", body = Problem),
+        (status = 422, description = "`team-review-invalid`: a verdict of pass or changes, at \
+            most 50 findings of at most 2000 characters, and a verdict that fits them",
+            body = Problem),
     )
 )]
 /// The run header is self-reported, not proved; the seat of the run decides (design, section 6).

@@ -1437,6 +1437,28 @@ mod tests {
         assert_eq!(refused["structuredContent"]["code"], "team-not-reviewing");
     }
 
+    #[tokio::test]
+    async fn a_review_of_51_findings_over_http_is_a_422_naming_the_findings_field() {
+        let api = mcp_api().await;
+        let reviewer = team_member(&api, nullradix_domain::TeamRole::Reviewer).await;
+        let finding = json!({ "severity": "nit", "text": "x" });
+        let body = json!({ "verdict": "pass", "findings": vec![finding; 51] });
+        let request = bearer(
+            Request::post("/api/v1/tickets/RUN-1/team/review"),
+            &api.token,
+        )
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(RUN_HEADER, reviewer.as_str());
+        let (status, _, answer) = send(
+            &api.router,
+            request.body(Body::from(body.to_string())).unwrap(),
+        )
+        .await;
+        assert_eq!(status.as_u16(), 422);
+        assert_eq!(answer["code"], "team-review-invalid");
+        assert_eq!(answer["errors"][0]["field"], "findings");
+    }
+
     async fn as_run(api: &TestApi, run: &str, method: &str, path: &str, body: Value) -> u16 {
         let request = bearer(Request::builder().method(method).uri(path), &api.token)
             .header(header::CONTENT_TYPE, "application/json")

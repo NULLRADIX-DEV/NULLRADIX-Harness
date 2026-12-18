@@ -396,7 +396,7 @@
   },
   {
     "field": "state",
-    "name": "the team checks",
+    "name": "the team checks and reviews",
     "reached": "reviewing",
     "wait": "/api/v1/tickets/ARC-1/team"
   },

@@ -515,16 +515,20 @@ impl TeamChannel {
         if seat.member.role != TeamRole::Reviewer || seat.member.step != MemberStep::Review {
             return Err(not_member());
         }
+        // the bounds first, so a reviewer learns what to fix whatever the team does
+        let checked = check_review(verdict, findings)?;
         if seat.team.state != TeamState::Reviewing {
             return Err(AppError::conflict(
                 "team-not-reviewing",
                 "the team of this ticket reviews no more",
             ));
         }
-        let checked = check_review(verdict, findings)?;
+        let json = review_report_json(&checked);
+        // the same review again changes nothing and posts nothing
+        let repeated = seat.member.report.as_deref() == Some(json.as_str());
         let stored = self
             .repository
-            .report_member(run, &review_report_json(&checked), self.clock.now())
+            .report_member(run, &json, self.clock.now())
             .await?;
         if let Some(change) = &stored.change {
             self.signal.notify(change);
@@ -534,7 +538,9 @@ impl TeamChannel {
             MemberReport::Settled => return Err(run_settled()),
             MemberReport::NotMember => return Err(not_member()),
         }
-        self.post_findings(&seat, &checked).await;
+        if !repeated {
+            self.post_findings(&seat, &checked).await;
+        }
         Ok(checked)
     }
 

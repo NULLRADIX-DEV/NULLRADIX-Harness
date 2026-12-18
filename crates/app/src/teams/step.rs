@@ -12,6 +12,7 @@ use nullradix_domain::{
 
 use super::build::{BUILDER_ATTEMPTS, PartStart};
 use super::records::{TeamMemberRecord, TeamPartRecord, TeamRecord};
+use super::settle::paused_kind;
 use super::snapshot::template_of;
 use super::split::parts_of_report;
 use super::start::TeamService;
@@ -233,6 +234,14 @@ impl TeamStep {
                     continue;
                 }
             } else {
+                if let (TeamRole::Reviewer, Some(run)) = (member.role, &run)
+                    && let Some(kind) = paused_kind(run)
+                {
+                    let detail = self.service.parts.tickets.get(key).await?;
+                    self.pause_hook()
+                        .paused_member(run, detail.view.ticket.record(), kind, &context.config)
+                        .await?;
+                }
                 let settled = self
                     .service
                     .parts

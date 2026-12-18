@@ -17371,3 +17371,114 @@ async fn an_orchestrator_that_leaves_the_folder_dirty_or_moves_the_tip_blocks_th
         assert!(f.parts_of(&team).await.is_empty());
     }
 }
+
+#[tokio::test]
+async fn a_team_in_its_checks_holds_one_place_of_the_limit_not_two() {
+    let f = fixture().await;
+    f.checks_on(vec![check_step("cargo test", true)]).await;
+    f.configure(|config| config.wip = 2).await;
+    let (_, _team) = f.team_checking().await;
+    let gate = Arc::new(Notify::new());
+    *f.checks.release.lock().unwrap() = Some(gate.clone());
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.errors.is_empty(), "{report:?}");
+    f.checks.entered.notified().await;
+    // the checks run behind the gate: the team still counts once, so a second ticket starts
+    let second = f.ready("Other", &["auto"]).await;
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [second], "{report:?}");
+    gate.notify_one();
+    f.dispatcher.starter.wait_idle().await;
+}
+
+#[tokio::test]
+async fn a_passed_team_keeps_its_ticket_in_progress_past_the_stale_limit() {
+    use nullradix_domain::{TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    f.reviewers_pass(&team, &key).await;
+    f.end_reviewers(&team).await;
+    f.passes(1).await;
+    assert_eq!(f.team_after(&team).await.state, TeamState::Passed);
+    f.advance(151);
+    let report = f.dispatcher.pass.run().await;
+    assert!(report.released.is_empty(), "{report:?}");
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::InProgress);
+    assert!(record.assignee.is_some());
+    assert!(f.abort_bodies(&key).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_reviewer_that_ended_on_the_usage_limit_keeps_its_restart() {
+    use nullradix_domain::{RunOutcome, TeamState};
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    let seats = f.reviewers_of(&team).await;
+    f.review_as(seats[0].run, &key, "pass", &[]).await.unwrap();
+    f.end_member(seats[0].run, RunOutcome::Succeeded, None)
+        .await;
+    // the limit ends the second reviewer twice: neither end spends the restart
+    for round in 0..2 {
+        let team = f.team_after(&team).await;
+        let open = f
+            .reviewers_of(&team)
+            .await
+            .into_iter()
+            .find(|member| member.slot == 1 && member.settled_at.is_none())
+            .unwrap_or_else(|| panic!("a second reviewer runs in round {round}"));
+        f.end_member(open.run, RunOutcome::Failed, Some(limit_abort()))
+            .await;
+        // the limit pauses the dispatcher; the restart waits until the pause is over
+        f.passes(1).await;
+        f.advance(24 * 60);
+        f.passes(2).await;
+    }
+    let team = f.team_after(&team).await;
+    assert_eq!(team.state, TeamState::Reviewing);
+    assert_eq!(f.reviewers_of(&team).await.len(), 4);
+    // a miss without a limit is a real one: one restart, then the block
+    let open = f
+        .reviewers_of(&team)
+        .await
+        .into_iter()
+        .find(|member| member.slot == 1 && member.settled_at.is_none())
+        .unwrap();
+    f.end_member(open.run, RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    let team = f.team_after(&team).await;
+    assert_eq!(team.state, TeamState::Reviewing);
+    let open = f
+        .reviewers_of(&team)
+        .await
+        .into_iter()
+        .find(|member| member.slot == 1 && member.settled_at.is_none())
+        .unwrap();
+    f.end_member(open.run, RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    assert_eq!(f.team_after(&team).await.state, TeamState::Blocked);
+}
+
+#[tokio::test]
+async fn the_same_review_twice_posts_its_findings_once() {
+    use nullradix_domain::MessageKind;
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    let run = f.reviewers_of(&team).await[0].run;
+    let findings = [Fixture::must_finding("Leaks a handle")];
+    f.review_as(run, &key, "changes", &findings).await.unwrap();
+    f.review_as(run, &key, "changes", &findings).await.unwrap();
+    let count = |page: &nullradix_app::teams::MessagePage| {
+        page.items
+            .iter()
+            .filter(|item| item.kind == MessageKind::Finding)
+            .count()
+    };
+    let page = f.team_channel().messages(&key, 0, Some(200)).await.unwrap();
+    assert_eq!(count(&page), 1);
+    // another review of the same seat is news again
+    let other = [Fixture::must_finding("Wrong result")];
+    f.review_as(run, &key, "changes", &other).await.unwrap();
+    let page = f.team_channel().messages(&key, 0, Some(200)).await.unwrap();
+    assert_eq!(count(&page), 2);
+}

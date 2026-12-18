@@ -60,7 +60,8 @@ fn review_tool() -> Value {
         "name": "team_review",
         "title": "Answer with your review",
         "description": "Answers the run: your verdict on the work of the team with its findings. \
-            Call it once at the end; if it refuses the review, fix what it names and call it again.",
+            Call it once at the end; if it refuses the review, fix what it names and call it \
+            again.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -72,11 +73,16 @@ fn review_tool() -> Value {
                         "type": "object",
                         "properties": {
                             "severity": { "type": "string", "enum": ["must", "should", "nit"],
-                                "description": "must is wrong or unsafe, should is worth fixing now, nit is only recorded" },
-                            "path": string_schema("The file the finding is about, relative to the repository root"),
+                                "description": "must is wrong or unsafe, should is worth fixing \
+                                    now, nit is only recorded" },
+                            "path": string_schema(
+                                "The file the finding is about, relative to the repository root"
+                            ),
                             "line": { "type": "integer", "minimum": 1,
                                 "description": "The line in that file" },
-                            "text": string_schema("What is wrong and what to do, at most 2000 characters")
+                            "text": string_schema(
+                                "What is wrong and what to do, at most 2000 characters"
+                            )
                         },
                         "required": ["severity", "text"],
                         "additionalProperties": false

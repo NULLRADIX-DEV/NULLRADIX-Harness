@@ -30,7 +30,7 @@ pub(crate) enum TeamCommand {
     Review(ReviewArgs),
 }
 
-const REVIEW_FORMAT: &str = r#"File: [{"severity": "must", "path": "src/a.rs", "line": 4, "text": "..."}]
+const REVIEW_FORMAT: &str = r#"File: [{"severity": "must", "path": "a.rs", "line": 4, "text": "x"}]
 Examples:
   nullradix team review pass
   nullradix team review changes --findings findings.json"#;

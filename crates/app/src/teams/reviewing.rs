@@ -12,6 +12,7 @@ use nullradix_domain::{
 use super::records::{TeamMemberRecord, TeamRecord, TeamRoundRecord};
 use super::report::build_report_of;
 use super::review::{finding_line, focus_text, review_report_of};
+use super::settle::paused_kind;
 use super::snapshot::template_of;
 use super::step::TeamStep;
 use super::writes::{NewMember, Seating};
@@ -23,6 +24,8 @@ use crate::dispatcher_prompts::ReviewPrompt;
 
 /// Messages of the channel a reviewer gets in its instruction.
 const MESSAGES_IN_PROMPT: usize = 20;
+/// The diff base of a team that noted no base commit: where the branch left the remote head.
+const DIFF_BASE_UNKNOWN: &str = "$(git merge-base HEAD origin/HEAD)";
 /// Longest message in the instruction, in characters.
 const MESSAGE_CHARS: usize = 500;
 
@@ -85,6 +88,7 @@ pub(super) fn reviews_fact_of(
     slots: &[usize],
     members: &[TeamMemberRecord],
     active: &HashSet<Id<Run>>,
+    paused: &HashSet<Id<Run>>,
 ) -> ReviewsFact {
     let reviewers = || {
         members.iter().filter(|member| {
@@ -104,11 +108,14 @@ pub(super) fn reviews_fact_of(
         if rows.is_empty() {
             return ReviewsFact::NotStarted;
         }
-        let spent = u32::try_from(rows.len() - 1).unwrap_or(u32::MAX);
-        restarts = restarts.max(spent);
-        match valid_of(&rows) {
-            Some(report) => changes |= report.verdict == ReviewVerdict::Changes,
-            None => missing += 1,
+        if let Some(report) = valid_of(&rows) {
+            changes |= report.verdict == ReviewVerdict::Changes;
+        } else {
+            // a run that ended on the usage limit or a start failure spends no restart
+            let tried = rows.iter().filter(|row| !paused.contains(&row.run)).count();
+            let spent = u32::try_from(tried.saturating_sub(1)).unwrap_or(u32::MAX);
+            restarts = restarts.max(spent);
+            missing += 1;
         }
     }
     ReviewsFact::Settled {
@@ -206,7 +213,8 @@ impl TeamStep {
                     .iter()
                     .map(|member| member.slot)
                     .collect();
-                phase.reviews = reviews_fact_of(team.round, &slots, members, active);
+                let paused = self.paused_reviewers(team.round, members, active).await?;
+                phase.reviews = reviews_fact_of(team.round, &slots, members, active, &paused);
                 if matches!(phase.reviews, ReviewsFact::Settled { .. }) {
                     phase.tree_problem = self.tree_problem(team, key).await?;
                     phase.tree_changed = phase.tree_problem.is_some();
@@ -215,6 +223,32 @@ impl TeamStep {
             _ => {}
         }
         Ok(phase)
+    }
+
+    /// The reviewer runs of the round that ended on the usage limit or a start failure.
+    async fn paused_reviewers(
+        &self,
+        round: u32,
+        members: &[TeamMemberRecord],
+        active: &HashSet<Id<Run>>,
+    ) -> Result<HashSet<Id<Run>>, AppError> {
+        let mut paused = HashSet::new();
+        for member in members.iter().filter(|member| {
+            member.role == TeamRole::Reviewer
+                && member.round == round
+                && member.report.is_none()
+                && !active.contains(&member.run)
+        }) {
+            match self.runs.get(member.run).await {
+                Ok(run) if paused_kind(&run).is_some() => {
+                    paused.insert(member.run);
+                }
+                Ok(_) => {}
+                Err(error) if error.code() == "run-not-found" => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(paused)
     }
 
     /// Why the ticket branch or its folder is not as the round left it; none when it is.
@@ -604,7 +638,7 @@ impl TeamStep {
             .review_prompt(&ReviewPrompt {
                 key: place.key,
                 branch: place.branch,
-                diff_base: team.base_commit.as_deref().unwrap_or("HEAD"),
+                diff_base: team.base_commit.as_deref().unwrap_or(DIFF_BASE_UNKNOWN),
                 round: team.round,
                 max_rounds: team.max_rounds,
                 focus: seat.focus.map_or("", focus_text),
@@ -772,7 +806,7 @@ mod tests {
             .iter()
             .map(|n| Id::from_uuid(Uuid::from_u128(*n)))
             .collect();
-        reviews_fact_of(1, &[0, 1], members, &active)
+        reviews_fact_of(1, &[0, 1], members, &active, &HashSet::new())
     }
 
     #[test]
@@ -820,7 +854,7 @@ mod tests {
                 restarts: 1
             }
         );
-        // the restart that gave a verdict closes the miss
+        // the restart that gave a verdict closes the miss and spends nothing more
         let rows = [
             row(10, 0, Some(PASS), true),
             row(11, 1, None, true),
@@ -831,6 +865,61 @@ mod tests {
             ReviewsFact::Settled {
                 changes: false,
                 missing: 0,
+                restarts: 0
+            }
+        );
+    }
+
+    #[test]
+    fn a_restart_of_another_seat_does_not_use_up_the_restart_of_a_seat_that_missed() {
+        let rows = [
+            row(10, 0, None, true),
+            row(11, 0, Some(PASS), true),
+            row(12, 1, None, true),
+        ];
+        assert_eq!(
+            fact(&rows, &[]),
+            ReviewsFact::Settled {
+                changes: false,
+                missing: 1,
+                restarts: 0
+            }
+        );
+    }
+
+    #[test]
+    fn a_run_ended_on_the_usage_limit_spends_no_restart() {
+        let rows = [row(10, 0, Some(PASS), true), row(11, 1, None, true)];
+        let paused: HashSet<Id<Run>> = [Id::from_uuid(Uuid::from_u128(11))].into();
+        let none = HashSet::new();
+        assert_eq!(
+            reviews_fact_of(1, &[0, 1], &rows, &none, &paused),
+            ReviewsFact::Settled {
+                changes: false,
+                missing: 1,
+                restarts: 0
+            }
+        );
+        // a second run of the seat that ends without a verdict is the first real miss
+        let rows = [
+            row(10, 0, Some(PASS), true),
+            row(11, 1, None, true),
+            row(12, 1, None, true),
+        ];
+        assert_eq!(
+            reviews_fact_of(1, &[0, 1], &rows, &none, &paused),
+            ReviewsFact::Settled {
+                changes: false,
+                missing: 1,
+                restarts: 0
+            }
+        );
+        // without the pause both runs are misses
+        assert_eq!(
+            reviews_fact_of(1, &[0, 1], &rows, &none, &none),
+            ReviewsFact::Settled {
+                changes: false,
+                missing: 1,
                 restarts: 1
             }
         );

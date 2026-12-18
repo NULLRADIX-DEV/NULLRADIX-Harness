@@ -901,7 +901,8 @@ impl PlanningRuns {
     /// Free places of the ticket limit: planning runs do not count themselves.
     async fn free_ticket_places(&self, config: &DispatcherConfig) -> Result<i64, AppError> {
         let active = self.parts.runs.active().await?;
-        let busy = self.parts.starter.busy_places(&active).await? + self.parts.starter.launching();
+        let launching = self.parts.starter.launching_places().await?;
+        let busy = self.parts.starter.busy_places(&active).await? + launching;
         Ok(config
             .wip
             .saturating_sub(i64::try_from(busy).unwrap_or(i64::MAX)))
