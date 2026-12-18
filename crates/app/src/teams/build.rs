@@ -782,12 +782,11 @@ impl TeamService {
     ) -> Result<Vec<String>, AppError> {
         let own = format!("{key}-");
         let mut kept = Vec::new();
-        for path in self
-            .parts
-            .detached
-            .list(root, DetachedPurpose::Build)
-            .await?
-        {
+        let detached = &self.parts.detached;
+        let mut paths = detached.list(root, DetachedPurpose::Build).await?;
+        // entries of folders deleted by hand still hold their branches
+        paths.extend(detached.list_missing(root, DetachedPurpose::Build).await?);
+        for path in paths {
             let ours = detached_subject(DetachedPurpose::Build, &path)
                 .is_some_and(|subject| subject.starts_with(&own));
             if !ours {

@@ -138,6 +138,14 @@ pub trait DetachedWorktreePort: Send + Sync {
     async fn remove(&self, request: &DetachedRemove) -> Result<DetachedRemoved, AppError>;
     /// The folders git lists for the checkout, sitting at the expected place of `purpose`.
     async fn list(&self, root: &str, purpose: DetachedPurpose) -> Result<Vec<String>, AppError>;
+    /// Our own entries git still lists whose folder is gone; removing them frees their branches.
+    async fn list_missing(
+        &self,
+        _root: &str,
+        _purpose: DetachedPurpose,
+    ) -> Result<Vec<String>, AppError> {
+        Ok(Vec::new())
+    }
 }
 
 /// The refusal for a folder failing to become free.

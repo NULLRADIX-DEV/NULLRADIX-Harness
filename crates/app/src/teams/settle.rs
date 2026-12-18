@@ -17,8 +17,10 @@ use crate::tickets::{TicketPatch, WriteOptions};
 
 /// Longest reason a team holds, in characters.
 const HOLD_REASON_MAX: usize = 500;
-/// Ends the hold reason while the ticket of the blocked team is not blocked yet.
-const HOLD_PENDING: &str = " [the ticket is not held yet]";
+/// Starts the mark that ends the hold reason while the ticket of the team is not held yet.
+const HOLD_PENDING: &str = " [the ticket is not held yet";
+/// Room kept for the whole mark: the start, the time of the block and the closing bracket.
+const HOLD_MARK_ROOM: usize = 50;
 /// Longest summary a status message quotes, in characters.
 const QUOTE_MAX: usize = 300;
 
@@ -40,7 +42,15 @@ enum Ended {
 /// The hold reason as people read it, without the mark of a hold that is not made yet.
 #[must_use]
 pub fn shown_hold_reason(text: &str) -> &str {
-    text.strip_suffix(HOLD_PENDING).unwrap_or(text)
+    pending_mark(text).map_or(text, |(reason, _)| reason)
+}
+
+/// The reason and the time of the block when the text ends in the mark of an open hold.
+fn pending_mark(text: &str) -> Option<(&str, Timestamp)> {
+    let body = text.strip_suffix(']')?;
+    let at = body.rfind(HOLD_PENDING)?;
+    let since = body[at + HOLD_PENDING.len()..].strip_prefix(" @")?;
+    Some((&text[..at], Timestamp::from_millis(since.parse().ok()?)))
 }
 
 /// The text without any copy of the mark, as an agent may have written one into it.
@@ -130,8 +140,8 @@ impl TeamStep {
             }
             Ended::Asked(questions) => {
                 next.state = TeamPartState::Waiting;
-                // a blocked team stays blocked; any other waits for the answer
-                if team.state != TeamState::Blocked {
+                // a blocked team stays blocked; only building and splitting wait
+                if matches!(team.state, TeamState::Building | TeamState::Splitting) {
                     let mut waiting = team.clone();
                     waiting.state = TeamState::Waiting;
                     team_next = Some(waiting);
@@ -322,12 +332,13 @@ impl TeamStep {
             Some(detail) => format!("{reason}: {}", cut(&detail, QUOTE_MAX)),
             None => reason.to_owned(),
         };
-        let room = HOLD_REASON_MAX - HOLD_PENDING.chars().count();
+        let room = HOLD_REASON_MAX - HOLD_MARK_ROOM;
         let text: String = without_mark(&text).chars().take(room).collect();
         let mut next = team.clone();
         next.state = TeamState::Blocked;
-        // the marker stays until the ticket is held, so a failed hold is tried again
-        next.hold_reason = Some(format!("{text}{HOLD_PENDING}"));
+        // the mark with the time of the block stays until the ticket is held
+        let blocked_at = context.now.as_millis();
+        next.hold_reason = Some(format!("{text}{HOLD_PENDING} @{blocked_at}]"));
         let Some(written) = self
             .service
             .parts
@@ -360,15 +371,10 @@ impl TeamStep {
         key: &str,
         context: &PassContext,
     ) -> Result<(), AppError> {
-        let Some(text) = team
-            .hold_reason
-            .as_deref()
-            .and_then(|text| text.strip_suffix(HOLD_PENDING))
-        else {
+        let Some((text, since)) = team.hold_reason.as_deref().and_then(pending_mark) else {
             return Ok(());
         };
-        self.hold_ticket(text, key, team.updated_at, context)
-            .await?;
+        self.hold_ticket(text, key, since, context).await?;
         let mut held = team.clone();
         held.hold_reason = Some(text.to_owned());
         if let Some(written) = self

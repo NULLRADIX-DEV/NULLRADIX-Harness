@@ -28,7 +28,10 @@ pub(crate) async fn ensure(
         }
         moved_aside = clear_rest(root, request).await?;
     }
-    git(root, &["worktree", "prune"]).await?;
+    // a folder deleted by hand leaves its own entry, which is the only one dropped
+    if !exists(path.clone()).await? {
+        let _ = git(root, &["worktree", "remove", &request.path]).await;
+    }
     ensure_long_paths(root, cfg!(windows)).await?;
     let mut args: Vec<&str> = LONG_PATHS.to_vec();
     args.extend(["worktree", "add", "--", &request.path, &request.branch]);
@@ -211,6 +214,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn restoring_keeps_a_foreign_entry_of_a_missing_folder() {
+        let dir = nullradix_testkit::tempdir();
+        let (root, path) = setup(dir.path());
+        let foreign = dir.path().join("foreign");
+        git_sync(
+            &root,
+            &["worktree", "add", "-q", "--detach", &text(&foreign), "main"],
+        );
+        fs::remove_dir_all(&foreign).unwrap();
+        fs::remove_dir_all(&path).unwrap();
+        let ensured = ensure(&request(&root, &path), None).await.unwrap();
+        assert_eq!(ensured, EnsuredWorktree::Restored { moved_aside: None });
+        let entries = git_sync(&root, &["worktree", "list", "--porcelain"]);
+        assert!(entries.contains("foreign"), "{entries}");
+    }
+
+    #[tokio::test]
     async fn a_worktree_removed_through_git_comes_back_too() {
         let dir = nullradix_testkit::tempdir();
         let (root, path) = setup(dir.path());
@@ -266,7 +286,6 @@ mod tests {
         assert!(!Path::new(&format!("{}.rest", text(&path))).exists());
         // the worktree of another branch in the place
         fs::remove_dir_all(&path).unwrap();
-        git_sync(&root, &["worktree", "prune"]);
         git_sync(
             &root,
             &["worktree", "add", "-q", "-b", "other", &text(&path)],

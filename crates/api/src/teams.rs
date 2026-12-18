@@ -706,6 +706,44 @@ mod tests {
 
     use crate::tests::{TestApi, bearer, send, test_api};
 
+    #[test]
+    fn the_dto_hides_the_mark_of_a_hold_that_is_not_made_yet() {
+        use nullradix_app::teams::{TeamDetail, TeamRecord};
+        let team = |reason: &str| TeamRecord {
+            id: Id::from_uuid(Uuid::from_u128(1)),
+            ticket: Id::from_uuid(Uuid::from_u128(2)),
+            template_id: None,
+            template: String::from("{}"),
+            origin: TeamOrigin::Dispatcher,
+            state: nullradix_domain::TeamState::Blocked,
+            round: 1,
+            max_rounds: 3,
+            base_commit: None,
+            hold_reason: Some(reason.to_owned()),
+            budget_cents: None,
+            budget_tokens: None,
+            budget_warned_at: None,
+            created_at: Timestamp::from_millis(1),
+            updated_at: Timestamp::from_millis(1),
+            finished_at: None,
+            version: Version::INITIAL,
+        };
+        let shown = |reason: &str| {
+            super::TeamDto::from(TeamDetail {
+                key: TicketKey::parse("ARC-1").unwrap(),
+                team: team(reason),
+                parts: Vec::new(),
+                members: Vec::new(),
+                rounds: Vec::new(),
+            })
+            .hold_reason
+        };
+        let pending = shown("part 1 failed: no access [the ticket is not held yet @5]");
+        assert_eq!(pending.as_deref(), Some("part 1 failed: no access"));
+        let made = shown("part 1 failed: no access");
+        assert_eq!(made.as_deref(), Some("part 1 failed: no access"));
+    }
+
     async fn with_ticket() -> TestApi {
         let api = test_api().await;
         let project = api.projects.create("ARC", "Arches").await.unwrap();

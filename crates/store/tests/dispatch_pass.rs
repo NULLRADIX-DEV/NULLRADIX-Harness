@@ -540,6 +540,8 @@ struct Detached {
     busy: std::sync::atomic::AtomicBool,
     keep: std::sync::atomic::AtomicBool,
     fail_create: std::sync::atomic::AtomicBool,
+    /// Entries git still lists whose folder was deleted by hand.
+    missing: Mutex<HashSet<String>>,
 }
 
 #[async_trait]
@@ -565,6 +567,7 @@ impl DetachedWorktreePort for Detached {
             return Ok(DetachedRemoved::Kept(String::from("a file is locked")));
         }
         self.folders.lock().unwrap().remove(&request.path);
+        self.missing.lock().unwrap().remove(&request.path);
         self.removed.lock().unwrap().push(request.path.clone());
         Ok(DetachedRemoved::Removed)
     }
@@ -580,6 +583,23 @@ impl DetachedWorktreePort for Detached {
             .collect();
         folders.sort();
         Ok(folders)
+    }
+
+    async fn list_missing(
+        &self,
+        _root: &str,
+        purpose: DetachedPurpose,
+    ) -> Result<Vec<String>, AppError> {
+        let mut paths: Vec<String> = self
+            .missing
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|path| detached_subject(purpose, path).is_some())
+            .cloned()
+            .collect();
+        paths.sort();
+        Ok(paths)
     }
 }
 
@@ -15870,7 +15890,7 @@ async fn a_member_request_cannot_start_claim_release_or_resume_and_the_same_goes
 #[tokio::test]
 async fn a_builder_reason_ending_in_the_mark_of_an_open_hold_never_reaches_the_ticket() {
     use nullradix_domain::{TeamState, TicketStatus};
-    let mark = " [the ticket is not held yet]";
+    let mark = " [the ticket is not held yet @5]";
     let f = fixture().await;
     let (key, team) = f.team_with_parts(&one_part()).await;
     let mut run = f.open_builders(&team).await[0];
@@ -15915,4 +15935,69 @@ async fn a_builder_reason_ending_in_the_mark_of_an_open_hold_never_reaches_the_t
         .unwrap();
     f.passes(3).await;
     assert_eq!(f.record(&key).await.status, TicketStatus::InProgress);
+}
+
+#[tokio::test]
+async fn stopping_a_team_also_frees_the_entries_of_folders_deleted_by_hand() {
+    let f = fixture().await;
+    let (_key, team) = f.team_with_parts(&one_part()).await;
+    // the folder of the builder was deleted by hand: git still lists its entry
+    let folder = f
+        .detached
+        .folders
+        .lock()
+        .unwrap()
+        .iter()
+        .next()
+        .cloned()
+        .unwrap();
+    f.detached.folders.lock().unwrap().remove(&folder);
+    f.detached.missing.lock().unwrap().insert(folder.clone());
+    f.dispatcher.teams.stop(&team, "a test").await.unwrap();
+    assert!(f.detached.removed.lock().unwrap().contains(&folder));
+    assert!(f.detached.missing.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_hold_made_stays_alone_when_its_mark_is_still_on_the_team() {
+    use nullradix_domain::{TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, team) = f.team_with_parts(&one_part()).await;
+    let first = f.open_builders(&team).await[0];
+    f.end_member(first, RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    let second = f.open_builders(&team).await[0];
+    f.end_member(second, RunOutcome::Succeeded, None).await;
+    f.passes(1).await;
+    let blocked = f.team_of(&key).await.unwrap();
+    assert_eq!(blocked.state, TeamState::Blocked);
+    assert_eq!(f.record(&key).await.status, TicketStatus::Blocked);
+    // the mark comes back, as when dropping it failed after the hold was made
+    let mut marked = blocked.clone();
+    let reason = marked.hold_reason.clone().unwrap_or_default();
+    let since = blocked.created_at.as_millis();
+    marked.hold_reason = Some(format!("{reason} [the ticket is not held yet @{since}]"));
+    f.store
+        .update_team(&marked, Timestamp::from_millis(START + 5))
+        .await
+        .unwrap();
+    let version = f.record(&key).await.version;
+    let patch = TicketPatch {
+        status: Some(String::from("in_progress")),
+        ..TicketPatch::default()
+    };
+    f.tickets
+        .update(&key, &patch, &f.person, version, FORCE)
+        .await
+        .unwrap();
+    f.passes(3).await;
+    assert_eq!(f.record(&key).await.status, TicketStatus::InProgress);
+    let team = f.team_of(&key).await.unwrap();
+    assert!(
+        !team
+            .hold_reason
+            .unwrap_or_default()
+            .contains("not held yet")
+    );
 }

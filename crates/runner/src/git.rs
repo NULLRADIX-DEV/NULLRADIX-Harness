@@ -253,9 +253,20 @@ pub(crate) fn local_key(path: &Path) -> String {
     path_key(path, RunnerOs::current().ignores_path_case())
 }
 
+/// The real path; a missing folder keeps its name below the real path of its nearest parent.
+fn resolved(path: &Path) -> PathBuf {
+    if let Some(real) = real_path(path) {
+        return real;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) if parent.parent().is_some() => resolved(parent).join(name),
+        _ => path.to_path_buf(),
+    }
+}
+
 /// Comparable folder spelling: resolved, slashes, no trailing slash, lowercase if case is ignored.
 pub(crate) fn path_key(path: &Path, ignore_case: bool) -> String {
-    let full = real_path(path).unwrap_or_else(|| path.to_path_buf());
+    let full = resolved(path);
     let text = slashed(&full.to_string_lossy());
     let trimmed = text.trim_end_matches('/');
     let key = if trimmed.is_empty() || trimmed.ends_with(':') {

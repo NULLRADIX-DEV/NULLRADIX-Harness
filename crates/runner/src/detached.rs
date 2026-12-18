@@ -77,9 +77,13 @@ async fn remove(request: &DetachedRemove) -> Result<DetachedRemoved, AppError> {
         }
     }
     let root = Path::new(&request.root);
-    let removed = git(root, &["worktree", "remove", "--force", &request.path]).await;
-    // a stale entry of a gone folder must not stay in git's list
-    let _ = attempt(root, &["worktree", "prune"]).await?;
+    // git drops the entry of a missing folder with it, and only this entry
+    let args: &[&str] = if present {
+        &["worktree", "remove", "--force", &request.path]
+    } else {
+        &["worktree", "remove", &request.path]
+    };
+    let removed = git(root, args).await;
     match removed {
         Ok(_) => Ok(DetachedRemoved::Removed),
         Err(error) => {
@@ -117,7 +121,9 @@ impl DetachedWorktreePort for LocalDetached {
         }
         let root = Path::new(&request.root);
         // a folder deleted by hand leaves our own entry, which would hold its branch
-        let _ = git(root, &["worktree", "remove", "--force", &path]).await;
+        if own_place(&request.root, request.purpose, &path).await? {
+            let _ = git(root, &["worktree", "remove", &path]).await;
+        }
         let long_paths_enabled = ensure_long_paths(root, cfg!(windows)).await?;
         let mut args: Vec<&str> = LONG_PATHS.to_vec();
         match (&request.branch, request.existing) {
@@ -141,6 +147,26 @@ impl DetachedWorktreePort for LocalDetached {
     }
 
     async fn list(&self, root: &str, purpose: DetachedPurpose) -> Result<Vec<String>, AppError> {
+        self.listed(root, purpose, true).await
+    }
+
+    async fn list_missing(
+        &self,
+        root: &str,
+        purpose: DetachedPurpose,
+    ) -> Result<Vec<String>, AppError> {
+        self.listed(root, purpose, false).await
+    }
+}
+
+impl LocalDetached {
+    /// Our own entries of git's list, whose folder is there or is gone.
+    async fn listed(
+        &self,
+        root: &str,
+        purpose: DetachedPurpose,
+        present: bool,
+    ) -> Result<Vec<String>, AppError> {
         crate::git::refuse_networks(&self.shares, &[root])?;
         let Some(list) = attempt(Path::new(root), &["worktree", "list", "--porcelain"]).await?
         else {
@@ -153,7 +179,7 @@ impl DetachedWorktreePort for LocalDetached {
         {
             let path = path.trim();
             if own_place(root, purpose, path).await?
-                && exists(PathBuf::from(path)).await?
+                && exists(PathBuf::from(path)).await? == present
                 && let Some(subject) = detached_subject(purpose, path)
             {
                 // our own spelling, as the runs carry it; git writes the real path of a link
@@ -476,6 +502,59 @@ mod tests {
         let path = created_path(port.create(&again).await.unwrap());
         assert_eq!(git_sync(Path::new(&path), &["rev-parse", "HEAD"]), tip);
         assert_ne!(tip, at);
+        let entries = git_sync(&root, &["worktree", "list", "--porcelain"]);
+        assert!(entries.contains("foreign"), "{entries}");
+        // removing our own folder drops our entry and leaves the foreign one
+        let removed = port
+            .remove(&DetachedRemove {
+                root: text(&root),
+                purpose: DetachedPurpose::Build,
+                path: path.clone(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(removed, DetachedRemoved::Removed);
+        let entries = git_sync(&root, &["worktree", "list", "--porcelain"]);
+        assert!(
+            entries.contains("foreign") && !entries.contains("build-ARC-1-1"),
+            "{entries}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_own_entry_of_a_folder_deleted_by_hand_is_listed_and_freed_without_force() {
+        let dir = nullradix_testkit::tempdir();
+        let root = repository(dir.path());
+        let at = git_sync(&root, &["rev-parse", "HEAD"]);
+        let port = LocalDetached::new(None);
+        let request = DetachedCreate {
+            purpose: DetachedPurpose::Build,
+            branch: Some(String::from("team/ARC-1/1")),
+            ..create(&root, "ARC-1-1", &at)
+        };
+        let path = created_path(port.create(&request).await.unwrap());
+        fs::remove_dir_all(&path).unwrap();
+        let missing = port
+            .list_missing(&text(&root), DetachedPurpose::Build)
+            .await
+            .unwrap();
+        assert_eq!(keys(&missing), keys(std::slice::from_ref(&path)));
+        let removed = port
+            .remove(&DetachedRemove {
+                root: text(&root),
+                purpose: DetachedPurpose::Build,
+                path,
+            })
+            .await
+            .unwrap();
+        assert_eq!(removed, DetachedRemoved::Removed);
+        // the branch is free again: git refuses to delete one a worktree still holds
+        git_sync(&root, &["branch", "-D", "team/ARC-1/1"]);
+        let missing = port
+            .list_missing(&text(&root), DetachedPurpose::Build)
+            .await
+            .unwrap();
+        assert_eq!(missing, Vec::<String>::new());
     }
 
     #[tokio::test]

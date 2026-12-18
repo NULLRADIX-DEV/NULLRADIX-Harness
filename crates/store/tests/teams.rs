@@ -566,11 +566,20 @@ async fn unset_values_come_back_unset_from_the_writes_of_a_team_and_a_part() {
         ),
         (None, None, None, Some(String::from("abc123")))
     );
-    store
+    let again = store
         .update_team(&written.value, Timestamp::from_millis(31))
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(
+        (
+            again.value.hold_reason.clone(),
+            again.value.budget_cents,
+            again.value.budget_tokens,
+            again.value.base_commit.clone()
+        ),
+        (None, None, None, Some(String::from("abc123")))
+    );
     store
         .insert_parts(&[part(team.id, 1, 0)], Timestamp::from_millis(60))
         .await

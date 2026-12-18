@@ -228,7 +228,8 @@ async fn open_merge_worktree(
             ),
         ));
     }
-    git(root, &["worktree", "prune"]).await?;
+    // a folder deleted by hand leaves its own entry, which is the only one dropped
+    let _ = git(root, &["worktree", "remove", path]).await;
     let mut args: Vec<&str> = LONG_PATHS.to_vec();
     args.extend(["worktree", "add", path, target]);
     git(root, &args).await?;
@@ -1653,6 +1654,24 @@ exit 1
             .await
             .unwrap();
         crate::plugin::tests::assert_enabled(Path::new(&path));
+    }
+
+    #[tokio::test]
+    async fn opening_the_merge_worktree_keeps_a_foreign_entry_of_a_missing_folder() {
+        let (dir, root) = repository();
+        git_sync(&root, &["branch", "release", "main"]);
+        let foreign = slashed(&dir.path().join("foreign"));
+        git_sync(
+            &root,
+            &["worktree", "add", "-q", "--detach", &foreign, "main"],
+        );
+        fs::remove_dir_all(&foreign).unwrap();
+        let path = slashed(&dir.path().join("arches-worktrees/_merge/release"));
+        open_merge_worktree(&root, "release", &path, None)
+            .await
+            .unwrap();
+        let entries = git_sync(&root, &["worktree", "list", "--porcelain"]);
+        assert!(entries.contains("foreign"), "{entries}");
     }
 
     #[tokio::test]
