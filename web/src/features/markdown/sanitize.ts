@@ -138,7 +138,7 @@ function size(root: SVGSVGElement): { width: number; height: number } {
 // Mermaid output as an image of fixed size; the image shows it without running anything.
 export function sanitizeSvg(dirty: string, styles: readonly string[] = []): CleanSvg | null {
   const fragment = svg.sanitize(dirty, SVG_CONFIG);
-  const root = fragment.firstElementChild;
+  const root = fragment?.firstElementChild;
   if (!(root instanceof SVGSVGElement)) return null;
   const { width, height } = size(root);
   root.setAttribute('width', String(width));
