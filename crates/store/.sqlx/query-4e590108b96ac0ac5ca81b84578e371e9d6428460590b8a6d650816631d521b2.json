@@ -1,0 +1,134 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id: Uuid\", project_id AS \"project_id: Uuid\", name, is_default,\n                  max_rounds, budget_cents, budget_tokens, created_at, updated_at, version\n           FROM team_templates\n           WHERE project_id IS NULL OR project_id = ?1\n           ORDER BY project_id IS NULL, name",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "team_templates",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "project_id: Uuid",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "team_templates",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_templates",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "is_default",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_templates",
+            "name": "is_default"
+          }
+        }
+      },
+      {
+        "name": "max_rounds",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_templates",
+            "name": "max_rounds"
+          }
+        }
+      },
+      {
+        "name": "budget_cents",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_templates",
+            "name": "budget_cents"
+          }
+        }
+      },
+      {
+        "name": "budget_tokens",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_templates",
+            "name": "budget_tokens"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_templates",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_templates",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "version",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_templates",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "4e590108b96ac0ac5ca81b84578e371e9d6428460590b8a6d650816631d521b2"
+}

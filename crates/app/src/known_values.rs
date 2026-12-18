@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use nullradix_domain::{Board, Id, Project, allowed_models, known_tools, label_keywords};
+use nullradix_domain::{
+    Board, Id, Project, allowed_models, known_tools, label_keywords, team_label_keywords,
+};
 
 use crate::AppError;
 use crate::accounts::AccountRepository;
@@ -73,6 +75,8 @@ pub trait KnownValueRepository: Send + Sync {
     async fn every_key(&self, limit: u32) -> Result<KeyValues, AppError>;
     /// Labels of the tickets of every board, sorted.
     async fn ticket_labels(&self) -> Result<Vec<String>, AppError>;
+    /// Names of the team templates of every scope, sorted and without repeats.
+    async fn team_template_names(&self) -> Result<Vec<String>, AppError>;
 }
 
 pub struct KnownValueService {
@@ -140,8 +144,15 @@ impl KnownValueService {
             .iter()
             .map(|account| account.slug().clone())
             .collect();
+        let mut keywords = label_keywords(&config, &slugs);
+        let teams = team_label_keywords(&self.values.team_template_names().await?);
+        let fresh: Vec<String> = teams
+            .into_iter()
+            .filter(|keyword| !keywords.contains(keyword))
+            .collect();
+        keywords.extend(fresh);
         Ok(DispatcherValues {
-            label_keywords: label_keywords(&config, &slugs),
+            label_keywords: keywords,
             models: allowed_models(config.allow_fable)
                 .into_iter()
                 .map(str::to_owned)

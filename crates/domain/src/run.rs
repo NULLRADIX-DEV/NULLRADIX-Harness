@@ -523,6 +523,15 @@ mod tests {
     fn dispatch_kinds_triggers_and_categories_have_kebab_case_names() {
         assert_eq!(crate::RunKind::Research.as_str(), "research");
         assert!(crate::RunKind::Plan.is_restricted() && !crate::RunKind::Merge.is_restricted());
+        assert!(!crate::RunKind::Work.is_restricted());
+        for kind in [
+            crate::RunKind::Research,
+            crate::RunKind::Orchestrate,
+            crate::RunKind::Review,
+            crate::RunKind::Manage,
+        ] {
+            assert!(kind.is_restricted(), "{kind:?}");
+        }
         assert!(crate::RunKind::Research.is_about_question());
         assert_eq!(crate::RunTrigger::Dispatcher.as_str(), "dispatcher");
         assert_eq!(AbortCategory::MaxTurns.as_str(), "max-turns");

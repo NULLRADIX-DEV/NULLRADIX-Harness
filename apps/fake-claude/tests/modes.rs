@@ -255,3 +255,74 @@ fn the_version_call_prints_a_version_an_old_one_or_fails() {
             .contains("cannot tell")
     );
 }
+
+fn fake_team(role: Option<&str>, part: Option<&str>) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_nullradix-fake-claude"));
+    command
+        .args(["-p", "--output-format", "stream-json"])
+        .env("FAKE_CLAUDE_MODE", "team")
+        .env("NULLRADIX_TICKET", "ARC-0007")
+        .env_remove("NULLRADIX_TEAM_ROLE")
+        .env_remove("NULLRADIX_TEAM_PART")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(role) = role {
+        command.env("NULLRADIX_TEAM_ROLE", role);
+    }
+    if let Some(part) = part {
+        command.env("NULLRADIX_TEAM_PART", part);
+    }
+    command.output().unwrap()
+}
+
+/// The name and input of the team tool call a team run made.
+fn team_call(output: &Output) -> (String, serde_json::Value) {
+    assert!(output.status.success());
+    let events = json_lines(output);
+    let call = events
+        .iter()
+        .flat_map(|event| event["message"]["content"].as_array().into_iter().flatten())
+        .find(|item| item["type"] == "tool_use" && item["id"] == "toolu_team")
+        .unwrap();
+    let result = events.last().unwrap();
+    assert_eq!(result["type"], "result");
+    // the result text is the input of the call
+    let text: serde_json::Value = serde_json::from_str(result["result"].as_str().unwrap()).unwrap();
+    assert_eq!(text, call["input"]);
+    (
+        call["name"].as_str().unwrap().to_owned(),
+        call["input"].clone(),
+    )
+}
+
+#[test]
+fn team_mode_answers_by_the_role_in_the_environment() {
+    let (tool, input) = team_call(&fake_team(Some("orchestrator"), None));
+    assert_eq!(tool, "mcp__plugin_nullradix_memory__team_split");
+    let parts = input["parts"].as_array().unwrap();
+    assert_eq!(parts.len(), 1);
+    assert_ne!(parts[0]["title"], "");
+    assert_ne!(parts[0]["brief"], "");
+    assert_eq!(parts[0]["touches"][0], "src/");
+
+    let (tool, input) = team_call(&fake_team(Some("builder"), Some("2-r2")));
+    assert_eq!(tool, "mcp__plugin_nullradix_memory__team_report");
+    assert_eq!(input["status"], "done");
+    assert_eq!(input["summary"], "Built part 2-r2.");
+
+    let (tool, input) = team_call(&fake_team(Some("reviewer"), None));
+    assert_eq!(tool, "mcp__plugin_nullradix_memory__team_review");
+    assert_eq!(input["verdict"], "pass");
+    assert_eq!(input["findings"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn team_mode_without_a_known_role_fails() {
+    for role in [None, Some("manager")] {
+        let output = fake_team(role, None);
+        assert_eq!(output.status.code(), Some(2), "{role:?}");
+        assert!(output.stdout.is_empty(), "{role:?}");
+        assert!(!output.stderr.is_empty(), "{role:?}");
+    }
+}

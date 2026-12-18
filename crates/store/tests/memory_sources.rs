@@ -521,6 +521,61 @@ async fn a_scripts_source_makes_one_doc_per_script_with_its_usage_and_command() 
 }
 
 #[tokio::test]
+async fn deleting_a_skills_or_scripts_source_archives_its_entries_kept_ones_too() {
+    for (kind, file) in [("skills", "review/SKILL.md"), ("scripts", "deploy.sh")] {
+        let fx = fixture().await;
+        let dir = nullradix_testkit::tempdir();
+        write(
+            dir.path(),
+            "review/SKILL.md",
+            "# Review\n\nChecks a diff.\n",
+        );
+        write(dir.path(), "deploy.sh", "# Ships it\necho hi\n");
+        write(
+            dir.path(),
+            "other/SKILL.md",
+            "# Other\n\nDoes other things.\n",
+        );
+        let source = add(&fx, kind, dir.path()).await;
+        sync(&fx, &source).await;
+        let before = files(&fx).await;
+        assert!(before > 0);
+        // an edit by the person keeps the entry apart from the file
+        let kept = entry(&fx, &source, file).await;
+        patch(
+            &fx,
+            &kept,
+            MemoryPatch {
+                tags: Some(vec![String::from("mine")]),
+                ..MemoryPatch::default()
+            },
+        )
+        .await;
+        let id = source.source.id().to_string();
+        fx.sources
+            .delete(&PERSON, &id, source.source.record().version)
+            .await
+            .unwrap();
+        assert_eq!(in_state(&fx, "active").await, 0, "{kind}");
+        assert_eq!(in_state(&fx, "archived").await, before, "{kind}");
+    }
+}
+
+#[tokio::test]
+async fn a_script_name_that_is_skipped_is_named_with_its_reason() {
+    let fx = fixture().await;
+    let dir = nullradix_testkit::tempdir();
+    write(dir.path(), "fine.sh", "# fine\n");
+    write(dir.path(), "a;b.sh", "# odd name\n");
+    let source = add(&fx, "scripts", dir.path()).await;
+    let outcome = sync(&fx, &source).await;
+    assert_eq!((outcome.report.added, outcome.report.skipped), (1, 1));
+    let warning = outcome.source.source.record().last_error.clone().unwrap();
+    assert!(warning.contains("a;b.sh"), "{warning}");
+    assert!(warning.contains("letters, digits"), "{warning}");
+}
+
+#[tokio::test]
 async fn a_script_comment_with_a_secret_is_skipped_and_counted() {
     let fx = fixture().await;
     let dir = nullradix_testkit::tempdir();
@@ -1740,6 +1795,15 @@ impl MemoryRepository for Counting {
         now: Timestamp,
     ) -> Result<Vec<MemoryView>, AppError> {
         MemoryRepository::prompt_entries(self.inner.as_ref(), project, board, now).await
+    }
+
+    async fn prompt_unlisted(
+        &self,
+        project: Option<Id<Project>>,
+        board: Option<Id<Board>>,
+        now: Timestamp,
+    ) -> Result<usize, AppError> {
+        MemoryRepository::prompt_unlisted(self.inner.as_ref(), project, board, now).await
     }
 
     async fn context_budget(&self, project: Id<Project>) -> Result<Option<usize>, AppError> {

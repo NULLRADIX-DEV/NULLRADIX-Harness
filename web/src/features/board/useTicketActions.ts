@@ -60,10 +60,11 @@ export interface TicketActions {
   comment: (body: string) => Promise<boolean>;
 }
 
-// Every change of an open ticket, based on the version of the last read.
+// Every change of an open ticket; without `choices` a newer version just fails it.
 export function useTicketActions(
   ticket: Ticket,
   pendingSaveRef: RefObject<Promise<boolean> | null>,
+  choices = true,
 ): TicketActions {
   const queryClient = useQueryClient();
   const update = useUpdateTicket();
@@ -114,7 +115,7 @@ export function useTicketActions(
       return true;
     } catch (error) {
       lastFailure.current = error;
-      if (conflict !== undefined && isVersionConflict(error)) openChoice(conflict);
+      if (choices && conflict !== undefined && isVersionConflict(error)) openChoice(conflict);
       else setFailed({ error });
       return false;
     }

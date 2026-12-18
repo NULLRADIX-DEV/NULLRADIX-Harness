@@ -91,7 +91,7 @@ test('the entries are a graph of what their texts refer to, and a box opens its 
   await expect(page.getByRole('button', { name: /Keep PRs small/ })).toBeVisible();
 });
 
-test('the memory header keeps its four views and the new button inside a narrow screen', async ({
+test('the memory header keeps its views and the new button inside a narrow screen', async ({
   page,
   daemon,
 }) => {

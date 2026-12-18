@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::codex_invocation::{self, CodexInvocationInput};
 use super::codex_rules;
 use super::invocation::{
-    Invocation, InvocationInput, agent_effort, agent_model, build, resolved_profile,
+    Invocation, InvocationInput, TeamSeat, agent_effort, agent_model, build, resolved_profile,
 };
 use super::stream::{DROPPED_LINE, Joined, LineJoiner, MAX_JOINED_BYTES, Pipe};
 use super::transcript::{LineKind, TranscriptFormatter, TranscriptLine};
@@ -26,6 +26,7 @@ use crate::dispatcher_prompts::for_agent;
 use crate::questions::{self, QuestionRepository};
 use crate::runs::{OutputLine, OutputStream, RunArtifact, RunFilter, RunLink, RunService, RunSpec};
 use crate::session_context;
+use crate::teams::Seating;
 use crate::tickets::{self, TicketRepository};
 use crate::usage::CodexAccounts;
 
@@ -143,6 +144,7 @@ struct Call<'a> {
     subject: &'a str,
     run_id: &'a str,
     config_dir: Option<&'a str>,
+    team: Option<TeamSeat<'a>>,
 }
 
 /// The program that serves the NULLRADIX tools to a Codex run, and the daemon it talks to.
@@ -170,7 +172,11 @@ pub(super) fn profile_name<'a>(
         .or(match kind {
             RunKind::Research => config.research.profile.as_deref(),
             RunKind::Plan => config.planning.profile.as_deref(),
-            RunKind::Work | RunKind::Merge => None,
+            RunKind::Work
+            | RunKind::Merge
+            | RunKind::Orchestrate
+            | RunKind::Review
+            | RunKind::Manage => None,
         })
         .unwrap_or(&config.default_profile)
 }
@@ -263,6 +269,15 @@ impl DispatchRuns {
 
     /// Starts a run of its agent from the configuration in force; progress arrives as events.
     pub async fn start(&self, request: StartDispatchRun) -> Result<Run, AppError> {
+        self.start_seated(request, None).await
+    }
+
+    /// Like `start`; a seating makes the run a member of a team, written with the run row.
+    pub async fn start_seated(
+        &self,
+        request: StartDispatchRun,
+        seating: Option<&Seating>,
+    ) -> Result<Run, AppError> {
         if request.prompt.trim().is_empty() {
             return Err(AppError::invalid(
                 "run-prompt-invalid",
@@ -327,6 +342,10 @@ impl DispatchRuns {
                 subject: &subject,
                 run_id: &run_id,
                 config_dir,
+                team: seating.map(|seating| TeamSeat {
+                    role: seating.member.role,
+                    part: seating.part.as_deref(),
+                }),
             },
         );
         let spec = RunSpec {
@@ -352,7 +371,7 @@ impl DispatchRuns {
         };
         let label = format!("{} {subject}", request.kind.as_str());
         self.runs
-            .start_planned(id, &label, &spec, Some(dispatch))
+            .start_seated(id, &label, &spec, Some(dispatch), seating)
             .await
     }
 
@@ -397,6 +416,7 @@ impl DispatchRuns {
             subject,
             run_id,
             config_dir,
+            team,
         } = *call;
         let ticket_key = (!request.kind.is_about_question()).then_some(subject);
         match profile.agent {
@@ -411,6 +431,7 @@ impl DispatchRuns {
                     run_id,
                     config_dir,
                     git_bash: config.claude.git_bash_path.as_deref(),
+                    team,
                 });
                 (invocation, request.prompt.clone())
             }
@@ -428,6 +449,7 @@ impl DispatchRuns {
                     cwd: &request.cwd,
                     codex_home: config_dir,
                     session_context: Some(&hint),
+                    team,
                     prompt: &for_agent(request.prompt.clone(), profile.agent, request.kind),
                 });
                 (call.invocation, call.stdin)

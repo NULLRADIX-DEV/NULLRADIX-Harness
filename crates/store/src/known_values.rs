@@ -203,4 +203,11 @@ impl KnownValueRepository for Store {
             .await
             .map_err(database)
     }
+
+    async fn team_template_names(&self) -> Result<Vec<String>, AppError> {
+        sqlx::query_scalar!("SELECT DISTINCT name FROM team_templates ORDER BY name")
+            .fetch_all(&self.reader)
+            .await
+            .map_err(database)
+    }
 }

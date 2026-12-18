@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE team_members SET report = ?, reported_at = ?\n             WHERE run_id = ? AND settled_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "307ab30b0b5c4c730a7d9492822fe55590551fe2650ef5b475d2fb43c3e7afec"
+}

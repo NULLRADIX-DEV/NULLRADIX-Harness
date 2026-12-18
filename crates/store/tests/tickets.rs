@@ -2210,6 +2210,136 @@ async fn a_started_ticket_moves_only_to_a_board_of_its_repository() {
     );
 }
 
+#[tokio::test]
+async fn a_board_keeps_its_repository_while_tickets_are_started() {
+    let fx = fixture().await;
+    let project = fx.projects.create("ARC", "Arches").await.unwrap();
+    let main = fx
+        .board_in(project.id(), "Main", Some("/work/arches"))
+        .await;
+    let other = fx.board_in(project.id(), "Other", Some("/work/zed")).await;
+    for title in ["One", "Two", "Three"] {
+        fx.create(&main, titled(title), AGENT).await.unwrap();
+    }
+    fx.start("ARC-1", &main).await;
+    fx.start("ARC-2", &main).await;
+    let version = |board: &Board| {
+        let (boards, id, project) = (&fx.boards, board.id(), board.project());
+        async move { boards.get(project, id).await.unwrap().board.version() }
+    };
+
+    let refused = fx
+        .boards
+        .set_repository(
+            project.id(),
+            main.id(),
+            fx.local,
+            "/work/zed",
+            version(&main).await,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "board-has-started-tickets");
+    assert_eq!(
+        refused.message(),
+        "board Main has 2 started tickets; merging them or clearing their branch link \
+         releases them"
+    );
+    let refused = fx
+        .boards
+        .clear_repository(project.id(), main.id(), version(&main).await)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "board-has-started-tickets");
+    let same = fx
+        .boards
+        .set_repository(
+            project.id(),
+            main.id(),
+            fx.local,
+            "/work/arches",
+            version(&main).await,
+        )
+        .await
+        .unwrap();
+    assert_eq!(same.board.repository(), main.repository());
+
+    let release = TicketPatch {
+        clear_link: true,
+        ..patch()
+    };
+    let ticket = fx.placement("ARC-1").await;
+    fx.update("ARC-1", release, ticket.1, AGENT).await.unwrap();
+    let refused = fx
+        .boards
+        .clear_repository(project.id(), main.id(), version(&main).await)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused.message(),
+        "board Main has 1 started ticket; merging it or clearing its branch link releases it"
+    );
+    let ticket = fx.placement("ARC-2").await;
+    let release = TicketPatch {
+        clear_link: true,
+        ..patch()
+    };
+    fx.update("ARC-2", release, ticket.1, AGENT).await.unwrap();
+    let moved = fx
+        .boards
+        .set_repository(
+            project.id(),
+            main.id(),
+            fx.local,
+            "/work/zed",
+            version(&main).await,
+        )
+        .await
+        .unwrap();
+    assert_eq!(moved.board.repository(), other.repository());
+    let cleared = fx
+        .boards
+        .clear_repository(project.id(), main.id(), version(&main).await)
+        .await
+        .unwrap();
+    assert_eq!(cleared.board.repository(), None);
+}
+
+#[tokio::test]
+async fn clearing_the_link_in_the_same_patch_allows_the_board_move() {
+    let fx = fixture().await;
+    let project = fx.projects.create("ARC", "Arches").await.unwrap();
+    let main = fx
+        .board_in(project.id(), "Main", Some("/work/arches"))
+        .await;
+    let other = fx.board_in(project.id(), "Other", Some("/work/zed")).await;
+    fx.create(&main, titled("Started"), AGENT).await.unwrap();
+    fx.start("ARC-1", &main).await;
+    let before = fx.placement("ARC-1").await;
+
+    let move_only = TicketPatch {
+        board: Some(other.id()),
+        ..patch()
+    };
+    assert_eq!(
+        fx.update("ARC-1", move_only, before.1, AGENT)
+            .await
+            .unwrap_err(),
+        "ticket-worktree-other-repository"
+    );
+    let release_and_move = TicketPatch {
+        board: Some(other.id()),
+        clear_link: true,
+        ..patch()
+    };
+    let detail = fx
+        .update("ARC-1", release_and_move, before.1, AGENT)
+        .await
+        .unwrap();
+    let record = detail.view.ticket.record();
+    assert_eq!((record.board, record.branch.as_deref()), (other.id(), None));
+}
+
 /// Delegates every write to the store and notes which lock reads a claim makes.
 struct Counting {
     inner: Box<dyn TicketWrite>,

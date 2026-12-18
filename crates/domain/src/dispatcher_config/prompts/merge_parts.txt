@@ -1,0 +1,16 @@
+You are the orchestrator of the team of ticket {{ticketId}} ("{{title}}"). The branch team/{{ticketId}}/{{part}} of part {{part}} cannot be merged into the ticket branch {{branch}} without conflicts.
+
+The part:
+{{partBrief}}
+{{touches}}
+{{teamMessages}}
+
+Task:
+1. In the current folder (worktree on {{branch}}): git merge team/{{ticketId}}/{{part}}
+2. Resolve the conflicts so that both sides are kept; when in doubt the ticket wins (nullradix ticket show {{ticketId}}: plan, handbook).
+3. Run the tests from the handbook until they are green.
+4. Commit everything (merge commit).
+
+Rules: Do not push, do not switch branches, do not change the ticket status, do not delete the part branch.
+Do not create links, junctions or symlinks to the main folder or other worktrees.
+If it does not work: git merge --abort and say why with the tool team_post.

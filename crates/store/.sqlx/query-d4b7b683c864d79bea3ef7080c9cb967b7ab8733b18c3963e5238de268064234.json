@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT team_id AS \"team_id: Uuid\", round, tip,\n                      anchor_run_id AS \"anchor_run_id: Uuid\", verdict\n               FROM team_rounds WHERE team_id = ? ORDER BY round",
+  "describe": {
+    "columns": [
+      {
+        "name": "team_id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "team_rounds",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "name": "round",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_rounds",
+            "name": "round"
+          }
+        }
+      },
+      {
+        "name": "tip",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_rounds",
+            "name": "tip"
+          }
+        }
+      },
+      {
+        "name": "anchor_run_id: Uuid",
+        "ordinal": 3,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "team_rounds",
+            "name": "anchor_run_id"
+          }
+        }
+      },
+      {
+        "name": "verdict",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_rounds",
+            "name": "verdict"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "d4b7b683c864d79bea3ef7080c9cb967b7ab8733b18c3963e5238de268064234"
+}

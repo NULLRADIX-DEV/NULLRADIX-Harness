@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) AS \"total!: i64\" FROM memory_entries m\n               WHERE m.state = 'active' AND m.always = 0 AND m.kind <> 'journal'\n                 AND (m.review_at IS NULL OR m.review_at > ?3)\n                 AND NOT EXISTS (SELECT 1 FROM memory_sources s\n                     WHERE s.id = m.source_id AND s.kind IN ('skills', 'scripts'))\n                 AND (m.valid_from IS NULL OR m.valid_from <= ?3)\n                 AND (m.valid_until IS NULL OR m.valid_until > ?3)\n                 AND (m.scope = 'global'\n                   OR (m.scope = 'project' AND m.project_id = ?1)\n                   OR (m.scope = 'board' AND m.board_id = ?2))",
+  "describe": {
+    "columns": [
+      {
+        "name": "total!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7105685dbdee84dcb6875700011b1d89df4d72b9979728171c844e1bde4e9bf1"
+}

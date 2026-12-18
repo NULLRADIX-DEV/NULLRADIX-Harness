@@ -1,0 +1,45 @@
+//! What the start and the step of a team read and write.
+
+use std::collections::HashSet;
+
+use async_trait::async_trait;
+use nullradix_domain::{Id, Run, Team, Ticket, TicketKey, Timestamp};
+
+use super::records::{TeamMemberRecord, TeamPartRecord, TeamRecord};
+use super::writes::{NewTeam, Recorded, TeamInsertError};
+use crate::AppError;
+
+#[async_trait]
+pub trait TeamRepository: Send + Sync {
+    /// Inserts the team in its first round, refused while the ticket has another active team.
+    async fn insert_team(&self, new: &NewTeam) -> Result<Recorded<TeamRecord>, TeamInsertError>;
+    /// Writes the mutable fields at the version of `team`; stale conflicts, a gone team is none.
+    async fn update_team(
+        &self,
+        team: &TeamRecord,
+        at: Timestamp,
+    ) -> Result<Option<Recorded<TeamRecord>>, AppError>;
+    async fn team(&self, id: Id<Team>) -> Result<Option<TeamRecord>, AppError>;
+    /// The team of the ticket that is not over.
+    async fn active_team(&self, ticket: Id<Ticket>) -> Result<Option<TeamRecord>, AppError>;
+    /// Every team that is not over, oldest first.
+    async fn active_teams(&self) -> Result<Vec<TeamRecord>, AppError>;
+    /// The key of a ticket; none when it is gone.
+    async fn ticket_key(&self, ticket: Id<Ticket>) -> Result<Option<TicketKey>, AppError>;
+    /// The keys of the tickets whose team is not over.
+    async fn active_ticket_keys(&self) -> Result<HashSet<String>, AppError>;
+    async fn parts(&self, team: Id<Team>, round: u32) -> Result<Vec<TeamPartRecord>, AppError>;
+    async fn members(&self, team: Id<Team>) -> Result<Vec<TeamMemberRecord>, AppError>;
+    /// The member row of a run, if it belongs to a team.
+    async fn member(&self, run: Id<Run>) -> Result<Option<TeamMemberRecord>, AppError>;
+    /// Settles a member run; whether it was not settled before.
+    async fn settle_member(&self, run: Id<Run>, at: Timestamp) -> Result<Recorded<bool>, AppError>;
+    /// Gives the parts and moves the team to `next` in one write at the version of `team`.
+    async fn give_parts(
+        &self,
+        team: &TeamRecord,
+        parts: &[TeamPartRecord],
+        next: &TeamRecord,
+        at: Timestamp,
+    ) -> Result<Option<Recorded<TeamRecord>>, AppError>;
+}

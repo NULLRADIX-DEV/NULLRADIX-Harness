@@ -101,7 +101,7 @@ async fn add(fx: &Fixture, area: Option<&str>, title: &str, body: &str) -> Dupli
 }
 
 async fn report(fx: &Fixture) -> DuplicateReport {
-    fx.memory.duplicates(&PERSON).await.unwrap()
+    fx.memory.duplicates(&PERSON, false).await.unwrap()
 }
 
 async fn fresh(fx: &Fixture, id: Id<MemoryEntry>) -> DuplicateRef {
@@ -184,7 +184,11 @@ async fn agents_cannot_read_or_act_on_duplicates() {
     let a = add(&fx, None, "One", LESSON).await;
     let b = add(&fx, Some("ARC"), "One", LESSON).await;
     assert_eq!(
-        fx.memory.duplicates(&agent()).await.unwrap_err().code(),
+        fx.memory
+            .duplicates(&agent(), false)
+            .await
+            .unwrap_err()
+            .code(),
         "decision-needs-person"
     );
     let denied = |error: nullradix_app::AppError| {
@@ -446,10 +450,10 @@ async fn an_unchanged_set_of_entries_reuses_the_last_scan_and_a_change_scans_aga
     assert_eq!(report(&fx).await, first);
     // scans at once agree, and none of them reads again
     let (a, b, c, d) = tokio::join!(
-        fx.memory.duplicates(&PERSON),
-        fx.memory.duplicates(&PERSON),
-        fx.memory.duplicates(&PERSON),
-        fx.memory.duplicates(&PERSON),
+        fx.memory.duplicates(&PERSON, false),
+        fx.memory.duplicates(&PERSON, false),
+        fx.memory.duplicates(&PERSON, false),
+        fx.memory.duplicates(&PERSON, false),
     );
     for found in [a, b, c, d] {
         assert_eq!(found.unwrap(), first);
@@ -465,6 +469,27 @@ async fn an_unchanged_set_of_entries_reuses_the_last_scan_and_a_change_scans_aga
         .await
         .unwrap();
     assert_eq!(report(&fx).await.clusters, []);
+}
+
+#[tokio::test]
+async fn a_forced_scan_reads_again_though_no_entry_changed() {
+    let fx = fixture().await;
+    add(&fx, None, "Heredoc escapes", LESSON).await;
+    let arc = add(&fx, Some("ARC"), "Heredoc escapes", LESSON).await;
+    let first = report(&fx).await;
+    assert_eq!(first.clusters.len(), 1);
+    // behind the service's back, as a scan cut short by its deadline would leave things
+    sqlx::query("UPDATE memory_entries SET title = 'Something else', body = ? WHERE id = ?")
+        .bind(OTHER)
+        .bind(arc.id.as_uuid())
+        .execute(&fx.raw)
+        .await
+        .unwrap();
+    assert_eq!(report(&fx).await, first);
+    let forced = fx.memory.duplicates(&PERSON, true).await.unwrap();
+    assert_eq!(forced.clusters, []);
+    // the forced report is the one kept for the next plain read
+    assert_eq!(report(&fx).await, forced);
 }
 
 #[tokio::test]

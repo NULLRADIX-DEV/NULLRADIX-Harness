@@ -279,11 +279,11 @@ describe('the duplicates view', () => {
     expect(dialog.getByText(/does not follow the file/)).toBeInTheDocument();
   });
 
-  it('scans again only when asked', async () => {
-    let scans = 0;
+  it('scans again only when asked, and then without the cache of the last scan', async () => {
+    const scans: string[] = [];
     memoryServer({
-      [`GET ${DUPLICATES}`]: () => {
-        scans += 1;
+      [`GET ${DUPLICATES}`]: (request) => {
+        scans.push(new URL(request.url).search);
         return json(200, list());
       },
     });
@@ -291,7 +291,7 @@ describe('the duplicates view', () => {
     renderApp('/memory?view=duplicates');
     await user.click(await screen.findByRole('button', { name: 'Scan again' }));
     await screen.findByRole('button', { name: 'Scan again' });
-    expect(scans).toBe(2);
+    expect(scans).toEqual(['', '?force=true']);
   });
 
   it('only shows the view in General', async () => {

@@ -34,6 +34,9 @@ pub enum RunKindDto {
     Merge,
     Research,
     Plan,
+    Orchestrate,
+    Review,
+    Manage,
 }
 
 impl RunKindDto {
@@ -45,6 +48,9 @@ impl RunKindDto {
             Self::Merge => "merge",
             Self::Research => "research",
             Self::Plan => "plan",
+            Self::Orchestrate => "orchestrate",
+            Self::Review => "review",
+            Self::Manage => "manage",
         }
     }
 }
@@ -56,6 +62,9 @@ impl From<RunKind> for RunKindDto {
             RunKind::Merge => Self::Merge,
             RunKind::Research => Self::Research,
             RunKind::Plan => Self::Plan,
+            RunKind::Orchestrate => Self::Orchestrate,
+            RunKind::Review => Self::Review,
+            RunKind::Manage => Self::Manage,
         }
     }
 }
@@ -67,6 +76,9 @@ impl From<RunKindDto> for RunKind {
             RunKindDto::Merge => Self::Merge,
             RunKindDto::Research => Self::Research,
             RunKindDto::Plan => Self::Plan,
+            RunKindDto::Orchestrate => Self::Orchestrate,
+            RunKindDto::Review => Self::Review,
+            RunKindDto::Manage => Self::Manage,
         }
     }
 }

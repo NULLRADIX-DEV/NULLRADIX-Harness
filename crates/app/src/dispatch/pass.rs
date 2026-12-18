@@ -1,5 +1,6 @@
 //! One dispatcher pass: its steps in a fixed order, one pass at a time.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::sync::{Arc, Weak};
 
@@ -21,6 +22,8 @@ use crate::{AppError, Clock};
 pub enum PassPhase {
     /// Settle finished runs: outcomes, retries, escalation and pauses.
     Evaluate,
+    /// Move the teams of tickets on: settle their member runs and take their splits.
+    Teams,
     /// Remove research worktrees whose runs are gone.
     ResearchOrphans,
     /// Remove plan worktrees whose runs are gone.
@@ -44,8 +47,9 @@ pub enum PassPhase {
 }
 
 impl PassPhase {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Evaluate,
+        Self::Teams,
         Self::ResearchOrphans,
         Self::PlanOrphans,
         Self::ReleaseStale,
@@ -62,6 +66,7 @@ impl PassPhase {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Evaluate => "evaluate",
+            Self::Teams => "teams",
             Self::ResearchOrphans => "research-orphans",
             Self::PlanOrphans => "plan-orphans",
             Self::ReleaseStale => "release-stale",
@@ -158,6 +163,25 @@ pub trait PassStep: Send + Sync {
 pub fn counts_for_wip(run: &Run) -> bool {
     run.dispatch()
         .is_some_and(|dispatch| matches!(dispatch.kind, RunKind::Work | RunKind::Merge))
+}
+
+/// The places the runs use: the plain ones count each, a team counts once whatever it runs.
+#[must_use]
+pub fn busy_places<S: std::hash::BuildHasher>(
+    runs: &[Run],
+    team_keys: &HashSet<String, S>,
+) -> usize {
+    let plain = runs
+        .iter()
+        .filter(|run| counts_for_wip(run))
+        .filter(|run| {
+            let key = run
+                .dispatch()
+                .and_then(|dispatch| dispatch.subject_key.as_deref());
+            !key.is_some_and(|key| team_keys.contains(key))
+        })
+        .count();
+    plain + team_keys.len()
 }
 
 /// The words for an idle reason.
@@ -413,10 +437,57 @@ mod tests {
         sorted.sort();
         assert_eq!(sorted, PassPhase::ALL);
         assert_eq!(PassPhase::ReleaseStale.name(), "release-stale");
-        assert_eq!(PassPhase::StartReady.slot(), 7);
+        assert_eq!(PassPhase::StartReady.slot(), 8);
         assert!(PassPhase::StartEstimates < PassPhase::StartReady);
         assert!(PassPhase::StartResearch < PassPhase::StartPlanning);
         assert!(PassPhase::StartPlanning < PassPhase::RecorderFlush);
+    }
+
+    fn run_of(n: u128, kind: RunKind, key: &str) -> Run {
+        use nullradix_domain::{AgentKind, DispatchRun, DispatcherConfig, RunLabel, RunProfile};
+        Run::new(
+            nullradix_domain::Id::from_uuid(uuid::Uuid::from_u128(n)),
+            RunLabel::parse("member").unwrap(),
+            Timestamp::from_millis(1),
+        )
+        .with_dispatch(DispatchRun {
+            kind,
+            trigger: nullradix_domain::RunTrigger::Dispatcher,
+            subject_key: Some(key.to_owned()),
+            profile: RunProfile {
+                id: None,
+                name: String::from("medium"),
+                agent: AgentKind::Claude,
+                fallback_from: None,
+                model: None,
+                effort: None,
+                max_turns: 80,
+                timeout_minutes: 90,
+            },
+            account: None,
+            config_hash: DispatcherConfig::default().fingerprint().hash,
+            agent: None,
+            cwd: String::from("/work"),
+            args: Vec::new(),
+            prompt: String::new(),
+        })
+    }
+
+    #[test]
+    fn a_team_counts_as_one_place_whatever_its_member_runs() {
+        let runs = [
+            run_of(1, RunKind::Work, "ARC-0001"),
+            run_of(2, RunKind::Work, "ARC-0001"),
+            run_of(3, RunKind::Merge, "ARC-0001"),
+            run_of(4, RunKind::Orchestrate, "ARC-0001"),
+            run_of(5, RunKind::Work, "ARC-0002"),
+        ];
+        let none = HashSet::new();
+        assert_eq!(busy_places(&runs, &none), 4);
+        let team = HashSet::from([String::from("ARC-0001")]);
+        assert_eq!(busy_places(&runs, &team), 2);
+        // a team without a run still holds its place
+        assert_eq!(busy_places(&[], &team), 1);
     }
 
     #[test]

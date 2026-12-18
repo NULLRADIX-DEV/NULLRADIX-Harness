@@ -14,18 +14,19 @@ use nullradix_api::{
     FavoriteDto, FavoriteList, FileDiffDto, FinishTicket, FinishedTicket, Handoff, Health,
     HookEventDto, HookEventList, HookKindDto, HookReplyDto, InboxList, LoginCode, LoginDto,
     MarkFavorite, MergeRetryDto, MoveStep, MoveTicket, NextPlanning, NextPlanningClaim, NoteDto,
-    NoteList, PassReportDto, PauseDispatcher, PreviewPrompt, Problem, ProjectDto, ProjectList,
-    PromoteNote, PromotedNote, PromptDetail, PromptKindDto, PromptListDto, PromptPreviewDto,
-    QuestionCommentDto, QuestionDetailDto, QuestionList, RUN_HEADER, RebaseCustomization,
-    ReleaseBudget, ReleaseTicket, RenameBoard, RepositoryList, ResolveDocComment, RestoreBackup,
-    RestoreStarted, RetryMerge, ReturnReview, RunDto, RunList, RunOutput, RunnerList,
-    SESSION_HEADER, SaveThemeSettings, SecretsHealth, SeenNote, SessionChangesDto,
-    SessionDetailDto, SessionDto, SessionList, SetBoardRepository, SetPrompt,
-    SetQuestionDependencies, SetQuestionTickets, SetRunToken, StartLogin, StartRun, StartTicket,
-    StartedTicket, StepUpCode, SubmitResearch, ThemeDto, ThemeListDto, ThemeSettingsDto,
-    TicketDetailDto, TicketDto, TicketList, TranscriptPageDto, TurnOffCode, UpdateAccount,
-    UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig, UpdateProject, UpdateTicket,
-    WritePlan, cwd_header_value,
+    NoteList, PassReportDto, PauseDispatcher, PostTeamMessage, PreviewPrompt, Problem, ProjectDto,
+    ProjectList, PromoteNote, PromotedNote, PromptDetail, PromptKindDto, PromptListDto,
+    PromptPreviewDto, QuestionCommentDto, QuestionDetailDto, QuestionList, RUN_HEADER,
+    RebaseCustomization, ReleaseBudget, ReleaseTicket, RenameBoard, RepositoryList,
+    ResolveDocComment, RestoreBackup, RestoreStarted, RetryMerge, ReturnReview, RunDto, RunList,
+    RunOutput, RunnerList, SESSION_HEADER, SaveThemeSettings, SecretsHealth, SeenNote,
+    SessionChangesDto, SessionDetailDto, SessionDto, SessionList, SetBoardRepository, SetPrompt,
+    SetQuestionDependencies, SetQuestionTickets, SetRunToken, SplitTaken, SplitTeam, StartLogin,
+    StartRun, StartTicket, StartedTicket, StepUpCode, SubmitResearch, TeamDto, TeamMessageDto,
+    TeamMessageList, ThemeDto, ThemeListDto, ThemeSettingsDto, TicketDetailDto, TicketDto,
+    TicketList, TranscriptPageDto, TurnOffCode, UpdateAccount, UpdateCustomization,
+    UpdateDispatcher, UpdateDispatcherConfig, UpdateProject, UpdateTicket, WritePlan,
+    cwd_header_value,
 };
 use nullradix_app::auth::Secret;
 use serde::de::DeserializeOwned;
@@ -1226,6 +1227,35 @@ impl Client {
         decode(&mut response, 201)
     }
 
+    /// The newest team of the ticket; `key` as for [`Client::get_ticket`].
+    pub fn team(&self, key: &str) -> Result<TeamDto, ClientError> {
+        self.get_json(&format!("/tickets/{key}/team"))
+    }
+
+    /// Channel messages of the ticket's team after number `after`, oldest first.
+    pub fn team_messages(&self, key: &str, after: i64) -> Result<TeamMessageList, ClientError> {
+        self.get_json(&format!("/tickets/{key}/team-messages?after={after}"))
+    }
+
+    /// The split of the orchestrator run named by `NULLRADIX_RUN`; the daemon checks it.
+    pub fn split_team(&self, key: &str, input: &SplitTeam) -> Result<SplitTaken, ClientError> {
+        self.post_json(&format!("/tickets/{key}/team/split"), input, 200)
+    }
+
+    pub fn post_team_message(
+        &self,
+        key: &str,
+        input: &PostTeamMessage,
+    ) -> Result<TeamMessageDto, ClientError> {
+        let mut response = self
+            .agent
+            .post(&self.url(&format!("/tickets/{key}/team-messages")))
+            .header("Authorization", &self.authorization()?)
+            .send_json(input)
+            .map_err(|source| self.unreachable(source))?;
+        decode(&mut response, 201)
+    }
+
     /// Questions of the project matching `query`, such as `("state", "open")`.
     pub fn list_questions(
         &self,
@@ -1913,6 +1943,8 @@ mod tests {
     const FAST: Duration = Duration::from_millis(500);
     // the in-process daemon of a test may start slowly on a loaded runner
     const PATIENT: Duration = Duration::from_secs(10);
+    // one hung daemon must not hang the whole test binary
+    const DAEMON_STOP: Duration = Duration::from_secs(30);
 
     struct TestDaemon {
         address: SocketAddr,
@@ -1927,10 +1959,38 @@ mod tests {
                 let _ = stop.send(());
             }
             // the daemon removes its scratch folder before the thread ends
-            if let Some(thread) = self.thread.take() {
-                let _ = thread.join();
+            if let Some(thread) = self.thread.take()
+                && !join_within(thread, DAEMON_STOP)
+            {
+                eprintln!("test daemon did not stop within {DAEMON_STOP:?}; detached it");
             }
         }
+    }
+
+    // Waits for a thread at most `limit`; a thread still running is left detached.
+    fn join_within(thread: std::thread::JoinHandle<()>, limit: Duration) -> bool {
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = thread.join();
+            let _ = done.send(());
+        });
+        finished.recv_timeout(limit).is_ok()
+    }
+
+    #[test]
+    fn join_within_waits_for_a_thread_that_ends() {
+        let thread = std::thread::spawn(|| {});
+        assert!(join_within(thread, PATIENT));
+    }
+
+    #[test]
+    fn join_within_gives_up_on_a_thread_that_hangs() {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::spawn(move || {
+            let _ = held.recv();
+        });
+        assert!(!join_within(thread, FAST));
+        drop(release);
     }
 
     async fn local_runner(
@@ -2230,6 +2290,13 @@ mod tests {
             Arc::new(UuidV7Generator),
             signal.clone(),
         ));
+        let team_catalog = Arc::new(nullradix_app::teams::TeamCatalog::new(
+            store.clone(),
+            store.clone(),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        ));
         let assembled = nullradix_app::dispatch::assemble::assemble(
             nullradix_app::dispatch::assemble::DispatcherDeps {
                 config: dispatcher_config.clone(),
@@ -2269,6 +2336,17 @@ mod tests {
                 estimates: store.clone(),
                 drafts_dir: scratch.join("drafts"),
                 cli_probe: Arc::new(nullradix_app::dispatch::codex_cli::NoCli),
+                teams: store.clone(),
+                team_channel: Arc::new(nullradix_app::teams::TeamChannel::new(
+                    store.clone(),
+                    store.clone(),
+                    Arc::new(SystemClock),
+                    Arc::new(UuidV7Generator),
+                    signal.clone(),
+                )),
+                team_templates: team_catalog.clone(),
+                // T9 turns automatic team starts on
+                team_policy: nullradix_app::teams::TeamStartPolicy::default(),
             },
         );
         let themes = theme_service(&store, &signal);
@@ -2377,6 +2455,13 @@ mod tests {
                 store.clone(),
             )),
             comments,
+            team_channel: Arc::new(nullradix_app::teams::TeamChannel::new(
+                store.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                Arc::new(UuidV7Generator),
+                signal.clone(),
+            )),
             questions,
             worktrees,
             reviews,
@@ -2466,6 +2551,7 @@ mod tests {
                     signal.clone(),
                 ),
             ),
+            team_templates: team_catalog.clone(),
             memory,
             memory_sources,
             memory_backup,

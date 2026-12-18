@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use nullradix_domain::{AgentKind, CodexSettings, Profile, RunKind};
 
-use super::invocation::{DRAFT_TIMEOUT, Invocation};
+use super::invocation::{DRAFT_TIMEOUT, Invocation, TeamSeat, set_team_env};
 use crate::hooks::{SESSION_VAR, TICKET_VAR};
 use crate::runs::RunEnv;
 
@@ -36,7 +36,7 @@ impl CodexSandbox {
         }
     }
 
-    /// Work and merge runs change the checkout; research and plan runs only read it.
+    /// Work and merge runs change the checkout; every other kind only reads it.
     #[must_use]
     pub const fn of_kind(kind: RunKind) -> Self {
         if kind.is_restricted() {
@@ -66,6 +66,8 @@ pub struct CodexInvocationInput<'a> {
     pub codex_home: Option<&'a str>,
     /// The memory text a Claude session reads at its start; it opens the prompt.
     pub session_context: Option<&'a str>,
+    /// Set for a member run of a team.
+    pub team: Option<TeamSeat<'a>>,
     pub prompt: &'a str,
 }
 
@@ -209,7 +211,12 @@ fn args(parts: &Parts<'_>) -> Vec<String> {
     args
 }
 
-fn env(codex_home: Option<&str>, run_id: &str, ticket_key: Option<&str>) -> RunEnv {
+fn env(
+    codex_home: Option<&str>,
+    run_id: &str,
+    ticket_key: Option<&str>,
+    team: Option<TeamSeat<'_>>,
+) -> RunEnv {
     let mut env = RunEnv::default();
     if let Some(home) = codex_home.filter(|home| !home.is_empty()) {
         env.set.insert(String::from("CODEX_HOME"), home.to_owned());
@@ -227,6 +234,7 @@ fn env(codex_home: Option<&str>, run_id: &str, ticket_key: Option<&str>) -> RunE
         None => env.remove.push(TICKET_VAR.to_owned()),
     }
     env.set.insert(RUN_VAR.to_owned(), run_id.to_owned());
+    set_team_env(&mut env, team);
     env
 }
 
@@ -263,7 +271,7 @@ pub fn build(input: &CodexInvocationInput<'_>) -> CodexCall {
         invocation: Invocation {
             program: input.codex.command.clone(),
             args: args(&parts),
-            env: env(input.codex_home, input.run_id, ticket_key),
+            env: env(input.codex_home, input.run_id, ticket_key, input.team),
             timeout: Duration::from_secs(
                 u64::try_from(input.profile.timeout_minutes).unwrap_or(0) * 60,
             ),
@@ -289,7 +297,7 @@ pub fn draft(input: &CodexDraftInput<'_>) -> CodexCall {
         invocation: Invocation {
             program: input.codex.command.clone(),
             args: args(&parts),
-            env: env(input.codex_home, input.run_id, None),
+            env: env(input.codex_home, input.run_id, None, None),
             timeout: DRAFT_TIMEOUT,
         },
         stdin: input.prompt.to_owned(),
@@ -298,7 +306,11 @@ pub fn draft(input: &CodexDraftInput<'_>) -> CodexCall {
 
 #[cfg(test)]
 mod tests {
-    use nullradix_domain::{DispatcherConfig, PromptKind, Thinking, default_template};
+    use nullradix_domain::{
+        DispatcherConfig, PromptKind, RolePrompt, TeamRole, Thinking, default_template,
+        role_template,
+    };
+    use strum::IntoEnumIterator;
 
     use super::*;
 
@@ -336,6 +348,7 @@ mod tests {
             cwd: Path::new("/work/repo"),
             codex_home: Some("/accounts/codex-1"),
             session_context: None,
+            team: None,
             prompt: "Do the ticket.",
         }
     }
@@ -468,6 +481,9 @@ mod tests {
             (RunKind::Merge, "danger-full-access"),
             (RunKind::Research, "read-only"),
             (RunKind::Plan, "read-only"),
+            (RunKind::Orchestrate, "read-only"),
+            (RunKind::Review, "read-only"),
+            (RunKind::Manage, "read-only"),
         ] {
             let args = call(kind).invocation.args;
             assert_eq!(args[position(&args, "-s") + 1], sandbox, "{kind:?}");
@@ -625,13 +641,18 @@ mod tests {
             String::from("-s"),
             String::from("danger-full-access"),
         ];
-        let mut calls: Vec<(String, Vec<String>)> = [RunKind::Research, RunKind::Plan]
-            .into_iter()
-            .map(|kind| {
-                let args = call_with(kind, &risky, None, |_| {}).invocation.args;
-                (format!("{kind:?}"), args)
-            })
-            .collect();
+        let mut calls: Vec<(String, Vec<String>)> = [
+            RunKind::Research,
+            RunKind::Plan,
+            RunKind::Orchestrate,
+            RunKind::Review,
+        ]
+        .into_iter()
+        .map(|kind| {
+            let args = call_with(kind, &risky, None, |_| {}).invocation.args;
+            (format!("{kind:?}"), args)
+        })
+        .collect();
         calls.push((
             String::from("draft"),
             draft_of(&risky, &profile()).invocation.args,
@@ -644,6 +665,48 @@ mod tests {
             assert_eq!(args.iter().filter(|arg| *arg == "-s").count(), 1, "{name}");
             assert_eq!(args[position(&args, "-s") + 1], "read-only", "{name}");
         }
+    }
+
+    #[test]
+    fn a_builder_is_a_work_run_with_full_access_and_the_team_environment() {
+        let config = config();
+        let profile = profile();
+        let seat = |role, part| Some(TeamSeat { role, part });
+        for (input_kind, team, sandbox) in [
+            (
+                RunKind::Work,
+                seat(TeamRole::Builder, Some("2")),
+                "danger-full-access",
+            ),
+            (
+                RunKind::Merge,
+                seat(TeamRole::Orchestrator, Some("2")),
+                "danger-full-access",
+            ),
+            (
+                RunKind::Orchestrate,
+                seat(TeamRole::Orchestrator, None),
+                "read-only",
+            ),
+            (RunKind::Review, seat(TeamRole::Reviewer, None), "read-only"),
+        ] {
+            let call = build(&CodexInvocationInput {
+                kind: input_kind,
+                team,
+                ..base(&config, &profile)
+            });
+            let args = &call.invocation.args;
+            assert_eq!(args[position(args, "-s") + 1], sandbox, "{input_kind:?}");
+            let env = &call.invocation.env;
+            let role = team.map(|seat| seat.role.as_str());
+            assert_eq!(env.set.get("NULLRADIX_TEAM_ROLE").map(String::as_str), role);
+            let part = team.and_then(|seat| seat.part);
+            assert_eq!(env.set.get("NULLRADIX_TEAM_PART").map(String::as_str), part);
+        }
+        let plain = build(&base(&config, &profile)).invocation.env;
+        assert!(!plain.set.contains_key("NULLRADIX_TEAM_ROLE"));
+        assert!(plain.remove.contains(&String::from("NULLRADIX_TEAM_ROLE")));
+        assert!(plain.remove.contains(&String::from("NULLRADIX_TEAM_PART")));
     }
 
     #[test]
@@ -722,6 +785,12 @@ mod tests {
             let template = default_template(kind);
             for tool in ["TodoWrite", "mcp__plugin_", "mcp__"] {
                 assert!(!template.contains(tool), "{kind:?} names {tool}");
+            }
+        }
+        for role in RolePrompt::iter() {
+            let template = role_template(role);
+            for tool in ["TodoWrite", "mcp__plugin_", "mcp__"] {
+                assert!(!template.contains(tool), "{role:?} names {tool}");
             }
         }
     }

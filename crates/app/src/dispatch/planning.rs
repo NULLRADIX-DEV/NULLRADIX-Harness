@@ -23,7 +23,7 @@ use super::final_result::plan_of;
 use super::local_time::LocalTime;
 use super::log::{DispatchLog, LogLevel};
 use super::outcome::never_spawned;
-use super::pass::{DispatchPass, PassContext, PassReport, PassStep, counts_for_wip};
+use super::pass::{DispatchPass, PassContext, PassReport, PassStep};
 use super::pause::{PauseHook, PauseKind};
 use super::research::{BoardRoot, board_roots, same_folder};
 use super::runs::{DispatchRuns, StartDispatchRun};
@@ -899,8 +899,7 @@ impl PlanningRuns {
     /// Free places of the ticket limit: planning runs do not count themselves.
     async fn free_ticket_places(&self, config: &DispatcherConfig) -> Result<i64, AppError> {
         let active = self.parts.runs.active().await?;
-        let busy = active.iter().filter(|run| counts_for_wip(run)).count()
-            + self.parts.starter.launching();
+        let busy = self.parts.starter.busy_places(&active).await? + self.parts.starter.launching();
         Ok(config
             .wip
             .saturating_sub(i64::try_from(busy).unwrap_or(i64::MAX)))

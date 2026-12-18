@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO team_template_members\n               (template_id, role, slot, profile_id, profile_name, focus, prompt)\n             VALUES (?1, ?2, ?3, (SELECT id FROM dispatch_profiles WHERE name = ?4), ?4, ?5, ?6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "14612e093d9a0f151130d4bab48224ed55182eda0f61faffac86358dc3373289"
+}

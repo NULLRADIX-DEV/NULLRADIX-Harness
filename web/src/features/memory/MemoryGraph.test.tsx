@@ -107,7 +107,7 @@ describe('the views of the Memory page', () => {
       within(inProject)
         .getAllByRole('radio')
         .map((radio) => radio.textContent),
-    ).toEqual(['Entries', 'Graph', 'Journal', 'Code', 'Context']);
+    ).toEqual(['Entries', 'Graph', 'Gaps', 'Journal', 'Code', 'Context']);
   });
 
   it('switches to the graph and back with the address', async () => {
@@ -378,6 +378,51 @@ describe('the memory graph', () => {
     expect(screen.getByText('Some code links left out')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show linked code (1)' }));
     expect(within(svg).queryByRole('button', { name: /^arches::alpha/ })).not.toBeInTheDocument();
+  });
+
+  it('opens the code map at the file or the symbol of a clicked code node', async () => {
+    serve(
+      graphOf({
+        code: [
+          {
+            entry: ENTRY_ID,
+            repository: 'arches',
+            kind: 'symbol',
+            path: 'src/lib.rs',
+            symbol: 'arches::alpha',
+            missing: false,
+          },
+          {
+            entry: ENTRY_ID,
+            repository: 'arches',
+            kind: 'file',
+            path: 'src/main.rs',
+            missing: false,
+          },
+        ],
+      }),
+    );
+    const { svg, router } = await openGraph('/memory?project=ARC&view=graph&entry=' + ENTRY_ID);
+
+    await userEvent.click(
+      within(svg).getByRole('button', { name: /^arches::alpha in src\/lib.rs/ }),
+    );
+    let params = search(router);
+    expect(params.get('view')).toBe('code');
+    expect(params.get('project')).toBe('ARC');
+    expect(params.get('repo')).toBe('arches');
+    expect(params.get('ct')).toBe('outline');
+    expect(params.get('cp')).toBe('src/lib.rs');
+    expect(params.get('cs')).toBe('arches::alpha');
+    expect(params.has('entry')).toBe(false);
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'Graph' }));
+    const again = await screen.findByRole('group', { name: 'Memory graph' });
+    await userEvent.click(within(again).getByRole('button', { name: /^src\/main.rs, File/ }));
+    params = search(router);
+    expect(params.get('view')).toBe('code');
+    expect(params.get('cp')).toBe('src/main.rs');
+    expect(params.has('cs')).toBe(false);
   });
 
   it('says when more entries matched and when references were left out', async () => {

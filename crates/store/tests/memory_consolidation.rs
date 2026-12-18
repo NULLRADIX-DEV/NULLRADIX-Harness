@@ -3,7 +3,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use nullradix_app::memory::{MemoryActor, MemoryInput, MemoryService, ScopeInput};
+use nullradix_app::memory::{MemoryActor, MemoryInput, MemoryService, ScopeInput, SyncAndPrune};
+use nullradix_app::memory_sources::{MemorySourceService, SyncAll};
 use nullradix_app::{ChangeSignal, Clock, ErrorKind, UuidV7Generator};
 use nullradix_domain::{Id, MemoryEntry, Timestamp, Version, VersionActor};
 use nullradix_store::Store;
@@ -21,7 +22,8 @@ impl Clock for MovingClock {
 }
 
 struct Fixture {
-    memory: MemoryService,
+    memory: Arc<MemoryService>,
+    store: Arc<Store>,
     clock: Arc<AtomicI64>,
     _dir: nullradix_testkit::TestDir,
 }
@@ -36,16 +38,17 @@ async fn fixture() -> Fixture {
     let dir = nullradix_testkit::tempdir();
     let store = Arc::new(Store::open(&dir.path().join("nullradix.db")).await.unwrap());
     let clock = Arc::new(AtomicI64::new(START));
-    let memory = MemoryService::new(
+    let memory = Arc::new(MemoryService::new(
         store.clone(),
         store.clone(),
-        store,
+        store.clone(),
         Arc::new(MovingClock(clock.clone())),
         Arc::new(UuidV7Generator),
         ChangeSignal::new(),
-    );
+    ));
     Fixture {
         memory,
+        store,
         clock,
         _dir: dir,
     }
@@ -386,4 +389,55 @@ async fn the_schedule_runs_once_a_day_when_switched_on_and_agents_cannot_start_i
     let status = fx.memory.consolidation(&MemoryActor::Person).await.unwrap();
     assert!(status.state.enabled);
     assert_eq!(status.state.last.unwrap().day.len(), 10);
+}
+
+#[tokio::test]
+async fn a_cap_that_cuts_a_batch_leaves_the_rest_for_the_next_pass() {
+    let fx = fixture().await;
+    // bare entries shift the fills off the batch size, so the cap of 200 falls inside a batch
+    for n in 0..3 {
+        create(&fx, &format!("Bare {n}"), "# Only a heading\n", None).await;
+    }
+    for n in 0..230 {
+        create(
+            &fx,
+            &format!("Text {n}"),
+            &format!("Usable text of entry {n}."),
+            None,
+        )
+        .await;
+    }
+    let first = fx
+        .memory
+        .run_consolidation(&MemoryActor::Person)
+        .await
+        .unwrap();
+    assert_eq!(first.descriptions_filled, 200);
+    let second = fx
+        .memory
+        .run_consolidation(&MemoryActor::Person)
+        .await
+        .unwrap();
+    assert_eq!(second.descriptions_filled, 30);
+}
+
+#[tokio::test]
+async fn the_daemons_first_tick_syncs_but_does_not_consolidate() {
+    let fx = fixture().await;
+    let sources = Arc::new(MemorySourceService::new(
+        fx.store.clone(),
+        fx.store.clone(),
+        fx.store.clone(),
+        fx.memory.clone(),
+        Arc::new(MovingClock(fx.clock.clone())),
+        Arc::new(UuidV7Generator),
+        ChangeSignal::new(),
+    ));
+    let pass = SyncAndPrune::new(sources, fx.memory.clone());
+    pass.sync_all().await;
+    let status = fx.memory.consolidation(&MemoryActor::Person).await.unwrap();
+    assert!(status.state.last.is_none());
+    pass.sync_all().await;
+    let status = fx.memory.consolidation(&MemoryActor::Person).await.unwrap();
+    assert!(status.state.last.is_some());
 }

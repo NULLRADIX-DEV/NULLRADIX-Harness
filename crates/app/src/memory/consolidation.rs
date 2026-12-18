@@ -326,7 +326,7 @@ impl MemoryService {
         let stale = self.repository.upkeep_stale(now, 0).await?.total;
         let unused = self.unused_entries(&before, now, 0).await?.total;
         let (duplicate_groups, duplicates_truncated) =
-            match self.duplicates(&MemoryActor::Person).await {
+            match self.duplicates(&MemoryActor::Person, false).await {
                 Ok(report) => (Some(report.clusters.len() as u64), report.truncated),
                 Err(error) => {
                     tracing::warn!(%error, "the consolidation cannot scan for duplicates");
@@ -367,10 +367,11 @@ impl MemoryService {
             if room == 0 {
                 break;
             }
-            filled += self
+            let (count, seen) = self
                 .describe_batch(batch, usize::try_from(room).unwrap_or(usize::MAX))
                 .await?;
-            reached = batch.last().map_or(reached, |candidate| candidate.seq);
+            filled += count;
+            reached = seen.unwrap_or(reached);
         }
         // the whole walk was done when the batches ran out of candidates
         let next = if reached == last && candidates.len() < DESCRIBE_SCAN_MAX {
@@ -381,7 +382,12 @@ impl MemoryService {
         Ok((filled, next))
     }
 
-    async fn describe_batch(&self, batch: &[Undescribed], room: usize) -> Result<u64, AppError> {
+    /// Returns the fills and the sequence of the last candidate looked at; the cap may cut a batch.
+    async fn describe_batch(
+        &self,
+        batch: &[Undescribed],
+        room: usize,
+    ) -> Result<(u64, Option<i64>), AppError> {
         let now = self.clock.now();
         // the history row is dated now, though the fill keeps the entry's `updated_at`
         let revision = Revision::new(
@@ -391,10 +397,12 @@ impl MemoryService {
         .at(now);
         let mut write = self.repository.begin(&revision).await?;
         let mut changes: Vec<Change> = Vec::new();
+        let mut seen = None;
         for candidate in batch {
             if changes.len() >= room {
                 break;
             }
+            seen = Some(candidate.seq);
             let Some(entry) = write.entry(candidate.id).await? else {
                 continue;
             };
@@ -429,7 +437,7 @@ impl MemoryService {
         for change in &changes {
             self.signal.notify(change);
         }
-        Ok(changes.len() as u64)
+        Ok((changes.len() as u64, seen))
     }
 
     /// Sets when the entry is to be looked at again, or clears the date; only the person does.
