@@ -3748,6 +3748,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tickets/{ticketKey}/team/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resume_team"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tickets/{ticketKey}/team/review": {
         parameters: {
             query?: never;
@@ -3776,6 +3792,22 @@ export interface paths {
         put?: never;
         /** The run header is self-reported, not proved; the seat of the run decides (design, section 6). */
         post: operations["split_team"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tickets/{ticketKey}/team/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["stop_team"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8004,6 +8036,17 @@ export interface components {
          * @enum {string}
          */
         ResumeOutcome: "ready" | "reset" | "skipped";
+        /** @description What a person asks when resuming a blocked or held team. */
+        ResumeTeam: {
+            /** Format: int64 */
+            budgetCents?: number | null;
+            /** Format: int64 */
+            budgetTokens?: number | null;
+            /** @description Raises the limit of rounds by one, to at most 10, and starts the next round. */
+            extraRound?: boolean | null;
+            /** Format: int64 */
+            version: number;
+        };
         ResumedTicket: {
             /** @description Why the worktree is not used, when the outcome is not ready. */
             message?: string | null;
@@ -8924,6 +8967,11 @@ export interface components {
         /** @description Whether changing command fields needs a confirmation first. */
         StepUpSetting: {
             required: boolean;
+        };
+        /** @description The version of the team a person read before stopping it. */
+        StopTeam: {
+            /** Format: int64 */
+            version: number;
         };
         /** @description Data of the `ready` and `reset` events: the position the stream continues from. */
         StreamPosition: {
@@ -26241,6 +26289,77 @@ export interface operations {
             };
         };
     };
+    resume_team: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ticket key such as `ARC-0007`; case and padding do not matter. */
+                ticketKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResumeTeam"];
+            };
+        };
+        responses: {
+            /** @description The resumed team */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-not-found` or `team-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version-conflict`, `team-not-active`, `team-not-resumable`, `team-rounds-used-up` or `team-no-round-to-start` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-rounds-max`: a team has at most 10 rounds */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     review_team: {
         parameters: {
             query?: never;
@@ -26371,6 +26490,76 @@ export interface operations {
                 };
             };
             /** @description `team-split-invalid`: 1 to 8 parts, each with a title, a brief and 1 to 50 touches */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    stop_team: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ticket key such as `ARC-0007`; case and padding do not matter. */
+                ticketKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StopTeam"];
+            };
+        };
+        responses: {
+            /** @description The stopped team; its ticket is planned again */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamDto"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `team-needs-person` for a run or session of an agent */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `ticket-not-found` or `team-not-found` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `version-conflict` or `team-not-active` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;

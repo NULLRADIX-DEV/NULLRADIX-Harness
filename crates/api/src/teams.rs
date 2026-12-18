@@ -3,8 +3,8 @@ use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, StatusCode};
 use nullradix_app::AppError;
 use nullradix_app::teams::{
-    FindingInput, PartInput, Post, Poster, TeamDetail, TeamMemberRecord, TeamMessageRecord,
-    TeamPartRecord, TeamRoundRecord, not_member,
+    FindingInput, PartInput, Post, Poster, ResumeRequest, TeamDetail, TeamMemberRecord,
+    TeamMessageRecord, TeamPartRecord, TeamRoundRecord, not_member, team_needs_person,
 };
 use nullradix_domain::{
     Actor, Id, MemberStep, MessageAuthor, MessageKind, ReviewReport, RoundVerdict, Run, TeamOrigin,
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::auth::{AgentContext, RUN_HEADER};
+use crate::auth::{AgentContext, RUN_HEADER, refuse_agent};
 use crate::tickets::TicketPath;
 use crate::{ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
@@ -799,6 +799,99 @@ pub(crate) async fn post_team_message(
     Ok((StatusCode::CREATED, Json(message.into())))
 }
 
+/// The version of the team a person read before stopping it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StopTeam {
+    pub version: i64,
+}
+
+/// What a person asks when resuming a blocked or held team.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResumeTeam {
+    pub version: i64,
+    /// Raises the limit of rounds by one, to at most 10, and starts the next round.
+    #[serde(default)]
+    pub extra_round: Option<bool>,
+    #[serde(default)]
+    pub budget_cents: Option<i64>,
+    #[serde(default)]
+    pub budget_tokens: Option<i64>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/tickets/{ticketKey}/team/stop",
+    tag = "teams",
+    params(TicketPath),
+    request_body = StopTeam,
+    responses(
+        (status = 200, description = "The stopped team; its ticket is planned again", body = TeamDto),
+        (status = 401, body = Problem),
+        (status = 403, description = "`team-needs-person` for a run or session of an agent", body = Problem),
+        (status = 404, description = "`ticket-not-found` or `team-not-found`", body = Problem),
+        (status = 409, description = "`version-conflict` or `team-not-active`", body = Problem),
+        (status = 422, body = Problem),
+    )
+)]
+pub(crate) async fn stop_team(
+    State(state): State<ApiState>,
+    Extension(context): Extension<AgentContext>,
+    ApiPath(path): ApiPath<TicketPath>,
+    ApiJson(input): ApiJson<StopTeam>,
+) -> Result<Json<TeamDto>, ApiError> {
+    refuse_agent(context, team_needs_person)?;
+    let version = AppError::client_version(input.version)?;
+    state
+        .dispatcher
+        .teams()
+        .stop_by_person(&path.ticket_key, version)
+        .await?;
+    let detail = state.team_channel.team(&path.ticket_key).await?;
+    Ok(Json(detail.into()))
+}
+
+#[utoipa::path(
+    post,
+    path = "/tickets/{ticketKey}/team/resume",
+    tag = "teams",
+    params(TicketPath),
+    request_body = ResumeTeam,
+    responses(
+        (status = 200, description = "The resumed team", body = TeamDto),
+        (status = 401, body = Problem),
+        (status = 403, description = "`team-needs-person` for a run or session of an agent", body = Problem),
+        (status = 404, description = "`ticket-not-found` or `team-not-found`", body = Problem),
+        (status = 409, description = "`version-conflict`, `team-not-active`, `team-not-resumable`, `team-rounds-used-up` or `team-no-round-to-start`", body = Problem),
+        (status = 422, description = "`team-rounds-max`: a team has at most 10 rounds", body = Problem),
+    )
+)]
+pub(crate) async fn resume_team(
+    State(state): State<ApiState>,
+    Extension(context): Extension<AgentContext>,
+    ApiPath(path): ApiPath<TicketPath>,
+    ApiJson(input): ApiJson<ResumeTeam>,
+) -> Result<Json<TeamDto>, ApiError> {
+    refuse_agent(context, team_needs_person)?;
+    let version = AppError::client_version(input.version)?;
+    state
+        .dispatcher
+        .teams()
+        .resume_by_person(
+            &path.ticket_key,
+            version,
+            &ResumeRequest {
+                extra_round: input.extra_round.unwrap_or(false),
+                budget_cents: input.budget_cents,
+                budget_tokens: input.budget_tokens,
+            },
+        )
+        .await?;
+    let detail = state.team_channel.team(&path.ticket_key).await?;
+    Ok(Json(detail.into()))
+}
+
 #[cfg(test)]
 mod tests {
     use axum::body::Body;
@@ -1211,5 +1304,59 @@ mod tests {
             (status, code(&problem)),
             (422, Some("team-recipient-invalid"))
         );
+    }
+    #[tokio::test]
+    async fn an_agent_or_a_member_cannot_stop_or_resume_a_team_and_a_person_can_stop_it() {
+        let api = with_ticket().await;
+        start_team(&api).await;
+        // the header alone makes the caller an agent; no seat is checked
+        let run = Uuid::now_v7().to_string();
+        let version = call(&api, "GET", "/api/v1/tickets/ARC-1/team", None, None)
+            .await
+            .1["version"]
+            .as_i64()
+            .unwrap();
+        for (path, body) in [
+            (
+                "/api/v1/tickets/ARC-1/team/stop",
+                json!({ "version": version }),
+            ),
+            (
+                "/api/v1/tickets/ARC-1/team/resume",
+                json!({ "version": version, "extraRound": true }),
+            ),
+        ] {
+            let (status, problem) = call(&api, "POST", path, Some(body.clone()), Some(&run)).await;
+            assert_eq!(
+                (status, code(&problem)),
+                (403, Some("team-needs-person")),
+                "{path}"
+            );
+        }
+        let url = "/api/v1/tickets/ARC-1/team/stop";
+        let (status, problem) = call(
+            &api,
+            "POST",
+            url,
+            Some(json!({ "version": version + 7 })),
+            None,
+        )
+        .await;
+        assert_eq!((status, code(&problem)), (409, Some("version-conflict")));
+        let url = "/api/v1/tickets/ARC-1/team/resume";
+        let (status, problem) =
+            call(&api, "POST", url, Some(json!({ "version": version })), None).await;
+        assert_eq!((status, code(&problem)), (409, Some("team-not-resumable")));
+        let url = "/api/v1/tickets/ARC-1/team/stop";
+        let (status, body) =
+            call(&api, "POST", url, Some(json!({ "version": version })), None).await;
+        assert_eq!(
+            (status, body["state"].as_str()),
+            (200, Some("stopped")),
+            "{body}"
+        );
+        let (status, problem) =
+            call(&api, "POST", url, Some(json!({ "version": version })), None).await;
+        assert_eq!((status, code(&problem)), (409, Some("team-not-active")));
     }
 }

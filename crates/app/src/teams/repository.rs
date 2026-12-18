@@ -24,6 +24,8 @@ pub trait TeamRepository: Send + Sync {
     async fn active_team(&self, ticket: Id<Ticket>) -> Result<Option<TeamRecord>, AppError>;
     /// Every team that is not over, oldest first.
     async fn active_teams(&self) -> Result<Vec<TeamRecord>, AppError>;
+    /// The newest team of each ticket that passed while its ticket is still in progress.
+    async fn passed_teams(&self) -> Result<Vec<TeamRecord>, AppError>;
     /// The key of a ticket; none when it is gone.
     async fn ticket_key(&self, ticket: Id<Ticket>) -> Result<Option<TicketKey>, AppError>;
     /// The keys of the tickets whose team is not over.

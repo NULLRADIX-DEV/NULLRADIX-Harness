@@ -18,15 +18,15 @@ use nullradix_api::{
     ProjectList, PromoteNote, PromotedNote, PromptDetail, PromptKindDto, PromptListDto,
     PromptPreviewDto, QuestionCommentDto, QuestionDetailDto, QuestionList, RUN_HEADER,
     RebaseCustomization, ReleaseBudget, ReleaseTicket, RenameBoard, ReportTaken, ReportTeam,
-    RepositoryList, ResolveDocComment, RestoreBackup, RestoreStarted, RetryMerge, ReturnReview,
-    ReviewTaken, ReviewTeam, RunDto, RunList, RunOutput, RunnerList, SESSION_HEADER,
+    RepositoryList, ResolveDocComment, RestoreBackup, RestoreStarted, ResumeTeam, RetryMerge,
+    ReturnReview, ReviewTaken, ReviewTeam, RunDto, RunList, RunOutput, RunnerList, SESSION_HEADER,
     SaveThemeSettings, SecretsHealth, SeenNote, SessionChangesDto, SessionDetailDto, SessionDto,
     SessionList, SetBoardRepository, SetPrompt, SetQuestionDependencies, SetQuestionTickets,
     SetRunToken, SplitTaken, SplitTeam, StartLogin, StartRun, StartTicket, StartedTicket,
-    StepUpCode, SubmitResearch, TeamDto, TeamMessageDto, TeamMessageList, ThemeDto, ThemeListDto,
-    ThemeSettingsDto, TicketDetailDto, TicketDto, TicketList, TranscriptPageDto, TurnOffCode,
-    UpdateAccount, UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig, UpdateProject,
-    UpdateTicket, WritePlan, cwd_header_value,
+    StepUpCode, StopTeam, SubmitResearch, TeamDto, TeamMessageDto, TeamMessageList, ThemeDto,
+    ThemeListDto, ThemeSettingsDto, TicketDetailDto, TicketDto, TicketList, TranscriptPageDto,
+    TurnOffCode, UpdateAccount, UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig,
+    UpdateProject, UpdateTicket, WritePlan, cwd_header_value,
 };
 use nullradix_app::auth::Secret;
 use serde::de::DeserializeOwned;
@@ -1245,6 +1245,16 @@ impl Client {
     /// The report of the builder run named by `NULLRADIX_RUN`; the daemon checks it.
     pub fn report_team(&self, key: &str, input: &ReportTeam) -> Result<ReportTaken, ClientError> {
         self.post_json(&format!("/tickets/{key}/team/report"), input, 200)
+    }
+
+    /// Stops the team of the ticket at the version read; only a person may.
+    pub fn stop_team(&self, key: &str, input: &StopTeam) -> Result<TeamDto, ClientError> {
+        self.post_json(&format!("/tickets/{key}/team/stop"), input, 200)
+    }
+
+    /// Resumes a blocked or held team of the ticket; only a person may.
+    pub fn resume_team(&self, key: &str, input: &ResumeTeam) -> Result<TeamDto, ClientError> {
+        self.post_json(&format!("/tickets/{key}/team/resume"), input, 200)
     }
 
     /// The review of the reviewer run named by `NULLRADIX_RUN`; the daemon checks it.

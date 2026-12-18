@@ -2,7 +2,8 @@ use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
 use nullradix_api::{
-    PostTeamMessage, ReportTeam, ReviewFindingDto, ReviewTeam, SplitTeam, TeamDto, TeamMessageDto,
+    PostTeamMessage, ReportTeam, ResumeTeam, ReviewFindingDto, ReviewTeam, SplitTeam, StopTeam,
+    TeamDto, TeamMessageDto,
 };
 use nullradix_client::Client;
 use serde::Serialize;
@@ -28,6 +29,32 @@ pub(crate) enum TeamCommand {
     /// Answer the review of a ticket as its reviewer: pass or changes, with findings
     #[command(after_help = REVIEW_FORMAT)]
     Review(ReviewArgs),
+    /// Stop the team of a ticket and plan the ticket again; a person does this
+    Stop(StopArgs),
+    /// Resume a blocked or held team, with one more round when asked; a person does this
+    #[command(after_help = "Example:\n  nullradix team resume --ticket ARC-7 --extra-round")]
+    Resume(ResumeArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct StopArgs {
+    #[command(flatten)]
+    ticket: TicketArgs,
+}
+
+#[derive(Args)]
+pub(crate) struct ResumeArgs {
+    #[command(flatten)]
+    ticket: TicketArgs,
+    /// Allow one more round than the limit and start it
+    #[arg(long)]
+    extra_round: bool,
+    /// A new money limit of the team, in cents
+    #[arg(long)]
+    budget_cents: Option<i64>,
+    /// A new token limit of the team
+    #[arg(long)]
+    budget_tokens: Option<i64>,
 }
 
 const REVIEW_FORMAT: &str = r#"File: [{"severity": "must", "path": "a.rs", "line": 4, "text": "x"}]
@@ -177,6 +204,34 @@ fn message_line(message: &TeamMessageDto) -> String {
     format!("#{} {who}{to}: {}", message.seq, message.body)
 }
 
+fn stop(args: &StopArgs, client: &Client) -> anyhow::Result<()> {
+    let key = canonical(&args.ticket.ticket)?;
+    let team = client.team(&key)?;
+    let version = team.version;
+    let stopped = client.stop_team(&key, &StopTeam { version })?;
+    println!("Team of {key} stopped: {}.", word(&stopped.state));
+    Ok(())
+}
+
+fn resume(args: &ResumeArgs, client: &Client) -> anyhow::Result<()> {
+    let key = canonical(&args.ticket.ticket)?;
+    let team = client.team(&key)?;
+    let input = ResumeTeam {
+        version: team.version,
+        extra_round: args.extra_round.then_some(true),
+        budget_cents: args.budget_cents,
+        budget_tokens: args.budget_tokens,
+    };
+    let resumed = client.resume_team(&key, &input)?;
+    println!(
+        "Team of {key} resumed: {}, round {}/{}.",
+        word(&resumed.state),
+        resumed.round,
+        resumed.max_rounds
+    );
+    Ok(())
+}
+
 pub(crate) fn run(command: TeamCommand, client: &Client) -> anyhow::Result<ExitCode> {
     match command {
         TeamCommand::Show(args) => {
@@ -227,6 +282,8 @@ pub(crate) fn run(command: TeamCommand, client: &Client) -> anyhow::Result<ExitC
             let taken = client.report_team(&key, &input)?;
             println!("Report of {key} taken: {}.", taken.status);
         }
+        TeamCommand::Stop(args) => stop(&args, client)?,
+        TeamCommand::Resume(args) => resume(&args, client)?,
         TeamCommand::Review(args) => {
             let key = canonical(&args.ticket.ticket)?;
             let findings = match &args.findings {

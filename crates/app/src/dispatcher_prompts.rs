@@ -162,6 +162,8 @@ pub struct BuildPrompt<'a> {
     pub max_rounds: u32,
     /// `author: text` of the newest messages meant for the builder, oldest first.
     pub messages: Vec<String>,
+    /// What the builders of the earlier rounds reported, oldest first.
+    pub replies: Vec<String>,
     /// The prompt of the template member, replacing the built-in text.
     pub own: Option<&'a str>,
 }
@@ -668,6 +670,10 @@ impl DispatcherPromptService {
             ("round", input.round.to_string()),
             ("maxRounds", input.max_rounds.to_string()),
             ("teamMessages", message_lines(&input.messages)),
+            (
+                "findings",
+                bullet_lines("Earlier replies of the builders", &input.replies),
+            ),
         ]
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value))

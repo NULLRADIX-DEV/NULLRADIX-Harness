@@ -17039,7 +17039,7 @@ async fn a_round_without_a_check_report_runs_them_again_and_files_them_under_the
 }
 
 #[tokio::test]
-async fn a_failed_required_check_records_failed_checks_and_starts_no_reviewer() {
+async fn a_failed_required_check_starts_a_round_with_one_general_fix_part() {
     use nullradix_domain::{RoundVerdict, TeamState};
     let f = fixture().await;
     f.checks_on(vec![check_step("cargo test", true)]).await;
@@ -17048,14 +17048,17 @@ async fn a_failed_required_check_records_failed_checks_and_starts_no_reviewer() 
     let report = f.pass_through_checks().await;
     assert!(report.errors.is_empty(), "{report:?}");
     let team = f.team_after(&team).await;
-    assert_eq!(team.state, TeamState::Blocked);
-    let reason = team.hold_reason.clone().unwrap_or_default();
-    assert!(reason.contains("failed-checks"), "{reason}");
-    assert!(reason.contains("cargo test"), "{reason}");
+    assert_eq!((team.state, team.round), (TeamState::Building, 2));
     let rounds = f.store.rounds(team.id).await.unwrap();
     assert_eq!(rounds[0].verdict, Some(RoundVerdict::FailedChecks));
-    assert!(f.reviewers_of(&team).await.is_empty());
-    f.passes(2).await;
+    // the checks belong to no part: one general fix part with every touch, and no reviewer
+    let parts = f.parts_of(&team).await;
+    assert_eq!(parts.len(), 1);
+    assert_eq!(
+        (parts[0].position, parts[0].touches.clone()),
+        (1, vec![String::from("src")])
+    );
+    assert!(parts[0].brief.contains("cargo test"), "{}", parts[0].brief);
     assert!(f.reviewers_of(&team).await.is_empty());
 }
 
@@ -17247,7 +17250,7 @@ async fn the_reviews_are_read_only_when_no_reviewer_run_is_going() {
 }
 
 #[tokio::test]
-async fn all_reviewers_passing_passes_the_team_and_leaves_the_ticket_in_progress() {
+async fn all_reviewers_passing_passes_the_team_and_marks_the_ticket_done() {
     use nullradix_domain::{RoundVerdict, TeamState, TicketStatus};
     let f = fixture().await;
     let (key, team) = f.team_reviewing().await;
@@ -17260,15 +17263,35 @@ async fn all_reviewers_passing_passes_the_team_and_leaves_the_ticket_in_progress
     let rounds = f.store.rounds(team.id).await.unwrap();
     assert_eq!(rounds[0].verdict, Some(RoundVerdict::Pass));
     assert!(f.channel_text(&key).await.contains("The team passed"));
-    // marking the ticket done is the work of a later slice
-    assert_eq!(f.record(&key).await.status, TicketStatus::InProgress);
+    // the team itself marks the ticket done, as a daemon write and not as a member
+    assert_eq!(f.record(&key).await.status, TicketStatus::Done);
     f.passes(2).await;
     assert_eq!(f.team_after(&team).await.state, TeamState::Passed);
+    assert_eq!(f.record(&key).await.status, TicketStatus::Done);
 }
 
 #[tokio::test]
-async fn a_review_asking_for_changes_records_the_verdict_and_blocks_the_team() {
-    use nullradix_domain::{RoundVerdict, TeamState};
+async fn a_passed_team_with_review_before_merge_leaves_its_ticket_to_the_review_gate() {
+    use nullradix_domain::{TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    f.review_on().await;
+    f.reviewers_pass(&team, &key).await;
+    f.end_reviewers(&team).await;
+    f.passes(1).await;
+    assert_eq!(f.team_after(&team).await.state, TeamState::Passed);
+    let record = f.record(&key).await;
+    assert_ne!(record.status, TicketStatus::InProgress);
+    assert_ne!(
+        record.status,
+        TicketStatus::Done,
+        "the review gate holds the ticket"
+    );
+}
+
+#[tokio::test]
+async fn a_review_asking_for_changes_starts_a_round_with_a_fix_part_for_the_findings() {
+    use nullradix_domain::{MemberStep, RoundVerdict, TeamState};
     let f = fixture().await;
     let (key, team) = f.team_reviewing().await;
     let seats = f.reviewers_of(&team).await;
@@ -17280,11 +17303,119 @@ async fn a_review_asking_for_changes_records_the_verdict_and_blocks_the_team() {
     f.end_reviewers(&team).await;
     f.passes(1).await;
     let team = f.team_after(&team).await;
-    assert_eq!(team.state, TeamState::Blocked);
-    let reason = team.hold_reason.clone().unwrap_or_default();
-    assert!(reason.contains("changes"), "{reason}");
+    assert_eq!((team.state, team.round), (TeamState::Building, 2));
     let rounds = f.store.rounds(team.id).await.unwrap();
     assert_eq!(rounds[0].verdict, Some(RoundVerdict::Changes));
+    // the finding on src/lib.rs belongs to the part that touches src/: the same position
+    let parts = f.parts_of(&team).await;
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].position, 0);
+    assert!(
+        parts[0].brief.contains("Wrong result"),
+        "{}",
+        parts[0].brief
+    );
+    assert!(f.channel_text(&key).await.contains("round 2 starts"));
+    // the fix builder starts in a worktree of its own and is a fix step
+    f.passes(1).await;
+    let fix = f
+        .members_of(&team)
+        .await
+        .into_iter()
+        .find(|member| member.round == 2)
+        .expect("a fix builder");
+    assert_eq!(fix.step, MemberStep::Fix);
+    let made = f.detached.created.lock().unwrap().clone();
+    assert!(
+        made.iter()
+            .any(|made| made.branch.as_deref() == Some(format!("team/{key}/1-r2").as_str())),
+        "{made:?}"
+    );
+}
+
+#[tokio::test]
+async fn findings_go_to_the_fix_part_that_owns_the_path_and_the_rest_to_one_general_part() {
+    use nullradix_domain::TeamState;
+    let f = fixture().await;
+    let parts = [part_input("A", &["src/a/"]), part_input("B", &["src/b/"])];
+    let (key, mut team) = f.team_built(&parts).await;
+    for _ in 0..8 {
+        if team.state == TeamState::Reviewing {
+            break;
+        }
+        f.passes(1).await;
+        team = f.team_of(&key).await.unwrap();
+    }
+    f.passes(1).await;
+    let team = f.team_of(&key).await.unwrap();
+    let seats = f.reviewers_of(&team).await;
+    assert_eq!(seats.len(), 2);
+    let on = |path: &str, text: &str| nullradix_app::teams::FindingInput {
+        severity: Some(String::from("must")),
+        path: Some(path.to_owned()),
+        line: Some(1),
+        text: Some(text.to_owned()),
+    };
+    let findings = [
+        on("src/b/x.rs", "B is wrong"),
+        on("docs/y.md", "Nobody owns this"),
+    ];
+    f.review_as(seats[0].run, &key, "changes", &findings)
+        .await
+        .unwrap();
+    f.review_as(seats[1].run, &key, "pass", &[]).await.unwrap();
+    f.end_reviewers(&team).await;
+    f.passes(1).await;
+    let team = f.team_after(&team).await;
+    assert_eq!((team.state, team.round), (TeamState::Building, 2));
+    let fixes = f.parts_of(&team).await;
+    let positions: Vec<u32> = fixes.iter().map(|part| part.position).collect();
+    assert_eq!(positions, [1, 2]);
+    assert!(fixes[0].brief.contains("B is wrong") && !fixes[0].brief.contains("Nobody"));
+    assert!(fixes[1].brief.contains("Nobody owns this") && !fixes[1].brief.contains("B is"));
+    assert_eq!(fixes[1].touches, ["src/a", "src/b"]);
+    // the general part touches everything, so it waits until the part fix is merged
+    f.passes(1).await;
+    let started = f.parts_of(&team).await;
+    assert_eq!(started[0].state, nullradix_domain::TeamPartState::Building);
+    assert_eq!(started[1].state, nullradix_domain::TeamPartState::Waiting);
+}
+
+#[tokio::test]
+async fn a_review_that_asks_for_changes_at_the_last_round_blocks_the_ticket_with_the_reason() {
+    use nullradix_domain::{RoundVerdict, TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, mut team) = f.team_reviewing().await;
+    team.max_rounds = 1;
+    nullradix_app::teams::TeamRepository::update_team(f.store.as_ref(), &team, f.clock.now())
+        .await
+        .unwrap();
+    let team = f.team_of(&key).await.unwrap();
+    let seats = f.reviewers_of(&team).await;
+    f.review_as(seats[0].run, &key, "pass", &[]).await.unwrap();
+    let findings = [Fixture::must_finding("Wrong result")];
+    f.review_as(seats[1].run, &key, "changes", &findings)
+        .await
+        .unwrap();
+    f.end_reviewers(&team).await;
+    f.passes(2).await;
+    let team = f.team_after(&team).await;
+    // no round 2 with a limit of 1
+    assert_eq!((team.state, team.round), (TeamState::Blocked, 1));
+    let reason = team.hold_reason.clone().unwrap_or_default();
+    assert!(reason.contains("review rounds used up (1/1)"), "{reason}");
+    let rounds = f.store.rounds(team.id).await.unwrap();
+    assert_eq!(rounds[0].verdict, Some(RoundVerdict::Changes));
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Blocked);
+    assert!(
+        record
+            .blocked_reason
+            .clone()
+            .unwrap_or_default()
+            .contains("review rounds used up (1/1)"),
+        "{record:?}"
+    );
 }
 
 #[tokio::test]
@@ -17397,7 +17528,7 @@ async fn a_team_in_its_checks_holds_one_place_of_the_limit_not_two() {
 }
 
 #[tokio::test]
-async fn a_passed_team_keeps_its_ticket_in_progress_past_the_stale_limit() {
+async fn a_passed_team_leaves_a_done_ticket_that_the_stale_release_does_not_touch() {
     use nullradix_domain::{TeamState, TicketStatus};
     let f = fixture().await;
     let (key, team) = f.team_reviewing().await;
@@ -17409,8 +17540,7 @@ async fn a_passed_team_keeps_its_ticket_in_progress_past_the_stale_limit() {
     let report = f.dispatcher.pass.run().await;
     assert!(report.released.is_empty(), "{report:?}");
     let record = f.record(&key).await;
-    assert_eq!(record.status, TicketStatus::InProgress);
-    assert!(record.assignee.is_some());
+    assert_eq!(record.status, TicketStatus::Done);
     assert!(f.abort_bodies(&key).await.is_empty());
 }
 
@@ -17530,4 +17660,188 @@ async fn the_same_review_twice_posts_its_findings_once() {
     f.review_as(run, &key, "changes", &other).await.unwrap();
     let page = f.team_channel().messages(&key, 0, Some(200)).await.unwrap();
     assert_eq!(count(&page), 2);
+}
+
+#[tokio::test]
+async fn a_person_stopping_a_team_cancels_it_names_its_branches_and_plans_the_ticket_again() {
+    use nullradix_domain::{TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, team) = f
+        .team_with_parts(&[
+            part_input("one", &["src/a/"]),
+            part_input("two", &["src/b/"]),
+        ])
+        .await;
+    let builders = f.open_builders(&team).await;
+    f.dispatcher
+        .service
+        .teams()
+        .stop_by_person(&key, team.version)
+        .await
+        .unwrap();
+    let stopped = f.team_of(&key).await.unwrap();
+    assert_eq!(stopped.state, TeamState::Stopped);
+    let cancelled = f.machine.cancelled.lock().unwrap().clone();
+    assert!(builders.iter().all(|run| cancelled.contains(run)));
+    assert!(f.git.deleted.lock().unwrap().is_empty());
+    let comments = f.comments.list(&key).await.unwrap();
+    assert!(comments.iter().any(|line| {
+        let body = line.comment.body();
+        body.contains(&format!("team/{key}/1")) && body.contains("unmerged")
+    }));
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Planned);
+    assert!(record.assignee.is_none());
+    // a second stop finds no active team
+    let again = f
+        .dispatcher
+        .service
+        .teams()
+        .stop_by_person(&key, stopped.version)
+        .await
+        .unwrap_err();
+    assert_eq!(again.code(), "team-not-active");
+}
+
+#[tokio::test]
+async fn stopping_a_team_at_a_stale_version_is_a_version_conflict_and_changes_nothing() {
+    use nullradix_domain::{TeamState, Version};
+    let f = fixture().await;
+    let (key, team) = f.team_with_parts(&one_part()).await;
+    let stale = Version::from_stored(team.version.value() + 5);
+    let error = f
+        .dispatcher
+        .service
+        .teams()
+        .stop_by_person(&key, stale)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "version-conflict");
+    assert_eq!(f.team_of(&key).await.unwrap().state, TeamState::Building);
+}
+
+#[tokio::test]
+async fn resuming_a_team_whose_rounds_are_used_up_with_an_extra_round_starts_the_next_one() {
+    use nullradix_app::teams::ResumeRequest;
+    use nullradix_domain::{TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, mut team) = f.team_reviewing().await;
+    team.max_rounds = 1;
+    nullradix_app::teams::TeamRepository::update_team(f.store.as_ref(), &team, f.clock.now())
+        .await
+        .unwrap();
+    let team = f.team_of(&key).await.unwrap();
+    let seats = f.reviewers_of(&team).await;
+    f.review_as(seats[0].run, &key, "pass", &[]).await.unwrap();
+    let findings = [Fixture::must_finding("Wrong result")];
+    f.review_as(seats[1].run, &key, "changes", &findings)
+        .await
+        .unwrap();
+    f.end_reviewers(&team).await;
+    f.passes(2).await;
+    let blocked = f.team_after(&team).await;
+    assert_eq!(blocked.state, TeamState::Blocked);
+    // a plain resume cannot start a round that is not allowed
+    let plain = f
+        .dispatcher
+        .service
+        .teams()
+        .resume_by_person(&key, blocked.version, &ResumeRequest::default())
+        .await
+        .unwrap_err();
+    assert_eq!(plain.code(), "team-rounds-used-up");
+    let extra = ResumeRequest {
+        extra_round: true,
+        ..ResumeRequest::default()
+    };
+    f.dispatcher
+        .service
+        .teams()
+        .resume_by_person(&key, blocked.version, &extra)
+        .await
+        .unwrap();
+    let resumed = f.team_of(&key).await.unwrap();
+    assert_eq!(
+        (resumed.state, resumed.round, resumed.max_rounds),
+        (TeamState::Building, 2, 2)
+    );
+    assert_eq!(resumed.hold_reason, None);
+    assert!(f.parts_of(&resumed).await[0].brief.contains("Wrong result"));
+    assert_eq!(f.record(&key).await.status, TicketStatus::InProgress);
+    // the team goes on: the fix builder starts
+    f.passes(2).await;
+    assert_eq!(f.team_of(&key).await.unwrap().state, TeamState::Building);
+    assert!(
+        f.members_of(&resumed)
+            .await
+            .iter()
+            .any(|member| member.round == 2)
+    );
+}
+
+#[tokio::test]
+async fn a_team_that_is_not_blocked_or_held_cannot_be_resumed() {
+    use nullradix_app::teams::ResumeRequest;
+    let f = fixture().await;
+    let (key, team) = f.team_with_parts(&one_part()).await;
+    let error = f
+        .dispatcher
+        .service
+        .teams()
+        .resume_by_person(&key, team.version, &ResumeRequest::default())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "team-not-resumable");
+}
+
+#[tokio::test]
+async fn an_orchestrator_that_asks_twice_falls_back_to_one_part_and_the_question_stays_open() {
+    use nullradix_domain::{MemberStep, TeamState};
+    let f = fixture().await;
+    let (key, team) = f.team_started(&["auto", "team:default"]).await;
+    f.ask_as_agent(&key).await;
+    let first = f.orchestrator_of(&team).await;
+    f.end_member(first, RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    let second = f.orchestrator_of(&team).await;
+    assert_ne!(first, second);
+    f.end_member(second, RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    let after = f.team_of(&key).await.unwrap();
+    let splits = f
+        .members_of(&after)
+        .await
+        .iter()
+        .filter(|member| member.step == MemberStep::Split)
+        .count();
+    assert_eq!(splits, 2);
+    assert_eq!(after.state, TeamState::Building);
+    assert_eq!(f.parts_of(&after).await.len(), 1);
+    let open = f.tickets.get(&key).await.unwrap().view.open_questions.len();
+    assert_eq!(open, 1);
+}
+
+#[tokio::test]
+async fn a_passed_team_whose_ticket_was_left_in_progress_is_finished_by_the_next_pass() {
+    use nullradix_domain::{TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    f.reviewers_pass(&team, &key).await;
+    f.end_reviewers(&team).await;
+    f.passes(1).await;
+    assert_eq!(f.record(&key).await.status, TicketStatus::Done);
+    // a pass that stopped after the team passed leaves the ticket as it was
+    let version = f.record(&key).await.version;
+    let patch = TicketPatch {
+        status: Some(String::from("in-progress")),
+        ..TicketPatch::default()
+    };
+    f.tickets
+        .update(&key, &patch, &f.person, version, FORCE)
+        .await
+        .unwrap();
+    assert_eq!(f.record(&key).await.status, TicketStatus::InProgress);
+    assert_eq!(f.team_after(&team).await.state, TeamState::Passed);
+    f.passes(1).await;
+    assert_eq!(f.record(&key).await.status, TicketStatus::Done);
 }

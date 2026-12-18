@@ -151,6 +151,12 @@ impl EvaluateRuns {
         self
     }
 
+    /// The gate a done ticket goes through.
+    #[must_use]
+    pub fn gate(&self) -> Arc<dyn DoneGate> {
+        Arc::clone(&self.gate)
+    }
+
     /// Has the usage at the end of each settled run recorded for the reserves.
     #[must_use]
     pub fn with_accounts(mut self, accounts: Arc<AccountPicker>) -> Self {

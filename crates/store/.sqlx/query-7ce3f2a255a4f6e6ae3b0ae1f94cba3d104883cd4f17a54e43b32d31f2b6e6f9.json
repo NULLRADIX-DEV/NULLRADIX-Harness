@@ -1,0 +1,218 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT x.id AS \"id: Uuid\", x.ticket_id AS \"ticket_id: Uuid\",\n                      x.template_id AS \"template_id: Uuid\", x.template, x.origin, x.state,\n                      x.round, x.max_rounds, x.base_commit, x.hold_reason, x.budget_cents,\n                      x.budget_tokens, x.budget_warned_at, x.created_at, x.updated_at,\n                      x.finished_at, x.version\n               FROM teams x JOIN tickets t ON t.id = x.ticket_id\n               WHERE x.state = 'passed' AND t.status = 'in-progress'\n                 AND x.id = (SELECT y.id FROM teams y WHERE y.ticket_id = x.ticket_id\n                             ORDER BY y.created_at DESC, y.id DESC LIMIT 1)\n               ORDER BY x.created_at, x.rowid",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "ticket_id: Uuid",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "ticket_id"
+          }
+        }
+      },
+      {
+        "name": "template_id: Uuid",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "template_id"
+          }
+        }
+      },
+      {
+        "name": "template",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "template"
+          }
+        }
+      },
+      {
+        "name": "origin",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "origin"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "round",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "round"
+          }
+        }
+      },
+      {
+        "name": "max_rounds",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "max_rounds"
+          }
+        }
+      },
+      {
+        "name": "base_commit",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "base_commit"
+          }
+        }
+      },
+      {
+        "name": "hold_reason",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "hold_reason"
+          }
+        }
+      },
+      {
+        "name": "budget_cents",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "budget_cents"
+          }
+        }
+      },
+      {
+        "name": "budget_tokens",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "budget_tokens"
+          }
+        }
+      },
+      {
+        "name": "budget_warned_at",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "budget_warned_at"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "finished_at",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "finished_at"
+          }
+        }
+      },
+      {
+        "name": "version",
+        "ordinal": 16,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "7ce3f2a255a4f6e6ae3b0ae1f94cba3d104883cd4f17a54e43b32d31f2b6e6f9"
+}

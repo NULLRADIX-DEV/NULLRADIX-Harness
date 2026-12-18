@@ -475,6 +475,27 @@ impl Store {
         teams_of(rows)
     }
 
+    /// The newest team of each ticket when it passed and the ticket is still in progress.
+    pub async fn passed_teams(&self) -> Result<Vec<TeamRecord>, AppError> {
+        let rows = sqlx::query_as!(
+            TeamRow,
+            r#"SELECT x.id AS "id: Uuid", x.ticket_id AS "ticket_id: Uuid",
+                      x.template_id AS "template_id: Uuid", x.template, x.origin, x.state,
+                      x.round, x.max_rounds, x.base_commit, x.hold_reason, x.budget_cents,
+                      x.budget_tokens, x.budget_warned_at, x.created_at, x.updated_at,
+                      x.finished_at, x.version
+               FROM teams x JOIN tickets t ON t.id = x.ticket_id
+               WHERE x.state = 'passed' AND t.status = 'in-progress'
+                 AND x.id = (SELECT y.id FROM teams y WHERE y.ticket_id = x.ticket_id
+                             ORDER BY y.created_at DESC, y.id DESC LIMIT 1)
+               ORDER BY x.created_at, x.rowid"#,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        teams_of(rows)
+    }
+
     /// Writes the mutable fields of `team` at its version; stale conflicts, a gone team is `None`.
     pub async fn update_team(
         &self,
@@ -1251,6 +1272,10 @@ impl nullradix_app::teams::TeamRepository for Store {
 
     async fn active_teams(&self) -> Result<Vec<TeamRecord>, AppError> {
         Store::active_teams(self).await
+    }
+
+    async fn passed_teams(&self) -> Result<Vec<TeamRecord>, AppError> {
+        Store::passed_teams(self).await
     }
 
     async fn ticket_key(&self, ticket: Id<Ticket>) -> Result<Option<TicketKey>, AppError> {

@@ -569,6 +569,11 @@ impl PassStep for TeamStep {
                 report.errors.push(message);
             }
         }
+        if let Err(error) = self.finish_passed(context).await {
+            let message = format!("passed team: {}", error.message());
+            self.log.error(&message, None).await;
+            report.errors.push(message);
+        }
         for member in self.service.parts.teams.open_mergers().await? {
             if let Err(error) = self.settle_stopped_merger(&member, context).await {
                 let message = format!("resolver {}: {}", member.run, error.message());

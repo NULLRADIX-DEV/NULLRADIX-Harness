@@ -439,7 +439,7 @@
     "wait": "/api/v1/tickets/ARC-1/team"
   },
   {
-    "name": "the ticket stays in progress",
+    "name": "the ticket is done",
     "request": {
       "method": "GET",
       "path": "/api/v1/tickets/ARC-1"
@@ -455,6 +455,16 @@
             "createdAt": "<TIME>",
             "id": "<ID-12>",
             "systemMarker": "start",
+            "ticketKey": "ARC-0001"
+          },
+          {
+            "authorId": "<ID-11>",
+            "authorKind": "dispatcher",
+            "authorName": "dispatcher",
+            "body": "[dispatch] review: waiting for approval - 2 files changed (+2/-0), tests: none found.\nAccept it or return it to the agent in the review panel.",
+            "createdAt": "<TIME>",
+            "id": "<ID-13>",
+            "systemMarker": "review",
             "ticketKey": "ARC-0001"
           }
         ],
@@ -539,16 +549,52 @@
             "from": null,
             "note": "started",
             "to": "<WORK>/arches-worktrees/ARC-0001"
+          },
+          {
+            "actorId": "<ID-11>",
+            "actorName": "dispatcher",
+            "at": "<TIME>",
+            "field": "status",
+            "from": "in-progress",
+            "note": "moved",
+            "to": "done"
+          },
+          {
+            "actorId": "<ID-11>",
+            "actorName": "dispatcher",
+            "at": "<TIME>",
+            "field": "status",
+            "from": "done",
+            "note": null,
+            "to": "blocked"
+          },
+          {
+            "actorId": "<ID-11>",
+            "actorName": "dispatcher",
+            "at": "<TIME>",
+            "field": "assignee",
+            "from": "worker-ARC-0001-team",
+            "note": null,
+            "to": null
+          },
+          {
+            "actorId": "<ID-11>",
+            "actorName": "dispatcher",
+            "at": "<TIME>",
+            "field": "blockedReason",
+            "from": null,
+            "note": null,
+            "to": "Human Interaction: review before merge"
           }
         ],
         "steps": [],
         "ticket": {
           "acceptance": "Login works",
-          "assignee": "worker-ARC-0001-team",
-          "blockedReason": null,
+          "assignee": null,
+          "blockedReason": "Human Interaction: review before merge",
           "boardId": "<ID-2>",
           "branch": "ticket/ARC-0001-build-the-login",
-          "column": "in-progress",
+          "column": "blocked",
           "consumes": [],
           "createdAt": "<TIME>",
           "createdById": "<ID-3>",
@@ -559,7 +605,7 @@
           "description": "",
           "diagram": "",
           "handbook": "cargo test",
-          "id": "<ID-13>",
+          "id": "<ID-14>",
           "key": "ARC-0001",
           "labels": [
             "auto",
@@ -578,7 +624,7 @@
           "projectId": "<ID-1>",
           "spec": null,
           "specTask": null,
-          "status": "in-progress",
+          "status": "blocked",
           "stepsDone": 0,
           "stepsTotal": 0,
           "targetBranch": null,
@@ -586,7 +632,7 @@
           "touches": [],
           "unlocks": [],
           "updatedAt": "<TIME>",
-          "version": 5,
+          "version": 8,
           "waiting": false,
           "worktree": "<WORK>/arches-worktrees/ARC-0001"
         }
@@ -605,14 +651,14 @@
         "baseCommit": "<COMMIT>",
         "createdAt": "<TIME>",
         "finishedAt": "<TIME>",
-        "id": "<ID-14>",
+        "id": "<ID-15>",
         "maxRounds": 3,
         "members": [
           {
             "reportedAt": "<TIME>",
             "role": "orchestrator",
             "round": 1,
-            "runId": "<ID-15>",
+            "runId": "<ID-16>",
             "settledAt": "<TIME>",
             "slot": 0,
             "step": "split"
@@ -714,7 +760,7 @@
             "authorKind": "system",
             "body": "Team default started on ARC-0001; the orchestrator splits the ticket.",
             "createdAt": "<TIME>",
-            "id": "<ID-16>",
+            "id": "<ID-17>",
             "kind": "status",
             "seq": 1
           },
@@ -722,7 +768,7 @@
             "authorKind": "system",
             "body": "The ticket is split into 2 part(s); building starts.",
             "createdAt": "<TIME>",
-            "id": "<ID-17>",
+            "id": "<ID-18>",
             "kind": "status",
             "seq": 2
           },
@@ -730,7 +776,7 @@
             "authorKind": "system",
             "body": "Part 1 starts on builder 1.",
             "createdAt": "<TIME>",
-            "id": "<ID-18>",
+            "id": "<ID-19>",
             "kind": "status",
             "seq": 3
           },
@@ -738,7 +784,7 @@
             "authorKind": "system",
             "body": "Part 2 starts on builder 2.",
             "createdAt": "<TIME>",
-            "id": "<ID-19>",
+            "id": "<ID-20>",
             "kind": "status",
             "seq": 4
           },
@@ -746,7 +792,7 @@
             "authorKind": "system",
             "body": "Part 1 is built: Built part 1.",
             "createdAt": "<TIME>",
-            "id": "<ID-20>",
+            "id": "<ID-21>",
             "kind": "status",
             "seq": 5
           },
@@ -754,7 +800,7 @@
             "authorKind": "system",
             "body": "Part 2 is built: Built part 2.",
             "createdAt": "<TIME>",
-            "id": "<ID-21>",
+            "id": "<ID-22>",
             "kind": "status",
             "seq": 6
           },
@@ -762,7 +808,7 @@
             "authorKind": "system",
             "body": "All parts are built; the rest is merged.",
             "createdAt": "<TIME>",
-            "id": "<ID-22>",
+            "id": "<ID-23>",
             "kind": "status",
             "seq": 7
           },
@@ -770,7 +816,7 @@
             "authorKind": "system",
             "body": "Part 1 is merged into ticket/ARC-0001-build-the-login.",
             "createdAt": "<TIME>",
-            "id": "<ID-23>",
+            "id": "<ID-24>",
             "kind": "status",
             "seq": 8
           },
@@ -778,7 +824,7 @@
             "authorKind": "system",
             "body": "Part 2 is merged into ticket/ARC-0001-build-the-login.",
             "createdAt": "<TIME>",
-            "id": "<ID-24>",
+            "id": "<ID-25>",
             "kind": "status",
             "seq": 9
           },
@@ -786,7 +832,7 @@
             "authorKind": "system",
             "body": "All 2 part(s) are merged; the checks come next.",
             "createdAt": "<TIME>",
-            "id": "<ID-25>",
+            "id": "<ID-26>",
             "kind": "status",
             "seq": 10
           },
@@ -794,7 +840,7 @@
             "authorKind": "system",
             "body": "The checks passed; the reviewers start.",
             "createdAt": "<TIME>",
-            "id": "<ID-26>",
+            "id": "<ID-27>",
             "kind": "status",
             "seq": 11
           },
@@ -802,7 +848,7 @@
             "authorKind": "system",
             "body": "The team passed in round 1.",
             "createdAt": "<TIME>",
-            "id": "<ID-27>",
+            "id": "<ID-28>",
             "kind": "status",
             "seq": 12
           }
@@ -837,14 +883,14 @@
         "error": null,
         "exitCode": null,
         "finishedAt": null,
-        "id": "<ID-28>",
+        "id": "<ID-29>",
         "label": "git log",
         "result": null,
         "startedAt": "<TIME>",
         "status": "running",
         "version": 2
       },
-      "location": "/api/v1/runs/<ID-28>",
+      "location": "/api/v1/runs/<ID-29>",
       "status": 201
     }
   },
@@ -852,13 +898,13 @@
     "field": "status",
     "name": "the ticket history finished",
     "reached": "succeeded",
-    "wait": "/api/v1/runs/<ID-28>"
+    "wait": "/api/v1/runs/<ID-29>"
   },
   {
     "name": "the ticket history printed",
     "request": {
       "method": "GET",
-      "path": "/api/v1/runs/<ID-28>/output"
+      "path": "/api/v1/runs/<ID-29>/output"
     },
     "response": {
       "json": {
@@ -908,14 +954,14 @@
         "error": null,
         "exitCode": null,
         "finishedAt": null,
-        "id": "<ID-29>",
+        "id": "<ID-30>",
         "label": "git branch",
         "result": null,
         "startedAt": "<TIME>",
         "status": "running",
         "version": 2
       },
-      "location": "/api/v1/runs/<ID-29>",
+      "location": "/api/v1/runs/<ID-30>",
       "status": 201
     }
   },
@@ -923,13 +969,13 @@
     "field": "status",
     "name": "the part branches finished",
     "reached": "succeeded",
-    "wait": "/api/v1/runs/<ID-29>"
+    "wait": "/api/v1/runs/<ID-30>"
   },
   {
     "name": "the part branches printed",
     "request": {
       "method": "GET",
-      "path": "/api/v1/runs/<ID-29>/output"
+      "path": "/api/v1/runs/<ID-30>/output"
     },
     "response": {
       "json": {

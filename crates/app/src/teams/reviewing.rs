@@ -1,7 +1,6 @@
 //! The checks and the reviews of a team: run once per round, read when they ended, then judged.
 
 use std::collections::HashSet;
-use std::fmt::Write;
 use std::path::PathBuf;
 
 use nullradix_domain::{
@@ -22,6 +21,7 @@ use crate::dispatch::checks::Checked;
 use crate::dispatch::pass::{PassContext, PassReport};
 use crate::dispatch::runs::StartDispatchRun;
 use crate::dispatcher_prompts::{DiffBase, ReviewPrompt};
+use crate::tickets::WriteOptions;
 
 /// Messages of the channel a reviewer gets in its instruction.
 const MESSAGES_IN_PROMPT: usize = 20;
@@ -125,22 +125,13 @@ pub(super) fn reviews_fact_of(
 }
 
 /// The last member run of the round that is no reviewer: the run the checks are filed under.
-fn anchor_of(members: &[TeamMemberRecord], round: u32) -> Option<Id<Run>> {
+pub(super) fn anchor_of(members: &[TeamMemberRecord], round: u32) -> Option<Id<Run>> {
     let of_round = || members.iter().rev().filter(|member| member.round == round);
     of_round()
         .find(|member| member.role != TeamRole::Reviewer)
         .or_else(|| of_round().next())
         .or(members.last())
         .map(|member| member.run)
-}
-
-/// What a round that ended without a pass is called in a reason.
-const fn verdict_word(verdict: RoundVerdict) -> &'static str {
-    match verdict {
-        RoundVerdict::Pass => "pass",
-        RoundVerdict::Changes => "changes",
-        RoundVerdict::FailedChecks => "failed-checks",
-    }
 }
 
 /// The verdict the facts decide, once the round can be judged.
@@ -430,15 +421,15 @@ impl TeamStep {
                         .await?;
                 }
             }
-            // new rounds with fix builders come later: the verdict is kept and the team blocked
-            TeamAction::StartRound(_) => {
+            TeamAction::StartRound(next) => {
                 if let Some(verdict) = decided(team.state, phase) {
-                    self.end_round(team, verdict, phase, key, context).await?;
+                    self.start_round(team, *next, verdict, phase, members, context)
+                        .await?;
                     return Ok(true);
                 }
             }
             TeamAction::Pass => {
-                self.pass_team(team, context).await?;
+                self.pass_team(team, key, members, context).await?;
                 return Ok(true);
             }
             TeamAction::Block { reason } => {
@@ -469,35 +460,12 @@ impl TeamStep {
         self.block(team, &reason, key, context).await
     }
 
-    /// Ends a round that cannot go on yet: its verdict is kept and the team is blocked.
-    pub(super) async fn end_round(
-        &self,
-        team: &TeamRecord,
-        verdict: RoundVerdict,
-        phase: &Phase,
-        key: &str,
-        context: &PassContext,
-    ) -> Result<(), AppError> {
-        self.record_verdict(team, verdict, context).await?;
-        let mut reason = format!(
-            "Team: round {} ended with {}; a new round is not available yet",
-            team.round,
-            verdict_word(verdict)
-        );
-        if let Some(note) = phase
-            .check_note
-            .as_deref()
-            .filter(|_| verdict == RoundVerdict::FailedChecks)
-        {
-            let _ = write!(reason, " (checks: {note})");
-        }
-        self.block(team, &reason, key, context).await
-    }
-
-    /// Passes the team: the verdict is kept and the team ends; the ticket is left to T9.
+    /// Passes the team: the verdict is kept, the team ends and its ticket is done.
     pub(super) async fn pass_team(
         &self,
         team: &TeamRecord,
+        key: &str,
+        members: &[TeamMemberRecord],
         context: &PassContext,
     ) -> Result<(), AppError> {
         self.record_verdict(team, RoundVerdict::Pass, context)
@@ -515,6 +483,67 @@ impl TeamStep {
         let note = format!("The team passed in round {}.", team.round);
         if let Err(error) = services.channel.status(&written.value, &note).await {
             tracing::warn!(team = %team.id, error = %error.message(), "cannot post the pass");
+        }
+        self.finish_ticket(&written.value, key, members, context)
+            .await
+    }
+
+    /// Marks the ticket of a passed team done as the team, then hands it to the done gate.
+    pub(super) async fn finish_ticket(
+        &self,
+        team: &TeamRecord,
+        key: &str,
+        members: &[TeamMemberRecord],
+        context: &PassContext,
+    ) -> Result<(), AppError> {
+        let services = &self.service.parts;
+        let detail = services.tickets.get(key).await?;
+        let record = detail.view.ticket.record();
+        let agent = context.config.team_agent(key);
+        if record.status != TicketStatus::InProgress
+            || record.assignee.as_deref() != Some(agent.as_str())
+        {
+            return Ok(());
+        }
+        let acceptance = record
+            .acceptance
+            .trim()
+            .is_empty()
+            .then(|| format!("The team passed its review in round {}.", team.round));
+        let actor = self.service.actor().await?;
+        let view = services
+            .tickets
+            .move_to(
+                key,
+                Some("done"),
+                acceptance.as_deref(),
+                actor,
+                Some(record.version),
+                WriteOptions::default(),
+            )
+            .await?;
+        let (Some(evaluate), Some(anchor)) = (&self.evaluate, anchor_of(members, team.round))
+        else {
+            return Ok(());
+        };
+        let run = services.runs.get(anchor).await?;
+        evaluate
+            .gate()
+            .finished(view.ticket.record(), &run, &context.config)
+            .await?;
+        Ok(())
+    }
+
+    /// Passed teams whose ticket was left in progress, for example by a stopped pass.
+    pub(super) async fn finish_passed(&self, context: &PassContext) -> Result<(), AppError> {
+        let services = &self.service.parts;
+        for team in services.teams.passed_teams().await? {
+            let Some(key) = services.teams.ticket_key(team.ticket).await? else {
+                continue;
+            };
+            let members = services.teams.members(team.id).await?;
+            self.finish_ticket(&team, &key.to_string(), &members, context)
+                .await?;
         }
         Ok(())
     }
@@ -763,11 +792,17 @@ impl TeamStep {
             .filter_map(|member| member.report.as_deref().and_then(build_report_of))
             .map(|built| built.summary.replace('\n', " "))
             .collect();
+        let replies = members
+            .iter()
+            .filter(|member| member.round < team.round && member.role == TeamRole::Builder)
+            .filter_map(|member| member.report.as_deref().and_then(build_report_of))
+            .map(|built| format!("builder reply: {}", built.summary.replace('\n', " ")));
         let findings = members
             .iter()
             .filter(|member| member.round < team.round && member.role == TeamRole::Reviewer)
             .filter_map(|member| member.report.as_deref().and_then(review_report_of))
             .flat_map(|review| review.findings.iter().map(finding_line).collect::<Vec<_>>())
+            .chain(replies)
             .collect();
         Ok(Material {
             parts,

@@ -586,13 +586,30 @@ fn team_answer(role: &str, part: &str) -> Option<(&'static str, Value)> {
 
 /// The review a reviewer gives.
 fn review_input() -> Value {
-    if env::var("FAKE_CLAUDE_TEAM_VERDICT").is_ok_and(|verdict| verdict == "changes") {
+    let verdict = env::var("FAKE_CLAUDE_TEAM_VERDICT").unwrap_or_default();
+    // `changes-first` asks for changes in round 1 and passes the later rounds
+    let first = verdict == "changes-first" && team_round() == Some(1);
+    if verdict == "changes" || first {
         return json!({ "verdict": "changes", "findings": [
             { "severity": "must", "path": "team-part-1.txt", "line": 1,
               "text": "The part needs another look." },
         ] });
     }
     json!({ "verdict": "pass", "findings": [] })
+}
+
+/// The round of the team of the ticket, read with `nullradix team show` as a model would.
+fn team_round() -> Option<u32> {
+    let program = nullradix_program().ok()?;
+    let output = Command::new(program)
+        .args(["team", "show"])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let line = text.lines().next()?;
+    let after = line.split(", round ").nth(1)?;
+    after.split('/').next()?.trim().parse().ok()
 }
 
 /// The split the orchestrator gives: the whole tree, or two parts that do not overlap.

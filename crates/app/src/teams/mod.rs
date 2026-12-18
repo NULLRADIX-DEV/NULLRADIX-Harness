@@ -5,11 +5,13 @@ pub mod catalog;
 pub mod channel;
 mod integrate;
 pub mod member;
+pub mod person;
 pub mod records;
 pub mod report;
 pub mod repository;
 pub mod review;
 mod reviewing;
+mod rounds;
 mod settle;
 pub mod snapshot;
 pub mod source;
@@ -26,6 +28,7 @@ pub use channel::{
     member_kinds, not_member, team_not_found,
 };
 pub use member::as_member;
+pub use person::{RESUME_ROUNDS_MAX, ResumeRequest, team_needs_person};
 pub use records::{
     AppendError, AppendLimits, NewTeamMessage, TeamMemberRecord, TeamMessageRecord, TeamPartRecord,
     TeamRecord, TeamRoundRecord, Written,

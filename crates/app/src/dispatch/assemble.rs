@@ -516,6 +516,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         merge_jobs: deps.merge_jobs.clone(),
         worktrees: deps.worktree_repository.clone(),
         budgets: deps.budgets,
+        teams: teams.clone(),
         clock: deps.clock,
         local: deps.local_time,
         interval: deps.interval,
