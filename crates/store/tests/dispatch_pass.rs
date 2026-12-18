@@ -15782,7 +15782,8 @@ async fn a_blocked_team_stays_blocked_when_another_builder_asks() {
     f.passes(3).await;
     let team = f.team_of(&key).await.unwrap();
     assert_eq!(team.state, TeamState::Blocked);
-    assert_eq!(f.parts_of(&team).await[1].state, TeamPartState::Waiting);
+    let part = f.parts_of(&team).await.remove(1);
+    assert_eq!((part.state, part.attempts), (TeamPartState::Waiting, 0));
 }
 
 #[tokio::test]
@@ -16069,7 +16070,7 @@ async fn a_builder_folder_with_unsaved_work_survives_a_stop_and_is_named() {
 }
 
 #[tokio::test]
-async fn an_orchestrator_that_asks_leaves_the_split_unfinished() {
+async fn an_orchestrator_that_asks_gets_its_split_tried_again_and_the_question_stays_open() {
     use nullradix_domain::TeamState;
     let f = fixture().await;
     let (key, team) = f.team_started(&["auto", "team:default"]).await;
@@ -16079,7 +16080,18 @@ async fn an_orchestrator_that_asks_leaves_the_split_unfinished() {
     f.end_member(orchestrator, RunOutcome::Succeeded, None)
         .await;
     f.passes(2).await;
-    assert_eq!(f.team_of(&key).await.unwrap().state, TeamState::Splitting);
+    let after = f.team_of(&key).await.unwrap();
+    let splits = f
+        .members_of(&after)
+        .await
+        .iter()
+        .filter(|member| member.step == nullradix_domain::MemberStep::Split)
+        .count();
+    let open = f.tickets.get(&key).await.unwrap().view.open_questions.len();
+    // the question does not hold the split: it is tried again, and the question stays open
+    assert_eq!(after.state, TeamState::Splitting);
+    assert_eq!(splits, 2);
+    assert_eq!(open, 1);
 }
 
 #[tokio::test]

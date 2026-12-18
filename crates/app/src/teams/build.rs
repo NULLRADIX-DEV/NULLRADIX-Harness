@@ -409,6 +409,7 @@ impl TeamService {
             ));
         };
         let mut tried: Vec<String> = Vec::new();
+        let mut paths: Vec<String> = Vec::new();
         loop {
             let branch = self
                 .free_branch(root, ticket_branch, key, label, &tried)
@@ -428,7 +429,9 @@ impl TeamService {
                 // a folder git does not list, held by something: the next name gets its own
                 DetachedCreated::Busy { path, reason } => {
                     tried.push(branch);
+                    paths.push(path.clone());
                     if tried.len() >= BUSY_TRIES {
+                        let reason = format!("{reason}; the folders tried: {}", paths.join(", "));
                         return Ok(Placed::Busy(path, reason));
                     }
                 }

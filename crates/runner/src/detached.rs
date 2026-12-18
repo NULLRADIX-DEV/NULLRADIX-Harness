@@ -65,8 +65,12 @@ async fn unsaved_work(folder: &Path) -> Result<Option<String>, AppError> {
     )
     .await?;
     // a folder git cannot read is kept as well: nothing is known of what is in it
-    let dirty = status.as_ref().is_none_or(|text| !text.is_empty());
-    if !dirty {
+    let Some(text) = status else {
+        return Ok(Some(String::from(
+            "the status of the folder could not be read, so it is kept",
+        )));
+    };
+    if text.is_empty() {
         return Ok(None);
     }
     let branch = attempt(folder, &["branch", "--show-current"])

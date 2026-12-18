@@ -223,6 +223,24 @@ mod tests {
     }
 
     #[test]
+    fn a_branch_subject_is_always_a_subject_of_our_own_folder() {
+        use nullradix_domain::branch_subject;
+        for branch in [
+            "team/ARC-1/1",
+            "team/ARC-1/1-2",
+            "team/a b/\u{e9}.x",
+            &"x".repeat(90),
+        ] {
+            let path = detached_path("/w/a", DetachedPurpose::Build, &branch_subject(branch));
+            assert_eq!(
+                detached_subject(DetachedPurpose::Build, &path),
+                Some(branch_subject(branch)),
+                "{branch}"
+            );
+        }
+    }
+
+    #[test]
     fn only_a_plain_subject_after_the_prefix_is_ours() {
         let own = |path| detached_subject(DetachedPurpose::Research, path);
         assert_eq!(own("/w/a-worktrees/research-ARC-Q7"), Some("ARC-Q7".into()));

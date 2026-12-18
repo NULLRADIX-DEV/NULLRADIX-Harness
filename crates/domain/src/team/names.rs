@@ -15,7 +15,7 @@ pub fn part_branch(key: &str, label: &str) -> String {
     format!("team/{key}/{label}")
 }
 
-/// The subject of the builder folder `build-<subject>`: the branch after `team/`, `/` as `-`.
+/// The folder subject: the branch after `team/`, non ASCII letters and digits as `-`, max 64.
 #[must_use]
 pub fn branch_subject(branch: &str) -> String {
     let name = branch.strip_prefix("team/").unwrap_or(branch);
