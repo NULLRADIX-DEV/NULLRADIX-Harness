@@ -290,6 +290,8 @@ pub struct JoinCandidate<'a> {
     pub specs: Vec<Option<String>>,
     /// An unfinished ticket of the list touches the same files.
     pub overlap: bool,
+    /// A ticket of the list has an active team, which keeps its worktree to itself.
+    pub team: bool,
 }
 
 /// What a ticket asks of the worktree it joins.
@@ -320,6 +322,7 @@ pub fn pick_join(candidates: &[JoinCandidate<'_>], wish: JoinWish<'_>) -> Option
                 .iter()
                 .all(|other| other.as_deref() == wish.spec)
             && !candidate.overlap
+            && !candidate.team
     })
 }
 
@@ -509,6 +512,7 @@ mod tests {
             targets: vec![target.and_then(|name| TargetBranch::parse(name).unwrap())],
             specs: vec![None],
             overlap: false,
+            team: false,
         }
     }
 
@@ -540,10 +544,14 @@ mod tests {
                 overlap: true,
                 ..candidate(&open, None)
             },
+            JoinCandidate {
+                team: true,
+                ..candidate(&open, None)
+            },
             candidate(&open, Some("release")),
         ];
         assert_eq!(pick_join(&blocked, wish(None, None)), None);
-        assert_eq!(pick_join(&blocked, wish(release.as_ref(), None)), Some(5));
+        assert_eq!(pick_join(&blocked, wish(release.as_ref(), None)), Some(6));
         let first = [
             candidate(&open, Some("release")),
             candidate(&open, None),

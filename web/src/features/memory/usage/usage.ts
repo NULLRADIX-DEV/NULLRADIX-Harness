@@ -29,6 +29,22 @@ export function gapScopeLabel(
   return 'All areas';
 }
 
+// Whether a gap looked in a project or one of its boards.
+export function gapInProject(
+  scope: string,
+  projectId: string,
+  boardIds: ReadonlySet<string>,
+): boolean {
+  return scope
+    .replace(/^applies:/, '')
+    .split('/')
+    .some(
+      (place) =>
+        place === `project:${projectId}` ||
+        (place.startsWith('board:') && boardIds.has(place.slice('board:'.length))),
+    );
+}
+
 function appliesLabel(
   rest: string,
   names: { project: (id: string) => string; board: (id: string) => string },

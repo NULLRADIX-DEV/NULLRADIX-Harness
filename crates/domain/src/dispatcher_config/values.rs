@@ -162,6 +162,34 @@ impl PromptKind {
     }
 }
 
+/// Role of a team member run a prompt template is for; the dispatcher config holds none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EnumIter, EnumString, IntoStaticStr)]
+#[strum(serialize_all = "kebab-case")]
+pub enum RolePrompt {
+    Orchestrate,
+    MergeParts,
+    Build,
+    Review,
+}
+
+impl RolePrompt {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+
+    /// Name for people, such as in the editor.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Orchestrate => "Team split",
+            Self::MergeParts => "Team merge",
+            Self::Build => "Team build",
+            Self::Review => "Team review",
+        }
+    }
+}
+
 /// Own prompt templates per kind of run; none means the built-in template.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PromptTemplates {

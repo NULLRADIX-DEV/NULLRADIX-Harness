@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO team_templates\n               (id, project_id, name, is_default, max_rounds, budget_cents, budget_tokens,\n                created_at, updated_at)\n             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "efd1f0403097433a4228541163744c15bf30c8261ec55d4fed3d71d6a03a2fa7"
+}

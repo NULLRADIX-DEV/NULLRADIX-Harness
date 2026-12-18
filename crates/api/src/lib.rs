@@ -40,6 +40,7 @@ mod login;
 mod mcp;
 mod mcp_code;
 mod mcp_docs;
+mod mcp_team;
 mod memory;
 mod memory_backup;
 mod memory_code_links;
@@ -70,6 +71,8 @@ mod session_detail;
 mod sessions;
 mod snippets;
 mod spec_progress;
+mod team_templates;
+mod teams;
 mod theme_catalog;
 mod theme_fetch;
 mod themes;
@@ -128,6 +131,8 @@ use nullradix_app::runs::RunService;
 use nullradix_app::search::SearchService;
 use nullradix_app::sessions::SessionService;
 use nullradix_app::snippets::SnippetService;
+use nullradix_app::teams::TeamCatalog;
+use nullradix_app::teams::TeamChannel;
 use nullradix_app::theme_catalog::CatalogService;
 use nullradix_app::theme_fetch::ThemeAssets;
 use nullradix_app::theme_preview::ThemePreviews;
@@ -350,6 +355,15 @@ pub use sessions::{
 };
 pub use snippets::{CreateSnippet, SnippetDto, SnippetList, UpdateSnippet};
 pub use spec_progress::{SpecProgressDto, SpecProgressListDto};
+pub use team_templates::{
+    CreateTeamTemplate, PutTeamSettings, ReviewFocusDto, TeamSettingsDto, TeamTemplateDto,
+    TeamTemplateList, TemplateSeatDto, UpdateTeamTemplate,
+};
+pub use teams::{
+    MemberStepDto, MessageAuthorDto, MessageKindDto, PostTeamMessage, RoundVerdictDto,
+    SplitPartDto, SplitTaken, SplitTeam, TeamDto, TeamMemberDto, TeamMessageDto, TeamMessageList,
+    TeamOriginDto, TeamPartDto, TeamPartStateDto, TeamRoleDto, TeamRoundDto, TeamStateDto,
+};
 pub use theme_catalog::{
     AddCatalogSource, CatalogDto, CatalogProblemDto, CatalogSourceDto, CatalogSourceListDto,
     CatalogSourceStatusDto, CatalogStateDto, CatalogThemeDto, SkippedEntryDto,
@@ -452,6 +466,8 @@ pub struct ApiState {
     pub dependency_graph: Arc<DependencyGraphService>,
     pub spec_progress: Arc<SpecProgressService>,
     pub comments: Arc<CommentService>,
+    /// The channel of a ticket's team.
+    pub team_channel: Arc<TeamChannel>,
     pub questions: Arc<QuestionService>,
     pub worktrees: Arc<WorktreeService>,
     pub reviews: Arc<ReviewService>,
@@ -489,6 +505,7 @@ pub struct ApiState {
     pub customizations: Arc<CustomizationService>,
     pub snippets: Arc<SnippetService>,
     pub ticket_templates: Arc<TicketTemplateService>,
+    pub team_templates: Arc<TeamCatalog>,
     pub memory: Arc<nullradix_app::memory::MemoryService>,
     pub memory_sources: Arc<nullradix_app::memory_sources::MemorySourceService>,
     pub memory_backup: Arc<nullradix_app::memory::MemoryBackupService>,
@@ -591,6 +608,7 @@ fn extension_routes(router: OpenApiRouter<ApiState>) -> OpenApiRouter<ApiState> 
             snippets::delete_snippet
         ))
         .routes(routes!(snippets::active_snippets))
+        .merge(team_routes())
         .merge(memory_routes())
 }
 
@@ -688,6 +706,13 @@ fn memory_source_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(memory_sources::import_memory))
 }
 
+fn team_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(teams::get_team))
+        .routes(routes!(teams::split_team))
+        .routes(routes!(teams::list_team_messages, teams::post_team_message))
+}
+
 fn known_value_routes() -> OpenApiRouter<ApiState> {
     OpenApiRouter::new()
         .routes(routes!(known_values::known_values))
@@ -770,6 +795,23 @@ fn project_routes() -> OpenApiRouter<ApiState> {
             ticket_templates::ticket_templates,
             ticket_templates::put_ticket_templates,
             ticket_templates::delete_ticket_templates
+        ))
+        .merge(team_template_routes())
+}
+
+fn team_template_routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(
+            team_templates::list_team_templates,
+            team_templates::create_team_template
+        ))
+        .routes(routes!(
+            team_templates::update_team_template,
+            team_templates::delete_team_template
+        ))
+        .routes(routes!(
+            team_templates::get_team_settings,
+            team_templates::put_team_settings
         ))
 }
 
@@ -1846,6 +1888,13 @@ pub(crate) mod tests {
             signal.clone(),
         ));
         let cli = Arc::new(crate::agents::fake::Probe::default());
+        let team_catalog = Arc::new(TeamCatalog::new(
+            store.clone(),
+            store.clone(),
+            Arc::new(SystemClock),
+            Arc::new(UuidV7Generator),
+            signal.clone(),
+        ));
         let assembled = nullradix_app::dispatch::assemble::assemble(
             nullradix_app::dispatch::assemble::DispatcherDeps {
                 config: dispatcher_config.clone(),
@@ -1885,6 +1934,17 @@ pub(crate) mod tests {
                 estimates: store.clone(),
                 drafts_dir: runs_dir.path().join("drafts"),
                 cli_probe: cli.clone(),
+                teams: store.clone(),
+                team_channel: Arc::new(nullradix_app::teams::TeamChannel::new(
+                    store.clone(),
+                    store.clone(),
+                    Arc::new(SystemClock),
+                    Arc::new(UuidV7Generator),
+                    signal.clone(),
+                )),
+                team_templates: team_catalog.clone(),
+                // T9 turns automatic team starts on
+                team_policy: nullradix_app::teams::TeamStartPolicy::default(),
             },
         );
         let pauses = assembled.pauses.clone();
@@ -1951,6 +2011,13 @@ pub(crate) mod tests {
             dependency_graph: Arc::new(DependencyGraphService::new(store.clone())),
             spec_progress: Arc::new(SpecProgressService::new(store.clone())),
             comments,
+            team_channel: Arc::new(nullradix_app::teams::TeamChannel::new(
+                store.clone(),
+                store.clone(),
+                Arc::new(SystemClock),
+                Arc::new(UuidV7Generator),
+                signal.clone(),
+            )),
             questions,
             worktrees,
             reviews,
@@ -2015,6 +2082,7 @@ pub(crate) mod tests {
                 Arc::new(SystemClock),
                 signal.clone(),
             )),
+            team_templates: team_catalog.clone(),
             memory,
             memory_sources,
             memory_backup,

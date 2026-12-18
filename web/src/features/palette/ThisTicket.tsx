@@ -43,7 +43,7 @@ function TicketRunner({
   runnerRef: RefObject<Runner | null>;
 }) {
   const pending = useRef<Promise<boolean> | null>(null);
-  const actions = useTicketActions(ticket, pending);
+  const actions = useTicketActions(ticket, pending, false);
   const startPlanning = useStartPlanning();
   const toast = useToast();
   const problemToast = useProblemToast();

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE team_settings\n                     SET by_default = ?, updated_at = ?, version = version + 1\n                     WHERE project_id IS ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "331e200e27c019349e40bfd9ec47e0e9eaf691dee84a215ad75a870f7146e362"
+}

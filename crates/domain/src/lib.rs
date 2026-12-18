@@ -62,6 +62,7 @@ mod session;
 mod snippet;
 mod spec_progress;
 pub mod step;
+pub mod team;
 mod text;
 mod theme;
 mod theme_catalog;
@@ -153,12 +154,12 @@ pub use dispatch_pass::{
     DispatcherStateRecord, EstimateFacts, EstimatedReserve, FallbackProfile, FallbackUsed,
     IdleReason, LabelOverrides, MAX_SAMPLES, MIN_SAMPLES, NotReady, PROFILE_LABEL_PREFIX,
     Placement, ProfileChoice, ProfileReason, ReadinessFacts, ReadinessMode, RepositoryFact,
-    ReserveFor, RunAgent, RunningWork, UsageSample, UsageSnapshot, account_label, allowed_accounts,
-    choose_account, choose_profile, choose_with_fallback, clock_text, escalate, estimate_reserve,
-    estimator_runs, failed_attempts, fallback_for, idle_reason, is_abort, is_abort_of, known_tools,
-    label_agent, label_keywords, label_level, label_overrides, label_problem, level_fixed,
-    minutes_of_day, not_ready, pending_reserve, phase, place_fallback, plan_estimate,
-    plan_file_count, run_agent,
+    ReserveFor, RunAgent, RunningWork, TEAM_LABEL_PREFIX, TEAM_SINGLE, UsageSample, UsageSnapshot,
+    account_label, allowed_accounts, choose_account, choose_profile, choose_with_fallback,
+    clock_text, escalate, estimate_reserve, estimator_runs, failed_attempts, fallback_for,
+    idle_reason, is_abort, is_abort_of, known_tools, label_agent, label_keywords, label_level,
+    label_overrides, label_problem, level_fixed, minutes_of_day, not_ready, pending_reserve, phase,
+    place_fallback, plan_estimate, plan_file_count, run_agent, team_label,
 };
 pub use dispatch_run::{
     Abort, AbortCategory, DeniedTool, DispatchOutcome, DispatchRun, ModelUsage, RunKind,
@@ -179,11 +180,13 @@ pub use dispatcher_config::{
     FINGERPRINT_HASH_LEN, Fingerprint, JoinWorktrees, LevelProfiles, MAX_PARALLEL_AUTO_RUNS,
     MODEL_ALIASES, MergeRun, MergeStrategy, PERMISSION_MODES, PLAN_AGENT_PREFIX, PROFILE_NAME_MAX,
     PlaceholderInfo, PlanRun, PlanningSettings, Profile, PromptKind, PromptRun, PromptTemplates,
-    PromptValues, RESEARCH_AGENT_PREFIX, RequiredPart, ResearchRun, ResearchSettings, Rule,
-    RuleCondition, Thinking, TimeWindow, UnknownPlaceholders, WorkRun, WorktreeSetupStep,
+    PromptValues, RESEARCH_AGENT_PREFIX, RequiredPart, ResearchRun, ResearchSettings, RolePrompt,
+    Rule, RuleCondition, Thinking, TimeWindow, UnknownPlaceholders, WorkRun, WorktreeSetupStep,
     agent_effort_problem, agent_model_problem, allowed_models, default_template, effort_problem,
-    is_auto, missing_parts, model_problem, placeholder_names, placeholders, render_prompt,
-    render_template, required_parts, size_problem, unknown_placeholders,
+    is_auto, missing_parts, missing_role_parts, model_problem, placeholder_names, placeholders,
+    render_prompt, render_role_prompt, render_template, required_parts, required_role_parts,
+    role_placeholders, role_template, size_problem, unknown_placeholders,
+    unknown_role_placeholders,
 };
 pub use doc::{
     DOC_BYTES_MAX, DOC_PATH_MAX, DOC_TITLE_BYTES, DOCS_MAX, DocGroup, DocPath, DocPathError,
@@ -220,8 +223,9 @@ pub use memory::{
     MEMORY_WHY_MAX, MemoryChanges, MemoryContext, MemoryDraft, MemoryEntry, MemoryError,
     MemoryKind, MemoryOrigin, MemoryQuery, MemoryRecord, MemoryScope, MemoryState, PartForm,
     STATE_REVIEW_DAYS, STATE_TAGS, SectionEntry, SectionLimit, Validity, claude_code_writer,
-    estimate_tokens, memory_body, memory_context, memory_denied_tools, memory_note, memory_section,
-    memory_tags, memory_title, memory_tools, memory_writer,
+    estimate_tokens, memory_body, memory_context, memory_context_beyond, memory_denied_tools,
+    memory_note, memory_section, memory_tags, memory_title, memory_tools, memory_writer,
+    team_tools,
 };
 pub use memory_code_links::{
     CODE_LINKS_MAX, CodeLink, CodeLinkId, CodeLinkTarget, LinkCheck, NewCodeLink,
@@ -319,6 +323,21 @@ pub use snippet::{
 };
 pub use spec_progress::{Bucket, SpecProgress, SpecedTicket, bucket, spec_progress};
 pub use step::{STEP_MAX, Step, StepEdit, StepError};
+pub use team::{
+    BUILDERS_MAX, BUILDERS_MIN, CONFLICT_ATTEMPTS_MAX, ChecksFact, FINDING_PATH_MAX,
+    FINDING_TEXT_MAX, FINDINGS_MAX, FIX_PARTS_MAX, FieldProblem, FindingFields, FindingSeverity,
+    FixRouting, GeneralFix, MemberStep, MergeFact, MessageAuthor, MessageKind, PART_BRIEF_MAX,
+    PART_TITLE_MAX, PART_TOUCHES_MAX, PROFILE_GONE, PartFields, PartFixes, REVIEW_RESTARTS_MAX,
+    REVIEWERS_MAX, ROUNDS_DEFAULT, ROUNDS_MAX, ROUNDS_MIN, ReviewError, ReviewFinding, ReviewFocus,
+    ReviewReport, ReviewVerdict, ReviewsFact, RoundDecision, RoundVerdict, RoutePart, SLOTS_MAX,
+    SPLIT_ATTEMPTS_MAX, SPLIT_PARTS_MAX, SchedulePart, SplitError, SplitFact, StepPart,
+    TEAM_PROMPT_MAX, TEAM_TEMPLATE_NAME_MAX, Team, TeamAction, TeamBudget, TeamBudgetCheck,
+    TeamChoice, TeamFacts, TeamMember, TeamMessage, TeamOrigin, TeamPart, TeamPartState, TeamRole,
+    TeamState, TeamTemplate, TemplateProblem, VerdictFields, check_budget, choose_team,
+    decide_round, fallback_part, hold_text, parts_to_start, read_split, read_verdict,
+    rounds_used_up_text, route_findings, spend_percent, team_label_keywords, team_step,
+    template_not_ready, warning_text,
+};
 pub use text::{TextError, optional_text, required_text, utf16_len, utf16_prefix};
 pub use theme::{
     BUILTIN_THEMES, CLAUDE_DIR, CLAUDE_HOOKS_FILE, CODE_FILE, ColorScheme, DEFAULT_THEME,

@@ -2,7 +2,7 @@
 
 use std::env;
 use std::io::{self, Read, Write};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 use std::thread;
 use std::time::Duration;
 
@@ -46,6 +46,7 @@ fn main() -> ExitCode {
         }
         "edit" => edit(),
         "review" => review(),
+        "team" => team(),
         // a stream starting and never ending, for timeouts
         "hang" => {
             write(lines(&[init_event()]).as_bytes());
@@ -391,6 +392,97 @@ fn review() -> ExitCode {
     events.push(usage_result("success", false, &json!([])));
     write(lines(&events).as_bytes());
     ExitCode::SUCCESS
+}
+
+/// Mode `team`: answers with the team tool call of the role in `NULLRADIX_TEAM_ROLE`.
+fn team() -> ExitCode {
+    let Ok(role) = env::var("NULLRADIX_TEAM_ROLE") else {
+        let _ = io::stderr().write_all(b"NULLRADIX_TEAM_ROLE is not set");
+        return ExitCode::from(2);
+    };
+    let part = env::var("NULLRADIX_TEAM_PART").unwrap_or_default();
+    let Some((tool, input)) = team_answer(&role, &part) else {
+        let _ = io::stderr().write_all(b"NULLRADIX_TEAM_ROLE names no role");
+        return ExitCode::from(2);
+    };
+    let name = format!("mcp__plugin_nullradix_memory__{tool}");
+    // a run of the daemon answers for real; without a run there is nobody to tell
+    if tool == "team_split"
+        && env::var_os("NULLRADIX_RUN").is_some()
+        && let Err(problem) = answer_split(&input)
+    {
+        let _ = io::stderr().write_all(problem.as_bytes());
+        return ExitCode::from(3);
+    }
+    let mut events = working_events(&ticket());
+    events.push(json!({
+        "type": "assistant", "session_id": "fake-session-1",
+        "message": { "content": [
+            { "type": "tool_use", "id": "toolu_team", "name": name, "input": input },
+        ] }
+    }));
+    events.push(json!({
+        "type": "user", "session_id": "fake-session-1",
+        "message": { "content": [{ "type": "tool_result", "tool_use_id": "toolu_team", "content": "ok" }] }
+    }));
+    let mut last = usage_result("success", false, &json!([]));
+    last["result"] = json!(input.to_string());
+    events.push(last);
+    write(lines(&events).as_bytes());
+    ExitCode::SUCCESS
+}
+
+/// Sends the split to the daemon with `nullradix team split`, as a model would.
+fn answer_split(input: &Value) -> Result<(), String> {
+    let program = env::var_os("FAKE_CLAUDE_NULLRADIX")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            let dir = env::current_exe().ok()?.parent()?.to_path_buf();
+            Some(dir.join(format!("nullradix{}", env::consts::EXE_SUFFIX)))
+        })
+        .ok_or_else(|| String::from("no nullradix program found"))?;
+    let mut child = Command::new(&program)
+        .args(["team", "split", "--from", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("cannot run {}: {error}", program.display()))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(input.to_string().as_bytes())
+            .map_err(|error| error.to_string())?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).into_owned())
+    }
+}
+
+/// The tool a role calls and its input; none for a name that is no role.
+fn team_answer(role: &str, part: &str) -> Option<(&'static str, Value)> {
+    match role {
+        // one part over the whole tree
+        "orchestrator" => Some((
+            "team_split",
+            json!({ "parts": [{
+                "title": "The whole ticket", "brief": "Build the ticket as one part.",
+                "touches": ["src/"]
+            }] }),
+        )),
+        // done, naming the part the builder was given
+        "builder" => Some((
+            "team_report",
+            json!({ "status": "done", "summary": format!("Built part {part}.") }),
+        )),
+        // a pass without findings
+        "reviewer" => Some(("team_review", json!({ "verdict": "pass", "findings": [] }))),
+        _ => None,
+    }
 }
 
 fn ticket() -> String {

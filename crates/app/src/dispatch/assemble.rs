@@ -52,6 +52,10 @@ use crate::questions::QuestionService;
 use crate::repositories::RunnerService;
 use crate::review::ReviewService;
 use crate::runs::RunService;
+use crate::teams::{
+    TeamChannel, TeamParts, TeamRepository, TeamService, TeamStartPolicy, TeamStep,
+    TeamTemplateSource,
+};
 use crate::tickets::TicketService;
 use crate::worktrees::{WorktreeRepository, WorktreeService};
 use crate::{ChangeSignal, Clock, IdGenerator};
@@ -100,6 +104,14 @@ pub struct DispatcherDeps {
     pub drafts_dir: PathBuf,
     /// Runs `codex --version` for the health of the Codex CLI.
     pub cli_probe: Arc<dyn CliProbe>,
+    /// The teams of tickets.
+    pub teams: Arc<dyn TeamRepository>,
+    /// The channel of a team; its start and its step write status messages there.
+    pub team_channel: Arc<TeamChannel>,
+    /// The templates a ticket may start a team from.
+    pub team_templates: Arc<dyn TeamTemplateSource>,
+    /// Whether estimates and the by-default switch start teams; the label always does.
+    pub team_policy: TeamStartPolicy,
 }
 
 pub struct Dispatcher {
@@ -125,6 +137,8 @@ pub struct Dispatcher {
     pub estimates: Arc<EstimateService>,
     /// Whether the Codex CLI is installed, and its version.
     pub codex_cli: Arc<CodexCli>,
+    /// Starts teams for tickets; the manager of a goal calls it as the dispatcher does.
+    pub teams: Arc<TeamService>,
 }
 
 impl std::fmt::Debug for Dispatcher {
@@ -189,15 +203,36 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         clock: deps.clock.clone(),
         ids: deps.ids.clone(),
     }));
-    let candidates = Arc::new(Candidates::new(
-        deps.tickets.clone(),
-        deps.boards.clone(),
-        deps.runners.clone(),
-        deps.budgets.clone(),
-        deps.estimates.clone(),
-        deps.projects.clone(),
-        HeldAgents::new(deps.clock.clone(), accounts.holds().clone()),
-    ));
+    let candidates = Arc::new(
+        Candidates::new(
+            deps.tickets.clone(),
+            deps.boards.clone(),
+            deps.runners.clone(),
+            deps.budgets.clone(),
+            deps.estimates.clone(),
+            deps.projects.clone(),
+            HeldAgents::new(deps.clock.clone(), accounts.holds().clone()),
+        )
+        .with_team_source(deps.team_templates.clone())
+        .with_team_policy(deps.team_policy)
+        .with_active_teams(deps.teams.clone()),
+    );
+    deps.worktrees.set_teams(deps.teams.clone());
+    let teams = Arc::new(TeamService::new(TeamParts {
+        teams: deps.teams.clone(),
+        channel: deps.team_channel.clone(),
+        tickets: deps.tickets.clone(),
+        config: deps.config.clone(),
+        accounts: accounts.clone(),
+        dispatch: deps.dispatch.clone(),
+        runs: deps.runs.clone(),
+        templates: deps.team_templates.clone(),
+        prompts: deps.prompts.clone(),
+        git: deps.merge_git.clone(),
+        clock: deps.clock.clone(),
+        ids: deps.ids.clone(),
+        signal: deps.signal.clone(),
+    }));
     let aborts = Arc::new(
         AbortAttempts::new(deps.tickets.clone(), deps.comments.clone(), log.clone())
             .with_notifier(deps.notifier.clone()),
@@ -212,6 +247,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         dispatch: deps.dispatch.clone(),
         accounts: accounts.clone(),
         prompts: deps.prompts.clone(),
+        teams: teams.clone(),
         setup: deps.setup,
         checks: deps.checks,
         actors: deps.actors,
@@ -368,6 +404,15 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
     })));
     pass.set_step(PassPhase::Evaluate, evaluate.clone());
     pass.set_step(
+        PassPhase::Teams,
+        Arc::new(TeamStep::new(
+            teams.clone(),
+            deps.runs.clone(),
+            starter.clone(),
+            log.clone(),
+        )),
+    );
+    pass.set_step(
         PassPhase::ResearchOrphans,
         Arc::new(ResearchOrphans(research.clone())),
     );
@@ -377,12 +422,15 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
     );
     pass.set_step(
         PassPhase::ReleaseStale,
-        Arc::new(ReleaseStale::new(
-            deps.tickets.clone(),
-            aborts.clone(),
-            deps.runs.clone(),
-            starter.clone(),
-        )),
+        Arc::new(
+            ReleaseStale::new(
+                deps.tickets.clone(),
+                aborts.clone(),
+                deps.runs.clone(),
+                starter.clone(),
+            )
+            .with_teams(deps.teams.clone()),
+        ),
     );
     pass.set_step(
         PassPhase::StartEstimates,
@@ -478,5 +526,6 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         drafts,
         estimates,
         codex_cli,
+        teams,
     }
 }

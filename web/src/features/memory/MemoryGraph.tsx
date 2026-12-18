@@ -26,6 +26,7 @@ import {
   type GraphItem,
 } from './graph';
 import { memoryProblem } from './messages';
+import type { CodeTarget } from './route';
 import { memoryGraphQuery, type MemoryGraph as Graph } from './queries';
 
 export const NOT_FOUND = 'No entry in the graph matches.';
@@ -207,10 +208,12 @@ function GraphView({
   graph,
   selectedId,
   onOpen,
+  onOpenCode,
 }: {
   graph: Graph;
   selectedId: string | null;
   onOpen: (id: string) => void;
+  onOpenCode: (target: CodeTarget) => void;
 }) {
   const [missed, setMissed] = useState(false);
   const [showLegend, setShowLegend] = useState(true);
@@ -229,9 +232,13 @@ function GraphView({
     }),
     [selectedId],
   );
-  // code nodes open nothing
+  // an entry opens beside the graph, a code node in the code map
   const open = (key: string) => {
-    if (shown.nodes.some((node) => node.key === key && node.node === 'entry')) onOpen(key);
+    const node = shown.nodes.find((item) => item.key === key);
+    if (node?.node === 'entry') onOpen(key);
+    else if (node !== undefined) {
+      onOpenCode({ repository: node.repository, path: node.path, symbol: node.symbol });
+    }
   };
   const { size, view, fit, zoomCentered, actualSize, focusNode, onKeyDown, stageProps } =
     useGraphView(layout);
@@ -324,10 +331,12 @@ export function MemoryGraph({
   filter,
   selectedId,
   onOpen,
+  onOpenCode,
 }: {
   filter: MemoryFilter;
   selectedId: string | null;
   onOpen: (id: string) => void;
+  onOpenCode: (target: CodeTarget) => void;
 }) {
   const query = useQuery(memoryGraphQuery(filter));
   const { refetch } = query;
@@ -367,7 +376,12 @@ export function MemoryGraph({
   return (
     <>
       {problem}
-      <GraphView graph={query.data} selectedId={selectedId} onOpen={onOpen} />
+      <GraphView
+        graph={query.data}
+        selectedId={selectedId}
+        onOpen={onOpen}
+        onOpenCode={onOpenCode}
+      />
     </>
   );
 }

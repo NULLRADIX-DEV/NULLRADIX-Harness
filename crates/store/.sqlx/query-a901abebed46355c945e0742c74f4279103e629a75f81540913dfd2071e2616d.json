@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE teams SET template_id = NULL WHERE template_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "a901abebed46355c945e0742c74f4279103e629a75f81540913dfd2071e2616d"
+}

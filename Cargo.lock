@@ -1599,10 +1599,10 @@ version = "0.20.0"
 dependencies = [
  "anyhow",
  "libtest-mimic",
+ "nullradix-testkit",
  "regex",
  "serde",
  "serde_json",
- "tempfile",
  "ureq",
 ]
 
@@ -1674,8 +1674,8 @@ version = "0.20.0"
 dependencies = [
  "anyhow",
  "criterion",
+ "nullradix-testkit",
  "serde_json",
- "tempfile",
  "ureq",
 ]
 

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE teams SET version = version + 1, updated_at = ?\n                 WHERE id = ? AND version = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "ab7906249a7fe59c52deb1838f63428ee03c6e1637f4319211e6ff0c61548aa9"
+}

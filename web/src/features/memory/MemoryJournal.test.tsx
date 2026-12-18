@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { json } from '../../test/fakeApi';
 import { LIST, entry, memoryServer, page, summary } from '../../test/memoryServer';
 import { renderApp } from '../../test/renderApp';
+import { JOURNAL_PAGE } from './MemoryJournal';
 
 const DAY_ONE = '0190a0b0-0000-7000-8000-00000000bb01';
 const DAY_TWO = '0190a0b0-0000-7000-8000-00000000bb02';
@@ -55,7 +56,7 @@ describe('Memory journal view', () => {
     const sent = api
       .requests(`GET ${LIST}`)
       .map((request) => new URL(request.url).searchParams)
-      .find((params) => params.get('limit') === '500');
+      .find((params) => params.get('limit') === String(JOURNAL_PAGE));
     expect(sent?.get('kind')).toBe('journal');
     expect(sent?.get('project')).toBe('ARC');
     expect(sent?.get('state')).toBe('active');
@@ -72,6 +73,29 @@ describe('Memory journal view', () => {
       'aria-current',
       'true',
     );
+  });
+
+  it('loads further days only when asked', async () => {
+    const api = memoryServer({
+      [`GET ${LIST}`]: (request) =>
+        new URL(request.url).searchParams.get('before') === 'cursor-1'
+          ? page([day(DAY_ONE, '2026-12-11', '- 09:00 run:r1: older')])
+          : page([day(DAY_TWO, '2026-12-12', '- 13:05 run:r1: newer')], 'cursor-1'),
+    });
+    renderApp('/memory?project=ARC&view=journal');
+
+    expect(await screen.findByRole('button', { name: /2026-12-12/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /2026-12-11/ })).not.toBeInTheDocument();
+    const journalRequests = () =>
+      api
+        .requests(`GET ${LIST}`)
+        .filter((request) => new URL(request.url).searchParams.get('kind') === 'journal');
+    expect(journalRequests()).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(await screen.findByRole('button', { name: /2026-12-11/ })).toBeInTheDocument();
+    expect(journalRequests()).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
   });
 
   it('says so when the project has no journal yet', async () => {

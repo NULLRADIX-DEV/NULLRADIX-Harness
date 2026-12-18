@@ -13,6 +13,7 @@ import {
   CODEX_NOT_FOUND_MESSAGE,
   problemMessage,
 } from '../../shared/api/problemMessage';
+import { problemFix } from '../../shared/api/problemFixes';
 import { FormError } from '../../shared/ui/FormError';
 import {
   accountsQuery,
@@ -235,7 +236,10 @@ function LoginBox({
           {loggedIn === true ? 'Log in again' : `Log in with ${provider}`}
         </Button>
         {deviceSwitch}
-        <FormError message={problemMessage(start.error, MESSAGES, 'Could not start the login.')} />
+        <FormError
+          message={problemMessage(start.error, MESSAGES, 'Could not start the login.')}
+          fix={problemFix(start.error)}
+        />
       </div>
     );
   }
@@ -250,7 +254,10 @@ function LoginBox({
           Try again
         </Button>
         {deviceSwitch}
-        <FormError message={problemMessage(start.error, MESSAGES, 'Could not start the login.')} />
+        <FormError
+          message={problemMessage(start.error, MESSAGES, 'Could not start the login.')}
+          fix={problemFix(start.error)}
+        />
       </div>
     );
   }
@@ -532,6 +539,7 @@ function AddAccountDialog({ onClose }: { onClose: () => void }) {
       <FormError message={problemMessage(create.error, MESSAGES, 'Could not add the account.')} />
       <FormError
         message={problemMessage(createWithLogin.error, MESSAGES, 'Could not add the account.')}
+        fix={problemFix(createWithLogin.error)}
       />
     </FormDialog>
   );

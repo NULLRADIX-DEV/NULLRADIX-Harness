@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT project_id AS \"project_id: Uuid\", is_default, version\n               FROM team_templates WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "project_id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "team_templates",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "is_default",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_templates",
+            "name": "is_default"
+          }
+        }
+      },
+      {
+        "name": "version",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_templates",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "910777788644d2229888d1ce6632546275fd5258f8f531c2a2eccabf1e1772ad"
+}

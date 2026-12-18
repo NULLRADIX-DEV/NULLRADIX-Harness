@@ -17,7 +17,7 @@ use crate::search::{
 };
 use crate::{
     Board, CODE_PATH_MAX, DEFAULT_ALLOWED_TOOLS, Id, Project, QUALIFIED_NAME_MAX, RunKind,
-    Timestamp, Version, utf16_len,
+    TeamRole, Timestamp, Version, utf16_len,
 };
 
 const MEMORY_TITLE_MAX: usize = 200;
@@ -190,6 +190,8 @@ pub enum MemoryError {
         "the body holds control, invisible or text direction characters besides tabs and line ends"
     )]
     BodyControl,
+    #[error("the file name may hold only letters, digits and ._/ -, and no name starts with -")]
+    ScriptName,
     #[error("a write needs the run or session it comes from")]
     WriterUnknown,
     #[error("the why has more than {MEMORY_WHY_MAX} bytes")]
@@ -402,7 +404,7 @@ pub fn claude_code_writer(project_key: Option<&str>) -> String {
 
 /// Memory tools every run may use: they only read.
 const READ_TOOLS: [&str; 2] = ["memory_search", "memory_get"];
-/// Tools that write: work and merge runs may use them, plan and research runs never.
+/// Tools that write: work and merge runs may use them, every other kind never.
 const WRITE_TOOLS: [&str; 2] = ["memory_propose", "memory_journal_append"];
 
 /// The full name Claude Code gives `tool` of the memory server of the plugin named `plugin`.
@@ -424,7 +426,11 @@ fn memory_tool(plugin: &str, tool: &str) -> String {
 #[must_use]
 pub fn memory_tools(plugin: &str, kind: RunKind, allowed: &[String]) -> Vec<String> {
     let names: Vec<&str> = match kind {
-        RunKind::Plan | RunKind::Research => READ_TOOLS.to_vec(),
+        RunKind::Plan
+        | RunKind::Research
+        | RunKind::Orchestrate
+        | RunKind::Review
+        | RunKind::Manage => READ_TOOLS.to_vec(),
         RunKind::Work | RunKind::Merge => {
             let own: BTreeSet<&str> = allowed.iter().map(String::as_str).collect();
             if own != BTreeSet::from(DEFAULT_ALLOWED_TOOLS) {
@@ -443,12 +449,30 @@ pub fn memory_tools(plugin: &str, kind: RunKind, allowed: &[String]) -> Vec<Stri
 #[must_use]
 pub fn memory_denied_tools(plugin: &str, kind: RunKind) -> Vec<String> {
     match kind {
-        RunKind::Plan | RunKind::Research => WRITE_TOOLS
+        RunKind::Plan
+        | RunKind::Research
+        | RunKind::Orchestrate
+        | RunKind::Review
+        | RunKind::Manage => WRITE_TOOLS
             .into_iter()
             .map(|tool| memory_tool(plugin, tool))
             .collect(),
         RunKind::Work | RunKind::Merge => Vec::new(),
     }
+}
+
+/// Team tools of `plugin` for a member of `role`: all read and post, each answers its own way.
+#[must_use]
+pub fn team_tools(plugin: &str, role: TeamRole) -> Vec<String> {
+    let answer = match role {
+        TeamRole::Orchestrator => "team_split",
+        TeamRole::Builder => "team_report",
+        TeamRole::Reviewer => "team_review",
+    };
+    ["team_read", "team_post", answer]
+        .into_iter()
+        .map(|tool| memory_tool(plugin, tool))
+        .collect()
 }
 
 /// When an entry is in force; either end may be open.
@@ -1145,6 +1169,18 @@ pub fn memory_context(
     limit: SectionLimit,
     budget: usize,
 ) -> MemoryContext {
+    memory_context_beyond(entries, now, limit, budget, 0)
+}
+
+/// Like `memory_context`, but `unlisted` more index entries exist than `entries` holds.
+#[must_use]
+pub fn memory_context_beyond(
+    entries: &[SectionEntry<'_>],
+    now: Timestamp,
+    limit: SectionLimit,
+    budget: usize,
+    unlisted: usize,
+) -> MemoryContext {
     let mut candidates: Vec<(&MemoryRecord, &str)> = entries
         .iter()
         .filter(|item| item.entry.record().kind.in_prompts() && item.entry.in_force(now))
@@ -1213,7 +1249,14 @@ pub fn memory_context(
             tokens: cost,
         });
     }
-    let left_out = append_lines(&mut text, &mut parts, &lines, limit, limit.size(tail));
+    let left_out = append_lines(
+        &mut text,
+        &mut parts,
+        &lines,
+        unlisted,
+        limit,
+        limit.size(tail),
+    );
     text.push_str(tail);
     MemoryContext {
         text: Some(text),
@@ -1227,6 +1270,7 @@ fn append_lines(
     text: &mut String,
     parts: &mut Vec<ContextPart>,
     lines: &[&MemoryRecord],
+    unlisted: usize,
     limit: SectionLimit,
     tail: usize,
 ) -> usize {
@@ -1258,7 +1302,7 @@ fn append_lines(
         });
         named += 1;
     }
-    let left_out = lines.len() - named;
+    let left_out = lines.len() - named + unlisted;
     if left_out > 0 {
         let _ = writeln!(
             text,
@@ -1607,7 +1651,13 @@ mod tests {
             "mcp__plugin_nullradix-dev_memory__memory_search",
             "mcp__plugin_nullradix-dev_memory__memory_get",
         ];
-        for kind in [RunKind::Plan, RunKind::Research] {
+        for kind in [
+            RunKind::Plan,
+            RunKind::Research,
+            RunKind::Orchestrate,
+            RunKind::Review,
+            RunKind::Manage,
+        ] {
             assert_eq!(
                 memory_tools("nullradix-dev", kind, &shipped),
                 read,
@@ -1636,7 +1686,13 @@ mod tests {
             assert_eq!(memory_tools("nullradix", kind, &shuffled).len(), 4);
             assert_eq!(memory_denied_tools("nullradix", kind), Vec::<String>::new());
         }
-        for kind in [RunKind::Plan, RunKind::Research] {
+        for kind in [
+            RunKind::Plan,
+            RunKind::Research,
+            RunKind::Orchestrate,
+            RunKind::Review,
+            RunKind::Manage,
+        ] {
             assert_eq!(
                 memory_denied_tools("nullradix", kind),
                 [
@@ -1649,6 +1705,20 @@ mod tests {
             memory_tools("a b@c", RunKind::Plan, &[])[0],
             "mcp__plugin_a_b_c_memory__memory_search"
         );
+    }
+
+    #[test]
+    fn team_members_get_the_team_tools_of_their_role() {
+        assert_eq!(
+            team_tools("nullradix", TeamRole::Reviewer),
+            [
+                "mcp__plugin_nullradix_memory__team_read",
+                "mcp__plugin_nullradix_memory__team_post",
+                "mcp__plugin_nullradix_memory__team_review",
+            ]
+        );
+        assert!(team_tools("x", TeamRole::Orchestrator)[2].ends_with("__team_split"));
+        assert!(team_tools("x", TeamRole::Builder)[2].ends_with("__team_report"));
     }
 
     #[test]
@@ -2177,6 +2247,24 @@ mod tests {
         assert_eq!(
             full(PartForm::Full) + full(PartForm::Line) + context.left_out,
             80
+        );
+    }
+
+    #[test]
+    fn entries_past_the_load_cap_count_in_the_left_out_line() {
+        let entries = [MemoryEntry::by_person(
+            id(1),
+            draft(MemoryKind::Knowledge, "Only", false),
+            at(1),
+        )];
+        let items = to_items(&entries);
+        let context = memory_context_beyond(&items, at(2), SectionLimit::PROMPT, BIG, 7);
+        assert_eq!(context.left_out, 7);
+        let text = context.text.unwrap();
+        assert!(text.contains("- and 7 more, find them"), "{text}");
+        assert_eq!(
+            memory_context(&items, at(2), SectionLimit::PROMPT, BIG).left_out,
+            0
         );
     }
 

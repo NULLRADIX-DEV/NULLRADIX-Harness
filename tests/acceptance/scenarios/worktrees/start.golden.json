@@ -636,7 +636,7 @@
     "response": {
       "json": {
         "code": "ticket-worktree-other-repository",
-        "detail": "ARC-0001 runs on branch ticket/ARC-0001-fix-the-loewen-login in another repository; finish or remove its worktree first",
+        "detail": "ARC-0001 runs on branch ticket/ARC-0001-fix-the-loewen-login in another repository; merge it or clear its branch link first",
         "status": 422,
         "title": "Unprocessable Entity",
         "type": "urn:nullradix:problem:ticket-worktree-other-repository"
@@ -659,7 +659,7 @@
     "response": {
       "json": {
         "code": "ticket-worktree-other-repository",
-        "detail": "ARC-0001 runs on branch ticket/ARC-0001-fix-the-loewen-login in another repository; finish or remove its worktree first",
+        "detail": "ARC-0001 runs on branch ticket/ARC-0001-fix-the-loewen-login in another repository; merge it or clear its branch link first",
         "status": 422,
         "title": "Unprocessable Entity",
         "type": "urn:nullradix:problem:ticket-worktree-other-repository"
@@ -677,7 +677,7 @@
     ],
     "exitCode": 1,
     "name": "a started ticket stays in its repository when changed",
-    "stderr": "error: the daemon refused the request: ARC-0001 runs on branch ticket/ARC-0001-fix-the-loewen-login in another repository; finish or remove its worktree first (ticket-worktree-other-repository)\n",
+    "stderr": "error: the daemon refused the request: ARC-0001 runs on branch ticket/ARC-0001-fix-the-loewen-login in another repository; merge it or clear its branch link first (ticket-worktree-other-repository)\n",
     "stdout": ""
   },
   {

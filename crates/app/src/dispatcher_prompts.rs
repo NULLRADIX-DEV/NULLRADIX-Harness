@@ -1,13 +1,14 @@
 //! The prompt templates of the dispatcher: shipped defaults, own overrides and previews.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use nullradix_domain::{
     AgentKind, AnsweredQuestion, Board, DispatcherConfig, Id, MergeRun, PlaceholderInfo, PlanRun,
-    Project, PromptKind, PromptRun, QuestionState, ResearchRun, RunKind, TicketKey, Version,
-    WorkRun, check_feedback, default_template, describe, missing_parts, pending_feedback,
-    placeholders, render_prompt, required_parts, runs_aborted_since_start, size_problem,
-    ticket_branch, unknown_placeholders,
+    Project, PromptKind, PromptRun, PromptValues, QuestionState, ResearchRun, RolePrompt, RunKind,
+    TicketKey, Version, WorkRun, check_feedback, default_template, describe, missing_parts,
+    pending_feedback, placeholders, render_prompt, render_role_prompt, required_parts,
+    runs_aborted_since_start, size_problem, ticket_branch, unknown_placeholders,
 };
 
 use crate::dispatch::codex_rules;
@@ -40,6 +41,20 @@ plan on the most careful assumption and state it in the plan.";
 const CODEX_RESEARCH_SHAPE: &str = "the research, as {\"context\": \"...\", \"options\": [{\"title\": \"...\", \
 \"text\": \"...\", \"pros\": [\"...\"], \"cons\": [\"...\"], \"recommended\": true}]}, without a code fence and with no \
 text around it).";
+// team roles answer through their team tools, so this note sets no answer shape
+const CODEX_TEAM_READ_ONLY: &str = "Tools: you have no Read, Glob, Grep, Write or Monitor tool and no \
+skills, and the folder is read-only: you cannot create or change files. Search the code with the shell \
+(git grep, rg, ls, cat) and do not call the memory write tools. Answer the way this instruction asks.";
+const CODEX_TEAM_TOOLS: &str = "Tools: you have no Read, Glob, Grep, Write or Monitor tool and no \
+skills, and the folder is read-only: you cannot create or change files. Search the code with the shell \
+(git grep, rg, ls, cat). Nullradix commands do not work in the shell here: reach the team channel \
+with the tools team_read and team_post of the nullradix server. Do not call the memory write tools. ";
+const CODEX_ORCHESTRATE_ANSWER: &str = "You answer by calling the tool team_split once, with the parts \
+as [{\"title\": \"...\", \"brief\": \"...\", \"touches\": [\"path\"]}], 1 to 8 of them; your final message \
+carries no answer.";
+const CODEX_REVIEW_ANSWER: &str = "You answer by calling the tool team_review once, with the verdict \
+\"pass\" or \"changes\" and the findings as [{\"severity\": \"must\" | \"should\" | \"nit\", \"path\": \"...\", \
+\"line\": 1, \"text\": \"...\"}]; your final message carries no answer.";
 
 /// `prompt` plus what a Codex run needs to know about its tools; Claude's stays as it is.
 #[must_use]
@@ -50,6 +65,9 @@ pub fn for_agent(prompt: String, agent: AgentKind, kind: RunKind) -> String {
     let note = match kind {
         RunKind::Plan => format!("{CODEX_READ_ONLY}{CODEX_PLAN_SHAPE}"),
         RunKind::Research => format!("{CODEX_READ_ONLY}{CODEX_RESEARCH_SHAPE}"),
+        RunKind::Orchestrate => format!("{CODEX_TEAM_TOOLS}{CODEX_ORCHESTRATE_ANSWER}"),
+        RunKind::Review => format!("{CODEX_TEAM_TOOLS}{CODEX_REVIEW_ANSWER}"),
+        RunKind::Manage => CODEX_TEAM_READ_ONLY.to_owned(),
         RunKind::Work | RunKind::Merge => {
             format!("{CODEX_WORK} {}", codex_rules::forbidden_note())
         }
@@ -127,6 +145,32 @@ pub struct PromptPreview {
     pub prompt: String,
     /// Placeholders showing a stand-in text because their data does not exist yet.
     pub stand_ins: Vec<&'static str>,
+}
+
+/// The plan, acceptance and handbook a team role reads in place of `nullradix ticket show`.
+fn ticket_material(record: &nullradix_domain::TicketRecord) -> String {
+    let mut text = String::new();
+    for (name, value) in [
+        ("Plan", &record.plan),
+        ("Acceptance", &record.acceptance),
+        ("Handbook", &record.handbook),
+    ] {
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        let cut: String = value.chars().take(MATERIAL_PART_MAX).collect();
+        let mark = if cut.len() < value.len() {
+            " [cut]"
+        } else {
+            ""
+        };
+        let _ = writeln!(text, "{name}:\n{cut}{mark}");
+    }
+    if text.is_empty() {
+        return text;
+    }
+    format!("The ticket:\n{text}")
 }
 
 /// `prompt` followed by the memory section when there is one.
@@ -410,6 +454,41 @@ impl DispatcherPromptService {
             ticket,
         });
         let prompt = render_prompt(&run, &config, config.prompts.get(PromptKind::Plan))
+            .map_err(AppError::internal)?;
+        self.with_section(prompt, Some(record.project), Some(record.board))
+            .await
+    }
+
+    /// The instruction of the orchestrator splitting a ticket; `own` replaces the built-in text.
+    pub async fn orchestrate_prompt(
+        &self,
+        key: &str,
+        branch: &str,
+        builders: usize,
+        own: Option<&str>,
+    ) -> Result<String, AppError> {
+        let detail = self.tickets.get(key).await?;
+        let record = detail.view.ticket.record();
+        let touches = if record.touches.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "The ticket touches these paths: {}.",
+                record.touches.join(", ")
+            )
+        };
+        let values: PromptValues = [
+            ("ticketId", record.key.to_string()),
+            ("title", record.title.as_str().to_owned()),
+            ("branch", branch.to_owned()),
+            ("builders", builders.to_string()),
+            ("touches", touches),
+            ("material", ticket_material(record)),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect();
+        let prompt = render_role_prompt(RolePrompt::Orchestrate, own, &values)
             .map_err(AppError::internal)?;
         self.with_section(prompt, Some(record.project), Some(record.board))
             .await
@@ -775,5 +854,38 @@ mod material_tests {
         assert!(!done.contains("[dispatch]"));
         assert!(done.contains("Older comments are left out."));
         assert!(done.chars().count() <= MATERIAL_MAX);
+    }
+
+    #[test]
+    fn codex_team_roles_read_only_without_the_research_answer() {
+        for kind in [RunKind::Orchestrate, RunKind::Review, RunKind::Manage] {
+            let prompt = for_agent("Do it.".to_owned(), AgentKind::Codex, kind);
+            assert!(prompt.contains("the folder is read-only"), "{kind:?}");
+            assert!(!prompt.contains("\"options\""), "{kind:?}");
+            assert!(!prompt.contains("ignore every step"), "{kind:?}");
+        }
+        let research = for_agent("Do it.".to_owned(), AgentKind::Codex, RunKind::Research);
+        assert!(research.contains("\"options\""));
+        assert_eq!(
+            for_agent("Do it.".to_owned(), AgentKind::Claude, RunKind::Review),
+            "Do it."
+        );
+    }
+
+    #[test]
+    fn codex_orchestrate_and_review_get_their_own_answer_tool() {
+        let orchestrate = for_agent("Do it.".to_owned(), AgentKind::Codex, RunKind::Orchestrate);
+        assert!(
+            orchestrate.contains("calling the tool team_split"),
+            "{orchestrate}"
+        );
+        assert!(!orchestrate.contains("team_review"), "{orchestrate}");
+        let review = for_agent("Do it.".to_owned(), AgentKind::Codex, RunKind::Review);
+        assert!(review.contains("calling the tool team_review"), "{review}");
+        assert!(!review.contains("team_split"), "{review}");
+        for text in [&orchestrate, &review] {
+            assert!(text.contains("the folder is read-only"), "{text}");
+            assert!(text.contains("team_read and team_post"), "{text}");
+        }
     }
 }

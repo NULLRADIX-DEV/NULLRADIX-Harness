@@ -22,6 +22,7 @@ use crate::session_detail::{
     ChangeRequest, DiffRequest, FileDiff, SessionChanges, TranscriptChunk, TranscriptRead,
     TranscriptSource, TranscriptSummary,
 };
+use crate::teams::{MemberStarted, Seating, TeamInsertError};
 use crate::worktrees::{
     CreatedWorktree, EnsureWorktree, EnsuredWorktree, NewWorktree, RemoveWorktree, WorktreeRemoval,
 };
@@ -238,6 +239,12 @@ pub struct RunLink {
 #[async_trait]
 pub trait RunRepository: Send + Sync {
     async fn insert(&self, run: &Run) -> Result<Change, AppError>;
+    /// Inserts the run with its member row of a team in one write.
+    async fn insert_member(
+        &self,
+        run: &Run,
+        seating: &Seating,
+    ) -> Result<MemberStarted, TeamInsertError>;
     async fn update(&self, run: &Run, expected: Version) -> Result<Change, AppError> {
         self.update_with(run, expected, &RunDetails::default())
             .await
@@ -362,6 +369,18 @@ impl RunService {
         spec: &RunSpec,
         dispatch: Option<DispatchRun>,
     ) -> Result<Run, AppError> {
+        self.start_seated(id, label, spec, dispatch, None).await
+    }
+
+    /// Like `start_planned`; a seating records the run as a member of a team in the same write.
+    pub async fn start_seated(
+        self: &Arc<Self>,
+        id: Id<Run>,
+        label: &str,
+        spec: &RunSpec,
+        dispatch: Option<DispatchRun>,
+        seating: Option<&Seating>,
+    ) -> Result<Run, AppError> {
         let label = RunLabel::parse(label).map_err(|error| transition(&error))?;
         spec.validate()?;
         self.runner.check(spec).await?;
@@ -369,7 +388,7 @@ impl RunService {
         if let Some(dispatch) = dispatch {
             run = run.with_dispatch(dispatch);
         }
-        self.save_new(&run).await?;
+        self.save_new(&run, seating).await?;
         match self.runner.start(run.id(), spec).await {
             Ok(pid) => {
                 let running = run
@@ -571,9 +590,17 @@ impl RunService {
         )
     }
 
-    async fn save_new(&self, run: &Run) -> Result<(), AppError> {
-        let change = self.repository.insert(run).await?;
-        self.signal.notify(&change);
+    async fn save_new(&self, run: &Run, seating: Option<&Seating>) -> Result<(), AppError> {
+        let Some(seating) = seating else {
+            let change = self.repository.insert(run).await?;
+            self.signal.notify(&change);
+            return Ok(());
+        };
+        let started = self.repository.insert_member(run, seating).await?;
+        self.signal.notify(&started.run);
+        if let Some(change) = &started.team {
+            self.signal.notify(change);
+        }
         Ok(())
     }
 

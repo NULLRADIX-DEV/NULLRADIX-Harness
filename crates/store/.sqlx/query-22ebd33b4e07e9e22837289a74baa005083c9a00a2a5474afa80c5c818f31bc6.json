@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO team_rounds (team_id, round, tip, anchor_run_id, verdict)\n             VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "22ebd33b4e07e9e22837289a74baa005083c9a00a2a5474afa80c5c818f31bc6"
+}

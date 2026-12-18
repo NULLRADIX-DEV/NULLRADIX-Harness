@@ -409,85 +409,113 @@ async fn write_details(
     Ok(())
 }
 
-#[async_trait]
-impl RunRepository for Store {
-    async fn insert(&self, run: &Run) -> Result<Change, AppError> {
-        let id = run.id().as_uuid();
-        let label = run.label().as_str();
-        let status = run.status().as_str();
-        let pid = run.pid().map(i64::from);
-        let exit_code = run.exit_code().map(i64::from);
-        let error = run.error();
-        let created_at = run.created_at().as_millis();
-        let started_at = run.started_at().map(Timestamp::as_millis);
-        let finished_at = run.finished_at().map(Timestamp::as_millis);
-        let version = run.version().value();
-        let dispatch = run.dispatch();
-        let kind = dispatch.map(|dispatch| dispatch.kind.as_str());
-        let triggered_by = dispatch.map(|dispatch| dispatch.trigger.as_str());
-        let subject_key = dispatch.and_then(|dispatch| dispatch.subject_key.as_deref());
-        let profile_id = dispatch.and_then(|dispatch| dispatch.profile.id);
-        let profile_name = dispatch.map(|dispatch| dispatch.profile.name.as_str());
-        let model = dispatch.and_then(|dispatch| dispatch.profile.model.as_deref());
-        let effort = dispatch.and_then(|dispatch| dispatch.profile.effort.as_deref());
-        let max_turns = dispatch.map(|dispatch| i64::from(dispatch.profile.max_turns));
-        let timeout_minutes = dispatch.map(|dispatch| i64::from(dispatch.profile.timeout_minutes));
-        let account_id = dispatch.and_then(|dispatch| dispatch.account);
-        let config_hash = dispatch.map(|dispatch| dispatch.config_hash.as_str());
-        let agent = dispatch.and_then(|dispatch| dispatch.agent.as_deref());
-        let agent_kind = dispatch.map_or(AgentKind::Claude, |dispatch| dispatch.profile.agent);
-        let agent_kind = agent_kind.as_str();
-        let fallback_from = dispatch.and_then(|dispatch| dispatch.profile.fallback_from.as_deref());
-        let cwd = dispatch.map(|dispatch| dispatch.cwd.as_str());
-        let command_args = dispatch
-            .map(|dispatch| serde_json::to_string(&dispatch.args))
-            .transpose()
-            .map_err(|error| StoreError::Corrupt(error.to_string()))?;
-        let prompt = dispatch.map(|dispatch| dispatch.prompt.as_str());
-        let mut tx = self.begin().await?;
-        sqlx::query!(
-            "INSERT INTO runs (id, label, status, pid, exit_code, error, created_at, started_at,
+/// Inserts the run inside the caller's transaction.
+pub(crate) async fn insert_run(
+    connection: &mut SqliteConnection,
+    run: &Run,
+) -> Result<Change, AppError> {
+    let id = run.id().as_uuid();
+    let label = run.label().as_str();
+    let status = run.status().as_str();
+    let pid = run.pid().map(i64::from);
+    let exit_code = run.exit_code().map(i64::from);
+    let error = run.error();
+    let created_at = run.created_at().as_millis();
+    let started_at = run.started_at().map(Timestamp::as_millis);
+    let finished_at = run.finished_at().map(Timestamp::as_millis);
+    let version = run.version().value();
+    let dispatch = run.dispatch();
+    let kind = dispatch.map(|dispatch| dispatch.kind.as_str());
+    let triggered_by = dispatch.map(|dispatch| dispatch.trigger.as_str());
+    let subject_key = dispatch.and_then(|dispatch| dispatch.subject_key.as_deref());
+    let profile_id = dispatch.and_then(|dispatch| dispatch.profile.id);
+    let profile_name = dispatch.map(|dispatch| dispatch.profile.name.as_str());
+    let model = dispatch.and_then(|dispatch| dispatch.profile.model.as_deref());
+    let effort = dispatch.and_then(|dispatch| dispatch.profile.effort.as_deref());
+    let max_turns = dispatch.map(|dispatch| i64::from(dispatch.profile.max_turns));
+    let timeout_minutes = dispatch.map(|dispatch| i64::from(dispatch.profile.timeout_minutes));
+    let account_id = dispatch.and_then(|dispatch| dispatch.account);
+    let config_hash = dispatch.map(|dispatch| dispatch.config_hash.as_str());
+    let agent = dispatch.and_then(|dispatch| dispatch.agent.as_deref());
+    let agent_kind = dispatch.map_or(AgentKind::Claude, |dispatch| dispatch.profile.agent);
+    let agent_kind = agent_kind.as_str();
+    let fallback_from = dispatch.and_then(|dispatch| dispatch.profile.fallback_from.as_deref());
+    let cwd = dispatch.map(|dispatch| dispatch.cwd.as_str());
+    let command_args = dispatch
+        .map(|dispatch| serde_json::to_string(&dispatch.args))
+        .transpose()
+        .map_err(|error| StoreError::Corrupt(error.to_string()))?;
+    let prompt = dispatch.map(|dispatch| dispatch.prompt.as_str());
+    sqlx::query!(
+        "INSERT INTO runs (id, label, status, pid, exit_code, error, created_at, started_at,
                                finished_at, version, kind, triggered_by, subject_key, profile_id,
                                profile_name, model, effort, max_turns, timeout_minutes, account_id,
                                config_hash, cwd, command_args, prompt, agent, agent_kind,
                                fallback_from)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            id,
-            label,
-            status,
-            pid,
-            exit_code,
-            error,
-            created_at,
-            started_at,
-            finished_at,
-            version,
-            kind,
-            triggered_by,
-            subject_key,
-            profile_id,
-            profile_name,
-            model,
-            effort,
-            max_turns,
-            timeout_minutes,
-            account_id,
-            config_hash,
-            cwd,
-            command_args,
-            prompt,
-            agent,
-            agent_kind,
-            fallback_from,
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(database)?;
-        let change =
-            change_feed::record(&mut tx, Entity::Run, id, ChangeOp::Insert, run.created_at())
-                .await?;
+        id,
+        label,
+        status,
+        pid,
+        exit_code,
+        error,
+        created_at,
+        started_at,
+        finished_at,
+        version,
+        kind,
+        triggered_by,
+        subject_key,
+        profile_id,
+        profile_name,
+        model,
+        effort,
+        max_turns,
+        timeout_minutes,
+        account_id,
+        config_hash,
+        cwd,
+        command_args,
+        prompt,
+        agent,
+        agent_kind,
+        fallback_from,
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(database)?;
+    let change = change_feed::record(
+        &mut *connection,
+        Entity::Run,
+        id,
+        ChangeOp::Insert,
+        run.created_at(),
+    )
+    .await?;
+    Ok(change)
+}
+
+#[async_trait]
+impl RunRepository for Store {
+    async fn insert(&self, run: &Run) -> Result<Change, AppError> {
+        let mut tx = self.begin().await?;
+        let change = insert_run(&mut tx, run).await?;
         tx.commit().await.map_err(database)?;
         Ok(change)
+    }
+
+    async fn insert_member(
+        &self,
+        run: &Run,
+        seating: &nullradix_app::teams::Seating,
+    ) -> Result<nullradix_app::teams::MemberStarted, nullradix_app::teams::TeamInsertError> {
+        self.insert_member_run_at(
+            run,
+            &seating.member,
+            seating.expected,
+            seating.new_team.as_ref(),
+        )
+        .await
     }
 
     async fn update_with(
@@ -649,6 +677,7 @@ impl RunRepository for Store {
                FROM runs
                WHERE kind IN ('work', 'merge', 'research', 'plan') AND subject_key IS NOT NULL
                  AND outcome IS NULL
+                 AND id NOT IN (SELECT run_id FROM team_members)
                  AND status NOT IN ('starting', 'running')
                ORDER BY finished_at, id LIMIT ?"#,
             limit,

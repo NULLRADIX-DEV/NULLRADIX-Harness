@@ -20,6 +20,7 @@ use strum::VariantArray as _;
 use crate::auth::{RUN_HEADER, SESSION_HEADER, require_token};
 use crate::mcp_code::{self, Origin};
 use crate::mcp_docs;
+use crate::mcp_team;
 use crate::memory::{agent, may_write, run_project_key, writing_agent};
 use crate::{ApiError, ApiState, Problem};
 
@@ -593,10 +594,38 @@ async fn call(
                 data: answer.data,
                 failed: false,
             }),
+        team if mcp_team::is_team_tool(team) => mcp_team::call(state, origin, team, arguments)
+            .await
+            .map(|answer| Outcome {
+                text: answer.text,
+                data: answer.data,
+                failed: false,
+            }),
         other => return error(id, INVALID_PARAMS, &format!("there is no tool {other}")),
     };
     let outcome = outcome.unwrap_or_else(|problem| Outcome::refused(&problem));
     result(id, outcome.into_result())
+}
+
+/// The tools of the caller; the team tools are for running members of a team only.
+async fn listed(state: &ApiState, caller: &Caller<'_>, origin: &Origin<'_>) -> Value {
+    let mut listed = tools(caller);
+    let seat = mcp_team::seat(state, origin)
+        .await
+        .unwrap_or_else(|problem| {
+            // a failed lookup leaves the base list: the memory tools still work
+            tracing::warn!(error = %problem.message(), "the team seat lookup failed");
+            None
+        });
+    if let Some(seat) = seat
+        && let (Some(list), Value::Array(team)) = (
+            listed.as_array_mut(),
+            mcp_team::tools(seat.member.role, seat.member.step),
+        )
+    {
+        list.extend(team);
+    }
+    listed
 }
 
 fn initialize(caller: &Caller<'_>, id: &Value, params: &Value) -> Value {
@@ -656,7 +685,7 @@ async fn answer(
     Some(match method {
         "initialize" => initialize(caller, id, params),
         "ping" => result(id, json!({})),
-        "tools/list" => result(id, json!({ "tools": tools(caller) })),
+        "tools/list" => result(id, json!({ "tools": listed(state, caller, origin).await })),
         "tools/call" => call(state, caller, origin, id, params).await,
         other => error(id, METHOD_NOT_FOUND, &format!("there is no method {other}")),
     })
@@ -957,10 +986,14 @@ mod tests {
     async fn only_running_work_and_merge_runs_write() {
         let api = mcp_api().await;
         let plan = running_run(&api, "plan").await;
+        let orchestrate = running_run(&api, "orchestrate").await;
+        let review = running_run(&api, "review").await;
         let finished = dispatched_run(&api, "work").await;
         let missing = String::from("0190a000-0000-7000-8000-000000000000");
         for run in [
             Some(plan.as_str()),
+            Some(orchestrate.as_str()),
+            Some(review.as_str()),
             Some(finished.as_str()),
             Some("run-1"),
             Some(missing.as_str()),
@@ -984,11 +1017,332 @@ mod tests {
                 answer["result"]["structuredContent"]["code"], "memory-writer-unknown",
                 "{run:?}"
             );
+            let journal = journal_message(&json!({ "text": "x", "project": "RUN" }));
+            let (_, answer) = post_as(&api, journal.to_string(), run).await;
+            assert_eq!(
+                answer["result"]["structuredContent"]["code"], "memory-writer-unknown",
+                "{run:?}"
+            );
+            let body = json!({ "kind": "experience", "title": "T", "body": "x" });
+            let mut request = bearer(Request::post("/api/v1/memory"), &api.token)
+                .header(header::CONTENT_TYPE, "application/json");
+            if let Some(run) = run {
+                request = request.header(RUN_HEADER, run);
+            }
+            let (status, _, problem) = send(
+                &api.router,
+                request.body(Body::from(body.to_string())).unwrap(),
+            )
+            .await;
+            if run.is_some() {
+                assert_eq!(status.as_u16(), 403, "{run:?} {problem}");
+            }
         }
         let work = Some(api.run.as_str());
         let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
         let (_, answer) = post_as(&api, list.to_string(), work).await;
         assert_eq!(answer["result"]["tools"].as_array().unwrap().len(), 11);
+    }
+
+    /// A running member of a new team of ticket RUN-1, if it has none; its run id.
+    async fn team_member(api: &McpApi, role: nullradix_domain::TeamRole) -> String {
+        team_member_at(api, role, nullradix_domain::MemberStep::Review, 0).await
+    }
+
+    async fn team_member_at(
+        api: &McpApi,
+        role: nullradix_domain::TeamRole,
+        step: nullradix_domain::MemberStep,
+        slot: u32,
+    ) -> String {
+        use nullradix_app::runs::RunRepository as _;
+        use nullradix_app::teams::TeamChannelRepository as _;
+        use nullradix_domain::{Id, Run, RunLabel, TicketKey, Timestamp};
+        let recorded = api
+            .store
+            .get(api.run.parse().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        let ticket = api
+            .store
+            .ticket(&TicketKey::parse("RUN-1").unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        let team = match api.store.latest_team(ticket).await.unwrap() {
+            Some(team) => team,
+            None => {
+                api.store
+                    .insert_team(&nullradix_store::teams::NewTeam {
+                        id: Id::from_uuid(uuid::Uuid::now_v7()),
+                        ticket,
+                        template_id: None,
+                        template: String::from("{}"),
+                        origin: nullradix_domain::TeamOrigin::Person,
+                        max_rounds: 3,
+                        base_commit: None,
+                        budget_cents: None,
+                        budget_tokens: None,
+                        at: Timestamp::from_millis(10),
+                    })
+                    .await
+                    .unwrap()
+                    .value
+            }
+        };
+        let now = Timestamp::from_millis(1_764_000_000_000);
+        let run = Run::new(
+            Id::from_uuid(uuid::Uuid::now_v7()),
+            RunLabel::parse("review RUN-0001").unwrap(),
+            now,
+        )
+        .with_dispatch(recorded.dispatch().unwrap().clone())
+        .started(4243, now)
+        .unwrap();
+        let seat = nullradix_store::teams::NewMember {
+            team: team.id,
+            role,
+            slot,
+            part: None,
+            round: 1,
+            step,
+        };
+        api.store.insert_member_run(&run, &seat).await.unwrap();
+        run.id().to_string()
+    }
+
+    async fn names_for(api: &McpApi, run: Option<&str>) -> Vec<String> {
+        let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        let (_, answer) = post_as(api, list.to_string(), run).await;
+        answer["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    async fn tool_as(api: &McpApi, run: Option<&str>, name: &str, arguments: Value) -> Value {
+        let call = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": { "name": name, "arguments": arguments } });
+        let (status, answer) = post_as(api, call.to_string(), run).await;
+        assert_eq!(status, 200, "{answer}");
+        answer["result"].clone()
+    }
+
+    #[tokio::test]
+    async fn only_running_team_members_see_and_use_the_team_tools() {
+        use nullradix_domain::TeamRole;
+        let api = mcp_api().await;
+        let team_tools = ["team_read", "team_post"];
+        // a run that is no member, a made up run and no run see no team tool at all
+        for run in [Some(api.run.as_str()), Some("run-1"), None] {
+            let names = names_for(&api, run).await;
+            assert!(
+                names
+                    .iter()
+                    .all(|name| !team_tools.contains(&name.as_str())),
+                "{run:?}"
+            );
+        }
+
+        let builder = team_member(&api, TeamRole::Builder).await;
+        let names = names_for(&api, Some(&builder)).await;
+        assert_eq!(&names[names.len() - 2..], team_tools);
+        assert_eq!(names.len(), 13);
+        let listed = rpc_tools_with(&api, &builder).await;
+        for tool in listed.as_array().unwrap() {
+            assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
+        }
+
+        let posted = tool_as(
+            &api,
+            Some(&builder),
+            "team_post",
+            json!({ "text": " Splitting the store first ", "to": "reviewer" }),
+        )
+        .await;
+        assert_eq!(posted["isError"], false, "{posted}");
+        assert_eq!(posted["structuredContent"]["seq"], 1);
+        let read = tool_as(&api, Some(&builder), "team_read", json!({})).await;
+        assert_eq!(read["isError"], false, "{read}");
+        assert_eq!(
+            text(&read),
+            "#1 builder -> reviewer: Splitting the store first\n"
+        );
+        assert_eq!(read["structuredContent"]["last"], 1);
+        assert_eq!(read["structuredContent"]["items"][0]["kind"], "chat");
+        let nothing = tool_as(&api, Some(&builder), "team_read", json!({ "after": 1 })).await;
+        assert_eq!(text(&nothing), "No new messages.\n");
+        let (status, listed) = http(
+            &api,
+            "GET",
+            "/api/v1/tickets/RUN-1/team-messages",
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(listed["items"][0]["role"], "builder");
+
+        for (name, arguments, code) in [
+            ("team_post", json!({}), "mcp-arguments-invalid"),
+            (
+                "team_post",
+                json!({ "text": "x", "to": "boss" }),
+                "team-recipient-invalid",
+            ),
+            (
+                "team_post",
+                json!({ "text": "x".repeat(8001) }),
+                "value-too-long",
+            ),
+            (
+                "team_read",
+                json!({ "after": "a" }),
+                "mcp-arguments-invalid",
+            ),
+        ] {
+            let refused = tool_as(&api, Some(&builder), name, arguments).await;
+            assert_eq!(refused["isError"], true, "{name}");
+            assert_eq!(refused["structuredContent"]["code"], code, "{name}");
+        }
+        // a call of a run that is no member is refused with its reason
+        for run in [Some(api.run.as_str()), None] {
+            let refused = tool_as(&api, run, "team_post", json!({ "text": "x" })).await;
+            assert_eq!(refused["isError"], true);
+            assert_eq!(refused["structuredContent"]["code"], "team-not-member");
+        }
+
+        let settled = api
+            .store
+            .settle_member(
+                builder.parse().unwrap(),
+                nullradix_domain::Timestamp::from_millis(9),
+            )
+            .await
+            .unwrap();
+        assert!(settled.value);
+        let names = names_for(&api, Some(&builder)).await;
+        assert!(
+            names
+                .iter()
+                .all(|name| !team_tools.contains(&name.as_str()))
+        );
+        let refused = tool_as(&api, Some(&builder), "team_read", json!({})).await;
+        assert_eq!(refused["structuredContent"]["code"], "team-run-settled");
+    }
+
+    #[tokio::test]
+    async fn only_the_orchestrator_of_a_split_has_and_may_use_team_split() {
+        use nullradix_domain::{MemberStep, TeamRole};
+        let api = mcp_api().await;
+        let parts = json!({ "parts": [{
+            "title": "The whole ticket", "brief": "Build it.", "touches": ["src/"]
+        }] });
+        // builders and reviewers neither see the tool nor get an answer through it
+        let builder = team_member(&api, TeamRole::Builder).await;
+        let reviewer = team_member(&api, TeamRole::Reviewer).await;
+        for run in [&builder, &reviewer] {
+            let names = names_for(&api, Some(run)).await;
+            assert!(!names.contains(&String::from("team_split")));
+            let refused = tool_as(&api, Some(run), "team_split", parts.clone()).await;
+            assert_eq!(refused["isError"], true);
+            assert_eq!(refused["structuredContent"]["code"], "team-not-member");
+        }
+        // an orchestrator of a merge is no splitter
+        let merger = team_member_at(&api, TeamRole::Orchestrator, MemberStep::Merge, 1).await;
+        assert!(
+            !names_for(&api, Some(&merger))
+                .await
+                .contains(&String::from("team_split"))
+        );
+        let refused = tool_as(&api, Some(&merger), "team_split", parts.clone()).await;
+        assert_eq!(refused["structuredContent"]["code"], "team-not-member");
+
+        let splitter = team_member_at(&api, TeamRole::Orchestrator, MemberStep::Split, 0).await;
+        let names = names_for(&api, Some(&splitter)).await;
+        assert!(names.contains(&String::from("team_split")));
+        let listed = rpc_tools_with(&api, &splitter).await;
+        for tool in listed.as_array().unwrap() {
+            assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
+        }
+        for bad in [
+            json!({ "parts": [] }),
+            json!({ "parts": [{ "title": "", "brief": "x", "touches": ["a"] }] }),
+            json!({ "parts": [{ "title": "t", "brief": "x", "touches": [] }] }),
+        ] {
+            let refused = tool_as(&api, Some(&splitter), "team_split", bad).await;
+            assert_eq!(refused["isError"], true, "{refused}");
+            assert_eq!(refused["structuredContent"]["code"], "team-split-invalid");
+        }
+        let taken = tool_as(&api, Some(&splitter), "team_split", parts).await;
+        assert_eq!(taken["isError"], false, "{taken}");
+        assert_eq!(taken["structuredContent"]["parts"], 1);
+    }
+
+    async fn split_over_http(api: &TestApi, ticket: &str, run: Option<&str>) -> (u16, Value) {
+        let mut request = bearer(
+            Request::post(format!("/api/v1/tickets/{ticket}/team/split")),
+            &api.token,
+        )
+        .header(header::CONTENT_TYPE, "application/json");
+        if let Some(run) = run {
+            request = request.header(RUN_HEADER, run);
+        }
+        let body = json!({ "parts": [{
+            "title": "The whole ticket", "brief": "Build it.", "touches": ["src/"]
+        }] });
+        let (status, _, json) = send(
+            &api.router,
+            request.body(Body::from(body.to_string())).unwrap(),
+        )
+        .await;
+        (status.as_u16(), json)
+    }
+
+    #[tokio::test]
+    async fn the_split_route_answers_only_a_splitting_orchestrator_of_that_ticket() {
+        use nullradix_domain::{MemberStep, TeamRole};
+        let api = mcp_api().await;
+        let splitter = team_member_at(&api, TeamRole::Orchestrator, MemberStep::Split, 0).await;
+        let merger = team_member_at(&api, TeamRole::Orchestrator, MemberStep::Merge, 1).await;
+        // no run header: a person has no seat
+        let (status, answer) = split_over_http(&api, "RUN-1", None).await;
+        assert_eq!(
+            (status, answer["code"].as_str()),
+            (403, Some("team-not-member"))
+        );
+        // a merge run of the orchestrator role is no splitter
+        let (status, answer) = split_over_http(&api, "RUN-1", Some(&merger)).await;
+        assert_eq!(
+            (status, answer["code"].as_str()),
+            (403, Some("team-not-member"))
+        );
+        // a second ticket exists, but the team of the run belongs to RUN-1
+        let project = api.projects.list().await.unwrap().remove(0);
+        let board = api.boards.list(None).await.unwrap().remove(0).board;
+        let path = format!(
+            "/api/v1/projects/{}/boards/{}/tickets",
+            project.id().as_uuid(),
+            board.id().as_uuid()
+        );
+        let (status, _) = http(&api, "POST", &path, json!({ "title": "Other" })).await;
+        assert_eq!(status, 201);
+        let (status, answer) = split_over_http(&api, "RUN-2", Some(&splitter)).await;
+        assert_eq!(
+            (status, answer["code"].as_str()),
+            (403, Some("team-not-member"))
+        );
+        let (status, answer) = split_over_http(&api, "RUN-1", Some(&splitter)).await;
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(answer["parts"], 1);
+    }
+
+    async fn rpc_tools_with(api: &McpApi, run: &str) -> Value {
+        let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        let (_, answer) = post_as(api, list.to_string(), Some(run)).await;
+        answer["result"]["tools"].clone()
     }
 
     #[tokio::test]

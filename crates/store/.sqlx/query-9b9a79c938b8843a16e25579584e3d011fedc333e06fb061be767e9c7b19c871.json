@@ -1,0 +1,182 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id: Uuid\", ticket_id AS \"ticket_id: Uuid\",\n                      team_id AS \"team_id: Uuid\", seq, author_kind,\n                      run_id AS \"run_id: Uuid\", actor_id AS \"actor_id: Uuid\", role, to_role,\n                      to_slot, kind, body, data, created_at\n               FROM team_messages WHERE ticket_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "team_messages",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "ticket_id: Uuid",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "team_messages",
+            "name": "ticket_id"
+          }
+        }
+      },
+      {
+        "name": "team_id: Uuid",
+        "ordinal": 2,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "team_messages",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "name": "seq",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_messages",
+            "name": "seq"
+          }
+        }
+      },
+      {
+        "name": "author_kind",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_messages",
+            "name": "author_kind"
+          }
+        }
+      },
+      {
+        "name": "run_id: Uuid",
+        "ordinal": 5,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "team_messages",
+            "name": "run_id"
+          }
+        }
+      },
+      {
+        "name": "actor_id: Uuid",
+        "ordinal": 6,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "team_messages",
+            "name": "actor_id"
+          }
+        }
+      },
+      {
+        "name": "role",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_messages",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "name": "to_role",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_messages",
+            "name": "to_role"
+          }
+        }
+      },
+      {
+        "name": "to_slot",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_messages",
+            "name": "to_slot"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_messages",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "body",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_messages",
+            "name": "body"
+          }
+        }
+      },
+      {
+        "name": "data",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "team_messages",
+            "name": "data"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "team_messages",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "9b9a79c938b8843a16e25579584e3d011fedc333e06fb061be767e9c7b19c871"
+}

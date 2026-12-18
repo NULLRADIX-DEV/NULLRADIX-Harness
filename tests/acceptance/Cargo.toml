@@ -9,10 +9,10 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+nullradix-testkit.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
 ureq.workspace = true
 
 [dev-dependencies]

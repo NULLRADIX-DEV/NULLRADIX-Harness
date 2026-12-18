@@ -44,6 +44,7 @@ mod step;
 mod stop;
 mod stop_signal;
 mod table;
+mod team;
 mod theme;
 mod theme_assets;
 mod theme_catalog;
@@ -126,6 +127,9 @@ enum Command {
     /// Check, add, edit, remove and move the work steps of a ticket
     #[command(subcommand)]
     Step(step::StepCommand),
+    /// Show the team of a ticket and talk in its channel
+    #[command(subcommand)]
+    Team(team::TeamCommand),
     /// Write plans and claim tickets for planning
     #[command(subcommand)]
     Plan(plan::PlanCommand),
@@ -283,6 +287,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Step(command) => {
             let client = connect::connect(profile, cli.home.as_deref())?;
             step::run(command, &client)
+        }
+        Command::Team(command) => {
+            let client = connect::connect(profile, cli.home.as_deref())?;
+            team::run(command, &client)
         }
         Command::Plan(command) => {
             let client = connect::connect(profile, cli.home.as_deref())?;
