@@ -126,8 +126,10 @@ async fn check_run(
         return Err(AppendError::Settled);
     };
     let open = sqlx::query_scalar!(
-        "SELECT 1 FROM team_members m JOIN runs r ON r.id = m.run_id
-         WHERE m.run_id = ? AND m.settled_at IS NULL AND r.status IN ('starting', 'running')",
+        r#"SELECT 1 AS "one!: i64" FROM team_members m JOIN runs r ON r.id = m.run_id
+         JOIN teams t ON t.id = m.team_id
+         WHERE m.run_id = ? AND m.settled_at IS NULL AND r.status IN ('starting', 'running')
+           AND t.state NOT IN ('passed', 'stopped')"#,
         run,
     )
     .fetch_optional(&mut *connection)

@@ -507,13 +507,18 @@ impl TeamChannel {
         self.status_with(team, body, None).await
     }
 
-    /// A status message unless the newest message of the channel says the same already.
+    /// A status message unless the newest status of the team says the same already.
     pub async fn status_once(&self, team: &TeamRecord, body: &str) -> Result<(), AppError> {
-        let newest = self
+        let recent = self
             .repository
-            .messages_before(team.ticket, i64::MAX, 1)
+            .messages_before(team.ticket, i64::MAX, PAGE_MAX)
             .await?;
-        if newest.last().is_some_and(|message| message.body == body) {
+        let newest = recent.iter().rev().find(|message| {
+            message.kind == MessageKind::Status
+                && message.author == MessageAuthor::System
+                && message.team == Some(team.id)
+        });
+        if newest.is_some_and(|message| message.body == body) {
             return Ok(());
         }
         self.status(team, body).await?;

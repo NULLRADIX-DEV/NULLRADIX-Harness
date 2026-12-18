@@ -33,7 +33,7 @@ use nullradix_app::dispatch::estimate_store::{self as estimate_store, EstimateSt
 use nullradix_app::dispatch::estimates::{ConfirmInput, SplitInput};
 use nullradix_app::dispatch::local_time::LocalTime;
 use nullradix_app::dispatch::merge_git::{
-    BranchDeletion, DeleteBranch, MergeGit, MergeOutcome, MergeRequest, MergedEarlier,
+    BranchDeletion, DeleteBranch, HalfMerge, MergeGit, MergeOutcome, MergeRequest, MergedEarlier,
     SessionCheck, SessionVerdict, TargetTip,
 };
 use nullradix_app::dispatch::pause::{NoPauseHook, PauseHook, PauseKind};
@@ -897,6 +897,9 @@ struct ScriptedGit {
     contained: Mutex<HashSet<String>>,
     /// The folders `abort_merge` was asked about, and whether it finds a merge to undo.
     aborts: Mutex<Vec<String>>,
+    /// The heads `abort_merge` was told to undo, and a foreign merge head it finds instead.
+    abort_heads: Mutex<Vec<String>>,
+    foreign_merge: Mutex<Option<String>>,
     abort_finds: std::sync::atomic::AtomicBool,
     /// Makes `abort_merge` fail while set.
     abort_fails: std::sync::atomic::AtomicBool,
@@ -1042,12 +1045,20 @@ impl MergeGit for ScriptedGit {
         Ok(merged)
     }
 
-    async fn abort_merge(&self, folder: &str) -> Result<bool, AppError> {
+    async fn abort_merge(&self, folder: &str, head: &str) -> Result<HalfMerge, AppError> {
         self.aborts.lock().unwrap().push(folder.to_owned());
+        self.abort_heads.lock().unwrap().push(head.to_owned());
         if self.abort_fails.load(Ordering::SeqCst) {
             return Err(AppError::unavailable("abort-failed", "git is busy"));
         }
-        Ok(self.abort_finds.load(Ordering::SeqCst))
+        if let Some(found) = self.foreign_merge.lock().unwrap().clone() {
+            return Ok(HalfMerge::Foreign(found));
+        }
+        Ok(if self.abort_finds.load(Ordering::SeqCst) {
+            HalfMerge::Undone
+        } else {
+            HalfMerge::Absent
+        })
     }
 
     async fn delete_merged(&self, request: &DeleteBranch) -> Result<BranchDeletion, AppError> {
@@ -16651,14 +16662,83 @@ async fn a_failed_undo_settles_nothing_and_is_asked_again_before_an_attempt_coun
 async fn a_held_merge_says_where_and_why_once() {
     let f = fixture().await;
     let (key, _team) = f.team_built(&one_part()).await;
-    f.hold_merges(4);
-    f.passes(4).await;
+    f.hold_merges(5);
+    f.passes(2).await;
+    // a chat message in between is no reason to say it again
+    let post = nullradix_app::teams::Post::chat("how is it going", None);
+    let poster = nullradix_app::teams::Poster::Person(&f.person);
+    f.team_channel().post(&key, poster, &post).await.unwrap();
+    f.passes(3).await;
     let text = f.channel_text(&key).await;
     assert_eq!(text.matches("waits to merge").count(), 1, "{text}");
     assert!(
         text.contains("the ticket folder") && text.contains("changes are staged"),
         "{text}"
     );
+}
+
+#[tokio::test]
+async fn a_foreign_merge_in_the_ticket_folder_is_left_alone_and_named() {
+    let f = fixture().await;
+    let (key, team) = f.team_built(&one_part()).await;
+    for _ in 0..2 {
+        f.git
+            .merges
+            .lock()
+            .unwrap()
+            .push_back(MergeOutcome::Conflict { files: Vec::new() });
+    }
+    f.passes(2).await;
+    let first = f.resolvers_of(&team).await.remove(0);
+    // somebody else's merge is under way when the resolver ends
+    *f.git.foreign_merge.lock().unwrap() = Some(String::from("feedface"));
+    f.end_member(first.run, RunOutcome::Succeeded, None).await;
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    assert!(f.resolvers_of(&team).await[0].settled_at.is_some());
+    let text = f.channel_text(&key).await;
+    assert_eq!(text.matches("feedface").count(), 1, "{text}");
+    assert!(text.contains("not the resolver's"), "{text}");
+    // it was asked about the merge of the part tip, not about any merge
+    assert!(!f.git.abort_heads.lock().unwrap()[0].is_empty());
+    // a stopped team: the same
+    let second = f.resolvers_of(&team).await.remove(1);
+    f.dispatcher.teams.stop(&team, "a test").await.unwrap();
+    f.end_member(second.run, RunOutcome::Cancelled, None).await;
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap_or(team);
+    assert!(f.resolvers_of(&team).await[1].settled_at.is_some());
+    assert!(f.run_of(second.run).await.outcome().is_some());
+}
+
+#[tokio::test]
+async fn a_cancelled_resolver_of_a_stopped_team_cannot_post() {
+    use nullradix_app::teams::{AppendError, AppendLimits};
+    use nullradix_domain::MessageAuthor;
+    let f = fixture().await;
+    let (key, team) = f.team_built(&one_part()).await;
+    f.git
+        .merges
+        .lock()
+        .unwrap()
+        .push_back(MergeOutcome::Conflict { files: Vec::new() });
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap_or(team);
+    let seat = f.resolvers_of(&team).await.remove(0);
+    // a post that names no team is checked against the run alone
+    let mut message = f.team_channel().status_message(&team, "still here");
+    message.author = MessageAuthor::Member;
+    message.team = None;
+    message.run = Some(seat.run);
+    let limits = AppendLimits {
+        run: Some(5),
+        channel: 100,
+    };
+    f.store.append_message(&message, limits).await.unwrap();
+    f.dispatcher.teams.stop(&team, "a test").await.unwrap();
+    // the run is cancelled but still running: the stopped team takes nothing from it
+    let error = f.store.append_message(&message, limits).await.unwrap_err();
+    assert!(matches!(error, AppendError::Settled), "{error:?}");
 }
 
 #[tokio::test]

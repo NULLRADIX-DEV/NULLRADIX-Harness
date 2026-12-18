@@ -271,8 +271,8 @@ impl TeamStep {
             return Ok(());
         };
         let detail = self.service.parts.tickets.get(&key.to_string()).await?;
-        let cwd = detail.view.ticket.record().worktree.clone();
-        self.settle_stopped(member, run, cwd.as_deref(), context)
+        let record = detail.view.ticket.record();
+        self.settle_stopped(&team, member, run, record, context)
             .await?;
         Ok(())
     }

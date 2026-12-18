@@ -15,7 +15,9 @@ use super::writes::{MergedPart, NewMember, Seating};
 use crate::AppError;
 use crate::dispatch::detached::{DetachedPurpose, DetachedRemove, DetachedRemoved, detached_path};
 use crate::dispatch::merge::BLOCKING_CODES;
-use crate::dispatch::merge_git::{BranchDeletion, DeleteBranch, MergeOutcome, MergeRequest};
+use crate::dispatch::merge_git::{
+    BranchDeletion, DeleteBranch, HalfMerge, MergeOutcome, MergeRequest,
+};
 use crate::dispatch::pass::{PassContext, PassReport};
 use crate::dispatch::pause::PauseKind;
 use crate::dispatch::runs::StartDispatchRun;
@@ -520,8 +522,9 @@ impl TeamStep {
         let detail = services.tickets.get(key).await?;
         let record = detail.view.ticket.record();
         if !team.state.is_active() {
-            let cwd = record.worktree.as_deref();
-            return self.settle_stopped(member, run, cwd, context).await;
+            return self
+                .settle_stopped(&team, member, run, record, context)
+                .await;
         }
         let part = match member.part {
             Some(position) => teams
@@ -571,7 +574,7 @@ impl TeamStep {
             return Ok(written);
         }
         // a failed undo settles nothing, so the next pass asks again before an attempt counts
-        self.undo_half_merge(record.worktree.as_deref()).await?;
+        self.undo_half_merge(&team, member, record).await?;
         let settled = teams.settle_member(member.run, context.now).await?;
         if let Some(change) = &settled.change {
             services.signal.notify(change);
@@ -604,12 +607,13 @@ impl TeamStep {
     /// Settles the resolver of a stopped team once its run is over: undo, settle, close.
     pub(super) async fn settle_stopped(
         &self,
+        team: &TeamRecord,
         member: &TeamMemberRecord,
         run: Option<Run>,
-        cwd: Option<&str>,
+        record: &TicketRecord,
         context: &PassContext,
     ) -> Result<bool, AppError> {
-        self.undo_half_merge(cwd).await?;
+        self.undo_half_merge(team, member, record).await?;
         let services = &self.service.parts;
         let settled = services
             .teams
@@ -625,10 +629,40 @@ impl TeamStep {
         Ok(true)
     }
 
-    /// Undoes a merge a resolver left half done in the ticket folder.
-    async fn undo_half_merge(&self, cwd: Option<&str>) -> Result<(), AppError> {
-        if let Some(cwd) = cwd {
-            self.service.parts.git.abort_merge(cwd).await?;
+    /// Undoes the merge of its part a resolver left half done; another merge stays and is named.
+    async fn undo_half_merge(
+        &self,
+        team: &TeamRecord,
+        member: &TeamMemberRecord,
+        record: &TicketRecord,
+    ) -> Result<(), AppError> {
+        let services = &self.service.parts;
+        let (Some(cwd), Some(position), Some(ticket)) = (
+            record.worktree.as_deref(),
+            member.part,
+            self.ticket_of(record).await?,
+        ) else {
+            return Ok(());
+        };
+        let part = services
+            .teams
+            .parts(team.id, member.round)
+            .await?
+            .into_iter()
+            .find(|part| part.position == position);
+        let Some(part) = part else {
+            return Ok(());
+        };
+        let Some(head) = self.part_tip(&part, &ticket).await? else {
+            return Ok(());
+        };
+        if let HalfMerge::Foreign(found) = services.git.abort_merge(cwd, &head).await? {
+            let note = format!(
+                "A merge of {found} is under way in {cwd}; it is not the resolver's and stays."
+            );
+            if let Err(error) = services.channel.status_once(team, &note).await {
+                tracing::warn!(team = %team.id, error = %error.message(), "cannot name the merge");
+            }
         }
         Ok(())
     }

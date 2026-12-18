@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use nullradix_app::AppError;
 use nullradix_app::dispatch::merge_git::{
-    BranchDeletion, DeleteBranch, MergeGit, MergeOutcome, MergeRequest, MergedEarlier,
+    BranchDeletion, DeleteBranch, HalfMerge, MergeGit, MergeOutcome, MergeRequest, MergedEarlier,
     SessionCheck, SessionVerdict, TargetTip,
 };
 use nullradix_app::review::check_branch;
@@ -1117,18 +1117,36 @@ impl MergeGit for LocalMergeGit {
         Ok(BranchDeletion::Deleted)
     }
 
-    async fn abort_merge(&self, folder: &str) -> Result<bool, AppError> {
+    async fn abort_merge(&self, folder: &str, head: &str) -> Result<HalfMerge, AppError> {
         self.refuse_networks(&[folder])?;
         let cwd = Path::new(folder);
         if !exists(cwd.to_path_buf()).await? {
-            return Ok(false);
+            return Ok(HalfMerge::Absent);
         }
         // only a merge is undone; a rebase or cherry-pick is somebody's work
         if running(cwd).await? != Some("a merge") {
-            return Ok(false);
+            return Ok(HalfMerge::Absent);
+        }
+        let found = attempt(cwd, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"])
+            .await?
+            .unwrap_or_default();
+        let wanted = attempt(
+            cwd,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{head}^{{commit}}"),
+            ],
+        )
+        .await?
+        .unwrap_or_default();
+        // a merge of another head is a person's or another run's work
+        if found.is_empty() || found != wanted {
+            return Ok(HalfMerge::Foreign(found));
         }
         abort(cwd, MergeStrategy::Merge).await?;
-        Ok(true)
+        Ok(HalfMerge::Undone)
     }
 }
 
@@ -1531,9 +1549,12 @@ theirs
     async fn a_half_merge_of_an_agent_is_undone_and_a_clean_folder_is_left_alone() {
         let (_dir, root) = repository();
         let git = LocalMergeGit::new(None);
+        let wanted = git_sync(&root, &["rev-parse", "main"]);
         // nothing under way: nothing to undo, and nothing is touched
-        assert!(!git.abort_merge(&slashed(&root)).await.unwrap());
+        let found = git.abort_merge(&slashed(&root), &wanted).await.unwrap();
+        assert_eq!(found, HalfMerge::Absent);
         conflicting(&root);
+        let ticket = git_sync(&root, &["rev-parse", "ticket/x"]);
         let started = Command::new("git")
             .args(["merge", "ticket/x"])
             .current_dir(&root)
@@ -1541,12 +1562,20 @@ theirs
             .unwrap();
         assert!(!started.status.success());
         assert!(root.join(".git/MERGE_HEAD").exists());
-        assert!(git.abort_merge(&slashed(&root)).await.unwrap());
+        // a merge of another head stays, and is named
+        let foreign = git.abort_merge(&slashed(&root), &wanted).await.unwrap();
+        assert_eq!(foreign, HalfMerge::Foreign(ticket.clone()));
+        assert!(root.join(".git/MERGE_HEAD").exists());
+        let undone = git.abort_merge(&slashed(&root), &ticket).await.unwrap();
+        assert_eq!(undone, HalfMerge::Undone);
         assert!(!root.join(".git/MERGE_HEAD").exists());
         assert_eq!(git_sync(&root, &["status", "--porcelain"]), "");
         // a folder that is gone is no error
         let gone = slashed(&root.join("missing"));
-        assert!(!git.abort_merge(&gone).await.unwrap());
+        assert_eq!(
+            git.abort_merge(&gone, &wanted).await.unwrap(),
+            HalfMerge::Absent
+        );
     }
 
     fn hook_that_fails(root: &Path) {
