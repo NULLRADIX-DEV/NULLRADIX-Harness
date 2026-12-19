@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { userEvent, type UserEvent } from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { problem } from '../../test/fakeApi';
 import { boardServer } from '../../test/boardServer';
 import { FakeEventSource } from '../../test/eventSource';
 import { renderApp } from '../../test/renderApp';
@@ -14,16 +15,22 @@ beforeEach(() => {
   user = userEvent.setup({ delay: null });
 });
 
-async function openTeam(team: Team, messages = [messageOf(1, 'Part one is built')]) {
+async function openTeam(
+  team: Team,
+  messages = [messageOf(1, 'Part one is built')],
+  options: { tab?: boolean; tweak?: (board: ReturnType<typeof boardServer>) => void } = {},
+) {
   const board = boardServer();
   const daemon = teamRoutes(team, messages);
   for (const [route, handler] of Object.entries(daemon.routes)) board.api.set(route, handler);
+  options.tweak?.(board);
   renderApp('/board');
   const backlog = await screen.findByRole('region', { name: 'Backlog' });
   await user.click(await within(backlog).findByRole('button', { name: /ARC-0001/ }));
   const panel = within(await screen.findByRole('dialog', { name: `Ticket ${KEY}` }));
-  await user.click(await panel.findByRole('tab', { name: 'Team' }));
-  return { panel, daemon, board };
+  const tab = await panel.findByRole('tab', { name: 'Team' });
+  if (options.tab !== false) await user.click(tab);
+  return { panel, daemon, board, tab };
 }
 
 const held = () => teamOf({ state: 'held', holdReason: 'Budget reached at 100%' });
@@ -160,7 +167,6 @@ describe('Team tab', () => {
 
   it('shows no budget bar for a team without a budget', async () => {
     const { panel } = await openTeam(teamOf({ spentCents: 450 }));
-    await panel.findByRole('list', { name: /Channel|Members/ }).catch(() => null);
     await panel.findByText('Round 1 of 3');
     expect(panel.queryByRole('progressbar')).not.toBeInTheDocument();
   });
@@ -248,6 +254,121 @@ describe('Team tab', () => {
     daemon.refuseWith(409, 'team-budget-reached');
     await user.click(dialog.getByRole('button', { name: 'Raise and resume' }));
     expect(await dialog.findByRole('alert')).toHaveTextContent('The budget is spent already');
+  });
+});
+
+describe('Team tab details', () => {
+  const TEAM_ROUTE = `GET /api/v1/tickets/${KEY}/team`;
+
+  it('shows the conflict of a budget raise in the dialog', async () => {
+    const { panel, daemon } = await openTeam({ ...held(), budgetCents: 500 });
+    await user.click(await panel.findByRole('button', { name: 'Raise budget' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Raise the budget' }));
+    const field = dialog.getByRole('textbox', { name: 'Cost budget in dollars' });
+    await user.clear(field);
+    await user.type(field, '6');
+    daemon.refuseWith(409, 'version-conflict');
+    await user.click(dialog.getByRole('button', { name: 'Raise and resume' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('The team changed meanwhile.');
+  });
+
+  it('says why the team cannot be read instead of loading forever', async () => {
+    const { panel } = await openTeam(teamOf(), undefined, {
+      tweak: (board) => {
+        board.api.set(TEAM_ROUTE, () => problem(404, 'team-not-found', 'none'));
+      },
+    });
+    expect(await panel.findByRole('alert')).toHaveTextContent('This ticket has no team.');
+    expect(panel.queryByText('Loading the team...')).not.toBeInTheDocument();
+  });
+
+  it('asks to discard only what was changed in the budget fields', async () => {
+    const { panel } = await openTeam({ ...held(), budgetCents: 500 });
+    await user.click(await panel.findByRole('button', { name: 'Raise budget' }));
+    let dialog = within(await screen.findByRole('dialog', { name: 'Raise the budget' }));
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Raise the budget' })).not.toBeInTheDocument();
+
+    await user.click(panel.getByRole('button', { name: 'Raise budget' }));
+    dialog = within(await screen.findByRole('dialog', { name: 'Raise the budget' }));
+    await user.type(dialog.getByRole('textbox', { name: 'Cost budget in dollars' }), '1');
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('Discard the input?')).toBeInTheDocument();
+  });
+
+  it('reads the team only while its tab is shown', async () => {
+    const { panel, board, tab } = await openTeam(teamOf(), undefined, { tab: false });
+    await panel.findByRole('tab', { name: 'Comments (0)' });
+    expect(board.api.requests(TEAM_ROUTE)).toHaveLength(0);
+    await user.click(tab);
+    await panel.findByText('Round 1 of 3');
+    expect(board.api.requests(TEAM_ROUTE).length).toBeGreaterThan(0);
+  });
+
+  it('moves the focus to the state when the used button goes away', async () => {
+    const { panel, daemon } = await openTeam(held());
+    await user.click(await panel.findByRole('button', { name: 'One more round' }));
+    await waitFor(() => {
+      expect(daemon.resumes).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(panel.getByRole('group', { name: 'Team status' })).toHaveFocus();
+    });
+  });
+
+  it('moves the focus to the state after a confirmed stop and names the Planned column', async () => {
+    const { panel } = await openTeam(teamOf());
+    await user.click(await panel.findByRole('button', { name: 'Stop' }));
+    const dialog = within(await screen.findByRole('alertdialog', { name: 'Stop the team?' }));
+    expect(dialog.getByText(/goes back to Planned and keeps its branch/)).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Stop team' }));
+    await waitFor(() => {
+      expect(panel.getByRole('group', { name: 'Team status' })).toHaveFocus();
+    });
+  });
+
+  it('names members by seat, shows the addressee, kinds and the channel limits', async () => {
+    const run = '0190a0b0-0000-7000-8000-0000000000f9';
+    const team = teamOf({
+      members: [
+        { runId: run, role: 'reviewer', slot: 1, round: 1, step: 'review', focus: 'security' },
+      ],
+      parts: [
+        {
+          round: 1,
+          position: 0,
+          title: 'a',
+          brief: 'b',
+          touches: [],
+          state: 'building',
+          attempts: 0,
+        },
+      ],
+    });
+    const { panel } = await openTeam(team, [
+      messageOf(1, 'Found a gap', {
+        role: 'reviewer',
+        runId: run,
+        kind: 'finding',
+        toRole: 'builder',
+        toSlot: 1,
+      }),
+      messageOf(2, 'Old news', { createdAt: Date.UTC(2020, 0, 5, 12) }),
+    ]);
+    const log = await panel.findByRole('log', { name: 'Channel' });
+    expect(
+      within(log).getByText('Reviewing (security)', { selector: 'strong' }),
+    ).toBeInTheDocument();
+    expect(within(log).getByText('to Builder 2')).toBeInTheDocument();
+    expect(within(log).getByText('Finding')).toBeInTheDocument();
+    expect(within(log).getByText(/2020/)).toBeInTheDocument();
+    expect(
+      within(panel.getByRole('list', { name: 'Parts' })).getByText('Building'),
+    ).toBeInTheDocument();
+    expect(panel.getByRole('textbox', { name: 'Message to the team' })).toHaveAttribute(
+      'maxlength',
+      '8000',
+    );
   });
 });
 

@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useId, useState, type KeyboardEvent } from 'react';
-import { isVersionConflict } from '../../shared/api/errors';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { Badge, type BadgeTone } from '../../shared/ui/Badge';
 import { Button } from '../../shared/ui/Button';
@@ -30,6 +29,16 @@ import {
 import './teams.css';
 
 const TIME = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+const DAY_TIME = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const BODY_MAX = 8000;
+const KIND_LABELS = { chat: 'Chat', finding: 'Finding', report: 'Report', status: 'Status' };
+const PART_LABELS: Record<Team['parts'][number]['state'], string> = {
+  waiting: 'Waiting',
+  building: 'Building',
+  built: 'Built',
+  merged: 'Merged',
+  failed: 'Failed',
+};
 const MESSAGES = { ...PROBLEM_TEXT, 'version-conflict': CONFLICT_MESSAGE };
 const VERDICTS = { pass: 'Passed', changes: 'Changes requested', 'failed-checks': 'Checks failed' };
 const PART_TONES: Record<Team['parts'][number]['state'], BadgeTone> = {
@@ -48,16 +57,19 @@ function stateTone(state: Team['state']): BadgeTone {
 
 // The team of a ticket: its state, spend, parts, members, rounds and channel.
 export function TeamTab({ ticketKey }: { ticketKey: string }) {
-  const { data: team } = useQuery(teamQuery(ticketKey));
+  const { data: team, error } = useQuery(teamQuery(ticketKey));
+  if (error) {
+    return <FormError message={problemMessage(error, MESSAGES, 'Could not load the team.')} />;
+  }
   if (!team) return <p className="muted">Loading the team...</p>;
   return (
-    <section className="team-tab" aria-label="Team">
+    <div className="team-tab">
       <Status team={team} ticketKey={ticketKey} />
       <Parts team={team} />
       <Members team={team} />
       <Rounds team={team} />
-      <Chat ticketKey={ticketKey} />
-    </section>
+      <Chat ticketKey={ticketKey} members={team.members} />
+    </div>
   );
 }
 
@@ -66,12 +78,24 @@ function Status({ team, ticketKey }: { team: Team; ticketKey: string }) {
   const resume = useResumeTeam(ticketKey);
   const [extraError, setExtraError] = useState<string | null>(null);
   const waiting = needsPerson(team.state);
+  const head = useRef<HTMLDivElement>(null);
+  const refocus = useRef(false);
+  // the button that was used may go away: the focus moves to the state
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    head.current?.focus();
+  });
+  function done() {
+    refocus.current = true;
+  }
 
   function moreRound() {
     setExtraError(null);
     resume.mutate(
       { version: team.version, extraRound: true },
       {
+        onSuccess: done,
         onError: (error) => {
           setExtraError(problemMessage(error, MESSAGES, 'Could not start another round.'));
         },
@@ -81,7 +105,7 @@ function Status({ team, ticketKey }: { team: Team; ticketKey: string }) {
 
   return (
     <div>
-      <div className="team-status">
+      <div className="team-status" ref={head} tabIndex={-1} role="group" aria-label="Team status">
         <Badge tone={stateTone(team.state)}>{STATE_LABELS[team.state]}</Badge>
         <span className="muted">{`Round ${String(team.round)} of ${String(team.maxRounds)}`}</span>
       </div>
@@ -121,6 +145,7 @@ function Status({ team, ticketKey }: { team: Team; ticketKey: string }) {
         <StopDialog
           team={team}
           ticketKey={ticketKey}
+          onDone={done}
           onClose={() => {
             setDialog(null);
           }}
@@ -130,6 +155,7 @@ function Status({ team, ticketKey }: { team: Team; ticketKey: string }) {
         <BudgetDialog
           team={team}
           ticketKey={ticketKey}
+          onDone={done}
           onClose={() => {
             setDialog(null);
           }}
@@ -201,10 +227,12 @@ function Meter({
 function StopDialog({
   team,
   ticketKey,
+  onDone,
   onClose,
 }: {
   team: Team;
   ticketKey: string;
+  onDone: () => void;
   onClose: () => void;
 }) {
   const stop = useStopTeam(ticketKey);
@@ -212,13 +240,18 @@ function StopDialog({
   return (
     <FormDialog
       title="Stop the team?"
-      hint="The member runs end and the team does not go on. The ticket keeps its branch."
+      hint="The member runs end and the team does not go on. The ticket goes back to Planned and keeps its branch."
       submitLabel="Stop team"
       danger
       ready
       pending={stop.isPending}
       onSubmit={() => {
-        stop.mutate(team.version, { onSuccess: onClose });
+        stop.mutate(team.version, {
+          onSuccess: () => {
+            onDone();
+            onClose();
+          },
+        });
       }}
       onClose={onClose}
     >
@@ -230,16 +263,22 @@ function StopDialog({
 function BudgetDialog({
   team,
   ticketKey,
+  onDone,
   onClose,
 }: {
   team: Team;
   ticketKey: string;
+  onDone: () => void;
   onClose: () => void;
 }) {
   const id = useId();
   const resume = useResumeTeam(ticketKey);
-  const [usd, setUsd] = useState(usdText(team.budgetCents == null ? null : team.budgetCents / 100));
-  const [tokens, setTokens] = useState(tokensText(team.budgetTokens));
+  const [first] = useState({
+    usd: usdText(team.budgetCents == null ? null : team.budgetCents / 100),
+    tokens: tokensText(team.budgetTokens),
+  });
+  const [usd, setUsd] = useState(first.usd);
+  const [tokens, setTokens] = useState(first.tokens);
   const cents = centsOf(usd);
   const count = tokensOf(tokens);
   const bad = cents.kind === 'bad' ? cents.message : undefined;
@@ -249,16 +288,15 @@ function BudgetDialog({
     badTokens === undefined &&
     (cents.kind === 'value' || count.kind === 'value');
   const message = problemMessage(resume.error, MESSAGES, 'Could not raise the budget.');
-  const invalid = isVersionConflict(resume.error) ? undefined : message;
 
   return (
     <FormDialog
       title="Raise the budget"
-      hint="The team goes on once the new limit is above what it spent."
+      hint="A field left empty keeps its current budget. The team goes on once the new limit is above what it spent."
       submitLabel="Raise and resume"
       ready={ready}
       pending={resume.isPending}
-      dirty={usd !== '' || tokens !== ''}
+      dirty={usd !== first.usd || tokens !== first.tokens}
       onSubmit={() => {
         resume.mutate(
           {
@@ -266,7 +304,12 @@ function BudgetDialog({
             ...(cents.kind === 'value' ? { budgetCents: cents.value } : {}),
             ...(count.kind === 'value' ? { budgetTokens: count.value } : {}),
           },
-          { onSuccess: onClose },
+          {
+            onSuccess: () => {
+              onDone();
+              onClose();
+            },
+          },
         );
       }}
       onClose={onClose}
@@ -309,7 +352,7 @@ function BudgetDialog({
           <FieldError id={`${id}-tokens`} message={badTokens} />
         </>
       )}
-      <FormError message={invalid ?? null} />
+      <FormError message={message} />
     </FormDialog>
   );
 }
@@ -324,7 +367,7 @@ function Parts({ team }: { team: Team }) {
           <li key={`${String(part.round)}-${String(part.position)}`}>
             <strong>{`${String(part.position + 1)}. ${part.title}`}</strong>
             <Badge size="sm" tone={PART_TONES[part.state]}>
-              {part.state}
+              {PART_LABELS[part.state]}
             </Badge>
             {part.branch && <code>{part.branch}</code>}
             {part.attempts > 0 && (
@@ -353,7 +396,7 @@ function Members({ team }: { team: Team }) {
                 <li key={member.runId}>
                   <span>{roleLabel(member)}</span>
                   <Badge size="sm" tone={member.settledAt == null ? 'accent' : 'neutral'}>
-                    {member.settledAt == null ? 'working' : 'done'}
+                    {member.settledAt == null ? 'Working' : 'Done'}
                   </Badge>
                 </li>
               ))}
@@ -389,13 +432,28 @@ function Rounds({ team }: { team: Team }) {
 
 const ROLE_NAMES = { orchestrator: 'Orchestrator', builder: 'Builder', reviewer: 'Reviewer' };
 
-function author(message: TeamMessage): string {
+// The name of an author: the seat of the member run when known.
+function author(message: TeamMessage, members: Team['members']): string {
   if (message.authorKind === 'person') return 'You';
   if (message.authorKind === 'system') return 'Team';
+  const seat = members.find((member) => member.runId === message.runId);
+  if (seat) return roleLabel(seat);
   return message.role ? ROLE_NAMES[message.role] : 'Member';
 }
 
-function Chat({ ticketKey }: { ticketKey: string }) {
+function addressee(message: TeamMessage): string | null {
+  if (!message.toRole) return null;
+  const slot = message.toSlot == null ? '' : ` ${String(message.toSlot + 1)}`;
+  return `to ${ROLE_NAMES[message.toRole]}${slot}`;
+}
+
+function when(at: number): string {
+  return new Date(at).toDateString() === new Date().toDateString()
+    ? TIME.format(at)
+    : DAY_TIME.format(at);
+}
+
+function Chat({ ticketKey, members }: { ticketKey: string; members: Team['members'] }) {
   const { data: messages = [] } = useTeamMessages(ticketKey);
   const post = usePostTeamMessage(ticketKey);
   const [body, setBody] = useState('');
@@ -427,32 +485,39 @@ function Chat({ ticketKey }: { ticketKey: string }) {
       {messages.length === 0 ? (
         <p className="muted">No messages yet.</p>
       ) : (
-        <ol className="team-messages" aria-labelledby={label}>
-          {messages.map((message) => (
-            <li
-              key={message.id}
-              className={`team-message${message.authorKind === 'person' ? ' from-person' : ''}`}
-            >
-              <div className="team-message-head">
-                <strong>{author(message)}</strong>
-                {message.kind !== 'chat' && (
-                  <Badge size="sm" tone={message.kind === 'finding' ? 'waiting' : 'neutral'}>
-                    {message.kind}
-                  </Badge>
-                )}
-                <time className="muted" dateTime={new Date(message.createdAt).toISOString()}>
-                  {TIME.format(message.createdAt)}
-                </time>
-              </div>
-              <p className="team-message-body">{message.body}</p>
-            </li>
-          ))}
-        </ol>
+        <div role="log" aria-labelledby={label}>
+          <ol className="team-messages">
+            {messages.map((message) => {
+              const to = addressee(message);
+              return (
+                <li
+                  key={message.id}
+                  className={`team-message${message.authorKind === 'person' ? ' from-person' : ''}`}
+                >
+                  <div className="team-message-head">
+                    <strong>{author(message, members)}</strong>
+                    {to && <span className="muted">{to}</span>}
+                    {message.kind !== 'chat' && (
+                      <Badge size="sm" tone={message.kind === 'finding' ? 'waiting' : 'neutral'}>
+                        {KIND_LABELS[message.kind]}
+                      </Badge>
+                    )}
+                    <time className="muted" dateTime={new Date(message.createdAt).toISOString()}>
+                      {when(message.createdAt)}
+                    </time>
+                  </div>
+                  <p className="team-message-body">{message.body}</p>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
       )}
       <div className="db-composer-box">
         <textarea
           aria-label="Message to the team"
           rows={3}
+          maxLength={BODY_MAX}
           placeholder="Write to the team"
           value={body}
           onChange={(event) => {

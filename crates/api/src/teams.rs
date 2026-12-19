@@ -1366,7 +1366,9 @@ mod tests {
         );
         assert_eq!(
             find(review.id())["team"],
-            json!({ "role": "reviewer", "slot": 1, "round": 2, "step": "review", "focus": "security" })
+            json!({
+                "role": "reviewer", "slot": 1, "round": 2, "step": "review", "focus": "security"
+            })
         );
         assert!(find(plain.id()).get("team").is_none());
 

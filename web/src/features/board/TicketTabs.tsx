@@ -170,7 +170,8 @@ export function TicketTabs({
             key: 'team' as const,
             label: 'Team',
             filled: false,
-            content: <TeamTab ticketKey={ticket.key} />,
+            // the team and its channel are read only while the tab is shown
+            content: active === 'team' ? <TeamTab ticketKey={ticket.key} /> : null,
           },
         ]
       : []),
