@@ -1,14 +1,18 @@
 use std::process::ExitCode;
 
+use anyhow::bail;
 use clap::{Args, Subcommand};
 use nullradix_api::{
-    PostTeamMessage, ReportTeam, ResumeTeam, ReviewFindingDto, ReviewTeam, SplitTeam, StopTeam,
-    TeamDto, TeamMessageDto,
+    PostTeamMessage, ProjectDto, PutTeamSettings, ReportTeam, ResumeTeam, ReviewFindingDto,
+    ReviewTeam, SplitTeam, StopTeam, TeamDto, TeamMessageDto, TeamRoleDto, TeamTemplateDto,
 };
 use nullradix_client::Client;
+use nullradix_domain::tokens_text;
 use serde::Serialize;
+use uuid::Uuid;
 
 use crate::research::read_limited;
+use crate::table::{Column, ascii, render};
 use crate::ticket::canonical;
 
 #[derive(Subcommand)]
@@ -34,6 +38,43 @@ pub(crate) enum TeamCommand {
     /// Resume a blocked or held team, with one more round when asked; a person does this
     #[command(after_help = "Example:\n  nullradix team resume --ticket ARC-7 --extra-round")]
     Resume(ResumeArgs),
+    /// List the team templates of a project and the global ones, or the global ones alone
+    #[command(after_help = "Example:\n  nullradix team templates --project ARC")]
+    Templates(TemplatesArgs),
+    /// Turn teams on or off for tickets without a label; a person does this
+    #[command(
+        after_help = "Examples:\n  nullradix team by-default on\n  nullradix team by-default inherit --project ARC"
+    )]
+    ByDefault(ByDefaultArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct TemplatesArgs {
+    /// Project id, key or name; the global templates alone when left out
+    #[arg(long)]
+    project: Option<String>,
+    /// Print JSON instead of a table
+    #[arg(long)]
+    json: bool,
+}
+
+/// What the team-by-default switch of a scope is set to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum SwitchArg {
+    On,
+    Off,
+    /// Follow the global switch; needs --project
+    Inherit,
+}
+
+#[derive(Args)]
+pub(crate) struct ByDefaultArgs {
+    /// on or off; inherit removes the override of a project
+    #[arg(value_enum)]
+    value: SwitchArg,
+    /// Project id, key or name; the global switch when left out
+    #[arg(long)]
+    project: Option<String>,
 }
 
 #[derive(Args)]
@@ -232,6 +273,170 @@ fn resume(args: &ResumeArgs, client: &Client) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The project an id, key or name names; the key matches without regard to case.
+fn project_of(client: &Client, wanted: &str) -> anyhow::Result<ProjectDto> {
+    let projects = client.list_projects()?.items;
+    let id = Uuid::parse_str(wanted).ok();
+    let found = projects.into_iter().find(|project| {
+        Some(project.id) == id || project.key.eq_ignore_ascii_case(wanted) || project.name == wanted
+    });
+    match found {
+        Some(project) => Ok(project),
+        None => bail!("no project has the id, key or name {wanted}"),
+    }
+}
+
+const fn role_text(role: TeamRoleDto) -> &'static str {
+    match role {
+        TeamRoleDto::Orchestrator => "orchestrator",
+        TeamRoleDto::Builder => "builder",
+        TeamRoleDto::Reviewer => "reviewer",
+    }
+}
+
+/// The seats of a template such as `orchestrator, 2 builders, 2 reviewers`.
+fn seats_text(template: &TeamTemplateDto) -> String {
+    let count = |role| {
+        template
+            .members
+            .iter()
+            .filter(|seat| seat.role == role)
+            .count()
+    };
+    let plural = |n: usize, role: TeamRoleDto| {
+        format!("{n} {}{}", role_text(role), if n == 1 { "" } else { "s" })
+    };
+    [
+        String::from(role_text(TeamRoleDto::Orchestrator)),
+        plural(count(TeamRoleDto::Builder), TeamRoleDto::Builder),
+        plural(count(TeamRoleDto::Reviewer), TeamRoleDto::Reviewer),
+    ]
+    .join(", ")
+}
+
+/// The budget of a template such as `$12.50, 2M tokens`, or `none`.
+fn budget_text(template: &TeamTemplateDto) -> String {
+    let mut parts = Vec::new();
+    if let Some(cents) = template.budget_cents {
+        parts.push(format!("${}.{:02}", cents / 100, cents % 100));
+    }
+    if let Some(tokens) = template.budget_tokens {
+        parts.push(format!("{} tokens", tokens_text(tokens)));
+    }
+    if parts.is_empty() {
+        String::from("none")
+    } else {
+        parts.join(", ")
+    }
+}
+
+fn describe_templates(items: &[TeamTemplateDto]) -> String {
+    if items.is_empty() {
+        return String::from("no team templates\n");
+    }
+    let rows: Vec<Vec<String>> = items
+        .iter()
+        .map(|template| {
+            let status = template
+                .problem
+                .as_ref()
+                .map_or_else(String::new, |problem| {
+                    format!("cannot be used: {}", ascii(problem))
+                });
+            vec![
+                ascii(&template.name),
+                if template.project_id.is_some() {
+                    String::from("project")
+                } else {
+                    String::from("global")
+                },
+                if template.is_default {
+                    String::from("yes")
+                } else {
+                    String::new()
+                },
+                template.max_rounds.to_string(),
+                budget_text(template),
+                seats_text(template),
+                status,
+            ]
+        })
+        .collect();
+    render(
+        &[
+            Column::left("NAME"),
+            Column::left("SCOPE"),
+            Column::left("DEFAULT"),
+            Column::right("ROUNDS"),
+            Column::left("BUDGET"),
+            Column::left("SEATS"),
+            Column::left("PROBLEM"),
+        ],
+        &rows,
+    )
+}
+
+fn templates(args: &TemplatesArgs, client: &Client) -> anyhow::Result<()> {
+    let project = args
+        .project
+        .as_deref()
+        .map(|wanted| project_of(client, wanted))
+        .transpose()?;
+    let items = client
+        .list_team_templates(project.as_ref().map(|project| project.id))?
+        .items;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&items)?);
+    } else {
+        print!("{}", describe_templates(&items));
+    }
+    Ok(())
+}
+
+/// The value to save for a switch; only a project may drop its override.
+fn switch_value(value: SwitchArg, project: bool) -> anyhow::Result<Option<bool>> {
+    match value {
+        SwitchArg::On => Ok(Some(true)),
+        SwitchArg::Off => Ok(Some(false)),
+        SwitchArg::Inherit if project => Ok(None),
+        SwitchArg::Inherit => bail!("inherit needs --project, the global switch is on or off"),
+    }
+}
+
+fn by_default(args: &ByDefaultArgs, client: &Client) -> anyhow::Result<()> {
+    let by_default = switch_value(args.value, args.project.is_some())?;
+    let project = args
+        .project
+        .as_deref()
+        .map(|wanted| project_of(client, wanted))
+        .transpose()?;
+    let id = project.as_ref().map(|project| project.id);
+    let current = client.team_settings(id)?;
+    let saved = client.put_team_settings(&PutTeamSettings {
+        project_id: id,
+        by_default,
+        version: current.version,
+    })?;
+    let scope = project.as_ref().map_or_else(
+        || String::from("all projects"),
+        |project| ascii(&project.key),
+    );
+    let own = match saved.by_default {
+        Some(true) => "on",
+        Some(false) => "off",
+        None => "inherited",
+    };
+    println!(
+        "Team by default for {scope}: {own}; tickets get {}.",
+        if saved.effective {
+            "a team"
+        } else {
+            "one agent"
+        }
+    );
+    Ok(())
+}
+
 pub(crate) fn run(command: TeamCommand, client: &Client) -> anyhow::Result<ExitCode> {
     match command {
         TeamCommand::Show(args) => {
@@ -284,6 +489,8 @@ pub(crate) fn run(command: TeamCommand, client: &Client) -> anyhow::Result<ExitC
         }
         TeamCommand::Stop(args) => stop(&args, client)?,
         TeamCommand::Resume(args) => resume(&args, client)?,
+        TeamCommand::Templates(args) => templates(&args, client)?,
+        TeamCommand::ByDefault(args) => by_default(&args, client)?,
         TeamCommand::Review(args) => {
             let key = canonical(&args.ticket.ticket)?;
             let findings = match &args.findings {
@@ -439,6 +646,90 @@ mod tests {
         assert!(matches!(args.verdict, ReviewVerdictArg::Pass));
         assert_eq!(args.findings, None);
         assert!(Cli::try_parse_from(["team", "review", "maybe", "--ticket", "ARC-7"]).is_err());
+    }
+
+    fn template(name: &str, project: bool) -> TeamTemplateDto {
+        let seat = |role, slot| nullradix_api::TemplateSeatDto {
+            role,
+            slot,
+            profile: None,
+            focus: None,
+            prompt: None,
+            profile_gone: false,
+        };
+        TeamTemplateDto {
+            id: Uuid::nil(),
+            project_id: project.then(Uuid::nil),
+            name: name.to_owned(),
+            is_default: false,
+            max_rounds: 3,
+            budget_cents: None,
+            budget_tokens: None,
+            members: vec![
+                seat(TeamRoleDto::Orchestrator, 0),
+                seat(TeamRoleDto::Builder, 0),
+                seat(TeamRoleDto::Reviewer, 0),
+                seat(TeamRoleDto::Reviewer, 1),
+            ],
+            problem: None,
+            created_at: 0,
+            updated_at: 0,
+            version: 1,
+        }
+    }
+
+    #[test]
+    fn templates_take_an_optional_project_and_json() {
+        let cli = Cli::try_parse_from(["team", "templates"]).unwrap();
+        let TeamCommand::Templates(args) = cli.command else {
+            panic!("templates expected");
+        };
+        assert_eq!((args.project, args.json), (None, false));
+        let cli = Cli::try_parse_from(["team", "templates", "--project", "ARC", "--json"]).unwrap();
+        let TeamCommand::Templates(args) = cli.command else {
+            panic!("templates expected");
+        };
+        assert_eq!((args.project.as_deref(), args.json), (Some("ARC"), true));
+    }
+
+    #[test]
+    fn by_default_takes_on_off_or_inherit_and_a_project() {
+        let cli =
+            Cli::try_parse_from(["team", "by-default", "inherit", "--project", "Arches"]).unwrap();
+        let TeamCommand::ByDefault(args) = cli.command else {
+            panic!("by-default expected");
+        };
+        assert_eq!(args.value, SwitchArg::Inherit);
+        assert_eq!(args.project.as_deref(), Some("Arches"));
+        assert!(Cli::try_parse_from(["team", "by-default"]).is_err());
+        assert!(Cli::try_parse_from(["team", "by-default", "maybe"]).is_err());
+    }
+
+    #[test]
+    fn only_a_project_may_inherit() {
+        assert_eq!(switch_value(SwitchArg::On, false).unwrap(), Some(true));
+        assert_eq!(switch_value(SwitchArg::Off, true).unwrap(), Some(false));
+        assert_eq!(switch_value(SwitchArg::Inherit, true).unwrap(), None);
+        let error = switch_value(SwitchArg::Inherit, false).unwrap_err();
+        assert!(error.to_string().contains("needs --project"), "{error}");
+    }
+
+    #[test]
+    fn a_line_per_template_shows_scope_default_budget_seats_and_problem() {
+        let mut global = template("default", false);
+        global.is_default = true;
+        global.budget_cents = Some(1250);
+        global.budget_tokens = Some(2_000_000);
+        let mut broken = template("broken", true);
+        broken.max_rounds = 2;
+        broken.problem = Some(String::from("profile gone"));
+        assert_eq!(
+            describe_templates(&[broken, global]),
+            "NAME     SCOPE    DEFAULT  ROUNDS  BUDGET             SEATS                                 PROBLEM\n\
+             broken   project                2  none               orchestrator, 1 builder, 2 reviewers  cannot be used: profile gone\n\
+             default  global   yes           3  $12.50, 2M tokens  orchestrator, 1 builder, 2 reviewers\n"
+        );
+        assert_eq!(describe_templates(&[]), "no team templates\n");
     }
 
     #[test]

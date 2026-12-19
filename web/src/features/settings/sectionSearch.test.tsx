@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { configView } from '../../test/dispatcherFixture';
 import { fakeApi, json } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
+import { teamServer, template } from '../../test/teamServer';
 import { SECTIONS, sectionMatches, type SettingsSectionDef } from './sections';
 
 const PROJECT_ID = '0190a0b0-0000-7000-8000-000000000001';
@@ -129,6 +130,10 @@ async function shown(section: SettingsSectionDef): Promise<HTMLElement> {
     });
     renderApp('/settings#ticket-templates');
     await screen.findByRole('button', { name: 'New template' });
+  } else if (section.id === 'teams') {
+    teamServer([template('default', { isDefault: true })]);
+    renderApp('/settings#teams');
+    await screen.findByRole('list', { name: 'Team templates' });
   } else {
     renderApp(`/settings#${section.id}`);
     await screen.findByRole('heading', { level: 2 });
