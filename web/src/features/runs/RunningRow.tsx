@@ -1,5 +1,5 @@
 import { useNow } from '../../shared/lib/useNow';
-import { KIND_LABELS, formatElapsed, type ActiveWork } from './activeWork';
+import { formatElapsed, workLabel, type ActiveWork } from './activeWork';
 import './running.css';
 
 // The only part that ticks, so a card renders again once a second at most here.
@@ -20,7 +20,7 @@ export function RunningRow({
   return (
     <span className="running-row" id={id} title={title}>
       <span className="running-dot" aria-hidden="true" />
-      <span className="running-kind">{KIND_LABELS[work.kind]}</span>
+      <span className="running-kind">{workLabel(work)}</span>
       <Elapsed since={work.startedAt} />
     </span>
   );

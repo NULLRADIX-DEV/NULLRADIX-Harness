@@ -1,0 +1,135 @@
+/* Team chip on a card and the Team tab of a ticket */
+.card-team {
+  display: inline-block;
+  max-width: 100%;
+  margin-top: var(--space-2);
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--status-bg);
+  color: var(--status-fg);
+  font-size: var(--text-xs);
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-team-red {
+  background: var(--blocked-bg);
+  color: var(--blocked-fg);
+}
+
+.team-tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.team-tab h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.team-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.team-hold {
+  margin: 0;
+  color: var(--blocked-fg);
+  font-size: var(--text-sm);
+}
+
+.team-meters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.team-meter {
+  display: grid;
+  grid-template-columns: 10ch minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-ui);
+}
+
+.team-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.team-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.team-messages {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.team-message {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+}
+
+.team-message.from-person {
+  border-color: var(--line);
+}
+
+.team-message-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.team-message-body {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .team-meter {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

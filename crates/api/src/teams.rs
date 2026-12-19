@@ -2,13 +2,15 @@ use axum::Json;
 use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, StatusCode};
 use nullradix_app::AppError;
+use nullradix_app::teams::snapshot::template_of;
 use nullradix_app::teams::{
-    FindingInput, PartInput, Post, Poster, ResumeRequest, TeamDetail, TeamMemberRecord,
-    TeamMessageRecord, TeamPartRecord, TeamRoundRecord, not_member, team_needs_person,
+    FindingInput, PartInput, Post, Poster, ResumeRequest, RunSeat, TeamCardRecord, TeamDetail,
+    TeamMemberRecord, TeamMessageRecord, TeamPartRecord, TeamRoundRecord, focus_of, not_member,
+    shown_hold_reason, team_needs_person,
 };
 use nullradix_domain::{
-    Actor, Id, MemberStep, MessageAuthor, MessageKind, ReviewReport, RoundVerdict, Run, TeamOrigin,
-    TeamPartState, TeamRole, TeamState, Timestamp,
+    Actor, Board, Id, MemberStep, MessageAuthor, MessageKind, ReviewFocus, ReviewReport,
+    RoundVerdict, Run, TeamOrigin, TeamPartState, TeamRole, TeamState, Timestamp, spend_cents,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -16,6 +18,7 @@ use uuid::Uuid;
 
 use crate::auth::{AgentContext, RUN_HEADER, refuse_agent};
 use crate::runs::RunPath;
+use crate::team_templates::ReviewFocusDto;
 use crate::tickets::TicketPath;
 use crate::{ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
@@ -242,6 +245,9 @@ pub struct TeamMemberDto {
     pub part: Option<u32>,
     pub round: u32,
     pub step: MemberStepDto,
+    /// What a reviewer looks at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<ReviewFocusDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reported_at: Option<i64>,
     /// Set once the run is over and counted.
@@ -249,8 +255,8 @@ pub struct TeamMemberDto {
     pub settled_at: Option<i64>,
 }
 
-impl From<TeamMemberRecord> for TeamMemberDto {
-    fn from(member: TeamMemberRecord) -> Self {
+impl TeamMemberDto {
+    fn new(member: &TeamMemberRecord, focus: Option<ReviewFocus>) -> Self {
         Self {
             run_id: member.run.as_uuid(),
             role: member.role.into(),
@@ -258,8 +264,38 @@ impl From<TeamMemberRecord> for TeamMemberDto {
             part: member.part,
             round: member.round,
             step: member.step.into(),
+            focus: focus.map(Into::into),
             reported_at: member.reported_at.map(Timestamp::as_millis),
             settled_at: member.settled_at.map(Timestamp::as_millis),
+        }
+    }
+}
+
+/// The seat of a run that belongs to a team.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunTeamDto {
+    pub role: TeamRoleDto,
+    pub slot: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<u32>,
+    pub round: u32,
+    pub step: MemberStepDto,
+    /// What a reviewer looks at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<ReviewFocusDto>,
+}
+
+impl From<RunSeat> for RunTeamDto {
+    fn from(seat: RunSeat) -> Self {
+        let member = seat.member;
+        Self {
+            role: member.role.into(),
+            slot: member.slot,
+            part: member.part,
+            round: member.round,
+            step: member.step.into(),
+            focus: seat.focus.map(Into::into),
         }
     }
 }
@@ -307,6 +343,10 @@ pub struct TeamDto {
     pub budget_cents: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_tokens: Option<i64>,
+    /// What the member runs cost so far, in whole cents.
+    pub spent_cents: i64,
+    /// Tokens the member runs used so far.
+    pub spent_tokens: i64,
     pub created_at: i64,
     pub updated_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -322,6 +362,8 @@ pub struct TeamDto {
 impl From<TeamDetail> for TeamDto {
     fn from(detail: TeamDetail) -> Self {
         let team = detail.team;
+        // a template that does not read leaves the focus out of the members
+        let template = template_of(&team.template).ok();
         Self {
             id: team.id.as_uuid(),
             ticket_key: detail.key.to_string(),
@@ -332,15 +374,24 @@ impl From<TeamDetail> for TeamDto {
             base_commit: team.base_commit,
             hold_reason: team
                 .hold_reason
-                .map(|text| nullradix_app::teams::shown_hold_reason(&text).to_owned()),
+                .map(|text| shown_hold_reason(&text).to_owned()),
             budget_cents: team.budget_cents,
             budget_tokens: team.budget_tokens,
+            spent_cents: spend_cents(detail.spend),
+            spent_tokens: detail.spend.tokens,
             created_at: team.created_at.as_millis(),
             updated_at: team.updated_at.as_millis(),
             finished_at: team.finished_at.map(Timestamp::as_millis),
             version: team.version.value(),
             parts: detail.parts.into_iter().map(Into::into).collect(),
-            members: detail.members.into_iter().map(Into::into).collect(),
+            members: detail
+                .members
+                .into_iter()
+                .map(|member| {
+                    let focus = template.as_ref().and_then(|each| focus_of(each, &member));
+                    TeamMemberDto::new(&member, focus)
+                })
+                .collect(),
             rounds: detail.rounds.into_iter().map(Into::into).collect(),
         }
     }
@@ -738,6 +789,77 @@ pub(crate) async fn get_team(
     Ok(Json(detail.into()))
 }
 
+/// What a board card shows of the newest team of its ticket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamCardDto {
+    pub ticket_key: String,
+    pub state: TeamStateDto,
+    pub round: u32,
+    pub max_rounds: u32,
+    /// Parts of the current round.
+    pub parts_total: u32,
+    /// Parts of the current round that are built or merged.
+    pub parts_built: u32,
+    /// Why a held or blocked team waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_reason: Option<String>,
+}
+
+impl From<TeamCardRecord> for TeamCardDto {
+    fn from(card: TeamCardRecord) -> Self {
+        Self {
+            ticket_key: card.key.to_string(),
+            state: card.state.into(),
+            round: card.round,
+            max_rounds: card.max_rounds,
+            parts_total: card.parts_total,
+            parts_built: card.parts_built,
+            hold_reason: card
+                .hold_reason
+                .map(|text| shown_hold_reason(&text).to_owned()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct TeamCardList {
+    pub items: Vec<TeamCardDto>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query, rename_all = "camelCase")]
+pub(crate) struct TeamCardQuery {
+    /// The board whose tickets to read.
+    board_id: Uuid,
+}
+
+#[utoipa::path(
+    get,
+    path = "/teams",
+    tag = "teams",
+    params(TeamCardQuery),
+    responses(
+        (status = 200, description = "The newest team of each ticket of the board, over or not", body = TeamCardList),
+        (status = 401, body = Problem),
+        (status = 422, body = Problem),
+    )
+)]
+pub(crate) async fn list_team_cards(
+    State(state): State<ApiState>,
+    ApiQuery(query): ApiQuery<TeamCardQuery>,
+) -> Result<Json<TeamCardList>, ApiError> {
+    let items = state
+        .team_channel
+        .board_teams(Id::<Board>::from_uuid(query.board_id))
+        .await?
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    Ok(Json(TeamCardList { items }))
+}
+
 #[utoipa::path(
     get,
     path = "/tickets/{ticketKey}/team-messages",
@@ -929,7 +1051,7 @@ mod tests {
     use axum::body::Body;
     use axum::http::{HeaderValue, Request};
     use nullradix_app::dispatcher_config::DispatcherConfigRepository as _;
-    use nullradix_app::runs::RunRepository;
+    use nullradix_app::runs::RunRepository as _;
     use nullradix_app::teams::{NewTeamMessage, TeamChannelRepository as _};
     use nullradix_domain::{
         DispatchRun, DispatcherConfig, Id, MemberStep, MessageAuthor, MessageKind, Run, RunKind,
@@ -971,6 +1093,10 @@ mod tests {
                 parts: Vec::new(),
                 members: Vec::new(),
                 rounds: Vec::new(),
+                spend: nullradix_domain::Spend {
+                    cost_usd: 0.0,
+                    tokens: 0,
+                },
             })
             .hold_reason
         };
@@ -1011,6 +1137,10 @@ mod tests {
     }
 
     async fn start_team(api: &TestApi) -> Id<Team> {
+        start_team_from(api, String::from("{}")).await
+    }
+
+    async fn start_team_from(api: &TestApi, template: String) -> Id<Team> {
         let ticket = api
             .store
             .ticket(&TicketKey::parse("ARC-1").unwrap())
@@ -1022,7 +1152,7 @@ mod tests {
                 id: Id::from_uuid(Uuid::now_v7()),
                 ticket,
                 template_id: None,
-                template: String::from("{}"),
+                template,
                 origin: TeamOrigin::Person,
                 max_rounds: 3,
                 base_commit: None,
@@ -1036,14 +1166,73 @@ mod tests {
             .id
     }
 
+    fn dispatch_run(kind: RunKind) -> Run {
+        let now = Timestamp::from_millis(1_764_000_000_000);
+        Run::new(
+            Id::from_uuid(Uuid::now_v7()),
+            RunLabel::parse("team member").unwrap(),
+            now,
+        )
+        .with_dispatch(DispatchRun {
+            kind,
+            trigger: RunTrigger::Dispatcher,
+            subject_key: Some(String::from("ARC-0001")),
+            profile: RunProfile {
+                id: None,
+                name: String::from("medium"),
+                agent: nullradix_domain::AgentKind::Claude,
+                fallback_from: None,
+                model: None,
+                effort: None,
+                max_turns: 80,
+                timeout_minutes: 90,
+            },
+            account: None,
+            config_hash: DispatcherConfig::default().fingerprint().hash,
+            agent: None,
+            cwd: String::from("/work"),
+            args: Vec::new(),
+            prompt: String::from("Work."),
+        })
+        .started(4242, now)
+        .unwrap()
+    }
+
+    /// A running member run in a given seat.
+    async fn seated(
+        api: &TestApi,
+        team: Id<Team>,
+        role: TeamRole,
+        slot: u32,
+        part: Option<u32>,
+        step: MemberStep,
+    ) -> Run {
+        let kind = if role == TeamRole::Reviewer {
+            RunKind::Review
+        } else {
+            RunKind::Work
+        };
+        let run = dispatch_run(kind);
+        let seat = NewMember {
+            team,
+            role,
+            slot,
+            part,
+            round: 2,
+            step,
+        };
+        api.store.insert_member_run(&run, &seat).await.unwrap();
+        run
+    }
+
     /// A running member run of the team; its id.
     async fn member(api: &TestApi, team: Id<Team>, role: TeamRole) -> String {
         let start = Timestamp::from_millis(1_764_000_000_000);
-        seated(api, team, role, 0, start).await.id().to_string()
+        seated_at(api, team, role, 0, start).await.id().to_string()
     }
 
     /// A running member run in seat `slot` of the team, started at `now`.
-    async fn seated(
+    async fn seated_at(
         api: &TestApi,
         team: Id<Team>,
         role: TeamRole,
@@ -1140,6 +1329,120 @@ mod tests {
         assert_eq!(body["members"][0]["step"], "review");
         assert!(body["members"][0].get("settledAt").is_none());
         assert_eq!(body["parts"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn the_team_shows_what_its_runs_cost_so_far() {
+        let api = with_ticket().await;
+        let team = start_team(&api).await;
+        let url = "/api/v1/tickets/ARC-1/team";
+        let (_, body) = call(&api, "GET", url, None, None).await;
+        assert_eq!(
+            (&body["spentCents"], &body["spentTokens"]),
+            (&json!(0), &json!(0))
+        );
+
+        let run = seated(&api, team, TeamRole::Builder, 0, Some(0), MemberStep::Build).await;
+        let usage = nullradix_domain::RunUsage {
+            cost_usd: Some(1.239),
+            input_tokens: Some(100),
+            output_tokens: Some(50),
+            ..nullradix_domain::RunUsage::default()
+        };
+        let result = nullradix_domain::RunResult {
+            usage: Some(usage),
+            ..nullradix_domain::RunResult::default()
+        };
+        let end = nullradix_domain::RunEnd {
+            exit_code: Some(0),
+            error: None,
+        };
+        let done = run
+            .finished_with(
+                nullradix_domain::RunOutcome::Succeeded,
+                end,
+                Some(result),
+                Timestamp::from_millis(1_764_000_001_000),
+            )
+            .unwrap();
+        api.store.update(&done, run.version()).await.unwrap();
+        let (_, body) = call(&api, "GET", url, None, None).await;
+        assert_eq!(
+            (&body["spentCents"], &body["spentTokens"]),
+            (&json!(123), &json!(150))
+        );
+    }
+
+    #[tokio::test]
+    async fn the_members_of_a_team_name_what_a_reviewer_looks_at() {
+        let template = nullradix_domain::team::default_template();
+        let api = with_ticket().await;
+        let stored = nullradix_app::teams::snapshot::template_json(&template);
+        let team = start_team_from(&api, stored).await;
+        seated(&api, team, TeamRole::Reviewer, 1, None, MemberStep::Review).await;
+        seated(&api, team, TeamRole::Builder, 0, Some(0), MemberStep::Build).await;
+        let (_, body) = call(&api, "GET", "/api/v1/tickets/ARC-1/team", None, None).await;
+        assert_eq!(body["members"][0]["focus"], "security");
+        assert!(body["members"][1].get("focus").is_none());
+    }
+
+    #[tokio::test]
+    async fn runs_of_a_team_carry_their_seat_in_the_list_and_the_detail() {
+        let template = nullradix_domain::team::default_template();
+        let api = with_ticket().await;
+        let stored = nullradix_app::teams::snapshot::template_json(&template);
+        let team = start_team_from(&api, stored).await;
+        let fix = seated(&api, team, TeamRole::Builder, 1, Some(2), MemberStep::Fix).await;
+        let review = seated(&api, team, TeamRole::Reviewer, 1, None, MemberStep::Review).await;
+        let plain = dispatch_run(RunKind::Work);
+        api.store.insert(&plain).await.unwrap();
+
+        let (status, list) = call(&api, "GET", "/api/v1/runs?limit=50", None, None).await;
+        assert_eq!(status, 200, "{list}");
+        let items = list["items"].as_array().unwrap();
+        let find = |id: Id<Run>| {
+            let id = id.to_string();
+            items.iter().find(|item| item["id"] == id).unwrap()
+        };
+        assert_eq!(
+            find(fix.id())["team"],
+            json!({ "role": "builder", "slot": 1, "part": 2, "round": 2, "step": "fix" })
+        );
+        assert_eq!(
+            find(review.id())["team"],
+            json!({
+                "role": "reviewer", "slot": 1, "round": 2, "step": "review", "focus": "security"
+            })
+        );
+        assert!(find(plain.id()).get("team").is_none());
+
+        let url = format!("/api/v1/runs/{}", review.id());
+        let (status, detail) = call(&api, "GET", &url, None, None).await;
+        assert_eq!(status, 200, "{detail}");
+        assert_eq!(detail["team"]["focus"], "security");
+        let url = format!("/api/v1/runs/{}", plain.id());
+        let (_, detail) = call(&api, "GET", &url, None, None).await;
+        assert!(detail.get("team").is_none());
+    }
+
+    #[tokio::test]
+    async fn the_board_lists_the_newest_team_of_each_ticket() {
+        let api = with_ticket().await;
+        let (_, ticket) = call(&api, "GET", "/api/v1/tickets/ARC-1", None, None).await;
+        let board = ticket["ticket"]["boardId"].as_str().unwrap().to_owned();
+        let url = format!("/api/v1/teams?boardId={board}");
+        let (status, body) = call(&api, "GET", &url, None, None).await;
+        assert_eq!((status, &body["items"]), (200, &json!([])));
+
+        start_team(&api).await;
+        let (_, body) = call(&api, "GET", &url, None, None).await;
+        assert_eq!(
+            body["items"],
+            json!([{
+                "ticketKey": "ARC-0001", "state": "splitting", "round": 1, "maxRounds": 3,
+                "partsTotal": 0, "partsBuilt": 0
+            }])
+        );
     }
 
     #[tokio::test]
@@ -1464,7 +1767,7 @@ mod tests {
     async fn a_run_reads_what_it_wrote_and_what_was_sent_to_it_in_its_lifetime() {
         let api = with_ticket().await;
         let team = start_team(&api).await;
-        let run = seated(
+        let run = seated_at(
             &api,
             team,
             TeamRole::Builder,
@@ -1472,7 +1775,7 @@ mod tests {
             Timestamp::from_millis(1_000),
         )
         .await;
-        let other = seated(
+        let other = seated_at(
             &api,
             team,
             TeamRole::Builder,
@@ -1536,7 +1839,7 @@ mod tests {
                 Timestamp::from_millis(2_000),
             )
             .unwrap();
-        RunRepository::update(&*api.store, &done, run.version())
+        nullradix_app::runs::RunRepository::update(&*api.store, &done, run.version())
             .await
             .unwrap();
         let (status, page) = call(&api, "GET", &url, None, None).await;
@@ -1554,7 +1857,7 @@ mod tests {
     async fn a_run_reads_nothing_of_another_team_of_the_same_ticket() {
         let api = with_ticket().await;
         let old = start_team(&api).await;
-        let run = seated(
+        let run = seated_at(
             &api,
             old,
             TeamRole::Builder,
@@ -1578,7 +1881,7 @@ mod tests {
     async fn the_messages_of_a_run_come_in_pages_by_number() {
         let api = with_ticket().await;
         let team = start_team(&api).await;
-        let run = seated(
+        let run = seated_at(
             &api,
             team,
             TeamRole::Builder,
@@ -1626,7 +1929,9 @@ mod tests {
             RunLabel::parse("plain").unwrap(),
             Timestamp::from_millis(1_000),
         );
-        RunRepository::insert(&*api.store, &plain).await.unwrap();
+        nullradix_app::runs::RunRepository::insert(&*api.store, &plain)
+            .await
+            .unwrap();
         let url = format!("/api/v1/runs/{}/team-messages", plain.id());
         let (status, page) = call(&api, "GET", &url, None, None).await;
         assert_eq!(

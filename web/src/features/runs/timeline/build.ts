@@ -1,5 +1,5 @@
 import { fileDiffs } from './diff';
-import { seatLabel } from './teamLabels';
+import { seatName, type ROLE_NAMES } from '../../teams/labels';
 import { MAIN_AGENT, type Agent, type StepUsage, type Timeline, type TimelineItem } from './model';
 
 // A line of the log as the daemon gives it, its event as a value where it is a whole object.
@@ -510,8 +510,8 @@ export interface TeamMessageInput {
   seq: number;
   authorKind: string;
   runId?: string | null | undefined;
-  role?: string | null | undefined;
-  toRole?: string | null | undefined;
+  role?: keyof typeof ROLE_NAMES | null | undefined;
+  toRole?: keyof typeof ROLE_NAMES | null | undefined;
   toSlot?: number | null | undefined;
   kind: string;
   body: string;
@@ -521,11 +521,11 @@ export interface TeamMessageInput {
 function author(message: TeamMessageInput): string {
   if (message.authorKind === 'person') return 'Person';
   if (message.authorKind === 'system') return 'Team';
-  return message.role ? seatLabel(message.role) : 'Member';
+  return message.role ? seatName(message.role) : 'Member';
 }
 
 function addressee(message: TeamMessageInput): string {
-  return message.toRole ? seatLabel(message.toRole, message.toSlot) : 'everyone';
+  return message.toRole ? seatName(message.toRole, message.toSlot) : 'everyone';
 }
 
 type TeamItem = Extract<TimelineItem, { kind: 'team' }>;

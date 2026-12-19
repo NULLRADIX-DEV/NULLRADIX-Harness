@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { sessionsQuery, type Session } from '../sessions/queries';
+import { roleLabel } from '../teams/labels';
+import type { RunTeam } from '../teams/queries';
 import { isActive, runsQuery, type Run, type RunKind } from './queries';
 
 export type WorkKind = RunKind | 'waiting';
@@ -16,6 +18,8 @@ export interface ActiveWork {
   startedAt: number;
   model: string | null;
   accountId: string | null;
+  // The seat of a member run of a team.
+  team?: RunTeam | undefined;
 }
 
 export const KIND_LABELS: Readonly<Record<WorkKind, string>> = {
@@ -28,6 +32,11 @@ export const KIND_LABELS: Readonly<Record<WorkKind, string>> = {
   manage: 'Managing',
   waiting: 'Waiting for input',
 };
+
+// What the work is called: the role of a team member, else its kind.
+export function workLabel(work: ActiveWork): string {
+  return work.team ? roleLabel(work.team) : KIND_LABELS[work.kind];
+}
 
 export function formatElapsed(millis: number): string {
   const total = Math.max(0, Math.floor(millis / 1000));
@@ -52,6 +61,7 @@ function fromRun(run: Run): ActiveWork[] {
       startedAt: run.startedAt ?? run.createdAt,
       model: run.dispatch.profile.model ?? null,
       accountId: run.dispatch.accountId ?? null,
+      team: run.team ?? undefined,
     },
   ];
 }

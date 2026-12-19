@@ -42,6 +42,7 @@ export function runTeamMessagesQuery(runId: string) {
   });
 }
 
-export function useRunTeamMessages(runId: string) {
-  return useQuery(runTeamMessagesQuery(runId));
+// Read only for a run that belongs to a team.
+export function useRunTeamMessages(runId: string, inTeam: boolean) {
+  return useQuery({ ...runTeamMessagesQuery(runId), enabled: inTeam });
 }

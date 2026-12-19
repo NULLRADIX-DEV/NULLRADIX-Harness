@@ -88,6 +88,24 @@ describe('ticket Runs tab', () => {
     expect(await runs.findByText('No runs for this ticket yet.')).toBeInTheDocument();
   });
 
+  it('shows the seat of a team member run in its head', async () => {
+    serve(
+      [
+        dispatchRun({
+          team: { role: 'reviewer', slot: 1, round: 1, step: 'review', focus: 'security' },
+        }),
+      ],
+      {
+        [WORK_ID]: pages(FINISHED_PAGE),
+      },
+    );
+    renderApp('/board');
+    const runs = await openRunsTab(/^Runs \(1\)$/);
+    const [work] = await runs.findAllByRole('region', { name: /^Run / });
+    if (!work) throw new Error('one run expected');
+    expect(within(work).getByText('Reviewing (security)')).toBeInTheDocument();
+  });
+
   it('counts the runs and lists them with badge, cost, tokens and abort reason', async () => {
     const server = serve([dispatchRun(), mergeRun()], {
       [WORK_ID]: pages(FINISHED_PAGE),

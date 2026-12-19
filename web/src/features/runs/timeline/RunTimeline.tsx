@@ -204,10 +204,13 @@ function plural(count: number, noun: string): string {
 export function RunTimeline({
   runId,
   active,
+  inTeam = false,
   onFinished,
 }: {
   runId: string;
   active: boolean;
+  // The run is a member of a team, so its channel messages are read.
+  inTeam?: boolean;
   // Called once the log has ended, which may be before the list of runs says so.
   onFinished?: () => void;
 }) {
@@ -225,7 +228,7 @@ export function RunTimeline({
     () => incremental.update(log.lines, log.count, log.finished),
     [incremental, log.lines, log.count, log.finished],
   );
-  const team = useRunTeamMessages(runId);
+  const team = useRunTeamMessages(runId, inTeam);
   const notes = useMemo(() => teamNotes(team.data ?? [], runId), [team.data, runId]);
   const timeline = useMemo(() => withTeam(built, notes), [built, notes]);
   const [hidden, setHidden] = useState<ReadonlySet<FilterKind>>(new Set());

@@ -742,3 +742,61 @@ async fn a_full_channel_drops_its_oldest_status_messages_and_refuses_without_any
     assert_eq!(numbers(seqs().await), [2, 4, 6]);
     assert_eq!(store.head().await.unwrap(), head);
 }
+
+#[tokio::test]
+async fn run_seats_name_what_a_reviewer_looks_at_and_leave_other_runs_out() {
+    let fixture = fixture().await;
+    let ticket = fixture.ticket("Build teams").await;
+    let template = nullradix_domain::team::default_template();
+    let team = fixture
+        .store
+        .insert_team(&NewTeam {
+            id: Id::<Team>::from_uuid(Uuid::from_u128(1)),
+            ticket,
+            template_id: None,
+            template: nullradix_app::teams::snapshot::template_json(&template),
+            origin: TeamOrigin::Person,
+            max_rounds: 3,
+            base_commit: None,
+            budget_cents: None,
+            budget_tokens: None,
+            at: Timestamp::from_millis(10),
+        })
+        .await
+        .unwrap()
+        .value;
+    let reviewer = run(1);
+    let seat = |role, slot| NewMember {
+        team: team.id,
+        role,
+        slot,
+        part: None,
+        round: 1,
+        step: MemberStep::Review,
+    };
+    fixture
+        .store
+        .insert_member_run(&reviewer, &seat(TeamRole::Reviewer, 1))
+        .await
+        .unwrap();
+    let builder = run(2);
+    fixture
+        .store
+        .insert_member_run(&builder, &seat(TeamRole::Builder, 0))
+        .await
+        .unwrap();
+    let stranger = Id::<Run>::from_uuid(Uuid::from_u128(3));
+
+    let seats = fixture
+        .channel
+        .run_seats(&[reviewer.id(), builder.id(), stranger])
+        .await
+        .unwrap();
+    assert_eq!(seats.len(), 2);
+    assert_eq!(
+        seats[&reviewer.id()].focus,
+        Some(nullradix_domain::ReviewFocus::Security)
+    );
+    assert_eq!(seats[&builder.id()].focus, None);
+    assert!(!seats.contains_key(&stranger));
+}

@@ -6,6 +6,8 @@ import { ticketRunsQuery } from '../runs/dispatchQueries';
 import { TicketRuns } from '../runs/TicketRuns';
 import { waitsForReview } from '../review/reason';
 import { TicketReview } from '../review/TicketReview';
+import { TeamTab } from '../teams/TeamTab';
+import { teamCardsQuery } from '../teams/queries';
 import type { TicketDetail } from '../tickets/queries';
 import { ticketCommitsQuery } from './commitQueries';
 import { TextTab, type TextField } from './TextTab';
@@ -14,7 +16,8 @@ import { TicketSteps } from './TicketSteps';
 import { TicketTimeline } from './TicketTimeline';
 import type { TicketActions } from './useTicketActions';
 
-export type TabKey = TextField | 'steps' | 'comments' | 'questions' | 'review' | 'activity';
+export type TabKey =
+  TextField | 'steps' | 'comments' | 'questions' | 'review' | 'activity' | 'team';
 type ActivityKey = 'runs' | 'merges' | 'history';
 
 interface Tab<Key extends string> {
@@ -51,6 +54,11 @@ export function TicketTabs({
 }) {
   const { ticket, steps, history, comments } = detail;
   const { data: runs = [] } = useQuery(ticketRunsQuery(ticket.key));
+  // the board's team list shows whether the ticket has a team without a 404 per ticket
+  const { data: hasTeam = false } = useQuery({
+    ...teamCardsQuery(ticket.boardId),
+    select: (cards) => cards.some((card) => card.ticketKey === ticket.key),
+  });
   const [activity, setActivity] = useState<ActivityKey>('runs');
   // The commits are read from git only while the history is shown.
   const { data: commits, isError: commitsFailed } = useQuery({
@@ -156,6 +164,17 @@ export function TicketTabs({
       filled: false,
       content: <TicketQuestions ticket={ticket} />,
     },
+    ...(hasTeam
+      ? [
+          {
+            key: 'team' as const,
+            label: 'Team',
+            filled: false,
+            // the team and its channel are read only while the tab is shown
+            content: active === 'team' ? <TeamTab ticketKey={ticket.key} /> : null,
+          },
+        ]
+      : []),
     ...(ticket.branch
       ? [
           {

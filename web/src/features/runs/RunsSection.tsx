@@ -5,6 +5,8 @@ import { problemMessage } from '../../shared/api/problemMessage';
 import { useNow } from '../../shared/lib/useNow';
 import { FormError } from '../../shared/ui/FormError';
 import { STATUS_LABELS, formatStart, runDuration } from './format';
+import { roleLabel } from '../teams/labels';
+import { Badge } from '../../shared/ui/Badge';
 import { RunLines } from './RunLines';
 import { isActive, runsQuery, useCancelRun, useRunOutput, type Run } from './queries';
 import { Button } from '../../shared/ui/Button';
@@ -50,6 +52,11 @@ function RunRow({
       >
         <RunStatusBadge run={run} />
         <span className="run-label">{run.label}</span>
+        {run.team && (
+          <Badge size="sm" tone="accent">
+            {roleLabel(run.team)}
+          </Badge>
+        )}
         <span className="run-meta muted">
           <span>{formatStart(run)}</span>
           {duration !== null && <span>{duration}</span>}
@@ -128,7 +135,12 @@ function RunOutput({ run, onClose }: { run: Run; onClose: () => void }) {
       {view === 'output' ? (
         <OutputLines run={run} onFinished={onFinished} />
       ) : (
-        <RunTimeline runId={run.id} active={active} onFinished={onFinished} />
+        <RunTimeline
+          runId={run.id}
+          active={active}
+          inTeam={run.team != null}
+          onFinished={onFinished}
+        />
       )}
       {run.error && <p className="form-error">{run.error}</p>}
     </div>

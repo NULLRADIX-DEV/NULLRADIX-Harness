@@ -1,19 +1,22 @@
 //! The channel of a ticket's team: people and member runs read and post its messages.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    Actor, Id, MemberStep, MessageAuthor, MessageKind, ReviewReport, Run, SLOTS_MAX, Team,
-    TeamMessage, TeamPart, TeamRole, TeamState, Ticket, TicketKey, Timestamp, required_text,
+    Actor, Board, Id, MemberStep, MessageAuthor, MessageKind, ReviewFocus, ReviewReport, Run,
+    SLOTS_MAX, Spend, Team, TeamMessage, TeamPart, TeamRole, TeamState, TeamTemplate, Ticket,
+    TicketKey, Timestamp, required_text,
 };
 
 use super::records::{
-    AppendError, AppendLimits, NewTeamMessage, TeamMemberRecord, TeamMessageRecord, TeamPartRecord,
-    TeamRecord, TeamRoundRecord, Written,
+    AppendError, AppendLimits, NewTeamMessage, TeamCardRecord, TeamMemberRecord, TeamMessageRecord,
+    TeamPartRecord, TeamRecord, TeamRoundRecord, Written,
 };
 use super::report::{BuildReport, build_report_json, check_build};
 use super::review::{FindingInput, check_review, finding_line, review_report_json};
+use super::snapshot::template_of;
 use super::split::{PartInput, check_split, split_invalid, split_report};
 use super::writes::{MemberReport, Recorded};
 use crate::runs::RunRepository;
@@ -112,7 +115,7 @@ pub struct Seat {
 }
 
 /// A team with everything the ticket panel shows of it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TeamDetail {
     pub key: TicketKey,
     pub team: TeamRecord,
@@ -120,6 +123,16 @@ pub struct TeamDetail {
     pub parts: Vec<TeamPartRecord>,
     pub members: Vec<TeamMemberRecord>,
     pub rounds: Vec<TeamRoundRecord>,
+    /// What the member runs cost so far.
+    pub spend: Spend,
+}
+
+/// The seat of a team member run as the run lists show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunSeat {
+    pub member: TeamMemberRecord,
+    /// What a reviewer looks at; none for other roles or when the template is unreadable.
+    pub focus: Option<ReviewFocus>,
 }
 
 /// Messages after a number, oldest first.
@@ -152,6 +165,12 @@ pub trait TeamChannelRepository: Send + Sync {
     async fn members(&self, team: Id<Team>) -> Result<Vec<TeamMemberRecord>, AppError>;
     async fn rounds(&self, team: Id<Team>) -> Result<Vec<TeamRoundRecord>, AppError>;
     async fn member(&self, run: Id<Run>) -> Result<Option<TeamMemberRecord>, AppError>;
+    /// What the member runs of the team cost, over all rounds.
+    async fn spend(&self, team: Id<Team>) -> Result<Spend, AppError>;
+    /// The member rows of the runs that belong to a team, each with the template of its team.
+    async fn seats(&self, runs: &[Id<Run>]) -> Result<Vec<(TeamMemberRecord, String)>, AppError>;
+    /// The newest team of each ticket of the board, over or not.
+    async fn board_teams(&self, board: Id<Board>) -> Result<Vec<TeamCardRecord>, AppError>;
     /// Messages of the ticket after `after_seq` in order, at most `limit`.
     async fn messages(
         &self,
@@ -249,6 +268,20 @@ fn body_invalid(error: nullradix_domain::TextError) -> AppError {
     )
 }
 
+/// What the reviewer of a member row looks at, as its team template says.
+#[must_use]
+pub fn focus_of(template: &TeamTemplate, member: &TeamMemberRecord) -> Option<ReviewFocus> {
+    if member.role != TeamRole::Reviewer {
+        return None;
+    }
+    let slot = usize::try_from(member.slot).ok()?;
+    template
+        .members
+        .iter()
+        .find(|seat| seat.role == member.role && seat.slot == slot)
+        .and_then(|seat| seat.focus)
+}
+
 /// Why a run has no seat.
 enum Refusal {
     NotMember,
@@ -308,8 +341,31 @@ impl TeamChannel {
             parts: self.repository.parts(team.id, team.round).await?,
             members: self.repository.members(team.id).await?,
             rounds: self.repository.rounds(team.id).await?,
+            spend: self.repository.spend(team.id).await?,
             team,
         })
+    }
+
+    /// The seats of the runs that are team members; other runs are not in the map.
+    pub async fn run_seats(&self, runs: &[Id<Run>]) -> Result<HashMap<Id<Run>, RunSeat>, AppError> {
+        let mut templates: HashMap<Id<Team>, Option<TeamTemplate>> = HashMap::new();
+        let mut seats = HashMap::new();
+        for (member, stored) in self.repository.seats(runs).await? {
+            // a template that does not read leaves the focus out, never the run list
+            let template = templates
+                .entry(member.team)
+                .or_insert_with(|| template_of(&stored).ok());
+            let focus = template
+                .as_ref()
+                .and_then(|template| focus_of(template, &member));
+            seats.insert(member.run, RunSeat { member, focus });
+        }
+        Ok(seats)
+    }
+
+    /// The newest team of each ticket of the board, over or not, for the cards.
+    pub async fn board_teams(&self, board: Id<Board>) -> Result<Vec<TeamCardRecord>, AppError> {
+        self.repository.board_teams(board).await
     }
 
     /// Messages of the ticket after number `after`; an empty channel is no error.

@@ -17115,6 +17115,56 @@
         }
       }
     },
+    "/api/v1/teams": {
+      "get": {
+        "tags": [
+          "teams"
+        ],
+        "operationId": "list_team_cards",
+        "parameters": [
+          {
+            "name": "boardId",
+            "in": "query",
+            "description": "The board whose tickets to read.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The newest team of each ticket of the board, over or not",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamCardList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/theme-catalog/sources": {
       "get": {
         "tags": [
@@ -34976,6 +35026,17 @@
           "status": {
             "$ref": "#/components/schemas/RunStatusDto"
           },
+          "team": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunTeamDto",
+                "description": "The seat of a member run of a team; left out for other runs."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "version": {
             "type": "integer",
             "format": "int64"
@@ -35215,6 +35276,53 @@
           "timed-out",
           "lost"
         ]
+      },
+      "RunTeamDto": {
+        "type": "object",
+        "description": "The seat of a run that belongs to a team.",
+        "required": [
+          "role",
+          "slot",
+          "round",
+          "step"
+        ],
+        "properties": {
+          "focus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReviewFocusDto",
+                "description": "What a reviewer looks at."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "part": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "role": {
+            "$ref": "#/components/schemas/TeamRoleDto"
+          },
+          "round": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "slot": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "step": {
+            "$ref": "#/components/schemas/MemberStepDto"
+          }
+        }
       },
       "RunTriggerDto": {
         "type": "string",
@@ -37340,6 +37448,69 @@
           }
         }
       },
+      "TeamCardDto": {
+        "type": "object",
+        "description": "What a board card shows of the newest team of its ticket.",
+        "required": [
+          "ticketKey",
+          "state",
+          "round",
+          "maxRounds",
+          "partsTotal",
+          "partsBuilt"
+        ],
+        "properties": {
+          "holdReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a held or blocked team waits."
+          },
+          "maxRounds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "partsBuilt": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Parts of the current round that are built or merged.",
+            "minimum": 0
+          },
+          "partsTotal": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Parts of the current round.",
+            "minimum": 0
+          },
+          "round": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "state": {
+            "$ref": "#/components/schemas/TeamStateDto"
+          },
+          "ticketKey": {
+            "type": "string"
+          }
+        }
+      },
+      "TeamCardList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamCardDto"
+            }
+          }
+        }
+      },
       "TeamDto": {
         "type": "object",
         "description": "The team of a ticket with its parts, members and rounds.",
@@ -37350,6 +37521,8 @@
           "state",
           "round",
           "maxRounds",
+          "spentCents",
+          "spentTokens",
           "createdAt",
           "updatedAt",
           "version",
@@ -37433,6 +37606,16 @@
               "$ref": "#/components/schemas/TeamRoundDto"
             }
           },
+          "spentCents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the member runs cost so far, in whole cents."
+          },
+          "spentTokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokens the member runs used so far."
+          },
           "state": {
             "$ref": "#/components/schemas/TeamStateDto"
           },
@@ -37460,6 +37643,17 @@
           "step"
         ],
         "properties": {
+          "focus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReviewFocusDto",
+                "description": "What a reviewer looks at."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "part": {
             "type": [
               "integer",

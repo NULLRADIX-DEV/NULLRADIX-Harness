@@ -1584,6 +1584,7 @@
             "step": "build"
           },
           {
+            "focus": "correctness",
             "reportedAt": "<TIME>",
             "role": "reviewer",
             "round": 1,
@@ -1593,6 +1594,7 @@
             "step": "review"
           },
           {
+            "focus": "security",
             "reportedAt": "<TIME>",
             "role": "reviewer",
             "round": 1,
@@ -1612,6 +1614,7 @@
             "step": "fix"
           },
           {
+            "focus": "correctness",
             "reportedAt": "<TIME>",
             "role": "reviewer",
             "round": 2,
@@ -1621,6 +1624,7 @@
             "step": "review"
           },
           {
+            "focus": "security",
             "reportedAt": "<TIME>",
             "role": "reviewer",
             "round": 2,
@@ -1661,6 +1665,8 @@
             "verdict": "pass"
           }
         ],
+        "spentCents": 259,
+        "spentTokens": 11040,
         "state": "passed",
         "ticketKey": "ARC-0001",
         "updatedAt": "<TIME>",
@@ -2240,6 +2246,7 @@
             "step": "build"
           },
           {
+            "focus": "correctness",
             "reportedAt": "<TIME>",
             "role": "reviewer",
             "round": 1,
@@ -2249,6 +2256,7 @@
             "step": "review"
           },
           {
+            "focus": "security",
             "reportedAt": "<TIME>",
             "role": "reviewer",
             "round": 1,
@@ -2268,6 +2276,7 @@
             "step": "fix"
           },
           {
+            "focus": "correctness",
             "reportedAt": "<TIME>",
             "role": "reviewer",
             "round": 2,
@@ -2277,6 +2286,7 @@
             "step": "review"
           },
           {
+            "focus": "security",
             "reportedAt": "<TIME>",
             "role": "reviewer",
             "round": 2,
@@ -2317,6 +2327,8 @@
             "verdict": "pass"
           }
         ],
+        "spentCents": 259,
+        "spentTokens": 11040,
         "state": "passed",
         "ticketKey": "ARC-0001",
         "updatedAt": "<TIME>",
@@ -2561,6 +2573,12 @@
         "screenshots": [],
         "startedAt": "<TIME>",
         "status": "succeeded",
+        "team": {
+          "role": "orchestrator",
+          "round": 1,
+          "slot": 0,
+          "step": "split"
+        },
         "version": 3
       },
       "status": 200
@@ -2736,6 +2754,13 @@
         "screenshots": [],
         "startedAt": "<TIME>",
         "status": "succeeded",
+        "team": {
+          "part": 0,
+          "role": "builder",
+          "round": 1,
+          "slot": 0,
+          "step": "build"
+        },
         "version": 4
       },
       "status": 200
@@ -2821,6 +2846,13 @@
         "screenshots": [],
         "startedAt": "<TIME>",
         "status": "succeeded",
+        "team": {
+          "focus": "correctness",
+          "role": "reviewer",
+          "round": 1,
+          "slot": 0,
+          "step": "review"
+        },
         "version": 3
       },
       "status": 200
@@ -3097,6 +3129,13 @@
         "screenshots": [],
         "startedAt": "<TIME>",
         "status": "succeeded",
+        "team": {
+          "focus": "security",
+          "role": "reviewer",
+          "round": 1,
+          "slot": 1,
+          "step": "review"
+        },
         "version": 3
       },
       "status": 200

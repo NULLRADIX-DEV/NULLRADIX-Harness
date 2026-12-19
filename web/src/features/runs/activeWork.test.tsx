@@ -6,7 +6,13 @@ import { createQueryClient } from '../../app/queryClient';
 import { fakeApi, json } from '../../test/fakeApi';
 import { activeSession, dispatchRun } from '../../test/runFixtures';
 import { sessionsQuery } from '../sessions/queries';
-import { activeWorkOf, formatElapsed, newestPerTicket, useActiveWork } from './activeWork';
+import {
+  activeWorkOf,
+  formatElapsed,
+  newestPerTicket,
+  useActiveWork,
+  workLabel,
+} from './activeWork';
 
 const ACTIVE = dispatchRun({ status: 'running', startedAt: 10_000, finishedAt: null });
 
@@ -32,6 +38,15 @@ describe('activeWorkOf', () => {
       label: 'ARC-0001 work',
       model: 'claude-sonnet-5',
     });
+  });
+
+  it('names the work of a team member by its role, else by its kind', () => {
+    const seat = { role: 'builder', slot: 0, part: 1, round: 1, step: 'fix' } as const;
+    const [member] = activeWorkOf([{ ...ACTIVE, team: seat }], []);
+    const [plain] = activeWorkOf([ACTIVE], []);
+    if (!member || !plain) throw new Error('two works expected');
+    expect(workLabel(member)).toBe('Fixing 2');
+    expect(workLabel(plain)).toBe('Working');
   });
 
   it('uses the creation time while a run has not started', () => {

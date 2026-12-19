@@ -24,14 +24,14 @@ pub use build::{BUILDER_ATTEMPTS, PartStart};
 pub use catalog::TeamCatalog;
 pub use channel::{
     BODY_MAX, CHANNEL_MAX, MessagePage, PAGE_DEFAULT, PAGE_MAX, PERSON_KINDS, Post, Poster,
-    RUN_POSTS_MAX, Recipient, RunView, Seat, TeamChannel, TeamChannelRepository, TeamDetail,
-    append_refusal, member_kinds, not_member, team_not_found,
+    RUN_POSTS_MAX, Recipient, RunSeat, RunView, Seat, TeamChannel, TeamChannelRepository,
+    TeamDetail, append_refusal, focus_of, member_kinds, not_member, team_not_found,
 };
 pub use member::as_member;
 pub use person::{RESUME_ROUNDS_MAX, ResumeRequest, team_needs_person};
 pub use records::{
-    AppendError, AppendLimits, NewTeamMessage, TeamMemberRecord, TeamMessageRecord, TeamPartRecord,
-    TeamRecord, TeamRoundRecord, Written,
+    AppendError, AppendLimits, NewTeamMessage, TeamCardRecord, TeamMemberRecord, TeamMessageRecord,
+    TeamPartRecord, TeamRecord, TeamRoundRecord, Written,
 };
 pub use report::{
     BuildReport, BuildStatus, REASON_MAX, SUMMARY_MAX, build_report_json, build_report_of,

@@ -29,7 +29,7 @@ type Page = ReturnType<typeof logPage>;
 
 function show(
   page: Page,
-  options: { active?: boolean; team?: readonly TeamMessage[] | 'refused' } = {},
+  options: { active?: boolean; inTeam?: boolean; team?: readonly TeamMessage[] | 'refused' } = {},
 ) {
   const api = fakeApi({
     [`GET /api/v1/runs/${RUN}/log`]: () => json(200, page),
@@ -41,7 +41,7 @@ function show(
   const view = render(
     <QueryClientProvider client={createQueryClient({ retry: false })}>
       <MemoryRouter>
-        <RunTimeline runId={RUN} active={options.active ?? false} />
+        <RunTimeline runId={RUN} active={options.active ?? false} inTeam={options.inTeam ?? true} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -508,6 +508,13 @@ describe('RunTimeline team messages', () => {
     );
   });
 
+  it('reads no messages for a run outside a team', async () => {
+    const { api } = show(timed(), { inTeam: false });
+    const view = await transcript();
+    await view.findByText('first step');
+    expect(api.requests(`GET /api/v1/runs/${RUN}/team-messages`)).toHaveLength(0);
+  });
+
   it('reads the messages again once the log has ended', async () => {
     const { api } = show(timed());
     await waitFor(() => {
@@ -539,7 +546,7 @@ describe('RunTimeline team messages', () => {
     render(
       <QueryClientProvider client={client}>
         <MemoryRouter>
-          <RunTimeline runId={RUN} active />
+          <RunTimeline runId={RUN} active inTeam />
         </MemoryRouter>
       </QueryClientProvider>,
     );

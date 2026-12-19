@@ -1479,3 +1479,114 @@ async fn a_builder_seat_writes_its_part_and_a_settle_writes_part_and_team_togeth
         .unwrap();
     assert!(open.settled_at.is_none());
 }
+
+#[tokio::test]
+async fn the_board_lists_the_newest_team_of_each_ticket_with_its_part_counts() {
+    let fixture = fixture().await;
+    let store = &fixture.store;
+    let building = fixture.ticket("Building").await;
+    let stopped = fixture.ticket("Stopped").await;
+    let again = fixture.ticket("Again").await;
+
+    let team = fixture.team(building, 1).await.unwrap();
+    let mut next = team.clone();
+    next.state = TeamState::Building;
+    next.hold_reason = Some(String::from("part 2 is slow"));
+    let parts = [
+        part(team.id, 1, 0),
+        part(team.id, 1, 1),
+        part(team.id, 1, 2),
+    ];
+    store
+        .give_parts(&team, &[], &parts, &next, Timestamp::from_millis(30))
+        .await
+        .unwrap();
+    let stored = store.parts(team.id, 1).await.unwrap();
+    for (index, state) in [(0, TeamPartState::Built), (2, TeamPartState::Merged)] {
+        let moved = TeamPartRecord {
+            state,
+            ..stored[index].clone()
+        };
+        store
+            .update_part(&moved, Timestamp::from_millis(31))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let over = fixture.team(stopped, 2).await.unwrap();
+    fixture.finish(&over, TeamState::Stopped).await;
+    let first = fixture.team(again, 3).await.unwrap();
+    fixture.finish(&first, TeamState::Stopped).await;
+    fixture.team(again, 4).await.unwrap();
+
+    let cards = store.board_teams(fixture.board).await.unwrap();
+    let seen: Vec<_> = cards
+        .iter()
+        .map(|card| {
+            (
+                card.key.to_string(),
+                card.state,
+                (card.round, card.max_rounds),
+                (card.parts_built, card.parts_total),
+                card.hold_reason.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (
+                String::from("ARC-0001"),
+                TeamState::Building,
+                (1, 3),
+                (2, 3),
+                Some("part 2 is slow")
+            ),
+            (
+                String::from("ARC-0002"),
+                TeamState::Stopped,
+                (1, 3),
+                (0, 0),
+                None
+            ),
+            (
+                String::from("ARC-0003"),
+                TeamState::Splitting,
+                (1, 3),
+                (0, 0),
+                None
+            ),
+        ]
+    );
+    let other = Id::from_uuid(Uuid::from_u128(99));
+    assert!(store.board_teams(other).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_seats_of_runs_come_with_their_team_template_and_skip_other_runs() {
+    let fixture = fixture().await;
+    let ticket = fixture.ticket("Build teams").await;
+    let team = fixture.team(ticket, 1).await.unwrap();
+    let store = &fixture.store;
+    with_config(store).await;
+    let mut seat = member(team.id);
+    seat.role = TeamRole::Builder;
+    seat.slot = 1;
+    seat.step = MemberStep::Fix;
+    seat.part = Some(2);
+    let seated = run(41, RunKind::Work);
+    store.insert_member_run(&seated, &seat).await.unwrap();
+    let plain = run(42, RunKind::Work);
+    store.insert(&plain).await.unwrap();
+
+    assert!(store.seats(&[]).await.unwrap().is_empty());
+    let seats = store.seats(&[seated.id(), plain.id()]).await.unwrap();
+    assert_eq!(seats.len(), 1);
+    let (found, template) = &seats[0];
+    assert_eq!(found.run, seated.id());
+    assert_eq!(
+        (found.role, found.slot, found.part, found.step),
+        (TeamRole::Builder, 1, Some(2), MemberStep::Fix)
+    );
+    assert_eq!(template, "{}");
+}

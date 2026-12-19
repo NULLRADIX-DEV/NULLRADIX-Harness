@@ -26,7 +26,7 @@ pub use rounds::{RoundDecision, decide_round, rounds_used_up_text};
 pub use routing::{FIX_PARTS_MAX, FixRouting, GeneralFix, PartFixes, RoutePart, route_findings};
 pub use schedule::{SchedulePart, parts_to_start};
 pub use spend::{
-    TeamBudget, TeamBudgetCheck, check_budget, hold_text, spend_percent, warning_text,
+    TeamBudget, TeamBudgetCheck, check_budget, hold_text, spend_cents, spend_percent, warning_text,
 };
 pub use split::{
     PART_BRIEF_MAX, PART_TITLE_MAX, PART_TOUCHES_MAX, PartFields, SPLIT_PARTS_MAX, SplitError,
