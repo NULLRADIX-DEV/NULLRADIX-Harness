@@ -376,3 +376,27 @@ fn team_mode_splits_into_two_parts_that_do_not_overlap_on_request() {
             .all(|part| part["touches"].as_array().unwrap().len() == 1)
     );
 }
+
+#[test]
+fn a_codex_team_call_answers_as_an_mcp_call_of_its_role() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nullradix-fake-claude"))
+        .args(["--no-daemon", "exec", "--json", "--", "-"])
+        .env("FAKE_CODEX_MODE", "team")
+        .env("NULLRADIX_TEAM_ROLE", "reviewer")
+        .env("FAKE_CLAUDE_TEAM_VERDICT", "changes")
+        .env_remove("NULLRADIX_RUN")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"review").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let events = json_lines(&output);
+    let call = &events[2]["item"];
+    assert_eq!(call["type"], "mcp_tool_call");
+    assert_eq!(call["tool"], "team_review");
+    assert_eq!(call["arguments"]["verdict"], "changes");
+    assert_eq!(events[3]["item"]["text"], "done");
+}

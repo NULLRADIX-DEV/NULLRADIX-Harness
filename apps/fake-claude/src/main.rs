@@ -132,6 +132,7 @@ fn codex_exec(prompt: &str) -> ExitCode {
         "usage-limit" => {
             failed("You've hit your usage limit. Upgrade to Pro or try again at 9:12 PM.")
         }
+        "team" => codex_team(prompt, &started),
         _ => {
             let ticket = ticket();
             let mut events = started.to_vec();
@@ -406,25 +407,7 @@ fn team(prompt: &str) -> ExitCode {
         return ExitCode::from(2);
     };
     let name = format!("mcp__plugin_nullradix_memory__{tool}");
-    // a run of the daemon answers for real; without a run there is nobody to tell
-    if tool == "team_split"
-        && env::var_os("NULLRADIX_RUN").is_some()
-        && let Err(problem) = answer_split(&input)
-    {
-        let _ = io::stderr().write_all(problem.as_bytes());
-        return ExitCode::from(3);
-    }
-    if tool == "team_review"
-        && env::var_os("NULLRADIX_RUN").is_some()
-        && let Err(problem) = answer_review(&input)
-    {
-        let _ = io::stderr().write_all(problem.as_bytes());
-        return ExitCode::from(3);
-    }
-    if tool == "team_report"
-        && env::var_os("NULLRADIX_RUN").is_some()
-        && let Err(problem) = build_part(&part).and_then(|()| answer_report(&input))
-    {
+    if let Err(problem) = team_effect(tool, &input, &part) {
         let _ = io::stderr().write_all(problem.as_bytes());
         return ExitCode::from(3);
     }
@@ -442,6 +425,58 @@ fn team(prompt: &str) -> ExitCode {
     let mut last = usage_result("success", false, &json!([]));
     last["result"] = json!(input.to_string());
     events.push(last);
+    write(lines(&events).as_bytes());
+    ExitCode::SUCCESS
+}
+
+/// What the tool call does at the daemon; a run without a daemon run has nobody to tell.
+fn team_effect(tool: &str, input: &Value, part: &str) -> Result<(), String> {
+    if env::var_os("NULLRADIX_RUN").is_none() {
+        return Ok(());
+    }
+    match tool {
+        "team_split" => answer_split(input),
+        "team_review" => answer_review(input),
+        "team_report" => build_part(part).and_then(|()| answer_report(input)),
+        _ => Ok(()),
+    }
+}
+
+/// Codex in mode `team`: calls the tool of its role as an MCP call and ends with `done`.
+fn codex_team(prompt: &str, started: &[Value]) -> ExitCode {
+    let Ok(role) = env::var("NULLRADIX_TEAM_ROLE") else {
+        let _ = io::stderr().write_all(b"NULLRADIX_TEAM_ROLE is not set");
+        return ExitCode::from(2);
+    };
+    let part = env::var("NULLRADIX_TEAM_PART").unwrap_or_default();
+    let Some((tool, input)) = team_answer(&role, &part, prompt) else {
+        let _ = io::stderr().write_all(b"NULLRADIX_TEAM_ROLE names no role");
+        return ExitCode::from(2);
+    };
+    if let Err(problem) = team_effect(tool, &input, &part) {
+        let _ = io::stderr().write_all(problem.as_bytes());
+        return ExitCode::from(3);
+    }
+    let mut events = started.to_vec();
+    events.push(json!({
+        "type": "item.completed",
+        "item": {
+            "id": "item_0", "type": "mcp_tool_call", "server": "nullradix", "tool": tool,
+            "arguments": input, "status": "completed"
+        }
+    }));
+    events.push(json!({
+        "type": "item.completed",
+        "item": { "id": "item_1", "type": "agent_message", "text": "done" }
+    }));
+    events.push(json!({
+        "type": "turn.completed",
+        "usage": {
+            "input_tokens": 1000, "cached_input_tokens": 600,
+            "cache_write_input_tokens": 0, "output_tokens": 50,
+            "reasoning_output_tokens": 10
+        }
+    }));
     write(lines(&events).as_bytes());
     ExitCode::SUCCESS
 }
