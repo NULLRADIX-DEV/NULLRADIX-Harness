@@ -12,7 +12,7 @@ use super::step::TeamStep;
 use crate::AppError;
 use crate::dispatch::pass::PassContext;
 use crate::dispatch::pause::PauseKind;
-use crate::notifier::Notice;
+use crate::notifier::{Notice, NoticeKind};
 use crate::tickets::{TicketPatch, WriteOptions};
 
 /// Longest reason a team holds, in characters.
@@ -339,10 +339,38 @@ impl TeamStep {
             Some(detail) => format!("{reason}: {}", cut(&detail, QUOTE_MAX)),
             None => reason.to_owned(),
         };
+        self.stand_down(team, TeamState::Blocked, &text, key, context)
+            .await
+    }
+
+    /// Holds the team at its budget and the ticket with it; the warning counts as given.
+    pub(super) async fn hold_budget(
+        &self,
+        team: &TeamRecord,
+        reason: &str,
+        key: &str,
+        context: &PassContext,
+    ) -> Result<(), AppError> {
+        self.stand_down(team, TeamState::Held, reason, key, context)
+            .await
+    }
+
+    /// Moves the team to `state` with the reason, then holds the ticket.
+    async fn stand_down(
+        &self,
+        team: &TeamRecord,
+        state: TeamState,
+        text: &str,
+        key: &str,
+        context: &PassContext,
+    ) -> Result<(), AppError> {
         let room = HOLD_REASON_MAX - HOLD_MARK_ROOM;
-        let text: String = without_mark(&text).chars().take(room).collect();
+        let text: String = without_mark(text).chars().take(room).collect();
         let mut next = team.clone();
-        next.state = TeamState::Blocked;
+        next.state = state;
+        if state == TeamState::Held {
+            next.budget_warned_at.get_or_insert(context.now);
+        }
         // the mark with the time of the block stays until the ticket is held
         let blocked_at = context.now.as_millis();
         next.hold_reason = Some(format!("{text}{HOLD_PENDING} @{blocked_at}]"));
@@ -358,7 +386,12 @@ impl TeamStep {
         if let Some(change) = &written.change {
             self.service.parts.signal.notify(change);
         }
-        let note = format!("The team is blocked: {text}");
+        let lead = if state == TeamState::Held {
+            "The team is held"
+        } else {
+            "The team is blocked"
+        };
+        let note = format!("{lead}: {text}");
         if let Err(error) = self
             .service
             .parts
@@ -381,7 +414,9 @@ impl TeamStep {
         let Some((text, since)) = team.hold_reason.as_deref().and_then(pending_mark) else {
             return Ok(());
         };
-        self.hold_ticket(text, key, since, context).await?;
+        let budget = team.state == TeamState::Held;
+        self.hold_ticket_for(text, key, since, budget, context)
+            .await?;
         let mut held = team.clone();
         held.hold_reason = Some(text.to_owned());
         if let Some(written) = self
@@ -403,6 +438,19 @@ impl TeamStep {
         reason: &str,
         key: &str,
         since: Timestamp,
+        context: &PassContext,
+    ) -> Result<(), AppError> {
+        self.hold_ticket_for(reason, key, since, false, context)
+            .await
+    }
+
+    /// The same; a budget hold tells its own notice.
+    async fn hold_ticket_for(
+        &self,
+        reason: &str,
+        key: &str,
+        since: Timestamp,
+        budget: bool,
         context: &PassContext,
     ) -> Result<(), AppError> {
         let agent = context.config.team_agent(key);
@@ -437,7 +485,12 @@ impl TeamStep {
                 Err(error) if attempt == 0 && error.kind() == crate::ErrorKind::Conflict => {}
                 Err(error) => return Err(error),
                 Ok(_) => {
-                    let notice = Notice::blocked(false, key, record.title.as_str(), &reason);
+                    let title = record.title.as_str();
+                    let notice = if budget {
+                        Notice::team_budget(NoticeKind::BudgetReached, key, title, &reason)
+                    } else {
+                        Notice::blocked(false, key, title, &reason)
+                    };
                     if let Err(error) = self.notifier.notify(&notice).await {
                         let text = format!("cannot show a notice: {}", error.message());
                         self.log.error(&text, Some(key)).await;

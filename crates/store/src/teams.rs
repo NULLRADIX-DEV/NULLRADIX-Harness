@@ -8,8 +8,8 @@ pub use nullradix_app::teams::{
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
-    Id, ProjectKey, RoundVerdict, Run, Team, TeamRole, TeamState, Ticket, TicketKey, Timestamp,
-    Version,
+    Id, ProjectKey, RoundVerdict, Run, Spend, Team, TeamRole, TeamState, Ticket, TicketKey,
+    Timestamp, Version,
 };
 use sqlx::SqliteConnection;
 use uuid::Uuid;
@@ -470,6 +470,26 @@ impl Store {
         .await
         .map_err(database)?;
         Ok(row.map(TeamRow::into_team).transpose()?)
+    }
+
+    /// What the member runs of the team cost, over all rounds.
+    pub async fn team_spend(&self, team: Id<Team>) -> Result<Spend, AppError> {
+        let team = team.as_uuid();
+        let row = sqlx::query!(
+            r#"SELECT total(r.cost_usd) AS "cost_usd!: f64",
+                      COALESCE(SUM(ifnull(r.input_tokens, 0) + ifnull(r.output_tokens, 0)
+                                   + ifnull(r.cache_write_tokens, 0)), 0) AS "tokens!: i64"
+               FROM team_members m JOIN runs r ON r.id = m.run_id
+               WHERE m.team_id = ?"#,
+            team,
+        )
+        .fetch_one(&self.reader)
+        .await
+        .map_err(database)?;
+        Ok(Spend {
+            cost_usd: row.cost_usd,
+            tokens: row.tokens,
+        })
     }
 
     /// The team of the ticket that is not over.
@@ -1333,6 +1353,14 @@ impl nullradix_app::teams::TeamRepository for Store {
 
     async fn active_team(&self, ticket: Id<Ticket>) -> Result<Option<TeamRecord>, AppError> {
         Store::active_team(self, ticket).await
+    }
+
+    async fn latest_team(&self, ticket: Id<Ticket>) -> Result<Option<TeamRecord>, AppError> {
+        Store::latest_team(self, ticket).await
+    }
+
+    async fn spend(&self, team: Id<Team>) -> Result<Spend, AppError> {
+        Store::team_spend(self, team).await
     }
 
     async fn active_teams(&self) -> Result<Vec<TeamRecord>, AppError> {

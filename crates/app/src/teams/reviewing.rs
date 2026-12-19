@@ -456,6 +456,12 @@ impl TeamStep {
         context: &PassContext,
     ) -> Result<(), AppError> {
         let services = &self.service.parts;
+        // a crash after the pass write is made good here; the write is idempotent
+        if let Some(estimates) = &self.estimates
+            && let Err(error) = estimates.record_team_actual(key).await
+        {
+            tracing::warn!(team = %team.id, error = %error.message(), "cannot store the minutes");
+        }
         let detail = services.tickets.get(key).await?;
         let record = detail.view.ticket.record();
         let agent = context.config.team_agent(key);

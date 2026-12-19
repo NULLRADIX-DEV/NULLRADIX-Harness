@@ -109,7 +109,8 @@ impl Raw {
         Self(pool)
     }
 
-    async fn run(&self, seed: Seed<'_>) {
+    async fn run(&self, seed: Seed<'_>) -> Uuid {
+        let id = Uuid::now_v7();
         let [input, output, cache_read, cache_write] =
             seed.tokens.map_or([None; 4], |tokens| tokens.map(Some));
         sqlx::query(
@@ -118,7 +119,7 @@ impl Raw {
                                cache_read_tokens, cache_write_tokens)
              VALUES (?, 'run', 'succeeded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
-        .bind(Uuid::now_v7())
+        .bind(id)
         .bind(at(seed.at))
         .bind((!seed.plain).then_some("work"))
         .bind(seed.subject)
@@ -130,6 +131,39 @@ impl Raw {
         .bind(output)
         .bind(cache_read)
         .bind(cache_write)
+        .execute(&self.0)
+        .await
+        .unwrap();
+        id
+    }
+
+    /// A team of the ticket `key`, as a daemon would have written it.
+    async fn team(&self, key: &str) -> Uuid {
+        let team = Uuid::now_v7();
+        let (project, number) = key.split_once('-').unwrap();
+        sqlx::query(
+            "INSERT INTO teams (id, ticket_id, template, origin, state, created_at, updated_at)
+             SELECT ?, t.id, '{}', 'person', 'building', 0, 0
+             FROM tickets t JOIN projects p ON p.id = t.project_id
+             WHERE p.key = ? AND t.number = ?",
+        )
+        .bind(team)
+        .bind(project)
+        .bind(number.parse::<i64>().unwrap())
+        .execute(&self.0)
+        .await
+        .unwrap();
+        team
+    }
+
+    /// The run `run` becomes a member of the team.
+    async fn member(&self, team: Uuid, run: Uuid) {
+        sqlx::query(
+            "INSERT INTO team_members (run_id, team_id, role, slot, round, step)
+             VALUES (?, ?, 'builder', 0, 1, 'build')",
+        )
+        .bind(run)
+        .bind(team)
         .execute(&self.0)
         .await
         .unwrap();
@@ -638,7 +672,7 @@ async fn refusals_carry_their_codes() {
     f.report(range("2025-11-26", Some("2026-11-26"))).await;
     assert_eq!(
         f.refused(CostsRequest {
-            group_by: Some("team"),
+            group_by: Some("crew"),
             ..CostsRequest::default()
         })
         .await,
@@ -670,4 +704,47 @@ async fn more_runs_than_a_statistic_reads_ask_for_a_narrower_range() {
         })
         .await;
     assert_eq!(narrow.total.runs, 0);
+}
+
+#[tokio::test]
+async fn the_team_group_adds_the_member_runs_of_each_team_and_names_its_ticket() {
+    let f = fixture().await;
+    let team = f.raw.team("ARC-0001").await;
+    for (moment, cost) in [("2026-11-20T10:00:00Z", 1.0), ("2026-11-21T10:00:00Z", 2.0)] {
+        let run = f.raw.run(priced(moment, "ARC-0001", cost)).await;
+        f.raw.member(team, run).await;
+    }
+    // a run of the same ticket that belongs to no team, and one of another ticket
+    f.raw
+        .run(priced("2026-11-22T10:00:00Z", "ARC-0001", 4.0))
+        .await;
+    f.raw
+        .run(priced("2026-11-22T11:00:00Z", "AR-0001", 8.0))
+        .await;
+    let report = f
+        .report(CostsRequest {
+            group_by: Some("team"),
+            ..CostsRequest::default()
+        })
+        .await;
+    assert_eq!((report.total.runs, report.total.cost_usd), (4, 15.0));
+    let found: Vec<(String, String, u32, f64)> = report
+        .items
+        .iter()
+        .map(|item| {
+            (
+                item.key.clone(),
+                item.label.clone(),
+                item.totals.runs,
+                item.totals.cost_usd,
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (String::from("none"), String::from("No team"), 2, 12.0),
+            (team.to_string(), String::from("ARC-0001"), 2, 3.0),
+        ]
+    );
 }

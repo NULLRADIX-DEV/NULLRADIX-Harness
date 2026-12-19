@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use async_trait::async_trait;
-use nullradix_domain::{Id, Run, Team, Ticket, TicketKey, Timestamp};
+use nullradix_domain::{Id, Run, Spend, Team, Ticket, TicketKey, Timestamp};
 
 use super::records::{TeamMemberRecord, TeamPartRecord, TeamRecord, TeamRoundRecord};
 use super::writes::{MergedPart, NewTeam, PartMerged, Recorded, TeamInsertError};
@@ -22,6 +22,10 @@ pub trait TeamRepository: Send + Sync {
     async fn team(&self, id: Id<Team>) -> Result<Option<TeamRecord>, AppError>;
     /// The team of the ticket that is not over.
     async fn active_team(&self, ticket: Id<Ticket>) -> Result<Option<TeamRecord>, AppError>;
+    /// The newest team of the ticket, over or not.
+    async fn latest_team(&self, ticket: Id<Ticket>) -> Result<Option<TeamRecord>, AppError>;
+    /// What the member runs of the team cost, over all rounds.
+    async fn spend(&self, team: Id<Team>) -> Result<Spend, AppError>;
     /// Every team that is not over, oldest first.
     async fn active_teams(&self) -> Result<Vec<TeamRecord>, AppError>;
     /// The newest team of each ticket that passed while its ticket was left in progress.

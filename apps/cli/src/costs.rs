@@ -34,6 +34,7 @@ enum By {
     Account,
     Model,
     Ticket,
+    Team,
 }
 
 impl By {
@@ -44,6 +45,7 @@ impl By {
             Self::Account => "account",
             Self::Model => "model",
             Self::Ticket => "ticket",
+            Self::Team => "team",
         }
     }
 }
@@ -70,6 +72,7 @@ const fn group_name(group_by: CostGroupByDto) -> &'static str {
         CostGroupByDto::Account => "account",
         CostGroupByDto::Model => "model",
         CostGroupByDto::Ticket => "ticket",
+        CostGroupByDto::Team => "team",
     }
 }
 
@@ -80,6 +83,7 @@ const fn heads(group_by: CostGroupByDto) -> (&'static str, &'static str) {
         CostGroupByDto::Account => ("ACCOUNT", "NAME"),
         CostGroupByDto::Model => ("MODEL", "NAME"),
         CostGroupByDto::Ticket => ("TICKET", "TITLE"),
+        CostGroupByDto::Team => ("TEAM", "TICKET"),
     }
 }
 

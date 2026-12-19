@@ -7,7 +7,7 @@ use thiserror::Error;
 use crate::dispatch_stats::{day_label, local_day_of};
 use crate::{Account, Id, ModelUsage, Timestamp};
 
-/// Most ticket groups a report lists; the rest is cut and `more` says so.
+/// Most ticket or team groups a report lists; the rest is cut and `more` says so.
 pub const COST_TICKETS_MAX: usize = 200;
 /// Key of the group of runs that have no project, account or ticket.
 pub const COST_NONE_KEY: &str = "none";
@@ -17,7 +17,7 @@ pub const COST_UNKNOWN_MODEL: &str = "unknown";
 /// Why a grouping was refused.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CostsError {
-    #[error("groupBy must be day, project, account, model or ticket")]
+    #[error("groupBy must be day, project, account, model, ticket or team")]
     BadGroup,
 }
 
@@ -28,6 +28,8 @@ pub enum CostGroupBy {
     Account,
     Model,
     Ticket,
+    /// The member runs of each team; runs of no team form the group `none`.
+    Team,
 }
 
 impl CostGroupBy {
@@ -42,6 +44,7 @@ impl CostGroupBy {
             Self::Account,
             Self::Model,
             Self::Ticket,
+            Self::Team,
         ]
         .into_iter()
         .find(|group| group.as_str() == text)
@@ -56,6 +59,7 @@ impl CostGroupBy {
             Self::Account => "account",
             Self::Model => "model",
             Self::Ticket => "ticket",
+            Self::Team => "team",
         }
     }
 }
@@ -75,6 +79,8 @@ pub struct CostRun {
     pub offset_minutes: i32,
     /// Ticket or question key; its prefix before the first `-` is the project key.
     pub subject_key: Option<String>,
+    /// Id of the team the run is a member of.
+    pub team: Option<String>,
     pub account_id: Option<Id<Account>>,
     /// The costliest model of the run.
     pub model: Option<String>,
@@ -164,7 +170,7 @@ pub struct CostReport {
     pub group_by: CostGroupBy,
     pub total: CostTotals,
     pub items: Vec<CostGroup>,
-    /// Ticket groups were cut at [`COST_TICKETS_MAX`].
+    /// Ticket or team groups were cut at [`COST_TICKETS_MAX`].
     pub more: bool,
 }
 
@@ -189,6 +195,7 @@ fn none_label(group_by: CostGroupBy) -> &'static str {
         CostGroupBy::Project => "No project",
         CostGroupBy::Account => "No account",
         CostGroupBy::Ticket => "No ticket",
+        CostGroupBy::Team => "No team",
         CostGroupBy::Day | CostGroupBy::Model => COST_NONE_KEY,
     }
 }
@@ -208,6 +215,7 @@ fn placed(run: &CostRun, group_by: CostGroupBy) -> Vec<(String, Share)> {
                 .clone()
                 .unwrap_or_else(|| COST_NONE_KEY.to_owned()),
         ),
+        CostGroupBy::Team => whole(run.team.clone().unwrap_or_else(|| COST_NONE_KEY.to_owned())),
         CostGroupBy::Model if run.model_usage.is_empty() => whole(
             run.model
                 .clone()
@@ -236,9 +244,16 @@ pub fn report(
             groups.entry(day_label(day)).or_default();
         }
     }
+    // a team is named by the ticket it builds
+    let mut teams: BTreeMap<String, String> = BTreeMap::new();
     for run in runs {
         total.add(&Share::of_run(run));
         for (key, share) in placed(run, group_by) {
+            if group_by == CostGroupBy::Team
+                && let Some(subject) = &run.subject_key
+            {
+                teams.entry(key.clone()).or_insert_with(|| subject.clone());
+            }
             groups.entry(key).or_default().add(&share);
         }
     }
@@ -248,7 +263,7 @@ pub fn report(
             label: if key == COST_NONE_KEY {
                 none_label(group_by).to_owned()
             } else {
-                key.clone()
+                teams.remove(&key).unwrap_or_else(|| key.clone())
             },
             key,
             totals,
@@ -258,7 +273,8 @@ pub fn report(
         // dearest first; the map already ordered the keys, and the sort is stable
         items.sort_by(|a, b| b.totals.cost_usd.total_cmp(&a.totals.cost_usd));
     }
-    let more = group_by == CostGroupBy::Ticket && items.len() > COST_TICKETS_MAX;
+    let cut = matches!(group_by, CostGroupBy::Ticket | CostGroupBy::Team);
+    let more = cut && items.len() > COST_TICKETS_MAX;
     if more {
         items.truncate(COST_TICKETS_MAX);
     }
@@ -289,6 +305,7 @@ mod tests {
             created_at: Timestamp::from_millis(day_count * DAY_MS + 3_600_000),
             offset_minutes: 0,
             subject_key: Some(String::from("ARC-0001")),
+            team: None,
             account_id: None,
             model: Some(String::from("opus")),
             model_usage: Vec::new(),
@@ -329,10 +346,11 @@ mod tests {
             CostGroupBy::Account,
             CostGroupBy::Model,
             CostGroupBy::Ticket,
+            CostGroupBy::Team,
         ] {
             assert_eq!(CostGroupBy::parse(Some(group.as_str())), Ok(group));
         }
-        assert_eq!(CostGroupBy::parse(Some("team")), Err(CostsError::BadGroup));
+        assert_eq!(CostGroupBy::parse(Some("crew")), Err(CostsError::BadGroup));
     }
 
     #[test]
@@ -429,6 +447,35 @@ mod tests {
         assert_eq!(report.items[0].totals.cost_usd, 2.5);
         assert_eq!(report.items[1].totals.cost_usd, 1.0);
         assert_eq!(report.items[2].label, "No project");
+    }
+
+    #[test]
+    fn a_team_group_adds_its_member_runs_and_names_the_ticket() {
+        let today = day(2026, 12, 8);
+        let member = |team: &str, subject: &str, cost: f64| {
+            let mut each = run(today, Some(cost));
+            each.team = Some(team.to_owned());
+            each.subject_key = Some(subject.to_owned());
+            each
+        };
+        let report = report(
+            &[
+                member("team-a", "ARC-0001", 0.25),
+                member("team-a", "ARC-0001", 0.5),
+                member("team-b", "ARC-0002", 1.0),
+                run(today, Some(0.1)),
+            ],
+            today,
+            today,
+            CostGroupBy::Team,
+        );
+        assert_eq!(keys(&report), ["team-b", "team-a", "none"]);
+        assert_eq!(report.items[0].label, "ARC-0002");
+        assert_eq!(report.items[1].label, "ARC-0001");
+        assert_eq!(report.items[1].totals.runs, 2);
+        assert_eq!(report.items[1].totals.cost_usd, 0.75);
+        assert_eq!(report.items[2].label, "No team");
+        assert_eq!(report.total.runs, 4);
     }
 
     #[test]

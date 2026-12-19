@@ -145,6 +145,17 @@ impl Notice {
         }
     }
 
+    /// A team at 80 % or 100 % of its budget; it leads to the ticket.
+    #[must_use]
+    pub fn team_budget(kind: NoticeKind, ticket: &str, title: &str, text: &str) -> Self {
+        Self {
+            kind,
+            subject: NoticeSubject::Ticket(ticket.to_owned()),
+            title: title.to_owned(),
+            text: text.to_owned(),
+        }
+    }
+
     /// The ticket it is about, for the dispatcher's log.
     #[must_use]
     pub fn ticket_key(&self) -> Option<&str> {
@@ -207,7 +218,7 @@ impl Notice {
         if let NoticeSubject::Budget(id) = &self.subject {
             return format!("budget-{id}");
         }
-        if self.kind.is_budget() {
+        if self.kind.is_budget() && !matches!(self.subject, NoticeSubject::Ticket(_)) {
             return String::from("budget");
         }
         match self.target() {
@@ -372,6 +383,12 @@ mod tests {
                 "nullradix://open/costs",
                 "/costs",
                 "budget-b1",
+            ),
+            (
+                Notice::team_budget(NoticeKind::BudgetReached, "ARC-0001", "Title", "reached"),
+                "nullradix://ticket/ARC-0001",
+                "/open/ticket/ARC-0001",
+                "t-ARC-0001",
             ),
             (
                 notice(NoticeKind::Paused, NoticeSubject::None),

@@ -13,6 +13,7 @@ const NAME_HEADS: Readonly<Record<CostsBy, string>> = {
   account: 'Account',
   model: 'Model',
   ticket: 'Ticket',
+  team: 'Team',
 };
 
 const QUESTION_KEY = /^[A-Z][A-Z0-9]*-Q\d+$/;
