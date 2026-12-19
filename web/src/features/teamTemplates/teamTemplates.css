@@ -1,0 +1,86 @@
+/* The seats of a team template in its form */
+.team-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.team-group > legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.team-seat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+}
+
+.team-seat > legend {
+  padding: 0 var(--space-1);
+  font-weight: 600;
+}
+
+.team-seat-head {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: var(--space-3);
+}
+
+.team-seat-head > .team-seat-remove {
+  grid-column: 3;
+}
+
+.team-seat textarea {
+  font-family: var(--font-mono);
+}
+
+.team-limits {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.team-switch {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* A template that teams cannot use now, and the reason */
+.team-problem {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--blocked-fg);
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 600px) {
+  .team-limits {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .team-seat-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .team-seat-head > .team-seat-remove {
+    grid-column: 2;
+  }
+}

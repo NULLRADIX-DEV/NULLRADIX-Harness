@@ -33,6 +33,8 @@ import {
 } from '../templates/labels';
 import { TemplatesSection } from '../templates/TemplatesSection';
 import { STEP_UP_CODE_LABEL, STEP_UP_LABEL } from '../stepUp/labels';
+import { TEAM_FIELD, TEAM_KEYWORDS, TEAM_LABEL, TEAM_TEXT } from '../teamTemplates/labels';
+import { TeamsSection } from '../teamTemplates/TeamsSection';
 import { CatalogSection } from '../themes/CatalogSection';
 import { THEME_LABEL } from '../themes/labels';
 import { ThemesSection } from '../themes/ThemesSection';
@@ -289,6 +291,22 @@ export const SECTIONS: readonly [SettingsSectionDef, ...SettingsSectionDef[]] = 
       keywords: texts,
     })),
     Component: DispatcherSection,
+  },
+  {
+    id: 'teams',
+    group: 'agents',
+    title: TEAM_LABEL,
+    hint: 'Team templates and whether tickets get a team by default.',
+    icon: 'M12 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM5 15.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM19 15.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM12 8.5v3.5M12 12l-5.5 3.7M12 12l5.5 3.7',
+    keywords: [
+      ...Object.values(TEAM_TEXT),
+      ...Object.values(TEAM_FIELD),
+      ...TEAM_KEYWORDS,
+      'Inherit',
+      'Global',
+      'Shadows',
+    ],
+    Component: TeamsSection,
   },
   {
     id: 'security',
