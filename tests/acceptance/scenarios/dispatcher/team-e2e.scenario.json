@@ -155,13 +155,114 @@
       }
     },
     {
-      "name": "no estimates, and a Codex profile for the reviewer of correctness",
-      "file": {
-        "path": "{{WORK}}/team-config.json",
-        "lines": [
-          {
+      "name": "a code for the person",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/auth/step-up-codes",
+        "keep": ["none"]
+      },
+      "save": {
+        "code": "json.code"
+      }
+    },
+    {
+      "name": "the person confirms the session",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/auth/step-up",
+        "body": {
+          "code": "{{code}}"
+        },
+        "auth": "session"
+      }
+    },
+    {
+      "name": "no estimates, a required check, the review before merge and a Codex profile",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/dispatcher/config",
+        "body": {
+          "version": 1,
+          "config": {
             "estimator": {
-              "enabled": false
+              "agent": "claude",
+              "bufferPercent": 150,
+              "effort": null,
+              "enabled": false,
+              "model": "haiku",
+              "similarMin": 5,
+              "timeoutMinutes": 3,
+              "wip": 2
+            },
+            "accountLimitPercent": 90,
+            "accountReserveFiveHour": 10,
+            "accountReserveWeek": 2,
+            "accountResetGraceMinutes": 30,
+            "accountStrategy": "most-free",
+            "agentPrefix": "worker-",
+            "allowFable": false,
+            "autopilot": {
+              "enabled": false,
+              "exceptLabel": "interactive",
+              "maxMergeSessions": 3
+            },
+            "claude": {
+              "allowedTools": [
+                "Read",
+                "Edit",
+                "Write",
+                "Glob",
+                "Grep",
+                "Bash(nullradix ticket show:*)",
+                "Bash(nullradix ticket list:*)",
+                "Bash(nullradix ticket comment:*)",
+                "Bash(nullradix ticket set:*)",
+                "Bash(nullradix ticket done:*)",
+                "Bash(nullradix step check:*)",
+                "Bash(nullradix step add:*)",
+                "Bash(nullradix step edit:*)",
+                "Bash(nullradix note add:*)",
+                "Bash(nullradix note list:*)",
+                "Bash(nullradix note seen:*)",
+                "Bash(nullradix note show:*)",
+                "Bash(nullradix question add:*)",
+                "Bash(nullradix question show:*)",
+                "Bash(nullradix question list:*)",
+                "Bash(nullradix question comment:*)",
+                "Bash(npm test:*)",
+                "Bash(npm run:*)",
+                "Bash(git status:*)",
+                "Bash(git diff:*)",
+                "Bash(git log:*)",
+                "Bash(git branch:*)",
+                "Bash(git add:*)",
+                "Bash(git commit:*)"
+              ],
+              "command": "claude",
+              "effort": null,
+              "extraArgs": [],
+              "gitBashPath": null,
+              "maxTurns": 80,
+              "model": "sonnet",
+              "permissionMode": "acceptEdits",
+              "timeoutMinutes": 60,
+              "useSubscription": true
+            },
+            "defaultProfile": "medium",
+            "enabled": false,
+            "escalate": true,
+            "joinWorktrees": "none",
+            "ladder": ["small", "medium", "large"],
+            "maxAttempts": 2,
+            "mergeStrategy": "merge",
+            "optInLabel": "auto",
+            "optOutLabel": "manual",
+            "pauseMinutesOnLimit": 60,
+            "planning": {
+              "acceptance": true,
+              "auto": false,
+              "profile": null,
+              "wip": 1
             },
             "profiles": [
               {
@@ -200,15 +301,79 @@
                 "timeoutMinutes": 90,
                 "accounts": []
               }
+            ],
+            "promptExtra": "",
+            "prompts": {
+              "merge": null,
+              "plan": null,
+              "research": null,
+              "work": null
+            },
+            "research": {
+              "auto": false,
+              "maxPerDay": 10,
+              "profile": null,
+              "wip": 1
+            },
+            "reviewBeforeMerge": true,
+            "rules": [
+              {
+                "accounts": [],
+                "profile": "small",
+                "when": {
+                  "filesMin": null,
+                  "labels": ["docs", "typo", "small"],
+                  "planMinChars": null,
+                  "priorities": null
+                }
+              },
+              {
+                "accounts": [],
+                "profile": "large",
+                "when": {
+                  "filesMin": null,
+                  "labels": ["architecture", "refactoring"],
+                  "planMinChars": null,
+                  "priorities": null
+                }
+              },
+              {
+                "accounts": [],
+                "profile": "large",
+                "when": {
+                  "filesMin": null,
+                  "labels": null,
+                  "planMinChars": null,
+                  "priorities": ["urgent"]
+                }
+              },
+              {
+                "accounts": [],
+                "profile": "large",
+                "when": {
+                  "filesMin": 6,
+                  "labels": null,
+                  "planMinChars": null,
+                  "priorities": null
+                }
+              }
+            ],
+            "staleMinutes": 150,
+            "window": null,
+            "wip": 1,
+            "worktreeSetup": [],
+            "worktreeSetupTimeoutMinutes": 15,
+            "checks": [
+              {
+                "cwd": ".",
+                "run": "echo build ok",
+                "required": true,
+                "timeoutMinutes": 5
+              }
             ]
           }
-        ]
-      }
-    },
-    {
-      "name": "save the config",
-      "cli": {
-        "args": ["dispatcher", "config", "set", "--file", "{{WORK}}/team-config.json"]
+        },
+        "auth": "session"
       }
     },
     {
@@ -379,7 +544,47 @@
       }
     },
     {
-      "name": "a pass runs the checks and moves the team to its review",
+      "name": "a pass starts the checks",
+      "cli": {
+        "args": ["dispatcher", "run"]
+      }
+    },
+    {
+      "name": "the build of the last part anchors the checks",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/tickets/ARC-1/team",
+        "keep": ["state", "round"]
+      },
+      "save": {
+        "anchor1": "json.members.2.runId"
+      }
+    },
+    {
+      "name": "the checks of round one ended",
+      "wait": {
+        "path": "/api/v1/runs/{{anchor1}}",
+        "field": "checks.results.0.status",
+        "equals": "passed"
+      }
+    },
+    {
+      "name": "the checks of round one",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/runs/{{anchor1}}",
+        "keep": [
+          "checks.requiredFailed",
+          "checks.results.0.run",
+          "checks.results.0.required",
+          "checks.results.0.status",
+          "checks.results.0.code",
+          "checks.results.0.output"
+        ]
+      }
+    },
+    {
+      "name": "a pass moves the team to its review",
       "cli": {
         "args": ["dispatcher", "run"]
       }
@@ -477,7 +682,47 @@
       }
     },
     {
-      "name": "a pass runs the checks again",
+      "name": "a pass starts the checks again",
+      "cli": {
+        "args": ["dispatcher", "run"]
+      }
+    },
+    {
+      "name": "the fix builder anchors the checks",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/tickets/ARC-1/team",
+        "keep": ["state", "round"]
+      },
+      "save": {
+        "anchor2": "json.members.5.runId"
+      }
+    },
+    {
+      "name": "the checks of round two ended",
+      "wait": {
+        "path": "/api/v1/runs/{{anchor2}}",
+        "field": "checks.results.0.status",
+        "equals": "passed"
+      }
+    },
+    {
+      "name": "the checks of round two",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/runs/{{anchor2}}",
+        "keep": [
+          "checks.requiredFailed",
+          "checks.results.0.run",
+          "checks.results.0.required",
+          "checks.results.0.status",
+          "checks.results.0.code",
+          "checks.results.0.output"
+        ]
+      }
+    },
+    {
+      "name": "a pass moves the team to its review again",
       "cli": {
         "args": ["dispatcher", "run"]
       }
@@ -651,6 +896,13 @@
       }
     },
     {
+      "name": "what the Codex reviewer did",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/runs/{{codexReviewer}}/output"
+      }
+    },
+    {
       "name": "the Claude reviewer run",
       "http": {
         "method": "GET",
@@ -661,7 +913,8 @@
       "name": "the fix builder run",
       "http": {
         "method": "GET",
-        "path": "/api/v1/runs/{{fixBuilder}}"
+        "path": "/api/v1/runs/{{fixBuilder}}",
+        "keep": ["label", "status", "dispatch", "result"]
       }
     },
     {

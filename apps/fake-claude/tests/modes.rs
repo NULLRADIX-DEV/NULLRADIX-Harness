@@ -394,9 +394,10 @@ fn a_codex_team_call_answers_as_an_mcp_call_of_its_role() {
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success());
     let events = json_lines(&output);
-    let call = &events[2]["item"];
+    assert_eq!(events[2]["item"]["status"], "in_progress");
+    let call = &events[3]["item"];
     assert_eq!(call["type"], "mcp_tool_call");
     assert_eq!(call["tool"], "team_review");
     assert_eq!(call["arguments"]["verdict"], "changes");
-    assert_eq!(events[3]["item"]["text"], "done");
+    assert_eq!(events[4]["item"]["text"], "done");
 }

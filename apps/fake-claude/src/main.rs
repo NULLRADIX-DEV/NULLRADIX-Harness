@@ -442,7 +442,7 @@ fn team_effect(tool: &str, input: &Value, part: &str) -> Result<(), String> {
     }
 }
 
-/// Codex in mode `team`: calls the tool of its role as an MCP call and ends with `done`.
+/// Codex in mode `team`: calls the tool of its role on the `nullradix` MCP server it was given.
 fn codex_team(prompt: &str, started: &[Value]) -> ExitCode {
     let Ok(role) = env::var("NULLRADIX_TEAM_ROLE") else {
         let _ = io::stderr().write_all(b"NULLRADIX_TEAM_ROLE is not set");
@@ -453,18 +453,38 @@ fn codex_team(prompt: &str, started: &[Value]) -> ExitCode {
         let _ = io::stderr().write_all(b"NULLRADIX_TEAM_ROLE names no role");
         return ExitCode::from(2);
     };
-    if let Err(problem) = team_effect(tool, &input, &part) {
-        let _ = io::stderr().write_all(problem.as_bytes());
-        return ExitCode::from(3);
-    }
-    let mut events = started.to_vec();
-    events.push(json!({
-        "type": "item.completed",
-        "item": {
-            "id": "item_0", "type": "mcp_tool_call", "server": "nullradix", "tool": tool,
-            "arguments": input, "status": "completed"
+    let answer = if env::var_os("NULLRADIX_RUN").is_some() {
+        let built = if tool == "team_report" {
+            build_part(&part)
+        } else {
+            Ok(())
+        };
+        built.and_then(|()| mcp_call(tool, &input))
+    } else {
+        Ok(String::from("ok"))
+    };
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(problem) => {
+            let _ = io::stderr().write_all(problem.as_bytes());
+            return ExitCode::from(3);
         }
-    }));
+    };
+    let call = json!({
+        "id": "item_0", "type": "mcp_tool_call", "server": "nullradix", "tool": tool,
+        "arguments": input
+    });
+    let mut events = started.to_vec();
+    let mut begun = call.clone();
+    begun["status"] = json!("in_progress");
+    events.push(json!({ "type": "item.started", "item": begun }));
+    let mut ended = call;
+    ended["status"] = json!("completed");
+    ended["result"] = json!({
+        "content": [{ "type": "text", "text": answer }], "structured_content": null
+    });
+    ended["error"] = Value::Null;
+    events.push(json!({ "type": "item.completed", "item": ended }));
     events.push(json!({
         "type": "item.completed",
         "item": { "id": "item_1", "type": "agent_message", "text": "done" }
@@ -479,6 +499,99 @@ fn codex_team(prompt: &str, started: &[Value]) -> ExitCode {
     }));
     write(lines(&events).as_bytes());
     ExitCode::SUCCESS
+}
+
+/// The quoted values of `-c mcp_servers.nullradix.*` as Codex starts the server from them.
+struct McpServer {
+    command: String,
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+}
+
+/// The text between the single quotes of every `'...'` in `text`.
+fn quoted(text: &str) -> Vec<String> {
+    text.split('\'')
+        .enumerate()
+        .filter(|(at, _)| at % 2 == 1)
+        .map(|(_, part)| part.to_owned())
+        .collect()
+}
+
+/// The server of the Codex arguments; none when the call was not given one.
+fn mcp_server() -> Option<McpServer> {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let value = |key: &str| {
+        let prefix = format!("mcp_servers.nullradix.{key}=");
+        args.iter()
+            .find_map(|arg| arg.strip_prefix(&prefix).map(str::to_owned))
+    };
+    let command = quoted(&value("command")?).into_iter().next()?;
+    let words = quoted(&value("args")?);
+    let pairs = quoted(&value("env").unwrap_or_default());
+    // the env is `{KEY='value', ...}`: names sit between the quotes
+    let names: Vec<String> = value("env")
+        .unwrap_or_default()
+        .split('\'')
+        .step_by(2)
+        .filter_map(|part| {
+            let name = part.trim_matches(|c: char| c == '{' || c == ',' || c == ' ');
+            name.strip_suffix('=').map(str::to_owned)
+        })
+        .collect();
+    Some(McpServer {
+        command,
+        args: words,
+        env: names.into_iter().zip(pairs).collect(),
+    })
+}
+
+/// Starts the bridge as Codex does and calls one tool over stdio; the answer is its text.
+fn mcp_call(tool: &str, input: &Value) -> Result<String, String> {
+    let server = mcp_server().ok_or_else(|| String::from("no mcp_servers.nullradix in -c"))?;
+    let mut child = Command::new(&server.command)
+        .args(&server.args)
+        .envs(server.env.iter().map(|(name, value)| (name, value)))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("cannot run {}: {error}", server.command))?;
+    let mut stdin = child.stdin.take().ok_or("no stdin")?;
+    let stdout = child.stdout.take().ok_or("no stdout")?;
+    let messages = [
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": { "name": "codex", "version": "0.162.1" } } }),
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": { "name": tool, "arguments": input } }),
+    ];
+    for message in &messages {
+        writeln!(stdin, "{message}").map_err(|error| error.to_string())?;
+    }
+    stdin.flush().map_err(|error| error.to_string())?;
+    let mut answer = Err(String::from("the bridge gave no answer"));
+    for line in io::BufRead::lines(io::BufReader::new(stdout)) {
+        let line = line.map_err(|error| error.to_string())?;
+        let Ok(reply) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if reply["id"] != 2 {
+            continue;
+        }
+        let text = reply["result"]["content"][0]["text"]
+            .as_str()
+            .or_else(|| reply["error"]["message"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let failed = reply.get("error").is_some() || reply["result"]["isError"] == true;
+        answer = if failed { Err(text) } else { Ok(text) };
+        break;
+    }
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+    answer
 }
 
 /// The nullradix program the fake calls, as a model would from its shell.
@@ -623,29 +736,33 @@ fn team_answer(role: &str, part: &str, prompt: &str) -> Option<(&'static str, Va
 fn review_input(prompt: &str) -> Value {
     let verdict = env::var("FAKE_CLAUDE_TEAM_VERDICT").unwrap_or_default();
     // `changes-first`: only the reviewer of correctness asks, in round 1, so no two seats race
-    let first =
-        verdict == "changes-first" && prompt.contains("Correctness.") && team_round() == Some(1);
+    let first = verdict == "changes-first"
+        && prompt.contains("Correctness.")
+        && prompt_round(prompt) == Some(1);
     if verdict == "changes" || first {
         return json!({ "verdict": "changes", "findings": [
-            { "severity": "must", "path": "team-part-1.txt", "line": 1,
+            { "severity": "must", "path": finding_path(), "line": 1,
               "text": "The part needs another look." },
         ] });
     }
     json!({ "verdict": "pass", "findings": [] })
 }
 
-/// The round of the team of the ticket, read with `nullradix team show` as a model would.
-fn team_round() -> Option<u32> {
-    let program = nullradix_program().ok()?;
-    let output = Command::new(program)
-        .args(["team", "show"])
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&output.stdout).into_owned();
-    let line = text.lines().next()?;
-    let after = line.split(", round ").nth(1)?;
-    after.split('/').next()?.trim().parse().ok()
+/// A file of the first part with two parts, else a file no part owns.
+fn finding_path() -> &'static str {
+    if env::var("FAKE_CLAUDE_TEAM_PARTS").is_ok_and(|parts| parts == "2") {
+        "src/a/lib.txt"
+    } else {
+        "team-part-1.txt"
+    }
+}
+
+/// The round named in the prompt of a reviewer: "round 2 of 3".
+fn prompt_round(prompt: &str) -> Option<u32> {
+    prompt.split("round ").skip(1).find_map(|rest| {
+        let (number, after) = rest.split_once(' ')?;
+        after.starts_with("of ").then(|| number.parse().ok())?
+    })
 }
 
 /// The split the orchestrator gives: the whole tree, or two parts that do not overlap.
