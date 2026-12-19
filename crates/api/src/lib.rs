@@ -718,6 +718,7 @@ fn team_routes() -> OpenApiRouter<ApiState> {
         .routes(routes!(teams::stop_team))
         .routes(routes!(teams::resume_team))
         .routes(routes!(teams::list_team_messages, teams::post_team_message))
+        .routes(routes!(teams::list_run_team_messages))
 }
 
 fn known_value_routes() -> OpenApiRouter<ApiState> {

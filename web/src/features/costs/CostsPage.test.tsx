@@ -107,6 +107,19 @@ describe('CostsPage', () => {
     expect(router.state.location.state).toEqual({ visitBoard: BOARD_ID });
   });
 
+  it('has a tab by team that names teams in the hint', async () => {
+    const api = serve();
+    renderApp('/costs');
+    const user = userEvent.setup({ delay: null });
+    await user.click(await screen.findByRole('tab', { name: 'By team' }));
+    expect(await screen.findByText('ARC-0001')).toBeInTheDocument();
+    expect(queries(api).some((query) => query.get('groupBy') === 'team')).toBe(true);
+    expect(screen.getByRole('columnheader', { name: 'Team' })).toBeInTheDocument();
+    expect(screen.getByText('t1')).toHaveClass('mono');
+    expect(screen.getByText(/Showing the 200 most expensive teams/)).toBeInTheDocument();
+    expect(screen.queryByText(/most expensive tickets/)).not.toBeInTheDocument();
+  });
+
   it('has no hint while every ticket is shown', async () => {
     serve((query) => json(200, { ...answer(query.get('groupBy') ?? 'day'), more: false }));
     renderApp('/costs?by=ticket');

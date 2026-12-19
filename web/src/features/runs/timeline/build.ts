@@ -1,4 +1,5 @@
 import { fileDiffs } from './diff';
+import { seatName, type ROLE_NAMES } from '../../teams/labels';
 import { MAIN_AGENT, type Agent, type StepUsage, type Timeline, type TimelineItem } from './model';
 
 // A line of the log as the daemon gives it, its event as a value where it is a whole object.
@@ -501,4 +502,73 @@ export class TimelineBuilder {
 // The timeline of a whole log at once.
 export function buildTimeline(entries: readonly LogEntry[], over: boolean): Timeline {
   return new TimelineBuilder().update(entries, entries.length, over);
+}
+
+// A message of the team channel as the daemon gives it.
+export interface TeamMessageInput {
+  id: string;
+  seq: number;
+  authorKind: string;
+  runId?: string | null | undefined;
+  role?: keyof typeof ROLE_NAMES | null | undefined;
+  toRole?: keyof typeof ROLE_NAMES | null | undefined;
+  toSlot?: number | null | undefined;
+  kind: string;
+  body: string;
+  createdAt: number;
+}
+
+function author(message: TeamMessageInput): string {
+  if (message.authorKind === 'person') return 'Person';
+  if (message.authorKind === 'system') return 'Team';
+  return message.role ? seatName(message.role) : 'Member';
+}
+
+function addressee(message: TeamMessageInput): string {
+  return message.toRole ? seatName(message.toRole, message.toSlot) : 'everyone';
+}
+
+type TeamItem = Extract<TimelineItem, { kind: 'team' }>;
+
+function teamItem(message: TeamMessageInput, runId: string): TeamItem {
+  return {
+    key: `team-${message.id}`,
+    seq: message.seq,
+    agent: MAIN_AGENT,
+    at: message.createdAt,
+    usage: null,
+    kind: 'team',
+    from: author(message),
+    to: addressee(message),
+    text: message.body,
+    own: message.runId === runId,
+    note: message.kind,
+  };
+}
+
+// The messages of the channel as timeline items, oldest first.
+export function teamNotes(messages: readonly TeamMessageInput[], runId: string): TeamItem[] {
+  return messages
+    .map((message) => teamItem(message, runId))
+    .sort((left, right) => (left.at ?? 0) - (right.at ?? 0) || left.seq - right.seq);
+}
+
+// The timeline with the notes placed by time; the same one with none.
+export function withTeam(timeline: Timeline, notes: readonly TeamItem[]): Timeline {
+  if (notes.length === 0) return timeline;
+  const items: TimelineItem[] = [];
+  let next = 0;
+  // a step without a time takes the one before it
+  let known = Number.NEGATIVE_INFINITY;
+  for (const item of timeline.items) {
+    known = item.at ?? known;
+    while (next < notes.length && (notes[next]?.at ?? 0) < known) {
+      const note = notes[next];
+      if (note) items.push(note);
+      next += 1;
+    }
+    items.push(item);
+  }
+  items.push(...notes.slice(next));
+  return { agents: timeline.agents, items };
 }

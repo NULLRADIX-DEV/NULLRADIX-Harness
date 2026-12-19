@@ -1,5 +1,6 @@
 import { memo, useId, useState, type ReactNode } from 'react';
 import { formatCost, formatDuration, formatTokens } from '../format';
+import { MarkdownView } from '../../markdown/lazy';
 import { DiffView } from './DiffView';
 import { toolLabel } from './build';
 import type { StepUsage, TimelineItem } from './model';
@@ -74,6 +75,35 @@ function Prose({
         {item.text}
       </div>
       <Tokens usage={item.usage} />
+      {long && (
+        <button
+          type="button"
+          className="btn small"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={() => {
+            onToggle(item.key);
+          }}
+        >
+          {open ? 'Show less' : 'Show all'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// A message of the team channel, compact and apart from the steps of the agent.
+function TeamNote({ item, open, onToggle }: RowProps<'team'>) {
+  const bodyId = useId();
+  const long = isLong(item.text);
+  return (
+    <div className={item.own ? 'rt-note own' : 'rt-note'}>
+      <span className="rt-label muted">
+        {item.own ? `${item.from} to ${item.to}, this run` : `${item.from} to ${item.to}`}
+      </span>
+      <div id={bodyId} className={long && !open ? 'rt-note-body clamped' : 'rt-note-body'}>
+        <MarkdownView source={item.text} />
+      </div>
       {long && (
         <button
           type="button"
@@ -239,12 +269,7 @@ export const TimelineRow = memo(function TimelineRow({
     case 'done':
       return <Done item={item} />;
     case 'team':
-      return (
-        <div className="rt-prose">
-          <span className="rt-label muted">{item.from}</span>
-          <div className="rt-text">{item.text}</div>
-        </div>
-      );
+      return <TeamNote item={item} open={open} onToggle={onToggle} />;
     case 'raw':
       return <pre className={item.stderr ? 'rt-raw error' : 'rt-raw'}>{item.text}</pre>;
   }

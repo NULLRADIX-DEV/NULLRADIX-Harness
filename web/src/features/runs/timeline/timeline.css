@@ -147,8 +147,7 @@
   padding: var(--space-1) 0 var(--space-2) var(--space-4);
 }
 
-.rt-body h5,
-.rt-team h5 {
+.rt-body h5 {
   margin: var(--space-2) 0 var(--space-1);
   font-size: var(--text-sm);
 }
@@ -216,7 +215,26 @@
   gap: var(--space-2);
 }
 
-.rt-team ul {
-  margin: 0;
-  padding-left: var(--space-4);
+.rt-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  align-items: flex-start;
+  padding: var(--space-1) var(--space-2);
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.rt-note.own {
+  border-left-style: dashed;
+}
+
+.rt-note-body {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.rt-note-body.clamped {
+  max-height: 8em;
+  overflow: hidden;
 }

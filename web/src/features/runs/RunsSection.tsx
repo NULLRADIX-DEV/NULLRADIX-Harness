@@ -135,7 +135,12 @@ function RunOutput({ run, onClose }: { run: Run; onClose: () => void }) {
       {view === 'output' ? (
         <OutputLines run={run} onFinished={onFinished} />
       ) : (
-        <RunTimeline runId={run.id} active={active} onFinished={onFinished} />
+        <RunTimeline
+          runId={run.id}
+          active={active}
+          inTeam={run.team != null}
+          onFinished={onFinished}
+        />
       )}
       {run.error && <p className="form-error">{run.error}</p>}
     </div>

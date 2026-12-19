@@ -72,6 +72,13 @@ export function answer(groupBy: string): CostReport {
         more: true,
         items: [group('ARC-0001', 'Show the board', { runs: 2, costUsd: 0.9 })],
       });
+    case 'team':
+      return report({
+        groupBy: 'team',
+        total: TOTAL,
+        more: true,
+        items: [group('t1', 'ARC-0001', { runs: 3, costUsd: 0.9 })],
+      });
     default:
       return report({ total: TOTAL, items: DAYS });
   }
