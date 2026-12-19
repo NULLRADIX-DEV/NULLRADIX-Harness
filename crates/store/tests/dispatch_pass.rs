@@ -825,6 +825,20 @@ impl nullradix_app::teams::TeamRepository for RacingTeams {
         nullradix_app::teams::TeamRepository::active_team(self.inner.as_ref(), ticket).await
     }
 
+    async fn latest_team(
+        &self,
+        ticket: nullradix_domain::Id<nullradix_domain::Ticket>,
+    ) -> Result<Option<nullradix_app::teams::records::TeamRecord>, AppError> {
+        nullradix_app::teams::TeamRepository::latest_team(self.inner.as_ref(), ticket).await
+    }
+
+    async fn spend(
+        &self,
+        team: nullradix_domain::Id<nullradix_domain::Team>,
+    ) -> Result<nullradix_domain::Spend, AppError> {
+        nullradix_app::teams::TeamRepository::spend(self.inner.as_ref(), team).await
+    }
+
     async fn active_teams(
         &self,
     ) -> Result<Vec<nullradix_app::teams::records::TeamRecord>, AppError> {
@@ -1569,7 +1583,11 @@ impl nullradix_app::teams::TeamTemplateSource for Templates {
     }
 }
 
+type Rebuild = Arc<dyn Fn() -> Dispatcher + Send + Sync>;
+
 struct Fixture {
+    /// Builds the dispatcher again on the same store, as a restart does.
+    rebuild: Rebuild,
     racing: Arc<RacingTeams>,
     templates: Arc<Templates>,
     catalog: Arc<nullradix_app::teams::TeamCatalog>,
@@ -1850,56 +1868,90 @@ async fn fixture_from(automatic: bool, stored: bool) -> Fixture {
         inner: store.clone(),
         lose_next_give: std::sync::atomic::AtomicBool::new(false),
     });
-    let dispatcher = assemble(DispatcherDeps {
-        config: config.clone(),
-        states: store.clone(),
-        log: store.clone(),
-        accounts: accounts.clone(),
-        limits: limits.clone(),
-        pauses: pauses.clone(),
-        samples: store.clone(),
-        setup: setup.clone(),
-        checks: checks.clone(),
-        detached: detached.clone(),
-        tracking: store.clone(),
-        questions: questions.clone(),
-        actors: store.clone(),
-        boards: store.clone(),
-        runners: runners.clone(),
-        runs: runs.clone(),
-        dispatch,
-        prompts: prompts.clone(),
-        tickets: tickets.clone(),
-        comments: comments.clone(),
-        worktrees: worktrees.clone(),
-        worktree_repository: store.clone(),
-        merge_jobs: store.clone(),
-        titles: titles.clone(),
-        merge_git: git.clone(),
-        reviews: reviews.clone(),
-        budgets: budgets.clone(),
-        clock: clock.clone(),
-        ids,
-        signal: signal.clone(),
-        local_time: clock.clone(),
-        notifier: notices.clone(),
-        interval: None,
-        projects: store.clone(),
-        estimates: estimates.clone(),
-        drafts_dir: std::env::temp_dir(),
-        cli_probe: cli.clone(),
-        teams: racing.clone(),
-        team_channel: Arc::new(nullradix_app::teams::TeamChannel::new(
-            store.clone(),
-            store.clone(),
-            clock.clone(),
-            Arc::new(UuidV7Generator),
-            signal.clone(),
-        )),
-        team_templates: source,
-        team_policy: nullradix_app::teams::TeamStartPolicy { automatic },
-    });
+    let rebuild: Rebuild = {
+        let accounts = accounts.clone();
+        let budgets = budgets.clone();
+        let checks = checks.clone();
+        let cli = cli.clone();
+        let clock = clock.clone();
+        let comments = comments.clone();
+        let config = config.clone();
+        let detached = detached.clone();
+        let dispatch = dispatch.clone();
+        let estimates = estimates.clone();
+        let git = git.clone();
+        let ids = ids.clone();
+        let limits = limits.clone();
+        let notices = notices.clone();
+        let pauses = pauses.clone();
+        let prompts = prompts.clone();
+        let questions = questions.clone();
+        let racing = racing.clone();
+        let reviews = reviews.clone();
+        let runners = runners.clone();
+        let runs = runs.clone();
+        let setup = setup.clone();
+        let signal = signal.clone();
+        let source = source.clone();
+        let store = store.clone();
+        let tickets = tickets.clone();
+        let titles = titles.clone();
+        let worktrees = worktrees.clone();
+        Arc::new(move || {
+            assemble(DispatcherDeps {
+                config: config.clone(),
+                states: store.clone(),
+                log: store.clone(),
+                accounts: accounts.clone(),
+                limits: limits.clone(),
+                pauses: pauses.clone(),
+                samples: store.clone(),
+                setup: setup.clone(),
+                checks: checks.clone(),
+                detached: detached.clone(),
+                tracking: store.clone(),
+                questions: questions.clone(),
+                actors: store.clone(),
+                boards: store.clone(),
+                runners: runners.clone(),
+                runs: runs.clone(),
+                dispatch: dispatch.clone(),
+                prompts: prompts.clone(),
+                tickets: tickets.clone(),
+                comments: comments.clone(),
+                worktrees: worktrees.clone(),
+                worktree_repository: store.clone(),
+                merge_jobs: store.clone(),
+                titles: titles.clone(),
+                merge_git: git.clone(),
+                reviews: reviews.clone(),
+                budgets: budgets.clone(),
+                clock: clock.clone(),
+                ids: ids.clone(),
+                signal: signal.clone(),
+                local_time: clock.clone(),
+                notifier: notices.clone(),
+                interval: None,
+                projects: store.clone(),
+                estimates: estimates.clone(),
+                drafts_dir: std::env::temp_dir(),
+                cli_probe: cli.clone(),
+                teams: racing.clone(),
+                team_channel: Arc::new(nullradix_app::teams::TeamChannel::new(
+                    store.clone(),
+                    store.clone(),
+                    clock.clone(),
+                    Arc::new(UuidV7Generator),
+                    signal.clone(),
+                )),
+                team_templates: source.clone(),
+                team_policy: nullradix_app::teams::TeamStartPolicy { automatic },
+            })
+        })
+    };
+    let dispatcher = rebuild();
     Fixture {
+        rebuild,
         racing,
         run_reads,
         templates,
@@ -1946,6 +1998,11 @@ const FORCE: WriteOptions = WriteOptions {
 };
 
 impl Fixture {
+    /// A restart: new pass objects on the same store, runs and clock.
+    fn restart(&mut self) {
+        self.dispatcher = (self.rebuild)();
+    }
+
     /// A planned ticket with plan, handbook and acceptance.
     async fn ready(&self, title: &str, labels: &[&str]) -> String {
         self.ready_in(title, labels, None).await
@@ -18472,4 +18529,377 @@ async fn a_second_round_that_passes_ends_with_the_ticket_done() {
     let rounds = f.store.rounds(done.id).await.unwrap();
     assert_eq!(rounds[1].verdict, Some(RoundVerdict::Pass));
     assert_eq!(f.record(&key).await.status, TicketStatus::Done);
+}
+
+fn two_parts() -> Vec<nullradix_app::teams::PartInput> {
+    vec![
+        part_input("one", &["src/a/"]),
+        part_input("two", &["src/b/"]),
+    ]
+}
+
+impl Fixture {
+    /// The team gets a budget of `cents`; the write is version guarded like any other.
+    async fn set_team_budget(
+        &self,
+        team: &nullradix_app::teams::TeamRecord,
+        cents: i64,
+    ) -> nullradix_app::teams::TeamRecord {
+        let now = Timestamp::from_millis(self.clock.now().as_millis());
+        let current = self.team_after(team).await;
+        let next = nullradix_app::teams::TeamRecord {
+            budget_cents: Some(cents),
+            ..current
+        };
+        nullradix_app::teams::TeamRepository::update_team(self.store.as_ref(), &next, now)
+            .await
+            .unwrap()
+            .unwrap()
+            .value
+    }
+
+    /// One builder reports done and ends with a cost; its branch exists for the git double.
+    async fn builder_done_costing(&self, run: Id<Run>, cost_usd: f64) {
+        let row = self.run_of(run).await;
+        self.team_channel()
+            .report_builder(run, None, Some("done"), Some("built"), None)
+            .await
+            .unwrap();
+        let end = RunEnd {
+            exit_code: Some(0),
+            error: None,
+        };
+        let result = RunResult {
+            usage: Some(nullradix_domain::RunUsage {
+                cost_usd: Some(cost_usd),
+                ..nullradix_domain::RunUsage::default()
+            }),
+            ..RunResult::default()
+        };
+        let now = Timestamp::from_millis(self.clock.now().as_millis());
+        let next = row
+            .finished_with(RunOutcome::Succeeded, end, Some(result), now)
+            .unwrap();
+        nullradix_app::runs::RunRepository::update(self.store.as_ref(), &next, row.version())
+            .await
+            .unwrap();
+    }
+
+    /// The runner lost the process of the run while the daemon was down.
+    async fn lose_run(&self, run: Id<Run>) {
+        let row = self.run_of(run).await;
+        let now = Timestamp::from_millis(self.clock.now().as_millis());
+        let lost = row.lost(now).unwrap();
+        nullradix_app::runs::RunRepository::update(self.store.as_ref(), &lost, row.version())
+            .await
+            .unwrap();
+    }
+
+    /// Every branch of the parts exists for the git double.
+    async fn keep_branches(&self, team: &nullradix_app::teams::TeamRecord) {
+        for part in self.parts_of(team).await {
+            if let Some(branch) = &part.branch {
+                self.kept_branch(branch, false);
+            }
+        }
+    }
+
+    /// A team with two builders that run; the first ends with `cost_usd`, the second runs on.
+    async fn team_one_builder_costing(
+        &self,
+        cents: i64,
+        cost_usd: f64,
+    ) -> (String, nullradix_app::teams::TeamRecord, Id<Run>) {
+        let (key, team) = self.team_with_parts(&two_parts()).await;
+        let team = self.set_team_budget(&team, cents).await;
+        let open = self.open_builders(&team).await;
+        assert_eq!(open.len(), 2, "both parts build at once");
+        self.keep_branches(&team).await;
+        self.builder_done_costing(open[0], cost_usd).await;
+        (key, team, open[1])
+    }
+
+    fn budget_notices(&self, kind: nullradix_app::notifier::NoticeKind) -> Vec<String> {
+        self.notices
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|notice| notice.kind == kind)
+            .map(|notice| notice.text.clone())
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn a_team_at_its_budget_starts_no_member_lets_the_running_ones_finish_and_is_held() {
+    use nullradix_app::notifier::NoticeKind;
+    use nullradix_domain::{TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, team, second) = f.team_one_builder_costing(100, 1.20).await;
+    let members = f.members_of(&team).await.len();
+    f.passes(3).await;
+    // the second builder still runs: the team waits for it and starts nobody
+    let waiting = f.team_after(&team).await;
+    assert_eq!(waiting.state, TeamState::Building);
+    assert_eq!(f.members_of(&team).await.len(), members);
+    assert!(f.run_of(second).await.status().is_active());
+    f.builder_done_costing(second, 0.0).await;
+    f.passes(6).await;
+    let held = f.team_after(&team).await;
+    assert_eq!(held.state, TeamState::Held);
+    let reason = held.hold_reason.clone().unwrap_or_default();
+    assert!(
+        reason.starts_with("Team: budget reached (120 %)"),
+        "{reason}"
+    );
+    assert!(held.budget_warned_at.is_some());
+    // no reviewer, no further builder; the ticket is blocked with the reason
+    assert!(f.reviewers_of(&held).await.is_empty());
+    assert_eq!(f.members_of(&held).await.len(), members);
+    let ticket = f.record(&key).await;
+    assert_eq!(ticket.status, TicketStatus::Blocked);
+    assert!(
+        ticket
+            .blocked_reason
+            .clone()
+            .unwrap_or_default()
+            .contains("budget reached"),
+        "{ticket:?}"
+    );
+    assert_eq!(f.budget_notices(NoticeKind::BudgetReached).len(), 1);
+    // later passes change nothing and tell nothing
+    f.passes(3).await;
+    assert_eq!(f.budget_notices(NoticeKind::BudgetReached).len(), 1);
+    assert_eq!(f.team_after(&team).await.version, held.version);
+}
+
+#[tokio::test]
+async fn a_team_budget_warns_once_at_80_percent_also_after_a_restart() {
+    use nullradix_app::notifier::NoticeKind;
+    use nullradix_domain::TeamState;
+    let mut f = fixture().await;
+    let (key, team, _) = f.team_one_builder_costing(100, 0.85).await;
+    f.passes(2).await;
+    let warned = f.team_after(&team).await;
+    assert!(warned.budget_warned_at.is_some());
+    assert_eq!(warned.state, TeamState::Building);
+    assert_eq!(
+        f.budget_notices(NoticeKind::BudgetWarning),
+        ["Team: 85 % of the budget is spent"]
+    );
+    let said = |text: String| text.matches("85 % of the budget").count();
+    assert_eq!(said(f.channel_text(&key).await), 1);
+    // a restart finds the mark in the store and says nothing again
+    f.restart();
+    f.passes(3).await;
+    assert_eq!(f.budget_notices(NoticeKind::BudgetWarning).len(), 1);
+    assert_eq!(said(f.channel_text(&key).await), 1);
+}
+
+#[tokio::test]
+async fn a_resume_with_a_higher_budget_lifts_the_hold_and_the_team_goes_on() {
+    use nullradix_app::teams::ResumeRequest;
+    use nullradix_domain::{TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, team, second) = f.team_one_builder_costing(100, 1.20).await;
+    f.builder_done_costing(second, 0.0).await;
+    f.passes(6).await;
+    let held = f.team_after(&team).await;
+    assert_eq!(held.state, TeamState::Held);
+    // the same budget would hold again at once: refused, nothing changes
+    let error = f
+        .dispatcher
+        .service
+        .teams()
+        .resume_by_person(&key, held.version, &ResumeRequest::default())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "team-budget-reached");
+    assert_eq!(f.team_after(&team).await.version, held.version);
+    let more = ResumeRequest {
+        budget_cents: Some(500),
+        ..ResumeRequest::default()
+    };
+    f.dispatcher
+        .service
+        .teams()
+        .resume_by_person(&key, held.version, &more)
+        .await
+        .unwrap();
+    assert_eq!(f.record(&key).await.status, TicketStatus::InProgress);
+    f.passes(6).await;
+    let going = f.team_after(&team).await;
+    assert_ne!(going.state, TeamState::Held);
+    assert_eq!(going.budget_cents, Some(500));
+    // it continued where it stopped: the reviewers run now
+    assert!(!f.reviewers_of(&going).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_global_budget_hold_stops_the_member_starts_and_lifting_it_goes_on_alone() {
+    use nullradix_domain::TeamState;
+    let f = fixture().await;
+    let budget = f.budget("all", (None, None), "day", 0.40).await;
+    let (_, team, second) = f.team_one_builder_costing(10_000, 0.50).await;
+    f.builder_done_costing(second, 0.0).await;
+    f.passes(6).await;
+    // the parts are built and checked, but no reviewer starts while the hold stands
+    let team = f.team_after(&team).await;
+    assert_ne!(team.state, TeamState::Held);
+    assert!(f.reviewers_of(&team).await.is_empty());
+    let members = f.members_of(&team).await.len();
+    f.passes(3).await;
+    assert_eq!(f.members_of(&team).await.len(), members);
+    // a person lifts the global hold; the team needs nobody else
+    let id = budget.budget.record().id;
+    f.budgets
+        .release(id, budget.budget.record().version)
+        .await
+        .unwrap();
+    f.passes(4).await;
+    let team = f.team_after(&team).await;
+    assert!(!f.reviewers_of(&team).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_project_budget_hold_stops_the_member_starts_of_its_team() {
+    let f = fixture().await;
+    let budget = f
+        .budget("project", (Some(f.board.project()), None), "day", 0.40)
+        .await;
+    let (_, team, second) = f.team_one_builder_costing(10_000, 0.50).await;
+    f.builder_done_costing(second, 0.0).await;
+    f.passes(6).await;
+    let team = f.team_after(&team).await;
+    assert!(f.reviewers_of(&team).await.is_empty());
+    assert!(
+        f.channel_text(&f.record_by_id(team.ticket).await)
+            .await
+            .contains("waits for the budget")
+    );
+    f.budgets
+        .release(budget.budget.record().id, budget.budget.record().version)
+        .await
+        .unwrap();
+    f.passes(4).await;
+    assert!(!f.reviewers_of(&team).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_restart_while_a_builder_vanished_counts_one_attempt_and_builds_again_once() {
+    use nullradix_domain::TeamPartState;
+    let mut f = fixture().await;
+    let (key, team) = f.team_with_parts(&one_part()).await;
+    let open = f.open_builders(&team).await;
+    assert_eq!(open.len(), 1);
+    f.restart();
+    f.lose_run(open[0]).await;
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    let part = f.parts_of(&team).await.remove(0);
+    assert_eq!((part.state, part.attempts), (TeamPartState::Building, 1));
+    assert_eq!(f.builder_started_for(&team).await, 2);
+    // further passes and another restart leave it alone
+    f.restart();
+    f.passes(3).await;
+    assert_eq!(f.builder_started_for(&team).await, 2);
+    assert_eq!(f.parts_of(&team).await[0].attempts, 1);
+}
+
+#[tokio::test]
+async fn a_restart_after_the_merge_marks_the_part_merged_without_another_merge() {
+    use nullradix_domain::TeamPartState;
+    let mut f = fixture().await;
+    let (key, team) = f.team_built(&one_part()).await;
+    let part = f.parts_of(&team).await.remove(0);
+    // the daemon died between the merge and the write
+    f.git
+        .contained
+        .lock()
+        .unwrap()
+        .insert(part.tip.clone().unwrap());
+    f.restart();
+    f.passes(3).await;
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(f.parts_of(&team).await[0].state, TeamPartState::Merged);
+    assert!(f.part_merges().is_empty());
+}
+
+#[tokio::test]
+async fn a_restart_before_the_check_report_runs_the_checks_again_under_the_same_run() {
+    let mut f = fixture().await;
+    f.checks_on(vec![check_step("cargo test", true)]).await;
+    let (_, team) = f.team_checking().await;
+    let first = f.dispatcher.pass.run().await;
+    assert!(first.errors.is_empty(), "{first:?}");
+    f.dispatcher.starter.wait_idle().await;
+    let anchor = f.store.rounds(team.id).await.unwrap()[0]
+        .anchor_run
+        .unwrap();
+    f.machine.checks.lock().unwrap().remove(&anchor);
+    f.restart();
+    f.passes(1).await;
+    f.dispatcher.starter.wait_idle().await;
+    assert_eq!(f.checks.runs.lock().unwrap().len(), 2);
+    assert_eq!(
+        f.store.rounds(team.id).await.unwrap()[0].anchor_run,
+        Some(anchor)
+    );
+}
+
+#[tokio::test]
+async fn a_restart_with_reviews_in_flight_starts_each_lost_reviewer_once() {
+    let mut f = fixture().await;
+    let (_, team) = f.team_reviewing().await;
+    let seats = f.reviewers_of(&team).await;
+    f.restart();
+    for seat in &seats {
+        f.lose_run(seat.run).await;
+    }
+    f.passes(3).await;
+    let team = f.team_after(&team).await;
+    assert_eq!(f.reviewers_of(&team).await.len(), 4);
+    f.restart();
+    f.passes(3).await;
+    assert_eq!(f.reviewers_of(&team).await.len(), 4);
+}
+
+#[tokio::test]
+async fn the_real_minutes_of_a_team_ticket_are_the_wall_clock_of_its_team() {
+    use nullradix_domain::TeamState;
+    let f = fixture().await;
+    f.templates.by_default.store(true, Ordering::SeqCst);
+    let key = f.estimated_build("Do it.").await;
+    let team = f.team_of(&key).await.unwrap();
+    f.advance(7);
+    let run = f.orchestrator_of(&team).await;
+    f.team_channel()
+        .report_split(run, None, &one_part())
+        .await
+        .unwrap();
+    f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    f.advance(8);
+    f.finish_builders(&team).await;
+    for _ in 0..8 {
+        if f.team_of(&key).await.unwrap().state == TeamState::Reviewing {
+            break;
+        }
+        f.passes(1).await;
+    }
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(team.state, TeamState::Reviewing);
+    assert_eq!(f.reviewers_of(&team).await.len(), 2);
+    // nothing is written while the team works
+    assert_eq!(f.estimate_of(&key).await.unwrap().actual_minutes, None);
+    f.advance(5);
+    f.reviewers_pass(&team, &key).await;
+    f.end_reviewers(&team).await;
+    f.passes(1).await;
+    assert_eq!(f.team_after(&team).await.state, TeamState::Passed);
+    // the member runs lasted no time on the fake clock: the minutes are the team's
+    assert_eq!(f.estimate_of(&key).await.unwrap().actual_minutes, Some(20));
 }

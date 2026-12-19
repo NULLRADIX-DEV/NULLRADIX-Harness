@@ -2059,7 +2059,7 @@
           {
             "name": "groupBy",
             "in": "query",
-            "description": "`day` (the default), `project`, `account`, `model` or `ticket`.",
+            "description": "`day` (the default), `project`, `account`, `model`, `ticket` or `team`.",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/CostGroupByDto"
@@ -25124,7 +25124,8 @@
           "project",
           "account",
           "model",
-          "ticket"
+          "ticket",
+          "team"
         ]
       },
       "CostGroupDto": {
@@ -25141,7 +25142,7 @@
             "properties": {
               "key": {
                 "type": "string",
-                "description": "A day, project key, account id, model or ticket key; `none` for runs without one."
+                "description": "A day, project key, account id, model, ticket key or team id; `none` for runs without one."
               },
               "label": {
                 "type": "string"
@@ -25177,7 +25178,7 @@
           },
           "more": {
             "type": "boolean",
-            "description": "Ticket groups were cut at 200; the total still covers them."
+            "description": "Ticket or team groups were cut at 200; the total still covers them."
           },
           "to": {
             "type": "string",

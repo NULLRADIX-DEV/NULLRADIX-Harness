@@ -687,12 +687,12 @@
     "name": "a grouping that does not exist",
     "request": {
       "method": "GET",
-      "path": "/api/v1/costs?groupBy=team"
+      "path": "/api/v1/costs?groupBy=crew"
     },
     "response": {
       "json": {
         "code": "costs-group-invalid",
-        "detail": "groupBy must be day, project, account, model or ticket",
+        "detail": "groupBy must be day, project, account, model, ticket or team",
         "status": 422,
         "title": "Unprocessable Entity",
         "type": "urn:nullradix:problem:costs-group-invalid"

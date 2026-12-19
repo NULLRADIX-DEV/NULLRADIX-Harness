@@ -2,7 +2,8 @@
 
 use nullradix_domain::{
     CONFLICT_UNRESOLVED_TEXT, NO_VERDICT_TEXT, RoundVerdict, SPLIT_CHANGED_TEXT, TREE_MOVED_TEXT,
-    TeamPartState, TeamState, TicketStatus, Version,
+    TeamBudget, TeamBudgetCheck, TeamPartState, TeamState, TicketStatus, Version, check_budget,
+    hold_text, spend_percent,
 };
 
 use super::records::{TeamPartRecord, TeamRecord};
@@ -97,6 +98,7 @@ impl TeamService {
             ));
         }
         let services = &self.parts;
+        self.check_budget_left(&team, request).await?;
         let rounds = services.teams.rounds(team.id).await?;
         let verdict = rounds
             .iter()
@@ -145,6 +147,30 @@ impl TeamService {
             tracing::warn!(team = %team.id, error = %error.message(), "cannot post the resume");
         }
         Ok(())
+    }
+
+    /// Refuses a resume while the budget the team would have is spent: it would hold at once.
+    async fn check_budget_left(
+        &self,
+        team: &TeamRecord,
+        request: &ResumeRequest,
+    ) -> Result<(), AppError> {
+        let limits = TeamBudget {
+            cents: request.budget_cents.or(team.budget_cents),
+            tokens: request.budget_tokens.or(team.budget_tokens),
+        };
+        if limits.cents.is_none() && limits.tokens.is_none() {
+            return Ok(());
+        }
+        let spend = self.parts.teams.spend(team.id).await?;
+        if check_budget(limits, spend, true) != TeamBudgetCheck::Hold {
+            return Ok(());
+        }
+        let percent = spend_percent(limits, spend).unwrap_or(100);
+        Err(AppError::conflict(
+            "team-budget-reached",
+            format!("{}: raise the budget to resume", hold_text(percent)),
+        ))
     }
 
     /// The fix parts and the parts to reset of a resume; `next` gets the round and the state.

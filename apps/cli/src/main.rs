@@ -104,7 +104,7 @@ enum Command {
     /// Configure the ticket-starting dispatcher
     #[command(subcommand)]
     Dispatcher(dispatcher::DispatcherCommand),
-    /// Show what the runs cost in dollars and tokens, by day, project, account, model or ticket
+    /// Show what the runs cost, by day, project, account, model, ticket or team
     Costs(costs::CostsArgs),
     /// List the spending limits and release a reached one
     #[command(subcommand)]

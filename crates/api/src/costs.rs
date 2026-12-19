@@ -16,7 +16,7 @@ pub(crate) struct CostsQuery {
     from: Option<String>,
     /// Last day as `YYYY-MM-DD` in local time; today when left out. A range has at most 366 days.
     to: Option<String>,
-    /// `day` (the default), `project`, `account`, `model` or `ticket`.
+    /// `day` (the default), `project`, `account`, `model`, `ticket` or `team`.
     #[param(value_type = Option<CostGroupByDto>)]
     group_by: Option<String>,
     /// Count the runs of this project only.
@@ -35,6 +35,7 @@ pub enum CostGroupByDto {
     Account,
     Model,
     Ticket,
+    Team,
 }
 
 impl From<CostGroupBy> for CostGroupByDto {
@@ -45,6 +46,7 @@ impl From<CostGroupBy> for CostGroupByDto {
             CostGroupBy::Account => Self::Account,
             CostGroupBy::Model => Self::Model,
             CostGroupBy::Ticket => Self::Ticket,
+            CostGroupBy::Team => Self::Team,
         }
     }
 }
@@ -81,7 +83,7 @@ impl From<CostTotals> for CostTotalsDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CostGroupDto {
-    /// A day, project key, account id, model or ticket key; `none` for runs without one.
+    /// A day, project key, account id, model, ticket key or team id; `none` for runs without one.
     pub key: String,
     pub label: String,
     #[serde(flatten)]
@@ -110,7 +112,7 @@ pub struct CostReportDto {
     pub total: CostTotalsDto,
     /// Days oldest first; every other grouping dearest first.
     pub items: Vec<CostGroupDto>,
-    /// Ticket groups were cut at 200; the total still covers them.
+    /// Ticket or team groups were cut at 200; the total still covers them.
     pub more: bool,
 }
 
@@ -211,7 +213,7 @@ mod tests {
             ("?from=config", "costs-range-invalid"),
             ("?from=2026-11-27&to=2026-11-26", "costs-range-invalid"),
             ("?from=2025-01-01&to=2026-11-26", "costs-range-invalid"),
-            ("?groupBy=team", "costs-group-invalid"),
+            ("?groupBy=crew", "costs-group-invalid"),
             ("?ticketKey=nope", "ticket-id-invalid"),
         ] {
             let (status, body) = get(query, true).await;

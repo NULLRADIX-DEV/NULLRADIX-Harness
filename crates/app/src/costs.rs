@@ -164,7 +164,7 @@ impl CostsService {
                     .collect();
                 self.titles.titles(&tickets, &questions).await?
             }
-            CostGroupBy::Day | CostGroupBy::Model => HashMap::new(),
+            CostGroupBy::Day | CostGroupBy::Model | CostGroupBy::Team => HashMap::new(),
         };
         for group in &mut report.items {
             if let Some(name) = names.get(&group.key) {

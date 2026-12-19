@@ -175,7 +175,7 @@
     },
     {
       "name": "a grouping that does not exist",
-      "http": { "method": "GET", "path": "/api/v1/costs?groupBy=team" }
+      "http": { "method": "GET", "path": "/api/v1/costs?groupBy=crew" }
     },
     {
       "name": "an unknown project",

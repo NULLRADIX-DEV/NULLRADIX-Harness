@@ -443,6 +443,11 @@ impl TeamStep {
         if let Err(error) = services.channel.status(&written.value, &note).await {
             tracing::warn!(team = %team.id, error = %error.message(), "cannot post the pass");
         }
+        if let Some(estimates) = &self.estimates
+            && let Err(error) = estimates.record_team_actual(key).await
+        {
+            tracing::warn!(team = %team.id, error = %error.message(), "cannot store the minutes");
+        }
         self.finish_ticket(&written.value, key, members, context)
             .await
     }

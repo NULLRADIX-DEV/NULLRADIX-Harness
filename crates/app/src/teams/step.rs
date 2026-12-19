@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    DispatcherConfig, Id, MemberStep, Run, SPLIT_CHANGED_TEXT, SplitFact, StepPart, TeamAction,
-    TeamBudgetCheck, TeamFacts, TeamPart, TeamPartState, TeamRole, TeamState, TicketStatus,
-    Timestamp, Version, fallback_part, next_merge_of, part_label, part_launch_key, team_step,
+    DispatcherConfig, Id, IdleReason, MemberStep, Run, SPLIT_CHANGED_TEXT, SplitFact, StepPart,
+    TeamAction, TeamBudget, TeamBudgetCheck, TeamFacts, TeamPart, TeamPartState, TeamRole,
+    TeamState, TicketStatus, Timestamp, Version, check_budget, fallback_part, hold_text,
+    next_merge_of, part_label, part_launch_key, spend_percent, team_step, warning_text,
 };
 
 use super::build::{BUILDER_ATTEMPTS, PartStart};
@@ -17,12 +18,14 @@ use super::snapshot::template_of;
 use super::split::parts_of_report;
 use super::start::TeamService;
 use crate::AppError;
+use crate::budgets::{BudgetHolds, BudgetService};
+use crate::dispatch::estimates::EstimateService;
 use crate::dispatch::evaluate::EvaluateRuns;
 use crate::dispatch::log::DispatchLog;
 use crate::dispatch::pass::{PassContext, PassReport, PassStep};
 use crate::dispatch::pause::{NoPauseHook, PauseHook};
 use crate::dispatch::start::TicketStarter;
-use crate::notifier::{NoNotifier, Notifier};
+use crate::notifier::{NoNotifier, Notice, NoticeKind, Notifier};
 use crate::runs::RunService;
 
 pub struct TeamStep {
@@ -34,11 +37,30 @@ pub struct TeamStep {
     /// Holds the pause hook that takes builders ended on the usage limit.
     pub(super) evaluate: Option<Arc<EvaluateRuns>>,
     pub(super) notifier: Arc<dyn Notifier>,
+    /// Tells which project budgets are reached; without it only the global hold stops starts.
+    budgets: Option<Arc<BudgetService>>,
+    /// Takes the real minutes of a passed team into its estimate.
+    pub(super) estimates: Option<Arc<EstimateService>>,
 }
 
 impl std::fmt::Debug for TeamStep {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TeamStep").finish_non_exhaustive()
+    }
+}
+
+/// What the spend of a team means; without limits nothing does.
+struct TeamBudgetState {
+    check: TeamBudgetCheck,
+    percent: u32,
+}
+
+impl TeamBudgetState {
+    const fn none() -> Self {
+        Self {
+            check: TeamBudgetCheck::Within,
+            percent: 0,
+        }
     }
 }
 
@@ -153,6 +175,8 @@ impl TeamStep {
             log,
             evaluate: None,
             notifier: Arc::new(NoNotifier),
+            budgets: None,
+            estimates: None,
         }
     }
 
@@ -167,6 +191,20 @@ impl TeamStep {
     #[must_use]
     pub fn with_notifier(mut self, notifier: Arc<dyn Notifier>) -> Self {
         self.notifier = notifier;
+        self
+    }
+
+    /// Reads the project budgets, so a reached one stops the starts of a team too.
+    #[must_use]
+    pub fn with_budgets(mut self, budgets: Arc<BudgetService>) -> Self {
+        self.budgets = Some(budgets);
+        self
+    }
+
+    /// Writes the wall clock of a passed team into its confirmed estimate.
+    #[must_use]
+    pub fn with_estimates(mut self, estimates: Arc<EstimateService>) -> Self {
+        self.estimates = Some(estimates);
         self
     }
 
@@ -189,7 +227,8 @@ impl TeamStep {
         let agent = config.team_agent(key);
         let ours = record.assignee.as_deref() == Some(agent.as_str());
         // a blocked team holds its ticket blocked, still with the team agent
-        let held = team.state == TeamState::Blocked && record.status == TicketStatus::Blocked;
+        let held = matches!(team.state, TeamState::Blocked | TeamState::Held)
+            && record.status == TicketStatus::Blocked;
         if ours && (record.status == TicketStatus::InProgress || held) {
             return Ok(false);
         }
@@ -348,14 +387,15 @@ impl TeamStep {
     async fn team(
         &self,
         team: &TeamRecord,
+        holds: &BudgetHolds,
         context: &PassContext,
         report: &mut PassReport,
     ) -> Result<(), AppError> {
         let teams = &self.service.parts.teams;
-        let key = teams.ticket_key(team.ticket).await?;
-        let Some(key) = key.map(|key| key.to_string()) else {
+        let Some(ticket) = teams.ticket_key(team.ticket).await? else {
             return Ok(());
         };
+        let key = ticket.to_string();
         // a start that is still setting up the ticket seats the orchestrator itself
         if self.starter.launching_keys().contains(&key) {
             return Ok(());
@@ -373,21 +413,47 @@ impl TeamStep {
             return Ok(());
         };
         // the hold is made once; a person's move back after it is left alone
-        if team.state == TeamState::Blocked {
+        if matches!(team.state, TeamState::Blocked | TeamState::Held) {
             return self.hold_pending(&team, &key, context).await;
         }
-        let team = &team;
+        // a reached budget of the project stops the starts like the global one
+        let project_hold = holds.projects.get(ticket.project().as_str());
+        let stopped;
+        let context = match project_hold {
+            Some(reason) if context.idle.is_none() => {
+                stopped = PassContext {
+                    idle: Some(IdleReason::Budget(reason.clone())),
+                    ..context.clone()
+                };
+                &stopped
+            }
+            _ => context,
+        };
+        self.step_team(team, &members, &active, &key, context, report)
+            .await
+    }
+
+    /// One step of a team that is neither blocked nor held: the facts, then the actions.
+    async fn step_team(
+        &self,
+        team: TeamRecord,
+        members: &[TeamMemberRecord],
+        active: &HashSet<Id<Run>>,
+        key: &str,
+        context: &PassContext,
+        report: &mut PassReport,
+    ) -> Result<(), AppError> {
+        let teams = &self.service.parts.teams;
         let parts = teams.parts(team.id, team.round).await?;
         let template = template_of(&team.template)?;
-        let split = split_of(team, &members, &parts, &active);
+        let split = split_of(&team, members, &parts, active);
         let launching = self.service.launching_parts();
-        let step_parts = step_parts_of(team, &parts, &key, &launching);
+        let step_parts = step_parts_of(&team, &parts, key, &launching);
         let merge = self
-            .merge_fact_of(team, &members, next_merge_of(&step_parts))
+            .merge_fact_of(&team, members, next_merge_of(&step_parts))
             .await?;
-        let phase = self
-            .phase_of(team, &key, &members, &active, context)
-            .await?;
+        let phase = self.phase_of(&team, key, members, active, context).await?;
+        let budget = self.budget_of(&team).await?;
         let facts = TeamFacts {
             state: team.state,
             round: team.round,
@@ -401,11 +467,32 @@ impl TeamStep {
             checks: phase.checks,
             reviews: phase.reviews,
             tree_changed: phase.tree_changed,
-            budget: TeamBudgetCheck::Within,
+            budget: budget.check,
         };
+        let actions = team_step(&facts);
+        self.note_wait(&team, &actions, context).await;
+        let merging = actions
+            .iter()
+            .any(|action| matches!(action, TeamAction::MergePart { .. }));
         let mut fallback = None;
-        for action in team_step(&facts) {
+        // a warning writes the team: the actions after it go on from the written one
+        let mut current = team;
+        for action in actions {
+            let team = &current;
             match action {
+                TeamAction::WarnBudget => {
+                    if let Some(written) = self.warn_budget(team, &budget, key, context).await? {
+                        current = written;
+                    }
+                }
+                TeamAction::Hold => {
+                    // running members finish first, and a clean merge needs no run
+                    let running = members.iter().any(|member| member.settled_at.is_none());
+                    if !running && !merging {
+                        let reason = hold_text(budget.percent);
+                        return self.hold_budget(team, &reason, key, context).await;
+                    }
+                }
                 TeamAction::StartOrchestrator if context.idle.is_none() => {
                     self.restart(team, report).await?;
                 }
@@ -416,17 +503,17 @@ impl TeamStep {
                     if team.state == TeamState::Splitting =>
                 {
                     let given = fallback.take().or(split.given.clone()).unwrap_or_default();
-                    return self.give_split(team, given, &key, context).await;
+                    return self.give_split(team, given, key, context).await;
                 }
                 TeamAction::StartBuilder { position } if context.idle.is_none() => {
                     self.start_builder(team, position, context, report).await?;
                 }
                 TeamAction::AdvanceTo(next) => {
-                    return self.advance(team, next, &key, context).await;
+                    return self.advance(team, next, key, context).await;
                 }
                 TeamAction::MergePart { position } | TeamAction::ResolveConflict { position } => {
                     let held = facts.budget == TeamBudgetCheck::Hold;
-                    self.integrate(team, position, &key, held, context, report)
+                    self.integrate(team, position, key, held, context, report)
                         .await?;
                 }
                 TeamAction::RunChecks
@@ -436,21 +523,88 @@ impl TeamStep {
                 | TeamAction::Block { .. }
                 | TeamAction::Pass => {
                     let done = self
-                        .review_action(
-                            &action, team, &key, &members, &active, &phase, context, report,
-                        )
+                        .review_action(&action, team, key, members, active, &phase, context, report)
                         .await?;
                     if done {
                         return Ok(());
                     }
                 }
-                TeamAction::StartOrchestrator
-                | TeamAction::StartBuilder { .. }
-                | TeamAction::WarnBudget
-                | TeamAction::Hold => {}
+                TeamAction::StartOrchestrator | TeamAction::StartBuilder { .. } => {}
             }
         }
         Ok(())
+    }
+
+    /// The limits, the spend and what they mean for the next member run.
+    async fn budget_of(&self, team: &TeamRecord) -> Result<TeamBudgetState, AppError> {
+        let limits = TeamBudget {
+            cents: team.budget_cents,
+            tokens: team.budget_tokens,
+        };
+        if limits.cents.is_none() && limits.tokens.is_none() {
+            return Ok(TeamBudgetState::none());
+        }
+        let spend = self.service.parts.teams.spend(team.id).await?;
+        let check = check_budget(limits, spend, team.budget_warned_at.is_some());
+        let percent = spend_percent(limits, spend).unwrap_or(0);
+        Ok(TeamBudgetState { check, percent })
+    }
+
+    /// The one warning of the team: written first, so a restart never says it twice.
+    async fn warn_budget(
+        &self,
+        team: &TeamRecord,
+        budget: &TeamBudgetState,
+        key: &str,
+        context: &PassContext,
+    ) -> Result<Option<TeamRecord>, AppError> {
+        let services = &self.service.parts;
+        let mut next = team.clone();
+        next.budget_warned_at = Some(context.now);
+        let Some(written) = services.teams.update_team(&next, context.now).await? else {
+            return Ok(None);
+        };
+        if let Some(change) = &written.change {
+            services.signal.notify(change);
+        }
+        let text = warning_text(budget.percent);
+        if let Err(error) = services.channel.status(&written.value, &text).await {
+            tracing::warn!(team = %team.id, error = %error.message(), "cannot post the warning");
+        }
+        let title = match services.tickets.get(key).await {
+            Ok(detail) => detail.view.ticket.record().title.as_str().to_owned(),
+            Err(_) => key.to_owned(),
+        };
+        let notice = Notice::team_budget(NoticeKind::BudgetWarning, key, &title, &text);
+        if let Err(error) = self.notifier.notify(&notice).await {
+            let text = format!("cannot show a notice: {}", error.message());
+            self.log.error(&text, Some(key)).await;
+        }
+        Ok(Some(written.value))
+    }
+
+    /// Says once in the channel that a global or project budget keeps the starts back.
+    async fn note_wait(&self, team: &TeamRecord, actions: &[TeamAction], context: &PassContext) {
+        let Some(IdleReason::Budget(reason)) = &context.idle else {
+            return;
+        };
+        let starts = actions.iter().any(|action| {
+            matches!(
+                action,
+                TeamAction::StartOrchestrator
+                    | TeamAction::StartBuilder { .. }
+                    | TeamAction::StartReviewers
+                    | TeamAction::RestartReviewers
+                    | TeamAction::ResolveConflict { .. }
+            )
+        });
+        if !starts {
+            return;
+        }
+        let body = format!("The team waits for the budget: {reason}");
+        if let Err(error) = self.service.parts.channel.status_once(team, &body).await {
+            tracing::warn!(team = %team.id, error = %error.message(), "cannot post the wait");
+        }
     }
 
     async fn start_builder(
@@ -562,8 +716,12 @@ impl TeamStep {
 impl PassStep for TeamStep {
     async fn run(&self, context: &PassContext, report: &mut PassReport) -> Result<(), AppError> {
         let teams = self.service.parts.teams.active_teams().await?;
+        let holds = match &self.budgets {
+            Some(budgets) if !teams.is_empty() => budgets.holds(context.now).await?,
+            _ => BudgetHolds::default(),
+        };
         for team in teams {
-            if let Err(error) = self.team(&team, context, report).await {
+            if let Err(error) = self.team(&team, &holds, context, report).await {
                 let message = format!("team {}: {}", team.id, error.message());
                 self.log.error(&message, None).await;
                 report.errors.push(message);

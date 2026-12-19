@@ -27,6 +27,7 @@ use super::pass::{PassContext, PassReport, PassStep};
 use crate::budgets::BudgetService;
 use crate::dispatcher_config::DispatcherConfigService;
 use crate::runs::RunService;
+use crate::teams::TeamRepository;
 use crate::tickets::TicketService;
 use crate::{AppError, ChangeSignal, Clock};
 
@@ -179,6 +180,8 @@ pub struct EstimateParts {
     pub runs: Arc<RunService>,
     pub config: Arc<DispatcherConfigService>,
     pub budgets: Arc<BudgetService>,
+    /// Gives the wall clock of a team ticket.
+    pub teams: Arc<dyn TeamRepository>,
     pub log: Arc<DispatchLog>,
     pub clock: Arc<dyn Clock>,
     pub signal: ChangeSignal,
