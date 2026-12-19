@@ -70,3 +70,17 @@
   color: var(--blocked-fg);
   font-size: var(--text-sm);
 }
+
+@media (max-width: 600px) {
+  .team-limits {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .team-seat-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .team-seat-head > .team-seat-remove {
+    grid-column: 2;
+  }
+}

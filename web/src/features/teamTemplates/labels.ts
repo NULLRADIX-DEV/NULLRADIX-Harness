@@ -12,7 +12,7 @@ export const TEAM_FIELD = {
   name: 'Name',
   isDefault: 'Default of this scope',
   maxRounds: 'Max rounds',
-  budgetCents: 'Budget in cents',
+  budgetUsd: 'Budget in dollars',
   budgetTokens: 'Budget in tokens',
   orchestrator: 'Orchestrator',
   builders: 'Builders',

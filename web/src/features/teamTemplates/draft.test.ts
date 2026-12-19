@@ -2,17 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { at, members, seat, template } from '../../test/teamServer';
 import {
   budgetText,
+  centsOf,
   check,
   createOf,
   draftOf,
   fingerprint,
-  limitOf,
   membersText,
   newReviewer,
   orderedSeats,
   patchOf,
   roundsText,
+  repairs,
   seatsOf,
+  tokensOf,
 } from './draft';
 
 const PROFILES = ['small', 'medium', 'large'];
@@ -57,18 +59,36 @@ describe('draftOf and seatsOf', () => {
   });
 });
 
-describe('limitOf', () => {
+describe('centsOf', () => {
   it.each([
     ['', { kind: 'none' }],
     ['  ', { kind: 'none' }],
-    ['5', { kind: 'value', value: 5 }],
-    [' 10 ', { kind: 'value', value: 10 }],
-  ])('reads %j', (input, expected) => {
-    expect(limitOf(input, 100)).toEqual(expected);
+    ['12.50', { kind: 'value', value: 1250 }],
+    ['12.5', { kind: 'value', value: 1250 }],
+    ['12.57', { kind: 'value', value: 1257 }],
+    ['0.01', { kind: 'value', value: 1 }],
+    ['100000', { kind: 'value', value: 10_000_000 }],
+  ])('reads %j as dollars', (input, expected) => {
+    expect(centsOf(input)).toEqual(expected);
   });
 
-  it.each(['0', '-1', '1.5', 'x', '101', '1e3'])('refuses %j', (input) => {
-    expect(limitOf(input, 100).kind).toBe('bad');
+  it.each(['0', '0.004', '-1', 'x', '1,5', '100000.01', '1e3'])('refuses %j', (input) => {
+    expect(centsOf(input).kind).toBe('bad');
+  });
+});
+
+describe('tokensOf', () => {
+  it.each([
+    ['', { kind: 'none' }],
+    ['5', { kind: 'value', value: 5 }],
+    ['2,000,000', { kind: 'value', value: 2_000_000 }],
+    ['2 000 000', { kind: 'value', value: 2_000_000 }],
+  ])('reads %j', (input, expected) => {
+    expect(tokensOf(input)).toEqual(expected);
+  });
+
+  it.each(['0', '-1', '1.5', 'x', '1000000000001'])('refuses %j', (input) => {
+    expect(tokensOf(input).kind).toBe('bad');
   });
 });
 
@@ -125,6 +145,12 @@ describe('check', () => {
     expect(check(draft, [], PROFILES).seats.get(draft.orchestrator.key)?.prompt).toMatch(/20000/);
   });
 
+  it('counts the prompt trimmed, like the daemon', () => {
+    const draft = ok();
+    draft.orchestrator.prompt = ` ${'x'.repeat(20_000)} `;
+    expect(check(draft, [], PROFILES).count).toBe(0);
+  });
+
   it('numbers the seats in the order they are sent', () => {
     const draft = ok();
     expect(orderedSeats(draft).map((each) => each.key)).toEqual([
@@ -139,7 +165,7 @@ describe('createOf and patchOf', () => {
   it('sends the project and the budgets of a new template', () => {
     const draft = draftOf(null);
     draft.name = ' fast ';
-    draft.budgetCents = '250';
+    draft.budgetUsd = '2.50';
     expect(createOf(draft, 'p1')).toMatchObject({
       projectId: 'p1',
       name: 'fast',
@@ -166,6 +192,34 @@ describe('createOf and patchOf', () => {
       maxRounds: 2,
       budgetTokens: null,
     });
+  });
+
+  it('compares budgets by value, so 1 and 1.00 dollars are the same', () => {
+    const base = template('x', { budgetCents: 100, budgetTokens: 2_000_000 });
+    const draft = draftOf(base);
+    expect(draft.budgetUsd).toBe('1.00');
+    draft.budgetUsd = '1';
+    draft.budgetTokens = '2,000,000';
+    expect(patchOf(base, draft, 2)).toEqual({ version: 2 });
+    expect(fingerprint(draft)).toBe(fingerprint(draftOf(base)));
+    draft.budgetUsd = '1.01';
+    expect(patchOf(base, draft, 2)).toEqual({ version: 2, budgetCents: 101 });
+  });
+
+  it('sends the seats of a template with a deleted profile although nothing changed', () => {
+    const base = template('x', {
+      members: [
+        seat('orchestrator', 0, { profile: 'medium', profileGone: true }),
+        seat('builder', 0),
+      ],
+    });
+    expect(repairs(base)).toBe(true);
+    expect(patchOf(base, draftOf(base), 3).members).toEqual([
+      seat('orchestrator', 0, { profile: 'medium' }),
+      seat('builder', 0),
+    ]);
+    expect(repairs(template('y'))).toBe(false);
+    expect(patchOf(template('y'), draftOf(template('y')), 1)).toEqual({ version: 1 });
   });
 
   it('is unchanged for the same template', () => {

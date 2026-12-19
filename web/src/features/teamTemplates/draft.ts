@@ -1,3 +1,4 @@
+import { typedTokens, typedUsd, usdText } from '../costs/budgetForm';
 import { formatTokens } from '../runs/format';
 import {
   BUILDERS_MAX,
@@ -37,7 +38,8 @@ export interface Draft {
   name: string;
   isDefault: boolean;
   maxRounds: string;
-  budgetCents: string;
+  // dollars as typed in the Costs budget dialog
+  budgetUsd: string;
   budgetTokens: string;
   orchestrator: SeatDraft;
   builders: SeatDraft[];
@@ -79,7 +81,7 @@ export function draftOf(template: TeamTemplate | null): Draft {
       name: '',
       isDefault: false,
       maxRounds: '3',
-      budgetCents: '',
+      budgetUsd: '',
       budgetTokens: '',
       orchestrator: seat(),
       builders: [seat(), seat()],
@@ -90,7 +92,7 @@ export function draftOf(template: TeamTemplate | null): Draft {
     name: template.name,
     isDefault: template.isDefault,
     maxRounds: String(template.maxRounds),
-    budgetCents: template.budgetCents == null ? '' : String(template.budgetCents),
+    budgetUsd: template.budgetCents == null ? '' : usdText(template.budgetCents / 100),
     budgetTokens: template.budgetTokens == null ? '' : String(template.budgetTokens),
     orchestrator: seatsOfRole(template, 'orchestrator')[0] ?? seat(),
     builders: seatsOfRole(template, 'builder'),
@@ -144,18 +146,44 @@ export function seatsOf(draft: Draft): TemplateSeat[] {
 export type Limit =
   { kind: 'none' } | { kind: 'value'; value: number } | { kind: 'bad'; message: string };
 
-// What a limit field asks for; empty means no limit.
-export function limitOf(input: string, max: number): Limit {
-  const trimmed = input.trim();
-  if (trimmed === '') return { kind: 'none' };
-  const value = Number(trimmed);
-  if (!/^\d+$/.test(trimmed) || !Number.isSafeInteger(value) || value < 1 || value > max) {
+// The cents a dollar field asks for; empty means no limit.
+export function centsOf(input: string): Limit {
+  const typed = typedUsd(input);
+  if (typed.kind === 'empty') return { kind: 'none' };
+  if (typed.kind === 'bad') return { kind: 'bad', message: typed.message };
+  const cents = Math.round(typed.value * 100);
+  if (cents < 1 || cents > CENTS_MAX) {
     return {
       kind: 'bad',
-      message: `Use a whole number from 1 to ${String(max)}, or leave it empty.`,
+      message: `Use 0.01 to ${String(CENTS_MAX / 100)} dollars, or leave it empty.`,
     };
   }
-  return { kind: 'value', value };
+  return { kind: 'value', value: cents };
+}
+
+// The tokens a token field asks for; separators are fine, empty means no limit.
+export function tokensOf(input: string): Limit {
+  const typed = typedTokens(input);
+  if (typed.kind === 'empty') return { kind: 'none' };
+  if (typed.kind === 'bad') return { kind: 'bad', message: typed.message };
+  if (typed.value < 1 || typed.value > TOKENS_MAX) {
+    return {
+      kind: 'bad',
+      message: `Use 1 to ${String(TOKENS_MAX)} tokens, or leave it empty.`,
+    };
+  }
+  return { kind: 'value', value: typed.value };
+}
+
+// A limit as the daemon takes it: none clears it, a refused text counts as none.
+function sent(limit: Limit): number | null {
+  return limit.kind === 'value' ? limit.value : null;
+}
+
+// What a limit stands for when forms are compared: the value, so 12.5 and 12.50 are the same.
+function limitKey(limit: Limit, raw: string): number | string | null {
+  if (limit.kind === 'value') return limit.value;
+  return limit.kind === 'none' ? null : raw.trim();
 }
 
 export interface SeatProblems {
@@ -165,7 +193,7 @@ export interface SeatProblems {
 
 export interface Problems {
   name?: string;
-  budgetCents?: string;
+  budgetUsd?: string;
   budgetTokens?: string;
   // by the key of the seat
   seats: ReadonlyMap<number, SeatProblems>;
@@ -182,7 +210,7 @@ export function check(
   taken: readonly string[],
   profiles: readonly string[] | undefined,
 ): Problems {
-  const found: { name?: string; budgetCents?: string; budgetTokens?: string } = {};
+  const found: { name?: string; budgetUsd?: string; budgetTokens?: string } = {};
   const name = draft.name.trim();
   if (name !== '') {
     if (name.length > NAME_MAX || !NAME_PATTERN.test(name)) found.name = NAME_PROBLEM;
@@ -190,9 +218,9 @@ export function check(
       found.name = `${RESERVED_NAME} is taken by the label team:single.`;
     else if (taken.includes(name)) found.name = 'This scope already has a template with this name.';
   }
-  const cents = limitOf(draft.budgetCents, CENTS_MAX);
-  if (cents.kind === 'bad') found.budgetCents = cents.message;
-  const tokens = limitOf(draft.budgetTokens, TOKENS_MAX);
+  const cents = centsOf(draft.budgetUsd);
+  if (cents.kind === 'bad') found.budgetUsd = cents.message;
+  const tokens = tokensOf(draft.budgetTokens);
   if (tokens.kind === 'bad') found.budgetTokens = tokens.message;
 
   const seats = new Map<number, SeatProblems>();
@@ -203,7 +231,7 @@ export function check(
     if (profile !== '' && profiles !== undefined && !profiles.includes(profile)) {
       problems.profile = `No profile is named ${profile}. Pick another.`;
     }
-    if (each.prompt.length > PROMPT_MAX) {
+    if (each.prompt.trim().length > PROMPT_MAX) {
       problems.prompt = `Use at most ${String(PROMPT_MAX)} characters.`;
     } else if (reviewerKeys.has(each.key) && each.focus === 'custom' && each.prompt.trim() === '') {
       problems.prompt = 'A custom reviewer needs a prompt.';
@@ -225,15 +253,10 @@ export function fingerprint(draft: Draft): string {
     draft.name.trim(),
     draft.isDefault,
     draft.maxRounds,
-    draft.budgetCents.trim(),
-    draft.budgetTokens.trim(),
+    limitKey(centsOf(draft.budgetUsd), draft.budgetUsd),
+    limitKey(tokensOf(draft.budgetTokens), draft.budgetTokens),
     seatsOf(draft),
   ]);
-}
-
-function limit(input: string, max: number): number | null {
-  const typed = limitOf(input, max);
-  return typed.kind === 'value' ? typed.value : null;
 }
 
 export function createOf(draft: Draft, scope: Scope): CreateTeamTemplate {
@@ -242,10 +265,15 @@ export function createOf(draft: Draft, scope: Scope): CreateTeamTemplate {
     name: draft.name.trim(),
     isDefault: draft.isDefault,
     maxRounds: Number(draft.maxRounds),
-    budgetCents: limit(draft.budgetCents, CENTS_MAX),
-    budgetTokens: limit(draft.budgetTokens, TOKENS_MAX),
+    budgetCents: sent(centsOf(draft.budgetUsd)),
+    budgetTokens: sent(tokensOf(draft.budgetTokens)),
     members: seatsOf(draft),
   };
+}
+
+// Whether a seat of the template names a profile that was deleted.
+export function repairs(template: TeamTemplate): boolean {
+  return template.members.some((member) => member.profileGone);
 }
 
 // Only what the person changed against `base`; the version is the one the save is based on.
@@ -255,14 +283,21 @@ export function patchOf(base: TeamTemplate, draft: Draft, version: number): Upda
   if (draft.name.trim() !== was.name) patch.name = draft.name.trim();
   if (draft.isDefault !== was.isDefault) patch.isDefault = draft.isDefault;
   if (draft.maxRounds !== was.maxRounds) patch.maxRounds = Number(draft.maxRounds);
-  if (draft.budgetCents.trim() !== was.budgetCents) {
-    patch.budgetCents = limit(draft.budgetCents, CENTS_MAX);
+  const cents = centsOf(draft.budgetUsd);
+  if (limitKey(cents, draft.budgetUsd) !== limitKey(centsOf(was.budgetUsd), was.budgetUsd)) {
+    patch.budgetCents = sent(cents);
   }
-  if (draft.budgetTokens.trim() !== was.budgetTokens) {
-    patch.budgetTokens = limit(draft.budgetTokens, TOKENS_MAX);
+  const tokens = tokensOf(draft.budgetTokens);
+  if (
+    limitKey(tokens, draft.budgetTokens) !== limitKey(tokensOf(was.budgetTokens), was.budgetTokens)
+  ) {
+    patch.budgetTokens = sent(tokens);
   }
   const seats = seatsOf(draft);
-  if (JSON.stringify(seats) !== JSON.stringify(seatsOf(was))) patch.members = seats;
+  // a seat that names a deleted profile is saved again even when it looks unchanged
+  if (repairs(base) || JSON.stringify(seats) !== JSON.stringify(seatsOf(was))) {
+    patch.members = seats;
+  }
   return patch;
 }
 
@@ -302,6 +337,6 @@ export function membersText(template: TeamTemplate): string {
   const review =
     reviewers.length === 0
       ? 'no reviewers'
-      : `reviewers ${reviewers.map((member) => member.focus ?? 'custom').join(' and ')}`;
+      : `reviewers ${reviewers.map((member) => member.focus ?? 'correctness').join(' and ')}`;
   return `${plural(builders, 'builder')}, ${review}`;
 }

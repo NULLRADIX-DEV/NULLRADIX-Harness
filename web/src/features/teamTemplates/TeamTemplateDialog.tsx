@@ -23,6 +23,7 @@ import {
   newReviewer,
   orderedSeats,
   patchOf,
+  repairs,
   seatLabel,
   type Draft,
   type Focus,
@@ -35,7 +36,6 @@ import {
   NAME_MAX,
   OWN_PROFILE,
   PROBLEM_TEXT,
-  PROMPT_MAX,
   TEAM_FIELD,
   TEAM_TEXT,
 } from './labels';
@@ -142,7 +142,6 @@ function Seat({
           aria-label={`${label} prompt`}
           rows={3}
           value={seat.prompt}
-          maxLength={PROMPT_MAX}
           placeholder="Empty uses the built-in prompt"
           {...(promptProblem === undefined
             ? {}
@@ -188,6 +187,8 @@ export function TeamTemplateDialog({
   const error: unknown = create.error ?? update.error;
   const problems = check(draft, taken, profiles);
   const changed = fingerprint(draft) !== fingerprint(draftOf(base));
+  // a template with a deleted profile is saved again once the profile is back
+  const savable = changed || (base !== null && repairs(base));
   const fixedDefault = original?.isDefault === true && scope === null;
 
   const sent = fieldErrors(error);
@@ -215,11 +216,20 @@ export function TeamTemplateDialog({
   ];
   const nameProblem = problems.name ?? sent['name'] ?? nameTaken;
 
+  // an answer of the daemon belongs to what was sent, so an edit takes it back
+  function touch() {
+    if (isVersionConflict(error)) return;
+    create.reset();
+    update.reset();
+  }
+
   function edit(change: Partial<Draft>) {
+    touch();
     setDraft((previous) => ({ ...previous, ...change }));
   }
 
   function editSeat(key: number, change: Partial<SeatDraft>) {
+    touch();
     setDraft((previous) => {
       const apply = (each: SeatDraft) => (each.key === key ? { ...each, ...change } : each);
       return {
@@ -247,7 +257,7 @@ export function TeamTemplateDialog({
       title={title}
       submitLabel={original === null ? 'Add template' : 'Save'}
       wide
-      ready={draft.name.trim() !== '' && problems.count === 0 && changed && !gone && !pending}
+      ready={draft.name.trim() !== '' && problems.count === 0 && savable && !gone && !pending}
       pending={pending}
       dirty={changed}
       onSubmit={() => {
@@ -290,6 +300,9 @@ export function TeamTemplateDialog({
           <span>{TEAM_FIELD.maxRounds}</span>
           <Select
             aria-label={TEAM_FIELD.maxRounds}
+            {...(sent['maxRounds'] === undefined
+              ? {}
+              : { 'aria-invalid': true as const, 'aria-describedby': `${errorId}-rounds` })}
             value={draft.maxRounds}
             options={ROUNDS}
             onChange={(maxRounds) => {
@@ -299,25 +312,22 @@ export function TeamTemplateDialog({
         </label>
         <div>
           <label className="field">
-            <span>{TEAM_FIELD.budgetCents}</span>
+            <span>{TEAM_FIELD.budgetUsd}</span>
             <input
-              aria-label={TEAM_FIELD.budgetCents}
-              inputMode="numeric"
-              value={draft.budgetCents}
+              aria-label={TEAM_FIELD.budgetUsd}
+              inputMode="decimal"
+              value={draft.budgetUsd}
               placeholder="None"
               autoComplete="off"
-              {...((problems.budgetCents ?? sent['budgetCents']) === undefined
+              {...((problems.budgetUsd ?? sent['budgetCents']) === undefined
                 ? {}
                 : { 'aria-invalid': true as const, 'aria-describedby': `${errorId}-cents` })}
               onChange={(event) => {
-                edit({ budgetCents: event.target.value });
+                edit({ budgetUsd: event.target.value });
               }}
             />
           </label>
-          <FieldError
-            id={`${errorId}-cents`}
-            message={problems.budgetCents ?? sent['budgetCents']}
-          />
+          <FieldError id={`${errorId}-cents`} message={problems.budgetUsd ?? sent['budgetCents']} />
         </div>
         <div>
           <label className="field">

@@ -42,14 +42,60 @@ fn templates_list_the_global_ones_and_those_of_a_project_by_key_or_name() {
     assert!(text.starts_with("NAME"), "{text}");
     assert!(text.contains("default  global  yes"), "{text}");
 
-    for wanted in ["arc", "Arches"] {
-        let output = run(home.path(), &["team", "templates", "--project", wanted]);
-        assert!(output.status.success(), "{wanted}: {}", stderr(&output));
-        assert!(stdout(&output).contains("default"), "{wanted}");
+    // a template of the project shows with --project and nowhere else
+    let arc = serde_json::from_slice::<serde_json::Value>(
+        &run(home.path(), &["project", "list", "--json"]).stdout,
+    )
+    .unwrap();
+    let project_id: uuid::Uuid = arc[0]["id"].as_str().unwrap().parse().unwrap();
+    let seat = |role, slot| nullradix_api::TemplateSeatDto {
+        role,
+        slot,
+        profile: None,
+        focus: None,
+        prompt: None,
+        profile_gone: false,
+    };
+    let made = common::local_client(home.path())
+        .create_team_template(&nullradix_api::CreateTeamTemplate {
+            project_id: Some(project_id),
+            name: String::from("arc-only"),
+            max_rounds: None,
+            budget_cents: None,
+            budget_tokens: None,
+            members: vec![
+                seat(nullradix_api::TeamRoleDto::Orchestrator, 0),
+                seat(nullradix_api::TeamRoleDto::Builder, 0),
+            ],
+            is_default: false,
+        })
+        .unwrap();
+    assert_eq!(made.project_id, Some(project_id));
+    assert!(!stdout(&global).contains("arc-only"));
+    assert!(!stdout(&table).contains("arc-only"));
+    let names = |args: &[&str]| -> Vec<String> {
+        let output = run(home.path(), args);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let items: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(names(&["team", "templates", "--json"]), ["default"]);
+    for wanted in ["ARC", "arc", "Arches", &project_id.to_string()] {
+        // the project's templates come first, then the global ones
+        assert_eq!(
+            names(&["team", "templates", "--project", wanted, "--json"]),
+            ["arc-only", "default"],
+            "{wanted}"
+        );
     }
     let unknown = run(home.path(), &["team", "templates", "--project", "NOPE"]);
     assert!(!unknown.status.success());
-    assert!(stderr(&unknown).contains("no project has the id, key or name NOPE"));
+    assert!(stderr(&unknown).contains("no project has the key NOPE"));
 }
 
 #[test]
@@ -64,10 +110,7 @@ fn by_default_sets_the_global_switch_and_a_project_override_and_removes_it() {
 
     let on = run(home.path(), &["team", "by-default", "on"]);
     assert!(on.status.success(), "{}", stderr(&on));
-    assert_eq!(
-        stdout(&on),
-        "Team by default for all projects: on; tickets get a team.\n"
-    );
+    assert_eq!(stdout(&on), "The global team switch is on.\n");
 
     let off = run(
         home.path(),

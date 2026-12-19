@@ -70,15 +70,16 @@ pub(crate) fn run(command: ProjectCommand, client: &Client) -> anyhow::Result<Ex
 
 /// The project with this key, read as leniently as the daemon reads new keys.
 pub(crate) fn find(client: &Client, key: &str) -> anyhow::Result<ProjectDto> {
-    let Ok(wanted) = ProjectKey::normalize(key) else {
-        bail!("no project has the key {key}");
-    };
-    let projects = client.list_projects()?.items;
-    match projects
-        .into_iter()
-        .find(|project| project.key == wanted.as_str())
-    {
+    match by_key(client.list_projects()?.items, key) {
         Some(project) => Ok(project),
         None => bail!("no project has the key {key}"),
     }
+}
+
+/// The project among `projects` that has this key, read as leniently as the daemon reads keys.
+pub(crate) fn by_key(projects: Vec<ProjectDto>, key: &str) -> Option<ProjectDto> {
+    let wanted = ProjectKey::normalize(key).ok()?;
+    projects
+        .into_iter()
+        .find(|project| project.key == wanted.as_str())
 }

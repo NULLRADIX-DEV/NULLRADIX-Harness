@@ -1,10 +1,17 @@
 import { screen, waitFor, within } from '@testing-library/react';
-import { userEvent } from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { userEvent, type UserEvent } from '@testing-library/user-event';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { json, problem } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
 import { choose } from '../../test/select';
 import { ARC_ID, at, seat, teamServer, template } from '../../test/teamServer';
+
+// typing without a pause between keys keeps the long values fast
+let user: UserEvent;
+
+beforeEach(() => {
+  user = userEvent.setup({ delay: null });
+});
 
 async function open(server: ReturnType<typeof teamServer>) {
   const view = renderApp('/settings#teams');
@@ -20,7 +27,7 @@ function defaults() {
 }
 
 async function dialog(button: string, title = button) {
-  await userEvent.click(await screen.findByRole('button', { name: button }));
+  await user.click(await screen.findByRole('button', { name: button }));
   const role = button.startsWith('Delete ') ? 'alertdialog' : 'dialog';
   return within(await screen.findByRole(role, { name: title }));
 }
@@ -63,7 +70,10 @@ describe('TeamsSection list', () => {
       'shared',
     ]);
     expect(within(at(rows, 0)).getByText('Shadows the global template')).toBeVisible();
-    expect(within(at(rows, 2)).getByText('Global')).toBeVisible();
+    // only the default of the project is just Default
+    expect(within(list).getAllByText('Default')).toHaveLength(1);
+    expect(within(at(rows, 1)).getByText('Default')).toBeVisible();
+    expect(within(at(rows, 2)).getByText('Global default')).toBeVisible();
     expect(within(at(rows, 2)).getByText('Shadowed by a project template')).toBeVisible();
     // a global template is changed in the global scope
     expect(within(at(rows, 2)).queryByRole('button')).not.toBeInTheDocument();
@@ -84,13 +94,39 @@ describe('TeamsSection list', () => {
     expect(within(row).getByText('Cannot be used')).toBeVisible();
     expect(within(row).getByText('the profile of the builder slot 0 was deleted')).toBeVisible();
 
-    await userEvent.click(within(row).getByRole('button', { name: 'Edit broken' }));
+    await user.click(within(row).getByRole('button', { name: 'Edit broken' }));
     const form = within(screen.getByRole('dialog', { name: 'Edit broken' }));
     expect(form.getByRole('combobox', { name: 'Builder 1 profile' })).toHaveTextContent(
       '(missing: gone-profile)',
     );
-    expect(form.getByText('No profile is named gone-profile. Pick another.')).toBeVisible();
+    expect(await form.findByText('No profile is named gone-profile. Pick another.')).toBeVisible();
     expect(form.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+});
+
+describe('TeamsSection repair', () => {
+  it('saves the seats again when the deleted profile is back under its name', async () => {
+    // the profile medium was deleted and made again: the list still flags the seat
+    const broken = template('broken', {
+      problem: 'the profile of the orchestrator was deleted',
+      members: [
+        seat('orchestrator', 0, { profile: 'medium', profileGone: true }),
+        seat('builder', 0),
+        seat('reviewer', 0, { focus: 'correctness' }),
+      ],
+    });
+    const server = await open(teamServer([template('default', { isDefault: true }), broken]));
+    const form = await dialog('Edit broken');
+    // nothing changed, yet the save is open because it repairs the template
+    await user.click(form.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(server.patches).toHaveLength(1);
+    });
+    expect(server.patches[0]?.body.members).toEqual([
+      { role: 'orchestrator', slot: 0, profile: 'medium', profileGone: false },
+      { role: 'builder', slot: 0, profileGone: false },
+      { role: 'reviewer', slot: 0, focus: 'correctness', profileGone: false },
+    ]);
   });
 });
 
@@ -102,7 +138,7 @@ describe('TeamsSection switch', () => {
       expect(toggle).toBeEnabled();
     });
     expect(toggle).not.toBeChecked();
-    await userEvent.click(toggle);
+    await user.click(toggle);
     await waitFor(() => {
       expect(server.puts).toEqual([{ byDefault: true, version: 0, projectId: null }]);
     });
@@ -115,7 +151,7 @@ describe('TeamsSection switch', () => {
     await open(teamServer(defaults()));
     expect(
       await screen.findByText(
-        'Every ticket without the label team:single gets a team with the template default.',
+        /Every ticket without the label team:single gets a team with the template default\. Tickets run with one agent when the default template cannot be used\./,
       ),
     ).toBeVisible();
   });
@@ -135,7 +171,7 @@ describe('TeamsSection switch', () => {
     ).toBeVisible();
     expect(screen.getByText(/Inherit follows the global switch, which is on\./)).toBeVisible();
 
-    await userEvent.click(within(group).getByRole('radio', { name: 'Off' }));
+    await user.click(within(group).getByRole('radio', { name: 'Off' }));
     await waitFor(() => {
       expect(server.puts.at(-1)).toEqual({ projectId: ARC_ID, byDefault: false, version: 0 });
     });
@@ -144,7 +180,7 @@ describe('TeamsSection switch', () => {
       expect(within(group).getByRole('radio', { name: 'Off' })).toBeChecked();
     });
 
-    await userEvent.click(within(group).getByRole('radio', { name: 'Inherit' }));
+    await user.click(within(group).getByRole('radio', { name: 'Inherit' }));
     await waitFor(() => {
       expect(server.puts.at(-1)).toEqual({ projectId: ARC_ID, byDefault: null, version: 1 });
     });
@@ -159,10 +195,13 @@ describe('TeamsSection switch', () => {
     await waitFor(() => {
       expect(toggle).toBeEnabled();
     });
-    // another client set it after the page read version 0
-    server.setSwitch(null, false, 4);
-    await userEvent.click(toggle);
+    // another client turned it on after the page read version 0
+    server.setSwitch(null, true, 4);
+    await user.click(toggle);
     expect(await screen.findByText('Changed meanwhile. The current value is shown.')).toBeVisible();
+    await waitFor(() => {
+      expect(screen.getByRole('switch', { name: 'Team by default' })).toBeChecked();
+    });
   });
 });
 
@@ -170,20 +209,17 @@ describe('TeamsSection create', () => {
   it('adds a template with seats, a budget and the default flag', async () => {
     const server = await open(teamServer(defaults()));
     const form = await dialog('New team template');
-    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'big-team');
+    await user.type(form.getByRole('textbox', { name: 'Name' }), 'big-team');
     await choose(form.getByRole('combobox', { name: 'Max rounds' }), '4');
-    await userEvent.type(form.getByRole('textbox', { name: 'Budget in cents' }), '5000');
-    await userEvent.type(form.getByRole('textbox', { name: 'Budget in tokens' }), '3000000');
+    await user.type(form.getByRole('textbox', { name: 'Budget in dollars' }), '50');
+    await user.type(form.getByRole('textbox', { name: 'Budget in tokens' }), '3,000,000');
     await choose(form.getByRole('combobox', { name: 'Orchestrator profile' }), 'large');
     await choose(form.getByRole('combobox', { name: 'Builder 2 profile' }), 'small');
-    await userEvent.click(form.getByRole('button', { name: 'Add builder' }));
-    await userEvent.type(
-      form.getByRole('textbox', { name: 'Builder 3 prompt' }),
-      'Build it with care',
-    );
-    await userEvent.click(form.getByRole('button', { name: 'Remove reviewer 2' }));
-    await userEvent.click(form.getByRole('switch', { name: 'Default of this scope' }));
-    await userEvent.click(form.getByRole('button', { name: 'Add template' }));
+    await user.click(form.getByRole('button', { name: 'Add builder' }));
+    await user.type(form.getByRole('textbox', { name: 'Builder 3 prompt' }), 'Build it with care');
+    await user.click(form.getByRole('button', { name: 'Remove reviewer 2' }));
+    await user.click(form.getByRole('switch', { name: 'Default of this scope' }));
+    await user.click(form.getByRole('button', { name: 'Add template' }));
 
     await waitFor(() => {
       expect(server.created).toHaveLength(1);
@@ -216,8 +252,8 @@ describe('TeamsSection create', () => {
     const server = await open(teamServer(defaults()));
     await inProject();
     const form = await dialog('New team template');
-    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'arc-team');
-    await userEvent.click(form.getByRole('button', { name: 'Add template' }));
+    await user.type(form.getByRole('textbox', { name: 'Name' }), 'arc-team');
+    await user.click(form.getByRole('button', { name: 'Add template' }));
     await waitFor(() => {
       expect(server.created[0]?.projectId).toBe(ARC_ID);
     });
@@ -230,31 +266,29 @@ describe('TeamsSection create', () => {
     const name = form.getByRole('textbox', { name: 'Name' });
     expect(submit).toBeDisabled();
 
-    await userEvent.type(name, 'Big Team');
+    await user.type(name, 'Big Team');
     expect(form.getByText('Use 1 to 40 characters from a-z, 0-9 and -.')).toBeVisible();
     expect(submit).toBeDisabled();
-    await userEvent.clear(name);
-    await userEvent.type(name, 'single');
+    await user.clear(name);
+    await user.type(name, 'single');
     expect(form.getByText('single is taken by the label team:single.')).toBeVisible();
-    await userEvent.clear(name);
-    await userEvent.type(name, 'fast');
+    await user.clear(name);
+    await user.type(name, 'fast');
     expect(form.getByText('This scope already has a template with this name.')).toBeVisible();
-    await userEvent.clear(name);
-    await userEvent.type(name, 'ok-name');
+    await user.clear(name);
+    await user.type(name, 'ok-name');
     expect(submit).toBeEnabled();
 
-    await userEvent.type(form.getByRole('textbox', { name: 'Budget in cents' }), '0');
-    expect(
-      form.getByText('Use a whole number from 1 to 10000000, or leave it empty.'),
-    ).toBeVisible();
+    await user.type(form.getByRole('textbox', { name: 'Budget in dollars' }), '0');
+    expect(form.getByText('Use 0.01 to 100000 dollars, or leave it empty.')).toBeVisible();
     expect(submit).toBeDisabled();
-    await userEvent.clear(form.getByRole('textbox', { name: 'Budget in cents' }));
+    await user.clear(form.getByRole('textbox', { name: 'Budget in dollars' }));
     expect(submit).toBeEnabled();
 
     await choose(form.getByRole('combobox', { name: 'Reviewer 1 focus' }), 'Custom');
     expect(form.getByText('A custom reviewer needs a prompt.')).toBeVisible();
     expect(submit).toBeDisabled();
-    await userEvent.type(form.getByRole('textbox', { name: 'Reviewer 1 prompt' }), 'Check docs');
+    await user.type(form.getByRole('textbox', { name: 'Reviewer 1 prompt' }), 'Check docs');
     expect(submit).toBeEnabled();
     expect(server.created).toHaveLength(0);
   });
@@ -263,17 +297,17 @@ describe('TeamsSection create', () => {
     await open(teamServer(defaults()));
     const form = await dialog('New team template');
     const addBuilder = form.getByRole('button', { name: 'Add builder' });
-    await userEvent.click(addBuilder);
-    await userEvent.click(addBuilder);
+    await user.click(addBuilder);
+    await user.click(addBuilder);
     expect(addBuilder).toBeDisabled();
     expect(form.getByRole('group', { name: 'Builder 4' })).toBeVisible();
     for (const number of [4, 3, 2]) {
-      await userEvent.click(form.getByRole('button', { name: `Remove builder ${String(number)}` }));
+      await user.click(form.getByRole('button', { name: `Remove builder ${String(number)}` }));
     }
     expect(form.queryByRole('button', { name: /Remove builder/ })).not.toBeInTheDocument();
 
     const addReviewer = form.getByRole('button', { name: 'Add reviewer' });
-    await userEvent.click(addReviewer);
+    await user.click(addReviewer);
     expect(addReviewer).toBeDisabled();
     expect(form.getByRole('combobox', { name: 'Reviewer 3 focus' })).toHaveTextContent('Custom');
   });
@@ -281,42 +315,66 @@ describe('TeamsSection create', () => {
   it('puts the field problems of the daemon under the field', async () => {
     const server = await open(teamServer(defaults()));
     const form = await dialog('New team template');
-    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'checked');
-    await userEvent.type(form.getByRole('textbox', { name: 'Builder 2 prompt' }), 'Build it');
+    await user.type(form.getByRole('textbox', { name: 'Name' }), 'checked');
+    await user.type(form.getByRole('textbox', { name: 'Builder 2 prompt' }), 'Build it');
     server.refuseNext(() =>
       problem(422, 'team-template-invalid', 'invalid', [
         { field: 'members[2].prompt', message: 'uses unknown placeholders {{nope}}' },
       ]),
     );
-    await userEvent.click(form.getByRole('button', { name: 'Add template' }));
+    await user.click(form.getByRole('button', { name: 'Add template' }));
     const message = await form.findByText('uses unknown placeholders {{nope}}');
     expect(form.getByRole('textbox', { name: 'Builder 2 prompt' })).toHaveAccessibleDescription(
       'uses unknown placeholders {{nope}}',
     );
     expect(message).toBeVisible();
     expect(form.queryByText(/Could not save/)).not.toBeInTheDocument();
+    // the answer belongs to what was sent: removing a seat must not move it to another
+    await user.click(form.getByRole('button', { name: 'Remove builder 1' }));
+    expect(form.queryByText('uses unknown placeholders {{nope}}')).not.toBeInTheDocument();
+  });
+
+  it('puts a refused number of rounds at the select', async () => {
+    const server = await open(teamServer(defaults()));
+    const form = await dialog('New team template');
+    await user.type(form.getByRole('textbox', { name: 'Name' }), 'rounds');
+    server.refuseNext(() =>
+      problem(422, 'team-template-invalid', 'invalid', [
+        { field: 'maxRounds', message: 'Use 1 to 5 rounds.' },
+      ]),
+    );
+    await user.click(form.getByRole('button', { name: 'Add template' }));
+    await form.findByText('Use 1 to 5 rounds.');
+    expect(form.getByRole('combobox', { name: 'Max rounds' })).toHaveAccessibleDescription(
+      'Use 1 to 5 rounds.',
+    );
   });
 
   it('says a taken name at the name field', async () => {
     const server = await open(teamServer(defaults()));
     const form = await dialog('New team template');
-    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'fresh');
+    await user.type(form.getByRole('textbox', { name: 'Name' }), 'fresh');
     server.refuseNext(() => problem(409, 'team-template-name-taken', 'taken'));
-    await userEvent.click(form.getByRole('button', { name: 'Add template' }));
+    await user.click(form.getByRole('button', { name: 'Add template' }));
     expect(
       await form.findByText('This scope already has a template with this name.'),
     ).toBeVisible();
     expect(form.getByRole('textbox', { name: 'Name' })).toHaveAccessibleDescription(
       'This scope already has a template with this name.',
     );
+    // typing takes the answer back, it was about the old name
+    await user.type(form.getByRole('textbox', { name: 'Name' }), '2');
+    expect(
+      form.queryByText('This scope already has a template with this name.'),
+    ).not.toBeInTheDocument();
   });
 
   it('says the limit of 50 and keeps the dialog open', async () => {
     const server = await open(teamServer(defaults()));
     const form = await dialog('New team template');
-    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'one-more');
+    await user.type(form.getByRole('textbox', { name: 'Name' }), 'one-more');
     server.refuseNext(() => problem(422, 'team-template-limit', 'limit'));
-    await userEvent.click(form.getByRole('button', { name: 'Add template' }));
+    await user.click(form.getByRole('button', { name: 'Add template' }));
     expect(
       await form.findByText('A scope holds at most 50 templates. Delete one first.'),
     ).toBeVisible();
@@ -330,16 +388,16 @@ describe('TeamsSection create', () => {
       name: 'New team template. At most 50 templates per scope.',
     });
     expect(button).toHaveAttribute('aria-disabled', 'true');
-    await userEvent.click(button);
+    await user.click(button);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('says only a person changes templates', async () => {
     const server = await open(teamServer(defaults()));
     const form = await dialog('New team template');
-    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'mine');
+    await user.type(form.getByRole('textbox', { name: 'Name' }), 'mine');
     server.refuseNext(() => problem(403, 'decision-needs-person', 'person'));
-    await userEvent.click(form.getByRole('button', { name: 'Add template' }));
+    await user.click(form.getByRole('button', { name: 'Add template' }));
     expect(await form.findByText('Only a person can change team templates.')).toBeVisible();
   });
 });
@@ -351,8 +409,8 @@ describe('TeamsSection edit', () => {
     const form = await dialog('Edit fast');
     expect(form.getByRole('button', { name: 'Save' })).toBeDisabled();
     await choose(form.getByRole('combobox', { name: 'Max rounds' }), '5');
-    await userEvent.clear(form.getByRole('textbox', { name: 'Budget in cents' }));
-    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+    await user.clear(form.getByRole('textbox', { name: 'Budget in dollars' }));
+    await user.click(form.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
       expect(server.patches).toHaveLength(1);
@@ -373,9 +431,9 @@ describe('TeamsSection edit', () => {
     const fast = template('fast');
     const server = await open(teamServer([template('default', { isDefault: true }), fast]));
     const form = await dialog('Edit fast');
-    await userEvent.click(form.getByRole('button', { name: 'Remove builder 1' }));
+    await user.click(form.getByRole('button', { name: 'Remove builder 1' }));
     await choose(form.getByRole('combobox', { name: 'Reviewer 2 focus' }), 'Correctness');
-    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+    await user.click(form.getByRole('button', { name: 'Save' }));
     await waitFor(() => {
       expect(server.patches).toHaveLength(1);
     });
@@ -391,8 +449,8 @@ describe('TeamsSection edit', () => {
     const fast = template('fast');
     const server = await open(teamServer([template('default', { isDefault: true }), fast]));
     const form = await dialog('Edit fast');
-    await userEvent.click(form.getByRole('switch', { name: 'Default of this scope' }));
-    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+    await user.click(form.getByRole('switch', { name: 'Default of this scope' }));
+    await user.click(form.getByRole('button', { name: 'Save' }));
     await waitFor(() => {
       expect(server.patches[0]?.body).toEqual({ version: 1, isDefault: true });
     });
@@ -419,7 +477,7 @@ describe('TeamsSection edit', () => {
     await choose(form.getByRole('combobox', { name: 'Max rounds' }), '4');
     // another client saved first
     server.change(fast.id, { maxRounds: 2 });
-    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+    await user.click(form.getByRole('button', { name: 'Save' }));
 
     const conflict = await screen.findByRole('alertdialog', { name: 'Save conflict' });
     expect(within(conflict).getByText('Changed meanwhile.')).toBeVisible();
@@ -427,7 +485,7 @@ describe('TeamsSection edit', () => {
     await waitFor(() => {
       expect(load).toBeEnabled();
     });
-    await userEvent.click(load);
+    await user.click(load);
     await waitFor(() => {
       expect(form.getByRole('combobox', { name: 'Max rounds' })).toHaveTextContent('2');
     });
@@ -440,13 +498,13 @@ describe('TeamsSection edit', () => {
     const form = await dialog('Edit fast');
     await choose(form.getByRole('combobox', { name: 'Max rounds' }), '4');
     server.change(fast.id, { budgetCents: 700 });
-    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+    await user.click(form.getByRole('button', { name: 'Save' }));
     const conflict = await screen.findByRole('alertdialog', { name: 'Save conflict' });
     const keep = within(conflict).getByRole('button', { name: 'Keep mine' });
     await waitFor(() => {
       expect(keep).toBeEnabled();
     });
-    await userEvent.click(keep);
+    await user.click(keep);
     await waitFor(() => {
       expect(server.patches).toHaveLength(2);
     });
@@ -466,7 +524,7 @@ describe('TeamsSection delete', () => {
     expect(
       form.getByText('Teams that already run keep their own copy of the template.'),
     ).toBeVisible();
-    await userEvent.click(form.getByRole('button', { name: 'Delete' }));
+    await user.click(form.getByRole('button', { name: 'Delete' }));
     await waitFor(() => {
       expect(server.deletes).toEqual([{ id: fast.id, version: 3 }]);
     });
@@ -475,10 +533,22 @@ describe('TeamsSection delete', () => {
     });
   });
 
-  it('cannot delete the global default and says so', async () => {
+  it('keeps Delete off for the global default and says why', async () => {
     const server = await open(teamServer(defaults()));
-    const form = await dialog('Delete default');
-    await userEvent.click(form.getByRole('button', { name: 'Delete' }));
+    const button = screen.getByRole('button', {
+      name: 'Delete default. The global default stays; make another template the default first.',
+    });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    await user.click(button);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(server.deletes).toEqual([]);
+  });
+
+  it('says the daemon refuses to drop the last default', async () => {
+    const server = await open(teamServer(defaults()));
+    const form = await dialog('Delete fast');
+    server.refuseNext(() => problem(409, 'team-template-last-default', 'last'));
+    await user.click(form.getByRole('button', { name: 'Delete' }));
     expect(
       await form.findByText(
         'The global default cannot be deleted or dropped. Make another template the default first.',
@@ -492,13 +562,13 @@ describe('TeamsSection delete', () => {
     const server = await open(teamServer([template('default', { isDefault: true }), fast]));
     const form = await dialog('Delete fast');
     server.change(fast.id, { maxRounds: 2 });
-    await userEvent.click(form.getByRole('button', { name: 'Delete' }));
+    await user.click(form.getByRole('button', { name: 'Delete' }));
     const conflict = await screen.findByRole('alertdialog', { name: 'Delete conflict' });
     const load = within(conflict).getByRole('button', { name: 'Load current' });
     await waitFor(() => {
       expect(load).toBeEnabled();
     });
-    await userEvent.click(load);
+    await user.click(load);
     await waitFor(() => {
       expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     });
@@ -514,7 +584,7 @@ describe('TeamsSection delete', () => {
     const server = await open(teamServer([template('default', { isDefault: true }), fast]));
     const form = await dialog('Delete fast');
     server.refuseNext(() => problem(404, 'team-template-not-found', 'gone'));
-    await userEvent.click(form.getByRole('button', { name: 'Delete' }));
+    await user.click(form.getByRole('button', { name: 'Delete' }));
     expect(await form.findByText('This template no longer exists.')).toBeVisible();
   });
 });
@@ -526,13 +596,13 @@ describe('TeamsSection unsaved edits', () => {
   it('asks before the section changes while a new template has input', async () => {
     const { router } = await open(teamServer(defaults()));
     const form = await dialog('New team template');
-    await userEvent.type(form.getByRole('textbox', { name: 'Name' }), 'draft');
-    await userEvent.click(within(nav()).getByRole('link', { name: 'Security' }));
+    await user.type(form.getByRole('textbox', { name: 'Name' }), 'draft');
+    await user.click(within(nav()).getByRole('link', { name: 'Security' }));
     expect(question()).not.toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Stay' }));
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
     expect(router.state.location.hash).toBe('#teams');
-    await userEvent.click(within(nav()).getByRole('link', { name: 'Security' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    await user.click(within(nav()).getByRole('link', { name: 'Security' }));
+    await user.click(screen.getByRole('button', { name: 'Leave' }));
     expect(router.state.location.hash).toBe('#security');
   });
 
@@ -540,14 +610,14 @@ describe('TeamsSection unsaved edits', () => {
     await open(teamServer(defaults()));
     const form = await dialog('Edit fast');
     await choose(form.getByRole('combobox', { name: 'Max rounds' }), '5');
-    await userEvent.click(within(nav()).getByRole('link', { name: 'Security' }));
+    await user.click(within(nav()).getByRole('link', { name: 'Security' }));
     expect(question()).not.toBeNull();
   });
 
   it('does not ask for a form without input', async () => {
     await open(teamServer(defaults()));
     await dialog('New team template');
-    await userEvent.click(within(nav()).getByRole('link', { name: 'Security' }));
+    await user.click(within(nav()).getByRole('link', { name: 'Security' }));
     expect(question()).toBeNull();
   });
 });

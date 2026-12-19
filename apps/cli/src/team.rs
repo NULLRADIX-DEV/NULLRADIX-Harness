@@ -11,6 +11,7 @@ use nullradix_domain::tokens_text;
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::project;
 use crate::research::read_limited;
 use crate::table::{Column, ascii, render};
 use crate::ticket::canonical;
@@ -273,16 +274,17 @@ fn resume(args: &ResumeArgs, client: &Client) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The project an id, key or name names; the key matches without regard to case.
+/// The project a key, id or name names; the key is read as for other commands.
 fn project_of(client: &Client, wanted: &str) -> anyhow::Result<ProjectDto> {
     let projects = client.list_projects()?.items;
     let id = Uuid::parse_str(wanted).ok();
-    let found = projects.into_iter().find(|project| {
-        Some(project.id) == id || project.key.eq_ignore_ascii_case(wanted) || project.name == wanted
-    });
-    match found {
+    let by_id_or_name = projects
+        .iter()
+        .find(|project| Some(project.id) == id || project.name == wanted)
+        .cloned();
+    match project::by_key(projects, wanted).or(by_id_or_name) {
         Some(project) => Ok(project),
-        None => bail!("no project has the id, key or name {wanted}"),
+        None => bail!("no project has the key {wanted}"),
     }
 }
 
@@ -417,23 +419,23 @@ fn by_default(args: &ByDefaultArgs, client: &Client) -> anyhow::Result<()> {
         by_default,
         version: current.version,
     })?;
-    let scope = project.as_ref().map_or_else(
-        || String::from("all projects"),
-        |project| ascii(&project.key),
-    );
     let own = match saved.by_default {
         Some(true) => "on",
         Some(false) => "off",
         None => "inherited",
     };
-    println!(
-        "Team by default for {scope}: {own}; tickets get {}.",
-        if saved.effective {
-            "a team"
-        } else {
-            "one agent"
-        }
-    );
+    match &project {
+        None => println!("The global team switch is {own}."),
+        Some(project) => println!(
+            "Team by default for {}: {own}; tickets get {}.",
+            ascii(&project.key),
+            if saved.effective {
+                "a team"
+            } else {
+                "one agent"
+            }
+        ),
+    }
     Ok(())
 }
 

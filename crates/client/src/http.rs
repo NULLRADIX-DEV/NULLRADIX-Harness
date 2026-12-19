@@ -8,26 +8,27 @@ use nullradix_api::{
     BudgetList, CLAUDE_CODE_CLIENT, CLIENT_HEADER, CWD_HEADER, CatalogDto, CatalogSourceDto,
     CatalogSourceListDto, ChangeStep, ChooseTheme, ClaimPlanning, ClaimSession, ClaimTicket,
     CommentDto, CommentList, ConfirmationDto, CostReportDto, CreateAccount, CreateAccountLogin,
-    CreateBoard, CreateCustomization, CreateNote, CreateProject, CreateQuestion, CreateTicket,
-    CustomizationDto, CustomizationList, DecideQuestion, DispatcherConfigView, DispatcherStatusDto,
-    DocCommentDto, DocCommentListDto, DocListDto, DropNote, EffectiveDto, ExtensionPointDto,
-    FavoriteDto, FavoriteList, FileDiffDto, FinishTicket, FinishedTicket, Handoff, Health,
-    HookEventDto, HookEventList, HookKindDto, HookReplyDto, InboxList, LoginCode, LoginDto,
-    MarkFavorite, MergeRetryDto, MoveStep, MoveTicket, NextPlanning, NextPlanningClaim, NoteDto,
-    NoteList, PassReportDto, PauseDispatcher, PostTeamMessage, PreviewPrompt, Problem, ProjectDto,
-    ProjectList, PromoteNote, PromotedNote, PromptDetail, PromptKindDto, PromptListDto,
-    PromptPreviewDto, PutTeamSettings, QuestionCommentDto, QuestionDetailDto, QuestionList,
-    RUN_HEADER, RebaseCustomization, ReleaseBudget, ReleaseTicket, RenameBoard, ReportTaken,
-    ReportTeam, RepositoryList, ResolveDocComment, RestoreBackup, RestoreStarted, ResumeTeam,
-    RetryMerge, ReturnReview, ReviewTaken, ReviewTeam, RunDto, RunList, RunOutput, RunnerList,
-    SESSION_HEADER, SaveThemeSettings, SecretsHealth, SeenNote, SessionChangesDto,
-    SessionDetailDto, SessionDto, SessionList, SetBoardRepository, SetPrompt,
-    SetQuestionDependencies, SetQuestionTickets, SetRunToken, SplitTaken, SplitTeam, StartLogin,
-    StartRun, StartTicket, StartedTicket, StepUpCode, StopTeam, SubmitResearch, TeamDto,
-    TeamMessageDto, TeamMessageList, TeamSettingsDto, TeamTemplateList, ThemeDto, ThemeListDto,
-    ThemeSettingsDto, TicketDetailDto, TicketDto, TicketList, TranscriptPageDto, TurnOffCode,
-    UpdateAccount, UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig, UpdateProject,
-    UpdateTicket, WritePlan, cwd_header_value,
+    CreateBoard, CreateCustomization, CreateNote, CreateProject, CreateQuestion,
+    CreateTeamTemplate, CreateTicket, CustomizationDto, CustomizationList, DecideQuestion,
+    DispatcherConfigView, DispatcherStatusDto, DocCommentDto, DocCommentListDto, DocListDto,
+    DropNote, EffectiveDto, ExtensionPointDto, FavoriteDto, FavoriteList, FileDiffDto,
+    FinishTicket, FinishedTicket, Handoff, Health, HookEventDto, HookEventList, HookKindDto,
+    HookReplyDto, InboxList, LoginCode, LoginDto, MarkFavorite, MergeRetryDto, MoveStep,
+    MoveTicket, NextPlanning, NextPlanningClaim, NoteDto, NoteList, PassReportDto, PauseDispatcher,
+    PostTeamMessage, PreviewPrompt, Problem, ProjectDto, ProjectList, PromoteNote, PromotedNote,
+    PromptDetail, PromptKindDto, PromptListDto, PromptPreviewDto, PutTeamSettings,
+    QuestionCommentDto, QuestionDetailDto, QuestionList, RUN_HEADER, RebaseCustomization,
+    ReleaseBudget, ReleaseTicket, RenameBoard, ReportTaken, ReportTeam, RepositoryList,
+    ResolveDocComment, RestoreBackup, RestoreStarted, ResumeTeam, RetryMerge, ReturnReview,
+    ReviewTaken, ReviewTeam, RunDto, RunList, RunOutput, RunnerList, SESSION_HEADER,
+    SaveThemeSettings, SecretsHealth, SeenNote, SessionChangesDto, SessionDetailDto, SessionDto,
+    SessionList, SetBoardRepository, SetPrompt, SetQuestionDependencies, SetQuestionTickets,
+    SetRunToken, SplitTaken, SplitTeam, StartLogin, StartRun, StartTicket, StartedTicket,
+    StepUpCode, StopTeam, SubmitResearch, TeamDto, TeamMessageDto, TeamMessageList,
+    TeamSettingsDto, TeamTemplateDto, TeamTemplateList, ThemeDto, ThemeListDto, ThemeSettingsDto,
+    TicketDetailDto, TicketDto, TicketList, TranscriptPageDto, TurnOffCode, UpdateAccount,
+    UpdateCustomization, UpdateDispatcher, UpdateDispatcherConfig, UpdateProject, UpdateTicket,
+    WritePlan, cwd_header_value,
 };
 use nullradix_app::auth::Secret;
 use serde::de::DeserializeOwned;
@@ -1286,6 +1287,14 @@ impl Client {
             Some(id) => self.get_json(&format!("/team-templates?projectId={id}")),
             None => self.get_json("/team-templates"),
         }
+    }
+
+    /// Adds a team template to the scope it names; only a person may.
+    pub fn create_team_template(
+        &self,
+        input: &CreateTeamTemplate,
+    ) -> Result<TeamTemplateDto, ClientError> {
+        self.post_json("/team-templates", input, 201)
     }
 
     /// The team-by-default switch of a project, or the global one for `None`.

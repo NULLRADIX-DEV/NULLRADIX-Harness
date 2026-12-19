@@ -36,6 +36,7 @@ import {
 import { TeamTemplateDialog } from './TeamTemplateDialog';
 import './teamTemplates.css';
 
+const FIXED_DEFAULT = 'The global default stays; make another template the default first.';
 const AT_MAX = `At most ${String(TEMPLATES_MAX)} templates per scope.`;
 
 type Choice = 'inherit' | 'on' | 'off';
@@ -52,10 +53,12 @@ const SWITCH_ERRORS = {
 };
 
 // The template tickets get without a `team:` label: the project's default, else the global one.
-function defaultName(items: readonly TeamTemplate[] | undefined): string | null {
+function defaultOf(items: readonly TeamTemplate[] | undefined): TeamTemplate | null {
   const own = items?.find((each) => each.isDefault && each.projectId !== null);
-  return (own ?? items?.find((each) => each.isDefault))?.name ?? null;
+  return own ?? items?.find((each) => each.isDefault) ?? null;
 }
+
+const FALLBACK = 'Tickets run with one agent when the default template cannot be used.';
 
 function ByDefault({
   scope,
@@ -70,8 +73,9 @@ function ByDefault({
   const global = useQuery(teamSettingsQuery(null));
   const put = usePutTeamSettings();
   const current = settings.data;
-  const template = defaultName(templates);
-  const withTemplate = template === null ? '' : ` with the template ${template}`;
+  const template = defaultOf(templates);
+  const withTemplate = template === null ? '' : ` with the template ${template.name}`;
+  const broken = template?.problem != null;
   const error = problemMessage(put.error, SWITCH_ERRORS, 'Could not save the setting.');
   const busy = current === undefined || put.isPending;
 
@@ -92,54 +96,69 @@ function ByDefault({
     );
   }
 
+  const warning = broken && (
+    <p className="team-problem">
+      The default template {template.name} cannot be used: {template.problem}. {FALLBACK}
+    </p>
+  );
+
   if (project === undefined) {
     return (
-      <SettingRow
-        label={TEAM_TEXT.byDefault}
-        hint={`Every ticket without the label team:single gets a team${withTemplate}.`}
-        error={error}
-      >
-        {(control) => (
-          <Switch
-            {...control}
-            checked={current?.byDefault === true}
-            disabled={busy}
-            onChange={(checked) => {
-              save(checked);
-            }}
-          />
-        )}
-      </SettingRow>
+      <>
+        <SettingRow
+          label={TEAM_TEXT.byDefault}
+          hint={`Every ticket without the label team:single gets a team${withTemplate}. ${FALLBACK}`}
+          error={error}
+        >
+          {(control) => (
+            <Switch
+              {...control}
+              checked={current?.byDefault === true}
+              disabled={busy}
+              onChange={(checked) => {
+                save(checked);
+              }}
+            />
+          )}
+        </SettingRow>
+        {warning}
+      </>
     );
   }
 
   const choice: Choice = current?.byDefault == null ? 'inherit' : current.byDefault ? 'on' : 'off';
   const effective = current?.effective === true;
-  const inherited = global.data?.effective === true ? 'on' : 'off';
+  const follows =
+    global.data === undefined
+      ? ''
+      : ` Inherit follows the global switch, which is ${global.data.effective ? 'on' : 'off'}.`;
   return (
-    <SettingRow
-      label={TEAM_TEXT.byDefault}
-      hint={
-        effective
-          ? `Tickets of ${project.key} get a team${withTemplate} unless they carry team:single. Inherit follows the global switch, which is ${inherited}.`
-          : `Tickets of ${project.key} get one agent unless a label asks for a team. Inherit follows the global switch, which is ${inherited}.`
-      }
-      error={error}
-    >
-      {(control) => (
-        <Segmented
-          {...control}
-          aria-labelledby={labelIdOf(control.id)}
-          label={TEAM_TEXT.byDefault}
-          disabled={busy}
-          value={choice}
-          options={CHOICES}
-          onChange={(next) => {
-            save(next === 'inherit' ? null : next === 'on');
-          }}
-        />
-      )}
-    </SettingRow>
+    <>
+      <SettingRow
+        label={TEAM_TEXT.byDefault}
+        hint={
+          effective
+            ? `Tickets of ${project.key} get a team${withTemplate} unless they carry team:single. ${FALLBACK}${follows}`
+            : `Tickets of ${project.key} get one agent unless a label asks for a team.${follows}`
+        }
+        error={error}
+      >
+        {(control) => (
+          <Segmented
+            {...control}
+            aria-labelledby={labelIdOf(control.id)}
+            label={TEAM_TEXT.byDefault}
+            disabled={busy}
+            value={choice}
+            options={CHOICES}
+            onChange={(next) => {
+              save(next === 'inherit' ? null : next === 'on');
+            }}
+          />
+        )}
+      </SettingRow>
+      {warning}
+    </>
   );
 }
 
@@ -161,17 +180,22 @@ function TemplateRow({
   const { name } = template;
   // a global template shown under a project is changed in the global scope
   const inherited = scope !== null && template.projectId === null;
+  const fixed = template.isDefault && template.projectId === null;
   return (
     <li className="record-row">
       <div className="record-line">
         <strong className="record-title">{name}</strong>
         <span className="record-meta">
-          {template.isDefault && (
+          {template.isDefault && !inherited && (
             <Badge size="sm" tone="accent">
               Default
             </Badge>
           )}
-          {inherited && <Badge size="sm">Global</Badge>}
+          {inherited && (
+            <Badge size="sm" {...(template.isDefault ? { tone: 'accent' as const } : {})}>
+              {template.isDefault ? 'Global default' : 'Global'}
+            </Badge>
+          )}
           {shadows && (
             <Badge size="sm" tone="waiting">
               Shadows the global template
@@ -205,8 +229,11 @@ function TemplateRow({
               icon="remove"
               variant="ghost"
               aria-haspopup="dialog"
-              label={`Delete ${name}`}
-              onClick={onDelete}
+              label={fixed ? `Delete ${name}. ${FIXED_DEFAULT}` : `Delete ${name}`}
+              aria-disabled={fixed}
+              onClick={() => {
+                if (!fixed) onDelete();
+              }}
             />
           </span>
         )}
