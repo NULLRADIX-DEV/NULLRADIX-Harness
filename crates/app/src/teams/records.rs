@@ -2,7 +2,7 @@
 
 use nullradix_domain::{
     Actor, Id, MemberStep, MessageAuthor, MessageKind, RoundVerdict, Run, Team, TeamMessage,
-    TeamOrigin, TeamPartState, TeamRole, TeamState, Ticket, Timestamp, Version,
+    TeamOrigin, TeamPartState, TeamRole, TeamState, Ticket, TicketKey, Timestamp, Version,
 };
 use uuid::Uuid;
 
@@ -72,6 +72,20 @@ pub struct TeamRoundRecord {
     /// The run the checks of the round are filed under.
     pub anchor_run: Option<Id<Run>>,
     pub verdict: Option<RoundVerdict>,
+}
+
+/// What the board card of a ticket shows of its newest team.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamCardRecord {
+    pub key: TicketKey,
+    pub state: TeamState,
+    pub round: u32,
+    pub max_rounds: u32,
+    /// Parts of the current round.
+    pub parts_total: u32,
+    /// Parts of the current round that are built or merged.
+    pub parts_built: u32,
+    pub hold_reason: Option<String>,
 }
 
 /// A message to append; the store gives it the next number of its ticket.

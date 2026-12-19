@@ -763,6 +763,8 @@ mod tests {
             updated_at: 0,
             finished_at: None,
             version: 1,
+            spent_cents: 0,
+            spent_tokens: 0,
             parts: Vec::new(),
             members: vec![TeamMemberDto {
                 run_id: Uuid::nil(),
@@ -771,6 +773,7 @@ mod tests {
                 part: Some(0),
                 round: 1,
                 step: MemberStepDto::Build,
+                focus: None,
                 reported_at: None,
                 settled_at: None,
             }],

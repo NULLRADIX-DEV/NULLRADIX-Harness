@@ -393,6 +393,8 @@
         ],
         "round": 1,
         "rounds": [],
+        "spentCents": 86,
+        "spentTokens": 3380,
         "state": "integrating",
         "ticketKey": "ARC-0001",
         "updatedAt": "<TIME>",

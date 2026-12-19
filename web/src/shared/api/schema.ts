@@ -3042,6 +3042,22 @@ export interface paths {
         patch: operations["update_team_template"];
         trace?: never;
     };
+    "/api/v1/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_team_cards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/theme-catalog/sources": {
         parameters: {
             query?: never;
@@ -8246,6 +8262,7 @@ export interface components {
             /** Format: int64 */
             startedAt?: number | null;
             status: components["schemas"]["RunStatusDto"];
+            team?: components["schemas"]["RunTeamDto"] | null;
             /** Format: int64 */
             version: number;
         };
@@ -8324,6 +8341,18 @@ export interface components {
         };
         /** @enum {string} */
         RunStatusDto: "starting" | "running" | "succeeded" | "failed" | "cancelled" | "timed-out" | "lost";
+        /** @description The seat of a run that belongs to a team. */
+        RunTeamDto: {
+            focus?: components["schemas"]["ReviewFocusDto"] | null;
+            /** Format: int32 */
+            part?: number | null;
+            role: components["schemas"]["TeamRoleDto"];
+            /** Format: int32 */
+            round: number;
+            /** Format: int32 */
+            slot: number;
+            step: components["schemas"]["MemberStepDto"];
+        };
         /** @enum {string} */
         RunTriggerDto: "dispatcher" | "manual";
         /** @description Cost and tokens Claude reported for a run. */
@@ -9062,6 +9091,30 @@ export interface components {
             /** @description Such as `origin/release`, or the branch or commit of the main checkout. */
             from: string;
         };
+        /** @description What a board card shows of the newest team of its ticket. */
+        TeamCardDto: {
+            /** @description Why a held or blocked team waits. */
+            holdReason?: string | null;
+            /** Format: int32 */
+            maxRounds: number;
+            /**
+             * Format: int32
+             * @description Parts of the current round that are built or merged.
+             */
+            partsBuilt: number;
+            /**
+             * Format: int32
+             * @description Parts of the current round.
+             */
+            partsTotal: number;
+            /** Format: int32 */
+            round: number;
+            state: components["schemas"]["TeamStateDto"];
+            ticketKey: string;
+        };
+        TeamCardList: {
+            items: components["schemas"]["TeamCardDto"][];
+        };
         /** @description The team of a ticket with its parts, members and rounds. */
         TeamDto: {
             baseCommit?: string | null;
@@ -9087,6 +9140,16 @@ export interface components {
             /** Format: int32 */
             round: number;
             rounds: components["schemas"]["TeamRoundDto"][];
+            /**
+             * Format: int64
+             * @description What the member runs cost so far, in whole cents.
+             */
+            spentCents: number;
+            /**
+             * Format: int64
+             * @description Tokens the member runs used so far.
+             */
+            spentTokens: number;
             state: components["schemas"]["TeamStateDto"];
             ticketKey: string;
             /** Format: int64 */
@@ -9096,6 +9159,7 @@ export interface components {
         };
         /** @description A member run of the team. */
         TeamMemberDto: {
+            focus?: components["schemas"]["ReviewFocusDto"] | null;
             /** Format: int32 */
             part?: number | null;
             /** Format: int64 */
@@ -23026,6 +23090,45 @@ export interface operations {
                 };
             };
             /** @description `team-template-invalid` with the field problems of a new template; `version-invalid` for a version below 1 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_team_cards: {
+        parameters: {
+            query: {
+                /** @description The board whose tickets to read. */
+                boardId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The newest team of each ticket of the board, over or not */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamCardList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;

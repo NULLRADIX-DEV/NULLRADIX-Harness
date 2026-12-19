@@ -788,6 +788,7 @@
             "step": "build"
           },
           {
+            "focus": "correctness",
             "reportedAt": "<TIME>",
             "role": "reviewer",
             "round": 1,
@@ -797,6 +798,7 @@
             "step": "review"
           },
           {
+            "focus": "security",
             "reportedAt": "<TIME>",
             "role": "reviewer",
             "round": 1,
@@ -816,6 +818,7 @@
             "step": "fix"
           },
           {
+            "focus": "correctness",
             "reportedAt": "<TIME>",
             "role": "reviewer",
             "round": 2,
@@ -825,6 +828,7 @@
             "step": "review"
           },
           {
+            "focus": "security",
             "reportedAt": "<TIME>",
             "role": "reviewer",
             "round": 2,
@@ -863,6 +867,8 @@
             "verdict": "pass"
           }
         ],
+        "spentCents": 302,
+        "spentTokens": 11830,
         "state": "passed",
         "ticketKey": "ARC-0001",
         "updatedAt": "<TIME>",

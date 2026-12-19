@@ -4,14 +4,14 @@ use std::str::FromStr;
 
 pub use nullradix_app::teams::{
     MemberReport, MemberStarted, MergedPart, NewMember, NewTeam, PartMerged, Recorded,
-    TeamInsertError, TeamMemberRecord, TeamPartRecord, TeamRecord, TeamRoundRecord,
+    TeamCardRecord, TeamInsertError, TeamMemberRecord, TeamPartRecord, TeamRecord, TeamRoundRecord,
 };
 use nullradix_app::{AppError, Change, ChangeOp, Entity};
 use nullradix_domain::{
-    Id, ProjectKey, RoundVerdict, Run, Spend, Team, TeamRole, TeamState, Ticket, TicketKey,
+    Board, Id, ProjectKey, RoundVerdict, Run, Spend, Team, TeamRole, TeamState, Ticket, TicketKey,
     Timestamp, Version,
 };
-use sqlx::SqliteConnection;
+use sqlx::{QueryBuilder, Row as _, Sqlite, SqliteConnection};
 use uuid::Uuid;
 
 use crate::error::{database, foreign_key_violation};
@@ -1096,6 +1096,91 @@ impl Store {
         .await
         .map_err(database)?;
         Ok(row.map(MemberRow::into_member).transpose()?)
+    }
+
+    /// The member rows of the runs that belong to a team, each with its team's template.
+    pub async fn seats(
+        &self,
+        runs: &[Id<Run>],
+    ) -> Result<Vec<(TeamMemberRecord, String)>, AppError> {
+        if runs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut builder = QueryBuilder::<Sqlite>::new(
+            "SELECT m.run_id, m.team_id, m.role, m.slot, m.part, m.round, m.step, m.report,
+                    m.reported_at, m.settled_at, t.template
+             FROM team_members m JOIN teams t ON t.id = m.team_id
+             WHERE m.run_id IN (",
+        );
+        let mut ids = builder.separated(", ");
+        for run in runs {
+            ids.push_bind(run.as_uuid());
+        }
+        builder.push(") ORDER BY m.rowid");
+        let rows = builder
+            .build()
+            .fetch_all(&self.reader)
+            .await
+            .map_err(database)?;
+        let mut seats = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let member = MemberRow {
+                run_id: row.try_get(0).map_err(database)?,
+                team_id: row.try_get(1).map_err(database)?,
+                role: row.try_get(2).map_err(database)?,
+                slot: row.try_get(3).map_err(database)?,
+                part: row.try_get(4).map_err(database)?,
+                round: row.try_get(5).map_err(database)?,
+                step: row.try_get(6).map_err(database)?,
+                report: row.try_get(7).map_err(database)?,
+                reported_at: row.try_get(8).map_err(database)?,
+                settled_at: row.try_get(9).map_err(database)?,
+            };
+            let template: String = row.try_get(10).map_err(database)?;
+            seats.push((member.into_member()?, template));
+        }
+        Ok(seats)
+    }
+
+    /// The newest team of each ticket of the board, over or not, by ticket number.
+    pub async fn board_teams(&self, board: Id<Board>) -> Result<Vec<TeamCardRecord>, AppError> {
+        let board = board.as_uuid();
+        let rows = sqlx::query!(
+            r#"SELECT p.key AS "project!: String", t.number AS "number!: i64",
+                      x.state AS "state!: String", x.round AS "round!: i64",
+                      x.max_rounds AS "max_rounds!: i64", x.hold_reason,
+                      (SELECT COUNT(*) FROM team_parts q
+                        WHERE q.team_id = x.id AND q.round = x.round) AS "total!: i64",
+                      (SELECT COUNT(*) FROM team_parts q
+                        WHERE q.team_id = x.id AND q.round = x.round
+                          AND q.state IN ('built', 'merged')) AS "built!: i64"
+               FROM teams x JOIN tickets t ON t.id = x.ticket_id
+               JOIN projects p ON p.id = t.project_id
+               WHERE t.board_id = ?
+                 AND x.id = (SELECT y.id FROM teams y WHERE y.ticket_id = x.ticket_id
+                             ORDER BY y.created_at DESC, y.rowid DESC LIMIT 1)
+               ORDER BY t.number"#,
+            board,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        rows.into_iter()
+            .map(|row| {
+                let project = ProjectKey::parse(&row.project).map_err(|_| corrupt("project"))?;
+                let number = small(row.number, "ticket")?;
+                Ok(TeamCardRecord {
+                    key: TicketKey::new(project, number),
+                    state: parsed(&row.state, "state")?,
+                    round: small(row.round, "round")?,
+                    max_rounds: small(row.max_rounds, "round limit")?,
+                    parts_total: small(row.total, "parts")?,
+                    parts_built: small(row.built, "parts")?,
+                    hold_reason: row.hold_reason,
+                })
+            })
+            .collect::<Result<_, StoreError>>()
+            .map_err(AppError::from)
     }
 
     /// The members of a team and round with `role` whose run is still starting or running.

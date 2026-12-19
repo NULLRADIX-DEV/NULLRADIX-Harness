@@ -4,6 +4,7 @@ import {
   type Range,
   type VirtualItem,
 } from '@tanstack/react-virtual';
+import { useQuery } from '@tanstack/react-query';
 import {
   Fragment,
   useCallback,
@@ -25,6 +26,7 @@ import { COLUMN_LABELS, byColumn } from '../tickets/labels';
 import { useBoardCards } from '../tickets/pendingDeletes';
 import type { Column, Ticket, TicketCard as Card } from '../tickets/queries';
 import { useActiveWork, type ActiveWork } from '../runs/activeWork';
+import { teamCardsQuery, type TeamCard } from '../teams/queries';
 import { useInterfaceSettings, useUpdateInterface } from '../../shared/lib/interfaceSettings';
 import { Alert } from '../../shared/ui/Alert';
 import { PlainButton } from '../../shared/ui/Button';
@@ -94,6 +96,8 @@ const CARD_ESTIMATE = 112;
 /** Themes alternate cards with nth-child by 2 and by 3; positions repeat after 6. */
 const PARITY = 6;
 
+const NO_TEAMS: ReadonlyMap<string, TeamCard> = new Map();
+
 interface DoneView {
   layout: DoneLayout;
   // a board filter holds every section open
@@ -117,6 +121,7 @@ interface CardsProps {
   openKey: string | null;
   onOpen: (key: string) => void;
   work: ReadonlyMap<string, ActiveWork>;
+  teams: ReadonlyMap<string, TeamCard>;
   fresh: string | null;
   onStep: (card: Card, direction: 1 | -1) => void;
   onPick: (card: Card, mode: 'toggle' | 'range') => void;
@@ -160,6 +165,7 @@ function renderEntry(
       ticket={card}
       onOpen={props.onOpen}
       work={props.work.get(card.key)}
+      team={props.teams.get(card.key)}
       fresh={card.key === props.fresh}
       onStep={props.onStep}
       onPick={props.onPick}
@@ -327,6 +333,7 @@ function BoardColumn({
   openKey,
   onOpen,
   work,
+  teams,
   fresh,
   onCreated,
   onMore,
@@ -355,6 +362,7 @@ function BoardColumn({
   openKey: string | null;
   onOpen: (key: string) => void;
   work: ReadonlyMap<string, ActiveWork>;
+  teams: ReadonlyMap<string, TeamCard>;
   fresh: string | null;
   onCreated: (ticket: Ticket) => void;
   onMore: (prefill: TicketPrefill) => void;
@@ -467,6 +475,7 @@ function BoardColumn({
     openKey,
     onOpen,
     work,
+    teams,
     fresh,
     onStep,
     onPick,
@@ -789,6 +798,12 @@ export function BoardColumns({
     });
   }
   const { shown: shownWork } = useActiveWork();
+  const teamCards = useQuery(teamCardsQuery(board.id));
+  const teams = useMemo(
+    () =>
+      teamCards.data ? new Map(teamCards.data.map((item) => [item.ticketKey, item])) : NO_TEAMS,
+    [teamCards.data],
+  );
   const [foldedColumns, toggleFold] = useFoldedColumns(board.id);
   useClearSelectionOn(`${board.id}:${JSON.stringify(filter)}`);
   useTouchDrag(boardNode, {
@@ -950,6 +965,7 @@ export function BoardColumns({
           openKey,
           onOpen,
           work: shownWork,
+          teams,
         };
         // the sections open and the archive shown belong to the board
         const key = `${board.id}:${column}`;

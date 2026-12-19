@@ -13,7 +13,7 @@ import { Card as CardFrame } from '../../shared/ui/Card';
 import { Progress } from '../../shared/ui/Progress';
 import type { HostAttributes } from '../../shared/ui/SlotHost';
 import { accountsQuery } from '../accounts/queries';
-import { KIND_LABELS, type ActiveWork } from '../runs/activeWork';
+import { workLabel, type ActiveWork } from '../runs/activeWork';
 import { RunningRow } from '../runs/RunningRow';
 import { waitsForReview } from '../review/reason';
 import { isAuto, type AutoLabels } from '../tickets/autoLabel';
@@ -22,6 +22,8 @@ import type { TicketCard as Card } from '../tickets/queries';
 import { holdOf, holdingRun } from './hold';
 import { dragStore } from './dragStore';
 import { AutoIcon, CheckIcon } from '../../shared/ui/icons';
+import { TeamChip } from '../teams/TeamChip';
+import type { TeamCard } from '../teams/queries';
 import { EstimateChip } from '../estimates/EstimateChip';
 import { EstimateDialog } from '../estimates/EstimateDialog';
 import { chipOf } from '../estimates/format';
@@ -115,7 +117,7 @@ function CompactAgent({
     select: (list) => list.items.find((each) => each.id === accountId)?.name,
   });
   return (
-    <span className="card-agent" title={work ? KIND_LABELS[work.kind] : AUTO_TITLE}>
+    <span className="card-agent" title={work ? workLabel(work) : AUTO_TITLE}>
       {account !== undefined && (
         <span className="card-agent-account" title={`Account: ${account}`} aria-hidden="true">
           {initials(account)}
@@ -126,9 +128,7 @@ function CompactAgent({
       </span>
       {work && (
         <span className="visually-hidden" id={`${id}-running`}>
-          {account === undefined
-            ? KIND_LABELS[work.kind]
-            : `${KIND_LABELS[work.kind]}, account ${account}`}
+          {account === undefined ? workLabel(work) : `${workLabel(work)}, account ${account}`}
         </span>
       )}
       {auto && (
@@ -157,6 +157,7 @@ export function TicketCard({
   groupOf,
   edit,
   autoLabels,
+  team,
   ...host
 }: {
   ticket: Card;
@@ -168,6 +169,8 @@ export function TicketCard({
   // the labels of the dispatcher, once known; the card marks an Auto ticket with them
   autoLabels?: AutoLabels | null | undefined;
   work?: ActiveWork | undefined;
+  // the newest team of the ticket, if it has one
+  team?: TeamCard | undefined;
   fresh?: boolean;
 } & Omit<HostAttributes, 'as'>) {
   const id = useId();
@@ -205,6 +208,7 @@ export function TicketCard({
     ...(held ? [`${id}-held`] : []),
     ...(auto ? [`${id}-auto`] : []),
     ...(status ? [`${id}-status`] : []),
+    ...(team && team.state !== 'stopped' ? [`${id}-team`] : []),
     ...(hasFooter ? [`${id}-footer`] : []),
     ...(selected ? [`${id}-selected`] : []),
   ].join(' ');
@@ -309,6 +313,7 @@ export function TicketCard({
           )}
         </span>
       )}
+      {team && <TeamChip card={team} id={`${id}-team`} />}
     </span>
   );
   const running = work && (
