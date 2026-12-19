@@ -86,6 +86,8 @@ pub const TEAM_REPORT_TOOL: &str = "Bash(nullradix team report:*)";
 /// The commands that stop or resume a team; no member runs them.
 pub const TEAM_STOP_TOOL: &str = "Bash(nullradix team stop:*)";
 pub const TEAM_RESUME_TOOL: &str = "Bash(nullradix team resume:*)";
+/// The switch that decides whether tickets get teams; only a person flips it.
+pub const TEAM_BY_DEFAULT_TOOL: &str = "Bash(nullradix team by-default:*)";
 
 /// What a seated builder never does: the ticket is not its own, so it only reports and asks.
 pub const TEAM_BUILDER_DENIED_TOOLS: [&str; 8] = [
@@ -100,7 +102,7 @@ pub const TEAM_BUILDER_DENIED_TOOLS: [&str; 8] = [
 ];
 
 /// Denied to orchestrator and reviewer runs on top of the work and plan denials.
-pub const TEAM_READ_DENIED_TOOLS: [&str; 58] = [
+pub const TEAM_READ_DENIED_TOOLS: [&str; 59] = [
     "Edit",
     "Write",
     "Bash(nullradix ticket comment:*)",
@@ -118,6 +120,7 @@ pub const TEAM_READ_DENIED_TOOLS: [&str; 58] = [
     "Bash(nullradix backup:*)",
     "Bash(nullradix team stop:*)",
     "Bash(nullradix team resume:*)",
+    "Bash(nullradix team by-default:*)",
     "Bash(git restore:*)",
     "Bash(git stash:*)",
     "Bash(git clean:*)",
@@ -395,6 +398,7 @@ fn work_denied(input: &InvocationInput<'_>) -> Vec<String> {
             TEAM_REVIEW_TOOL,
             TEAM_STOP_TOOL,
             TEAM_RESUME_TOOL,
+            TEAM_BY_DEFAULT_TOOL,
         ]));
         denied.extend(strings(&TEAM_BUILDER_DENIED_TOOLS));
         // a conflict merge answers nowhere, so the builder answer is denied to it as well
@@ -1454,6 +1458,7 @@ mod tests {
             TEAM_REVIEW_TOOL.to_owned(),
             TEAM_STOP_TOOL.to_owned(),
             TEAM_RESUME_TOOL.to_owned(),
+            TEAM_BY_DEFAULT_TOOL.to_owned(),
             mcp("team_split"),
             mcp("team_review"),
         ] {
@@ -1602,6 +1607,7 @@ mod tests {
                 "backup",
                 "team stop",
                 "team resume",
+                "team by-default",
             ],
         );
         // writes of the subcommand families that are no family of their own

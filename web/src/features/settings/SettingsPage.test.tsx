@@ -39,6 +39,7 @@ const PANELS: Record<string, string[]> = {
   'memory-backup': ['Memory backup'],
   customizations: ['Customizations'],
   dispatcher: ['Dispatcher'],
+  teams: ['Teams'],
   security: ['Security'],
 };
 

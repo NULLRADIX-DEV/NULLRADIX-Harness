@@ -25,6 +25,7 @@ import { themesLive } from '../shared/query/themes';
 import { customizationsLive } from '../features/customizations/queries';
 import { dependenciesLive } from '../features/dependencies/queries';
 import { snippetsLive } from '../features/snippets/queries';
+import { teamTemplatesLive } from '../features/teamTemplates/queries';
 import { templatesLive } from '../features/templates/queries';
 import { favoritesLive } from '../features/sessions/favoriteQueries';
 import { sessionsLive } from '../features/sessions/queries';
@@ -61,6 +62,7 @@ export const liveRegistry = defineChangeRegistry(
   customizationsLive,
   snippetsLive,
   templatesLive,
+  teamTemplatesLive,
   stepUpLive,
   interfaceLive,
   notificationsLive,
