@@ -3,8 +3,9 @@
 use async_trait::async_trait;
 use nullradix_app::AppError;
 use nullradix_app::teams::{
-    AppendError, AppendLimits, MemberReport, NewTeamMessage, Recorded, TeamChannelRepository,
-    TeamMemberRecord, TeamMessageRecord, TeamPartRecord, TeamRecord, TeamRoundRecord, Written,
+    AppendError, AppendLimits, MemberReport, NewTeamMessage, Recorded, RunView,
+    TeamChannelRepository, TeamMemberRecord, TeamMessageRecord, TeamPartRecord, TeamRecord,
+    TeamRoundRecord, Written,
 };
 use nullradix_domain::{Id, Run, Team, Ticket, TicketKey, Timestamp};
 
@@ -59,6 +60,15 @@ impl TeamChannelRepository for Store {
         limit: u32,
     ) -> Result<Vec<TeamMessageRecord>, AppError> {
         self.team_messages_before(ticket, before_seq, limit).await
+    }
+
+    async fn run_messages(
+        &self,
+        view: &RunView,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<TeamMessageRecord>, AppError> {
+        self.team_run_messages(view, after_seq, limit).await
     }
 
     async fn report_member(

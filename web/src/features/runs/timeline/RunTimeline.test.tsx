@@ -1,6 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createQueryClient } from '../../../app/queryClient';
 import { fakeApi, json, problem } from '../../../test/fakeApi';
@@ -19,20 +20,44 @@ import { formatDuration } from '../format';
 import { OUTPUT_POLL_MS, OUTPUT_RETRY_MS } from '../queries';
 import { CLAMP_LINES, RESULT_CHARS } from './TimelineRow';
 import { DIFF_LINES } from './DiffView';
-import { RunTimeline, STEP_ESTIMATE, TeamMessages, WINDOW_FROM } from './RunTimeline';
+import { RunTimeline, STEP_ESTIMATE, WINDOW_FROM } from './RunTimeline';
+import type { TeamMessage } from '../teamQueries';
 
 const RUN = '0190a0b0-0000-7000-8000-0000000000f1';
 
 type Page = ReturnType<typeof logPage>;
 
-function show(page: Page, options: { active?: boolean } = {}) {
-  const api = fakeApi({ [`GET /api/v1/runs/${RUN}/log`]: () => json(200, page) });
+function show(
+  page: Page,
+  options: { active?: boolean; team?: readonly TeamMessage[] | 'refused' } = {},
+) {
+  const api = fakeApi({
+    [`GET /api/v1/runs/${RUN}/log`]: () => json(200, page),
+    [`GET /api/v1/runs/${RUN}/team-messages`]: () =>
+      options.team === 'refused'
+        ? problem(500, 'boom', 'broken')
+        : json(200, { items: options.team ?? [], more: false }),
+  });
   const view = render(
     <QueryClientProvider client={createQueryClient({ retry: false })}>
-      <RunTimeline runId={RUN} active={options.active ?? false} />
+      <MemoryRouter>
+        <RunTimeline runId={RUN} active={options.active ?? false} />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   return { api, ...view };
+}
+
+function teamMessage(seq: number, overrides: Partial<TeamMessage> = {}): TeamMessage {
+  return {
+    id: `id-${String(seq)}`,
+    seq,
+    authorKind: 'person',
+    kind: 'chat',
+    body: `message ${String(seq)}`,
+    createdAt: 1_500,
+    ...overrides,
+  };
 }
 
 const say = (seq: number, text: string) =>
@@ -431,29 +456,94 @@ describe('RunTimeline agents', () => {
 });
 
 describe('RunTimeline team messages', () => {
-  it('lists the messages between members of a team', () => {
-    const base = { seq: 1, agent: 'main', at: null, usage: null } as const;
-    render(
-      <TeamMessages
-        items={[
-          { ...base, key: '1.0', kind: 'team', from: 'lead', text: 'Take the tests' },
-          { ...base, key: '2.0', kind: 'team', from: 'dev', text: 'On it' },
-        ]}
-      />,
-    );
-    const section = screen.getByRole('region', { name: 'Team messages' });
-    expect(
-      within(section)
-        .getAllByRole('listitem')
-        .map((item) => item.textContent),
-    ).toEqual(['lead Take the tests', 'dev On it']);
-    expect(within(section).queryByText('None.')).not.toBeInTheDocument();
+  const timed = () =>
+    logPage([
+      logEvent(1, assistantEvent([textBlock('first step')], 'm1'), 'stdout', 1_000),
+      logEvent(2, assistantEvent([textBlock('second step')], 'm2'), 'stdout', 2_000),
+    ]);
+
+  it('shows the messages between the steps, with author and addressee', async () => {
+    show(timed(), {
+      team: [
+        teamMessage(1, {
+          authorKind: 'member',
+          role: 'orchestrator',
+          toRole: 'builder',
+          toSlot: 1,
+          body: 'Take the **tests**',
+        }),
+      ],
+    });
+    const view = await transcript();
+    expect(await view.findByText('orchestrator to builder:1')).toBeInTheDocument();
+    expect(await view.findByText('tests')).toContainHTML('<strong>tests</strong>');
+    const rows = view.getAllByRole('listitem').map((row) => row.className);
+    expect(rows).toEqual(['rt-row rt-row-say', 'rt-row rt-row-team', 'rt-row rt-row-say']);
+    expect(view.getByText('3 steps')).toBeInTheDocument();
   });
 
-  it('has a section for them that says none were sent', async () => {
-    show(logPage([say(1, 'alone')]));
-    const section = await screen.findByRole('region', { name: 'Team messages' });
-    expect(within(section).getByText('None.')).toBeInTheDocument();
+  it('marks what the run wrote itself', async () => {
+    show(timed(), {
+      team: [
+        teamMessage(1, { authorKind: 'member', role: 'builder', runId: RUN, body: 'mine' }),
+        teamMessage(2, { authorKind: 'member', role: 'builder', runId: 'other', body: 'theirs' }),
+      ],
+    });
+    const view = await transcript();
+    const own = await view.findByText('builder to everyone, this run');
+    expect(own.closest('.rt-note')).toHaveClass('own');
+    expect(view.getByText('builder to everyone').closest('.rt-note')).not.toHaveClass('own');
+  });
+
+  it('cuts a long message until asked for', async () => {
+    show(timed(), { team: [teamMessage(1, { body: 'line\n'.repeat(CLAMP_LINES + 1) })] });
+    const view = await transcript();
+    const user = userEvent.setup({ delay: null });
+    const more = await view.findByRole('button', { name: 'Show all' });
+    expect(more.previousElementSibling).toHaveClass('clamped');
+    await user.click(more);
+    expect(view.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
+    expect(view.getByRole('button', { name: 'Show less' }).previousElementSibling).not.toHaveClass(
+      'clamped',
+    );
+  });
+
+  it('shows the messages of a run that logged nothing', async () => {
+    show(logPage([]), { team: [teamMessage(1, { body: 'alone' })] });
+    const view = await transcript();
+    expect(await view.findByText('alone')).toBeInTheDocument();
+    expect(view.queryByText('Nothing was logged.')).not.toBeInTheDocument();
+  });
+
+  it('says so when the messages cannot be loaded, and keeps the steps', async () => {
+    show(timed(), { team: 'refused' });
+    const view = await transcript();
+    expect(await view.findByText('first step')).toBeInTheDocument();
+    expect(await view.findByText('Could not load the team messages.')).toBeInTheDocument();
+  });
+
+  it('adds a message that arrives while the run goes on', async () => {
+    const queue: TeamMessage[] = [];
+    const api = fakeApi({
+      [`GET /api/v1/runs/${RUN}/log`]: () => json(200, timed()),
+      [`GET /api/v1/runs/${RUN}/team-messages`]: () => json(200, { items: queue, more: false }),
+    });
+    const client = createQueryClient({ retry: false });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <RunTimeline runId={RUN} active />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const view = await transcript();
+    await view.findByText('first step');
+    expect(api.requests(`GET /api/v1/runs/${RUN}/team-messages`)).toHaveLength(1);
+    queue.push(teamMessage(1, { body: 'news' }));
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['run-team-messages'] });
+    });
+    expect(await view.findByText('news')).toBeInTheDocument();
   });
 });
 

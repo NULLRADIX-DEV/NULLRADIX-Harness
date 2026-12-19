@@ -60,8 +60,17 @@ export type TimelineItem = Base &
       }
     // A line that is no event: what the program wrote on its own.
     | { kind: 'raw'; text: string; stderr: boolean }
-    // A message between members of a team; no run writes one yet.
-    | { kind: 'team'; from: string; text: string }
+    // A message of the team channel the run wrote or got; `seq` is the message number.
+    | {
+        kind: 'team';
+        from: string;
+        to: string;
+        text: string;
+        // The run wrote it itself.
+        own: boolean;
+        // `chat`, `status` and so on.
+        note: string;
+      }
   );
 
 // One agent of the run: the main one, or one a Task call started.

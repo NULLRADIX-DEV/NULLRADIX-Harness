@@ -15,7 +15,8 @@ import { Button } from '../../../shared/ui/Button';
 import { FormError } from '../../../shared/ui/FormError';
 import { Segmented } from '../../../shared/ui/Segmented';
 import { useRunEvents } from '../queries';
-import { TimelineBuilder } from './build';
+import { useRunTeamMessages } from '../teamQueries';
+import { TimelineBuilder, withTeam } from './build';
 import { FILTERS, MAIN_AGENT, filterOf, type FilterKind, type TimelineItem } from './model';
 import { TimelineRow } from './TimelineRow';
 import './timeline.css';
@@ -198,28 +199,6 @@ function plural(count: number, noun: string): string {
   return `${String(count)} ${noun}${count === 1 ? '' : 's'}`;
 }
 
-type TeamItem = Extract<TimelineItem, { kind: 'team' }>;
-
-// Messages between the members of a team; no run writes one yet, so the section is empty.
-export function TeamMessages({ items }: { items: readonly TeamItem[] }) {
-  return (
-    <section className="rt-team" aria-label="Team messages">
-      <h5>Team messages</h5>
-      {items.length === 0 ? (
-        <p className="muted">None.</p>
-      ) : (
-        <ul>
-          {items.map((item) => (
-            <li key={item.key}>
-              <span className="muted">{item.from}</span> {item.text}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
 // A run as a timeline: what the agent said, called, changed and failed at, filtered by kind.
 export function RunTimeline({
   runId,
@@ -237,9 +216,14 @@ export function RunTimeline({
   }, [log.finished, onFinished]);
   // the timeline goes on from the lines already read; the count says how many there are
   const [incremental] = useState(() => new TimelineBuilder());
-  const timeline = useMemo(
+  const built = useMemo(
     () => incremental.update(log.lines, log.count, log.finished),
     [incremental, log.lines, log.count, log.finished],
+  );
+  const team = useRunTeamMessages(runId);
+  const timeline = useMemo(
+    () => withTeam(built, team.data ?? [], runId),
+    [built, team.data, runId],
   );
   const [hidden, setHidden] = useState<ReadonlySet<FilterKind>>(new Set());
   const [chosen, setChosen] = useState(MAIN_AGENT);
@@ -248,7 +232,7 @@ export function RunTimeline({
 
   const agent = timeline.agents.some((member) => member.id === chosen) ? chosen : MAIN_AGENT;
   const own = useMemo(
-    () => timeline.items.filter((item) => item.agent === agent && item.kind !== 'team'),
+    () => timeline.items.filter((item) => item.agent === agent),
     [timeline, agent],
   );
   const counts = useMemo(() => {
@@ -257,7 +241,6 @@ export function RunTimeline({
     return found;
   }, [own]);
   const shown = useMemo(() => own.filter((item) => !hidden.has(filterOf(item))), [own, hidden]);
-  const team = useMemo(() => timeline.items.filter((item) => item.kind === 'team'), [timeline]);
 
   const toggle = useCallback((key: string) => {
     setOpen((current) => {
@@ -346,7 +329,7 @@ export function RunTimeline({
               : 'No lines yet.'}
         </p>
       )}
-      <TeamMessages items={team} />
+      {team.isError && <p className="muted">Could not load the team messages.</p>}
       <FormError message={problemMessage(log.refused, {}, 'Could not load the transcript.')} />
       {log.retrying && <p className="form-error">Cannot reach the transcript, retrying.</p>}
     </section>

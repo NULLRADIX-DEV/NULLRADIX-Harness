@@ -24,8 +24,8 @@ pub use build::{BUILDER_ATTEMPTS, PartStart};
 pub use catalog::TeamCatalog;
 pub use channel::{
     BODY_MAX, CHANNEL_MAX, MessagePage, PAGE_DEFAULT, PAGE_MAX, PERSON_KINDS, Post, Poster,
-    RUN_POSTS_MAX, Recipient, Seat, TeamChannel, TeamChannelRepository, TeamDetail, append_refusal,
-    member_kinds, not_member, team_not_found,
+    RUN_POSTS_MAX, Recipient, RunView, Seat, TeamChannel, TeamChannelRepository, TeamDetail,
+    append_refusal, member_kinds, not_member, team_not_found,
 };
 pub use member::as_member;
 pub use person::{RESUME_ROUNDS_MAX, ResumeRequest, team_needs_person};

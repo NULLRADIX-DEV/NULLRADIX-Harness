@@ -1,6 +1,8 @@
 //! The channel of a ticket's team: appends, and drops of old status messages when full.
 
-use nullradix_app::teams::{AppendError, AppendLimits, CHANNEL_MAX, Written, append_refusal};
+use nullradix_app::teams::{
+    AppendError, AppendLimits, CHANNEL_MAX, RunView, Written, append_refusal,
+};
 pub use nullradix_app::teams::{NewTeamMessage, TeamMessageRecord};
 use nullradix_app::{AppError, ChangeOp, Entity};
 use nullradix_domain::{Id, MessageAuthor, Run, TeamRole, Ticket, Timestamp};
@@ -301,6 +303,46 @@ impl Store {
                FROM team_messages WHERE ticket_id = ? AND seq > ? ORDER BY seq LIMIT ?"#,
             ticket,
             after_seq,
+            limit,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        rows.into_iter().map(Row::into_message).collect()
+    }
+
+    /// What a run wrote or was sent in its lifetime after `after_seq`, at most `limit`.
+    pub async fn team_run_messages(
+        &self,
+        view: &RunView,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<TeamMessageRecord>, AppError> {
+        let ticket = view.ticket.as_uuid();
+        let run = view.run.as_uuid();
+        let role = view.role.as_str();
+        let slot = i64::from(view.slot);
+        let from = view.from.as_millis();
+        let until = view.until.as_millis();
+        let limit = i64::from(limit);
+        let rows = sqlx::query_as!(
+            Row,
+            r#"SELECT id AS "id: Uuid", ticket_id AS "ticket_id: Uuid",
+                      team_id AS "team_id: Uuid", seq, author_kind,
+                      run_id AS "run_id: Uuid", actor_id AS "actor_id: Uuid", role, to_role,
+                      to_slot, kind, body, data, created_at
+               FROM team_messages
+               WHERE ticket_id = ?1 AND seq > ?2 AND created_at >= ?3 AND created_at <= ?4
+                 AND (run_id = ?5 OR to_role IS NULL
+                      OR (to_role = ?6 AND (to_slot IS NULL OR to_slot = ?7)))
+               ORDER BY seq LIMIT ?8"#,
+            ticket,
+            after_seq,
+            from,
+            until,
+            run,
+            role,
+            slot,
             limit,
         )
         .fetch_all(&self.reader)

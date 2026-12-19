@@ -502,3 +502,73 @@ export class TimelineBuilder {
 export function buildTimeline(entries: readonly LogEntry[], over: boolean): Timeline {
   return new TimelineBuilder().update(entries, entries.length, over);
 }
+
+// A message of the team channel as the daemon gives it.
+export interface TeamMessageInput {
+  id: string;
+  seq: number;
+  authorKind: string;
+  runId?: string | null | undefined;
+  role?: string | null | undefined;
+  toRole?: string | null | undefined;
+  toSlot?: number | null | undefined;
+  kind: string;
+  body: string;
+  createdAt: number;
+}
+
+function author(message: TeamMessageInput): string {
+  if (message.authorKind === 'person') return 'Person';
+  if (message.authorKind === 'system') return 'Team';
+  return message.role ?? 'member';
+}
+
+function addressee(message: TeamMessageInput): string {
+  if (!message.toRole) return 'everyone';
+  return message.toSlot === null || message.toSlot === undefined
+    ? message.toRole
+    : `${message.toRole}:${String(message.toSlot)}`;
+}
+
+function teamItem(message: TeamMessageInput, runId: string): TimelineItem {
+  return {
+    key: `team-${message.id}`,
+    seq: message.seq,
+    agent: MAIN_AGENT,
+    at: message.createdAt,
+    usage: null,
+    kind: 'team',
+    from: author(message),
+    to: addressee(message),
+    text: message.body,
+    own: message.runId === runId,
+    note: message.kind,
+  };
+}
+
+// The timeline with the channel messages of the run placed by time; the same one with none.
+export function withTeam(
+  timeline: Timeline,
+  messages: readonly TeamMessageInput[],
+  runId: string,
+): Timeline {
+  if (messages.length === 0) return timeline;
+  const notes = messages
+    .map((message) => teamItem(message, runId))
+    .sort((left, right) => (left.at ?? 0) - (right.at ?? 0) || left.seq - right.seq);
+  const items: TimelineItem[] = [];
+  let next = 0;
+  // a step without a time takes the one before it
+  let known = Number.NEGATIVE_INFINITY;
+  for (const item of timeline.items) {
+    known = item.at ?? known;
+    while (next < notes.length && (notes[next]?.at ?? 0) < known) {
+      const note = notes[next];
+      if (note) items.push(note);
+      next += 1;
+    }
+    items.push(item);
+  }
+  items.push(...notes.slice(next));
+  return { agents: timeline.agents, items };
+}

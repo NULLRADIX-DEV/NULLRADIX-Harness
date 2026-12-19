@@ -15,6 +15,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::auth::{AgentContext, RUN_HEADER, refuse_agent};
+use crate::runs::RunPath;
 use crate::tickets::TicketPath;
 use crate::{ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
@@ -765,6 +766,37 @@ pub(crate) async fn list_team_messages(
 }
 
 #[utoipa::path(
+    get,
+    path = "/runs/{id}/team-messages",
+    tag = "teams",
+    params(RunPath, TeamMessagesQuery),
+    responses(
+        (status = 200, description = "What the run wrote or was sent in its lifetime", body = TeamMessageList),
+        (status = 401, body = Problem),
+        (status = 404, description = "`run-not-found`", body = Problem),
+        (status = 422, body = Problem),
+    )
+)]
+pub(crate) async fn list_run_team_messages(
+    State(state): State<ApiState>,
+    ApiPath(path): ApiPath<RunPath>,
+    ApiQuery(query): ApiQuery<TeamMessagesQuery>,
+) -> Result<Json<TeamMessageList>, ApiError> {
+    let page = state
+        .team_channel
+        .run_messages(
+            Id::from_uuid(path.id),
+            query.after.unwrap_or(0),
+            query.limit,
+        )
+        .await?;
+    Ok(Json(TeamMessageList {
+        items: page.items.into_iter().map(Into::into).collect(),
+        more: page.more,
+    }))
+}
+
+#[utoipa::path(
     post,
     path = "/tickets/{ticketKey}/team-messages",
     tag = "teams",
@@ -897,10 +929,12 @@ mod tests {
     use axum::body::Body;
     use axum::http::{HeaderValue, Request};
     use nullradix_app::dispatcher_config::DispatcherConfigRepository as _;
-    use nullradix_app::teams::TeamChannelRepository as _;
+    use nullradix_app::runs::RunRepository;
+    use nullradix_app::teams::{NewTeamMessage, TeamChannelRepository as _};
     use nullradix_domain::{
-        DispatchRun, DispatcherConfig, Id, MemberStep, Run, RunKind, RunLabel, RunProfile,
-        RunTrigger, Team, TeamOrigin, TeamRole, TicketKey, Timestamp, Version,
+        DispatchRun, DispatcherConfig, Id, MemberStep, MessageAuthor, MessageKind, Run, RunKind,
+        RunLabel, RunProfile, RunTrigger, Team, TeamOrigin, TeamRole, TicketKey, Timestamp,
+        Version,
     };
     use nullradix_store::teams::{NewMember, NewTeam};
     use serde_json::{Value, json};
@@ -1004,7 +1038,18 @@ mod tests {
 
     /// A running member run of the team; its id.
     async fn member(api: &TestApi, team: Id<Team>, role: TeamRole) -> String {
-        let now = Timestamp::from_millis(1_764_000_000_000);
+        let start = Timestamp::from_millis(1_764_000_000_000);
+        seated(api, team, role, 0, start).await.id().to_string()
+    }
+
+    /// A running member run in seat `slot` of the team, started at `now`.
+    async fn seated(
+        api: &TestApi,
+        team: Id<Team>,
+        role: TeamRole,
+        slot: u32,
+        now: Timestamp,
+    ) -> Run {
         let run = Run::new(
             Id::from_uuid(Uuid::now_v7()),
             RunLabel::parse("team member").unwrap(),
@@ -1036,13 +1081,13 @@ mod tests {
         let seat = NewMember {
             team,
             role,
-            slot: 0,
+            slot,
             part: None,
             round: 1,
             step: MemberStep::Review,
         };
         api.store.insert_member_run(&run, &seat).await.unwrap();
-        run.id().to_string()
+        run
     }
 
     async fn call(
@@ -1358,5 +1403,216 @@ mod tests {
         let (status, problem) =
             call(&api, "POST", url, Some(json!({ "version": version })), None).await;
         assert_eq!((status, code(&problem)), (409, Some("team-not-active")));
+    }
+
+    struct Said {
+        author: MessageAuthor,
+        run: Option<Id<Run>>,
+        role: Option<TeamRole>,
+        to: Option<(TeamRole, Option<u32>)>,
+        at: i64,
+    }
+
+    /// Appends a message to the channel of the team under `body`.
+    async fn said(api: &TestApi, team: Id<Team>, body: &str, said: Said) {
+        let ticket = api
+            .store
+            .ticket(&TicketKey::parse("ARC-1").unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        api.store
+            .append_team_message(&NewTeamMessage {
+                id: Id::from_uuid(Uuid::now_v7()),
+                ticket,
+                team: Some(team),
+                author: said.author,
+                run: said.run,
+                actor: None,
+                role: said.role,
+                to_role: said.to.map(|(role, _)| role),
+                to_slot: said.to.and_then(|(_, slot)| slot),
+                kind: MessageKind::Chat,
+                body: body.to_owned(),
+                data: None,
+                at: Timestamp::from_millis(said.at),
+            })
+            .await
+            .unwrap();
+    }
+
+    fn person(to: Option<(TeamRole, Option<u32>)>, at: i64) -> Said {
+        Said {
+            author: MessageAuthor::Person,
+            run: None,
+            role: None,
+            to,
+            at,
+        }
+    }
+
+    fn bodies(page: &Value) -> Vec<&str> {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["body"].as_str().unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_run_reads_what_it_wrote_and_what_was_sent_to_it_in_its_lifetime() {
+        let api = with_ticket().await;
+        let team = start_team(&api).await;
+        let run = seated(
+            &api,
+            team,
+            TeamRole::Builder,
+            1,
+            Timestamp::from_millis(1_000),
+        )
+        .await;
+        let other = seated(
+            &api,
+            team,
+            TeamRole::Builder,
+            0,
+            Timestamp::from_millis(1_000),
+        )
+        .await;
+        let own = |at| Said {
+            author: MessageAuthor::Member,
+            run: Some(run.id()),
+            role: Some(TeamRole::Builder),
+            to: Some((TeamRole::Reviewer, None)),
+            at,
+        };
+        let builder = |slot| Some((TeamRole::Builder, slot));
+        say_all(
+            &api,
+            team,
+            vec![
+                ("before", person(None, 900)),
+                ("everyone", person(None, 1_100)),
+                ("builders", person(builder(None), 1_200)),
+                ("slot one", person(builder(Some(1)), 1_300)),
+                ("slot zero", person(builder(Some(0)), 1_400)),
+                ("reviewers", person(Some((TeamRole::Reviewer, None)), 1_500)),
+                ("own", own(1_600)),
+                (
+                    "other builder",
+                    Said {
+                        author: MessageAuthor::Member,
+                        run: Some(other.id()),
+                        role: Some(TeamRole::Builder),
+                        to: Some((TeamRole::Reviewer, None)),
+                        at: 1_700,
+                    },
+                ),
+                ("late", person(None, 2_100)),
+            ],
+        )
+        .await;
+        let url = format!("/api/v1/runs/{}/team-messages", run.id());
+        // running: everything up to now, which is long after the last message
+        let (status, page) = call(&api, "GET", &url, None, None).await;
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(
+            bodies(&page),
+            ["everyone", "builders", "slot one", "own", "late"]
+        );
+        assert_eq!(page["more"], false);
+        assert_eq!(page["items"][3]["runId"], run.id().to_string());
+        assert_eq!(page["items"][3]["role"], "builder");
+
+        // finished at 2000: the late message is outside its lifetime
+        let done = run
+            .finished(
+                nullradix_domain::RunOutcome::Succeeded,
+                nullradix_domain::RunEnd {
+                    exit_code: Some(0),
+                    error: None,
+                },
+                Timestamp::from_millis(2_000),
+            )
+            .unwrap();
+        RunRepository::update(&*api.store, &done, run.version())
+            .await
+            .unwrap();
+        let (status, page) = call(&api, "GET", &url, None, None).await;
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(bodies(&page), ["everyone", "builders", "slot one", "own"]);
+    }
+
+    async fn say_all(api: &TestApi, team: Id<Team>, all: Vec<(&str, Said)>) {
+        for (body, said_by) in all {
+            said(api, team, body, said_by).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn the_messages_of_a_run_come_in_pages_by_number() {
+        let api = with_ticket().await;
+        let team = start_team(&api).await;
+        let run = seated(
+            &api,
+            team,
+            TeamRole::Builder,
+            0,
+            Timestamp::from_millis(1_000),
+        )
+        .await;
+        let messages = ["one", "two", "three"]
+            .into_iter()
+            .zip(1_100..)
+            .map(|(body, at)| (body, person(None, at)))
+            .collect();
+        say_all(&api, team, messages).await;
+        let url = format!("/api/v1/runs/{}/team-messages", run.id());
+        let (_, first) = call(&api, "GET", &format!("{url}?limit=2"), None, None).await;
+        assert_eq!(
+            (bodies(&first), first["more"].as_bool()),
+            (vec!["one", "two"], Some(true))
+        );
+        let after = first["items"][1]["seq"].as_i64().unwrap();
+        let (_, rest) = call(
+            &api,
+            "GET",
+            &format!("{url}?after={after}&limit=2"),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(
+            (bodies(&rest), rest["more"].as_bool()),
+            (vec!["three"], Some(false))
+        );
+        // an agent of the run reads like anyone
+        let (status, _) = call(&api, "GET", &url, None, Some(&run.id().to_string())).await;
+        assert_eq!(status, 200);
+    }
+
+    #[tokio::test]
+    async fn a_run_outside_a_team_has_no_messages_and_an_unknown_run_is_not_found() {
+        let api = with_ticket().await;
+        let team = start_team(&api).await;
+        say_all(&api, team, vec![("hello", person(None, 1_100))]).await;
+        let plain = Run::new(
+            Id::from_uuid(Uuid::now_v7()),
+            RunLabel::parse("plain").unwrap(),
+            Timestamp::from_millis(1_000),
+        );
+        RunRepository::insert(&*api.store, &plain).await.unwrap();
+        let url = format!("/api/v1/runs/{}/team-messages", plain.id());
+        let (status, page) = call(&api, "GET", &url, None, None).await;
+        assert_eq!(
+            (status, page["items"].clone(), page["more"].clone()),
+            (200, json!([]), json!(false))
+        );
+        let unknown = format!("/api/v1/runs/{}/team-messages", Uuid::now_v7());
+        let (status, problem) = call(&api, "GET", &unknown, None, None).await;
+        assert_eq!((status, code(&problem)), (404, Some("run-not-found")));
+        let (status, _) = call(&api, "GET", "/api/v1/runs/nope/team-messages", None, None).await;
+        assert_eq!(status, 422);
     }
 }
