@@ -341,6 +341,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         runs: deps.runs.clone(),
         config: deps.config.clone(),
         budgets: deps.budgets.clone(),
+        teams: deps.teams.clone(),
         log: log.clone(),
         clock: deps.clock.clone(),
         signal: deps.signal.clone(),
@@ -419,6 +420,8 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
                 log.clone(),
             )
             .with_pauses(evaluate.clone())
+            .with_budgets(deps.budgets.clone())
+            .with_estimates(estimates.clone())
             .with_notifier(deps.notifier.clone()),
         ),
     );

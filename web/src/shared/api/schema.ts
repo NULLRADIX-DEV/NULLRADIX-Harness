@@ -4995,9 +4995,9 @@ export interface components {
             usedTokens: number;
         };
         /** @enum {string} */
-        CostGroupByDto: "day" | "project" | "account" | "model" | "ticket";
+        CostGroupByDto: "day" | "project" | "account" | "model" | "ticket" | "team";
         CostGroupDto: components["schemas"]["CostTotalsDto"] & {
-            /** @description A day, project key, account id, model or ticket key; `none` for runs without one. */
+            /** @description A day, project key, account id, model, ticket key or team id; `none` for runs without one. */
             key: string;
             label: string;
         };
@@ -5007,7 +5007,7 @@ export interface components {
             groupBy: components["schemas"]["CostGroupByDto"];
             /** @description Days oldest first; every other grouping dearest first. */
             items: components["schemas"]["CostGroupDto"][];
-            /** @description Ticket groups were cut at 200; the total still covers them. */
+            /** @description Ticket or team groups were cut at 200; the total still covers them. */
             more: boolean;
             /** @description Last day, `YYYY-MM-DD`. */
             to: string;
@@ -11652,7 +11652,7 @@ export interface operations {
                 from?: string;
                 /** @description Last day as `YYYY-MM-DD` in local time; today when left out. A range has at most 366 days. */
                 to?: string;
-                /** @description `day` (the default), `project`, `account`, `model` or `ticket`. */
+                /** @description `day` (the default), `project`, `account`, `model`, `ticket` or `team`. */
                 groupBy?: components["schemas"]["CostGroupByDto"];
                 /** @description Count the runs of this project only. */
                 projectId?: string;
@@ -26340,7 +26340,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version-conflict`, `team-not-active`, `team-not-resumable`, `team-rounds-used-up`, `team-no-round-to-start` or `team-resume-refused` */
+            /** @description `version-conflict`, `team-not-active`, `team-not-resumable`, `team-rounds-used-up`, `team-no-round-to-start`, `team-resume-refused` or `team-budget-reached` (the budget is spent already: raise it) */
             409: {
                 headers: {
                     [name: string]: unknown;

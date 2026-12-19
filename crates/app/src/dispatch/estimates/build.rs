@@ -1,6 +1,6 @@
 //! The build of a confirmed estimate: the real minutes and the notice of a passed budget.
 
-use nullradix_domain::{EstimateState, Id, Run, RunKind, TicketKey, Timestamp};
+use nullradix_domain::{EstimateState, Id, Run, RunKind, TeamState, Ticket, TicketKey, Timestamp};
 
 use super::EstimateService;
 use crate::AppError;
@@ -46,6 +46,76 @@ fn spent_millis(runs: &[Run], confirmed_at: Timestamp, now: Timestamp) -> i64 {
 }
 
 impl EstimateService {
+    /// Milliseconds a team ticket took: its team's wall clock, up to now while the team is active.
+    async fn team_millis(
+        &self,
+        ticket: Id<Ticket>,
+        confirmed_at: Timestamp,
+        now: Timestamp,
+    ) -> Result<Option<i64>, AppError> {
+        let Some(team) = self.parts.teams.latest_team(ticket).await? else {
+            return Ok(None);
+        };
+        // a team of an earlier confirmation is no clock of this build
+        if team.created_at < confirmed_at {
+            return Ok(None);
+        }
+        // a stopped team gives no time: its ticket went back to the board
+        if team.state == TeamState::Stopped {
+            return Ok(None);
+        }
+        let end = team.finished_at.unwrap_or(now);
+        Ok(Some(
+            end.as_millis()
+                .saturating_sub(team.created_at.as_millis())
+                .max(0),
+        ))
+    }
+
+    /// Milliseconds of the build of a ticket: the wall clock of a team, else its work runs.
+    async fn build_millis(
+        &self,
+        ticket: Id<Ticket>,
+        key: &str,
+        confirmed_at: Timestamp,
+        now: Timestamp,
+    ) -> Result<i64, AppError> {
+        if let Some(millis) = self.team_millis(ticket, confirmed_at, now).await? {
+            return Ok(millis);
+        }
+        let runs = self.work_runs(key).await?;
+        Ok(spent_millis(&runs, confirmed_at, now))
+    }
+
+    /// A passed team: the real minutes of its confirmed estimate are the wall clock of the team.
+    pub async fn record_team_actual(&self, key: &str) -> Result<(), AppError> {
+        let detail = self.parts.tickets.get(key).await?;
+        let record = detail.view.ticket.record();
+        let Some(current) = self.parts.repository.get(record.id).await? else {
+            return Ok(());
+        };
+        let Some(confirmed_at) = current
+            .confirmed_at
+            .filter(|_| current.state == EstimateState::Confirmed)
+        else {
+            return Ok(());
+        };
+        let now = self.parts.clock.now();
+        let Some(spent) = self.team_millis(record.id, confirmed_at, now).await? else {
+            return Ok(());
+        };
+        let real = minutes_up(spent).max(1);
+        if let Some(change) = self
+            .parts
+            .repository
+            .set_actual_minutes(record.id, real, now)
+            .await?
+        {
+            self.parts.signal.notify(&change);
+        }
+        Ok(())
+    }
+
     /// The work runs of a ticket, newest first.
     async fn work_runs(&self, key: &str) -> Result<Vec<Run>, AppError> {
         let filter = RunFilter {
@@ -99,8 +169,14 @@ impl EstimateService {
         run: Id<Run>,
         now: Timestamp,
     ) -> Result<Option<OverBudget>, AppError> {
-        let runs = self.work_runs(&entry.key.to_string()).await?;
-        let spent = spent_millis(&runs, entry.confirmed_at, now);
+        let spent = self
+            .build_millis(
+                entry.ticket,
+                &entry.key.to_string(),
+                entry.confirmed_at,
+                now,
+            )
+            .await?;
         if spent <= entry.budget_minutes.saturating_mul(MINUTE_MILLIS) {
             return Ok(None);
         }
@@ -144,8 +220,7 @@ impl EstimateService {
             return Ok(None);
         };
         let now = self.parts.clock.now();
-        let runs = self.work_runs(key).await?;
-        let spent = spent_millis(&runs, confirmed_at, now);
+        let spent = self.build_millis(record.id, key, confirmed_at, now).await?;
         let real = minutes_up(spent).max(1);
         if minutes
             && let Some(change) = self

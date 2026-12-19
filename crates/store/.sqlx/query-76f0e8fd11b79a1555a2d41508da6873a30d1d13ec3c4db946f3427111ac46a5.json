@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT total(r.cost_usd) AS \"cost_usd!: f64\",\n                      COALESCE(SUM(ifnull(r.input_tokens, 0) + ifnull(r.output_tokens, 0)\n                                   + ifnull(r.cache_write_tokens, 0)), 0) AS \"tokens!: i64\"\n               FROM team_members m JOIN runs r ON r.id = m.run_id\n               WHERE m.team_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "cost_usd!: f64",
+        "ordinal": 0,
+        "type_info": "Float",
+        "origin": "Expression"
+      },
+      {
+        "name": "tokens!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "76f0e8fd11b79a1555a2d41508da6873a30d1d13ec3c4db946f3427111ac46a5"
+}

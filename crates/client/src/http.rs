@@ -3008,7 +3008,7 @@ mod tests {
         );
         let refused = client
             .costs(&CostsFilter {
-                group_by: Some("team"),
+                group_by: Some("crew"),
                 ..CostsFilter::default()
             })
             .unwrap_err();
