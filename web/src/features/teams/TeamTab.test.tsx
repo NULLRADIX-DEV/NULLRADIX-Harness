@@ -7,12 +7,14 @@ import { FakeEventSource } from '../../test/eventSource';
 import { renderApp } from '../../test/renderApp';
 import { KEY, messageOf, teamOf, teamRoutes } from '../../test/teamBoardServer';
 import { DOT } from './labels';
+import { clearTeamDrafts } from './TeamTab';
 import type { Team } from './queries';
 
 let user: UserEvent;
 
 beforeEach(() => {
   user = userEvent.setup({ delay: null });
+  clearTeamDrafts();
 });
 
 async function openTeam(
@@ -272,6 +274,44 @@ describe('Team tab details', () => {
     expect(await dialog.findByRole('alert')).toHaveTextContent('The team changed meanwhile.');
   });
 
+  it('keeps the loaded tab and its draft when a reload fails', async () => {
+    const { panel, daemon, board } = await openTeam(teamOf());
+    await user.type(await panel.findByRole('textbox', { name: 'Message to the team' }), 'draft');
+    board.api.set(TEAM_ROUTE, () => problem(500, 'boom', 'down'));
+    daemon.change({ state: 'reviewing' });
+    act(() => {
+      FakeEventSource.latest().emit(
+        'change',
+        { seq: 9, entity: 'team', entityId: 'x', op: 'update', at: 2 },
+        '9',
+      );
+    });
+    expect(await panel.findByRole('alert')).toHaveTextContent('Could not load the team.');
+    expect(panel.getByRole('textbox', { name: 'Message to the team' })).toHaveValue('draft');
+  });
+
+  it('keeps a typed draft over a tab switch and drops it after sending', async () => {
+    const { panel, daemon } = await openTeam(teamOf());
+    await user.type(await panel.findByRole('textbox', { name: 'Message to the team' }), 'keep me');
+    await user.click(panel.getByRole('tab', { name: 'Comments (0)' }));
+    await user.click(panel.getByRole('tab', { name: 'Team' }));
+    const box = await panel.findByRole('textbox', { name: 'Message to the team' });
+    expect(box).toHaveValue('keep me');
+    await user.click(panel.getByRole('button', { name: 'Send' }));
+    await waitFor(() => {
+      expect(daemon.posted).toEqual(['keep me']);
+    });
+    await user.click(panel.getByRole('tab', { name: 'Comments (0)' }));
+    await user.click(panel.getByRole('tab', { name: 'Team' }));
+    expect(await panel.findByRole('textbox', { name: 'Message to the team' })).toHaveValue('');
+  });
+
+  it('has the log region before the first message arrives', async () => {
+    const { panel } = await openTeam(teamOf(), []);
+    expect(await panel.findByRole('log', { name: 'Channel' })).toBeInTheDocument();
+    expect(panel.getByText('No messages yet.')).toBeInTheDocument();
+  });
+
   it('says why the team cannot be read instead of loading forever', async () => {
     const { panel } = await openTeam(teamOf(), undefined, {
       tweak: (board) => {
@@ -356,6 +396,7 @@ describe('Team tab details', () => {
       messageOf(2, 'Old news', { createdAt: Date.UTC(2020, 0, 5, 12) }),
     ]);
     const log = await panel.findByRole('log', { name: 'Channel' });
+    await within(log).findByText('Found a gap');
     expect(
       within(log).getByText('Reviewing (security)', { selector: 'strong' }),
     ).toBeInTheDocument();

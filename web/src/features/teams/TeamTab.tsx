@@ -55,15 +55,23 @@ function stateTone(state: Team['state']): BadgeTone {
   return state === 'stopped' ? 'neutral' : 'accent';
 }
 
+// Drafts of the channel box by ticket, so a tab switch keeps what was typed.
+const drafts = new Map<string, string>();
+
+export function clearTeamDrafts(): void {
+  drafts.clear();
+}
+
 // The team of a ticket: its state, spend, parts, members, rounds and channel.
 export function TeamTab({ ticketKey }: { ticketKey: string }) {
   const { data: team, error } = useQuery(teamQuery(ticketKey));
-  if (error) {
-    return <FormError message={problemMessage(error, MESSAGES, 'Could not load the team.')} />;
+  const failed = error ? problemMessage(error, MESSAGES, 'Could not load the team.') : null;
+  if (!team) {
+    return failed ? <FormError message={failed} /> : <p className="muted">Loading the team...</p>;
   }
-  if (!team) return <p className="muted">Loading the team...</p>;
   return (
     <div className="team-tab">
+      <FormError message={failed} />
       <Status team={team} ticketKey={ticketKey} />
       <Parts team={team} />
       <Members team={team} />
@@ -456,7 +464,7 @@ function when(at: number): string {
 function Chat({ ticketKey, members }: { ticketKey: string; members: Team['members'] }) {
   const { data: messages = [] } = useTeamMessages(ticketKey);
   const post = usePostTeamMessage(ticketKey);
-  const [body, setBody] = useState('');
+  const [body, setBody] = useState(drafts.get(ticketKey) ?? '');
   const empty = body.trim() === '';
   const label = useId();
 
@@ -466,6 +474,7 @@ function Chat({ ticketKey, members }: { ticketKey: string; members: Team['member
       { body },
       {
         onSuccess: () => {
+          drafts.delete(ticketKey);
           setBody('');
         },
       },
@@ -482,10 +491,9 @@ function Chat({ ticketKey, members }: { ticketKey: string; members: Team['member
   return (
     <div className="team-chat">
       <h3 id={label}>Channel</h3>
-      {messages.length === 0 ? (
-        <p className="muted">No messages yet.</p>
-      ) : (
-        <div role="log" aria-labelledby={label}>
+      {messages.length === 0 && <p className="muted">No messages yet.</p>}
+      <div role="log" aria-labelledby={label}>
+        {messages.length > 0 && (
           <ol className="team-messages">
             {messages.map((message) => {
               const to = addressee(message);
@@ -511,8 +519,8 @@ function Chat({ ticketKey, members }: { ticketKey: string; members: Team['member
               );
             })}
           </ol>
-        </div>
-      )}
+        )}
+      </div>
       <div className="db-composer-box">
         <textarea
           aria-label="Message to the team"
@@ -522,6 +530,7 @@ function Chat({ ticketKey, members }: { ticketKey: string; members: Team['member
           value={body}
           onChange={(event) => {
             setBody(event.target.value);
+            drafts.set(ticketKey, event.target.value);
           }}
           onKeyDown={onKeyDown}
         />
