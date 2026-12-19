@@ -14,7 +14,10 @@ import {
   joinPieces,
   toolLabel,
   toolSummary,
+  teamNotes,
+  withTeam,
   type LogEntry,
+  type TeamMessageInput,
 } from './build';
 import { MAIN_AGENT, filterOf } from './model';
 
@@ -569,5 +572,102 @@ describe('TimelineBuilder', () => {
     const two = [logEvent(1, assistantEvent([textBlock('two')]))];
     expect(builder.update(one, 1, true).items).toMatchObject([{ text: 'one' }]);
     expect(builder.update(two, 1, true).items).toMatchObject([{ text: 'two' }]);
+  });
+});
+
+const RUN = 'run-1';
+
+function note(id: number, at: number, overrides: Partial<TeamMessageInput> = {}): TeamMessageInput {
+  return {
+    id: `m${String(id)}`,
+    seq: id,
+    authorKind: 'person',
+    kind: 'chat',
+    body: `note ${String(id)}`,
+    createdAt: at,
+    ...overrides,
+  };
+}
+
+describe('withTeam', () => {
+  const timed = () =>
+    build(
+      logEvent(1, assistantEvent([textBlock('first')]), 'stdout', 1000),
+      logEvent(2, assistantEvent([textBlock('second')]), 'stdout', 2000),
+    );
+
+  it('places the messages among the steps by time', () => {
+    const merged = withTeam(timed(), teamNotes([note(2, 2500), note(1, 1500), note(3, 500)], RUN));
+    expect(merged.items.map((item) => (item.kind === 'say' ? item.text : item.kind))).toEqual([
+      'team',
+      'first',
+      'team',
+      'second',
+      'team',
+    ]);
+    expect(merged.items.filter((item) => item.kind === 'team').map((item) => item.at)).toEqual([
+      500, 1500, 2500,
+    ]);
+  });
+
+  it('puts a message at the time of a step after the step', () => {
+    const merged = withTeam(timed(), teamNotes([note(1, 1000)], RUN));
+    expect(merged.items.map((item) => item.kind)).toEqual(['say', 'team', 'say']);
+  });
+
+  it('lets a step without a time keep the place of the one before it', () => {
+    const run = build(
+      logEvent(1, assistantEvent([textBlock('first')]), 'stdout', 1000),
+      logText(2, 'no time'),
+      logEvent(3, assistantEvent([textBlock('third')]), 'stdout', 3000),
+    );
+    const merged = withTeam(run, teamNotes([note(1, 1500)], RUN));
+    expect(merged.items.map((item) => item.kind)).toEqual(['say', 'raw', 'team', 'say']);
+  });
+
+  it('keeps the steps as they are and gives the same timeline back with no messages', () => {
+    const run = timed();
+    expect(withTeam(run, [])).toBe(run);
+    const merged = withTeam(run, teamNotes([note(1, 1500)], RUN));
+    expect(merged.agents).toBe(run.agents);
+    expect(merged.items.filter((item) => item.kind !== 'team')).toEqual(run.items);
+  });
+
+  it('names the author and the addressee of a message', () => {
+    const merged = withTeam(
+      build(),
+      teamNotes(
+        [
+          note(1, 1, { authorKind: 'person' }),
+          note(2, 2, { authorKind: 'system', toRole: 'builder' }),
+          note(3, 3, { authorKind: 'member', role: 'reviewer', toRole: 'builder', toSlot: 1 }),
+        ],
+        RUN,
+      ),
+    );
+    expect(merged.items).toMatchObject([
+      { kind: 'team', key: 'team-m1', from: 'Person', to: 'everyone', own: false },
+      { kind: 'team', from: 'Team', to: 'Builder' },
+      { kind: 'team', from: 'Reviewer', to: 'Builder 2', note: 'chat' },
+    ]);
+  });
+
+  it('marks the messages the run wrote itself', () => {
+    const merged = withTeam(
+      build(),
+      teamNotes(
+        [
+          note(1, 1, { authorKind: 'member', role: 'builder', runId: RUN }),
+          note(2, 2, { runId: 'x' }),
+        ],
+        RUN,
+      ),
+    );
+    expect(merged.items.map((item) => item.kind === 'team' && item.own)).toEqual([true, false]);
+  });
+
+  it('counts the messages as text for the filters', () => {
+    const [item] = withTeam(build(), teamNotes([note(1, 1)], RUN)).items;
+    expect(item && filterOf(item)).toBe('text');
   });
 });

@@ -139,6 +139,15 @@ function RangeInputs({
   );
 }
 
+// What the cut list holds, by grouping; only tickets and teams are cut.
+const MORE_NOUN: Readonly<Record<CostsBy, string>> = {
+  project: 'projects',
+  account: 'accounts',
+  model: 'models',
+  ticket: 'tickets',
+  team: 'teams',
+};
+
 function Groups({
   filter,
   query,
@@ -165,7 +174,7 @@ function Groups({
       <CostTable by={filter.by} groups={query.data.items} boards={boards} />
       {query.data.more && (
         <p className="muted costs-more">
-          Showing the 200 most expensive tickets; the totals include every run.
+          Showing the 200 most expensive {MORE_NOUN[filter.by]}; the totals include every run.
         </p>
       )}
     </>
@@ -181,7 +190,7 @@ function Loading() {
   );
 }
 
-// What the agents cost over a range, by day, project, account, model and ticket.
+// What the agents cost over a range, by day, project, account, model, ticket and team.
 export function CostsPage({ today }: { today?: Date }) {
   const day = isoDay(today ?? new Date());
   const [search, setSearch] = useSearchParams();

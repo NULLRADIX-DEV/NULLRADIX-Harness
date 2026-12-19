@@ -50,7 +50,7 @@ export function RunBody({ run }: { run: Run }) {
         </details>
       )}
       {detail?.checks && <RunChecks report={detail.checks} />}
-      <RunTimeline runId={run.id} active={isActive(run.status)} />
+      <RunTimeline runId={run.id} active={isActive(run.status)} inTeam={run.team != null} />
       {detail && detail.deniedTools.length > 0 && (
         <section className="run-denied" aria-label="Denied tools">
           <h4>Denied tools</h4>

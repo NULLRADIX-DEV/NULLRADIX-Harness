@@ -6,6 +6,18 @@ export type Seat = Pick<RunTeam, 'role' | 'slot' | 'step'> & {
   focus?: RunTeam['focus'] | undefined;
 };
 
+export const ROLE_NAMES = {
+  orchestrator: 'Orchestrator',
+  builder: 'Builder',
+  reviewer: 'Reviewer',
+} as const;
+
+// A role, or one seat of it counted from 1; the orchestrator has one seat.
+export function seatName(role: keyof typeof ROLE_NAMES, slot?: number | null): string {
+  if (slot === null || slot === undefined || role === 'orchestrator') return ROLE_NAMES[role];
+  return `${ROLE_NAMES[role]} ${String(slot + 1)}`;
+}
+
 // What a member run is doing, as the lists of runs say it.
 export function roleLabel(seat: Seat): string {
   switch (seat.role) {

@@ -12,6 +12,7 @@ import '../costs/budgets.css';
 import {
   CONFLICT_MESSAGE,
   PROBLEM_TEXT,
+  ROLE_NAMES,
   STATE_LABELS,
   isOver,
   needsPerson,
@@ -437,8 +438,6 @@ function Rounds({ team }: { team: Team }) {
     </div>
   );
 }
-
-const ROLE_NAMES = { orchestrator: 'Orchestrator', builder: 'Builder', reviewer: 'Reviewer' };
 
 // The name of an author: the seat of the member run when known.
 function author(message: TeamMessage, members: Team['members']): string {

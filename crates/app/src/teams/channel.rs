@@ -143,6 +143,18 @@ pub struct MessagePage {
     pub more: bool,
 }
 
+/// What a member run reads of the channel: its own and addressed messages in its lifetime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunView {
+    pub ticket: Id<Ticket>,
+    pub team: Id<Team>,
+    pub run: Id<Run>,
+    pub role: TeamRole,
+    pub slot: u32,
+    pub from: Timestamp,
+    pub until: Timestamp,
+}
+
 #[async_trait]
 pub trait TeamChannelRepository: Send + Sync {
     async fn ticket(&self, key: &TicketKey) -> Result<Option<Id<Ticket>>, AppError>;
@@ -171,6 +183,13 @@ pub trait TeamChannelRepository: Send + Sync {
         &self,
         ticket: Id<Ticket>,
         before_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<TeamMessageRecord>, AppError>;
+    /// Messages of the run's view after `after_seq` in order, at most `limit`.
+    async fn run_messages(
+        &self,
+        view: &RunView,
+        after_seq: i64,
         limit: u32,
     ) -> Result<Vec<TeamMessageRecord>, AppError>;
     /// Stores the report of a member that is not settled; says why nothing was stored.
@@ -370,6 +389,48 @@ impl TeamChannel {
         let mut items = self
             .repository
             .messages(ticket, after.max(0), limit + 1)
+            .await?;
+        let cap = usize::try_from(limit).unwrap_or(usize::MAX);
+        let more = items.len() > cap;
+        items.truncate(cap);
+        Ok(MessagePage { items, more })
+    }
+
+    /// Messages a run wrote or got in its lifetime after number `after`; none outside a team.
+    pub async fn run_messages(
+        &self,
+        run: Id<Run>,
+        after: i64,
+        limit: Option<u32>,
+    ) -> Result<MessagePage, AppError> {
+        let Some(found) = self.runs.get(run).await? else {
+            return Err(crate::runs::not_found(run));
+        };
+        let empty = MessagePage {
+            items: Vec::new(),
+            more: false,
+        };
+        let Some(member) = self.repository.member(run).await? else {
+            return Ok(empty);
+        };
+        let Some(team) = self.repository.team(member.team).await? else {
+            return Ok(empty);
+        };
+        let from = found.started_at().unwrap_or_else(|| found.created_at());
+        let until = found.finished_at().unwrap_or_else(|| self.clock.now());
+        let view = RunView {
+            ticket: team.ticket,
+            team: team.id,
+            run,
+            role: member.role,
+            slot: member.slot,
+            from,
+            until,
+        };
+        let limit = limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
+        let mut items = self
+            .repository
+            .run_messages(&view, after.max(0), limit + 1)
             .await?;
         let cap = usize::try_from(limit).unwrap_or(usize::MAX);
         let more = items.len() > cap;

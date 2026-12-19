@@ -19,6 +19,7 @@ export const TABS: readonly { id: CostsBy; label: string }[] = [
   { id: 'account', label: 'By account' },
   { id: 'model', label: 'By model' },
   { id: 'ticket', label: 'By ticket' },
+  { id: 'team', label: 'By team' },
 ];
 
 export const DEFAULT_BY: CostsBy = 'project';
