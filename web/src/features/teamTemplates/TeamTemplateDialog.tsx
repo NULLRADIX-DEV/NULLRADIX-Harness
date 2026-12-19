@@ -218,7 +218,8 @@ export function TeamTemplateDialog({
 
   // an answer of the daemon belongs to what was sent, so an edit takes it back
   function touch() {
-    if (isVersionConflict(error)) return;
+    // a running save keeps its observer, so only a shown error is cleared
+    if (pending || isVersionConflict(error) || (!create.isError && !update.isError)) return;
     create.reset();
     update.reset();
   }

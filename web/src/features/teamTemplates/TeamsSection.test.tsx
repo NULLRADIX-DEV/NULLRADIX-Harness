@@ -248,6 +248,25 @@ describe('TeamsSection create', () => {
     expect(within(row).getByText('4 rounds')).toBeVisible();
   });
 
+  it('closes after a save that the person typed into while it ran', async () => {
+    const server = await open(teamServer(defaults()));
+    const release = server.holdNextCreate();
+    const form = await dialog('New team template');
+    const name = form.getByRole('textbox', { name: 'Name' });
+    await user.type(name, 'slow-team');
+    await user.click(form.getByRole('button', { name: 'Add template' }));
+    await waitFor(() => {
+      expect(server.created).toHaveLength(1);
+    });
+    await user.type(form.getByRole('textbox', { name: 'Budget in dollars' }), '5');
+    release();
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'New team template' })).toBeNull();
+    });
+    expect(server.created).toHaveLength(1);
+    expect(server.rows().filter((row) => row.name === 'slow-team')).toHaveLength(1);
+  });
+
   it('creates a template of the chosen project', async () => {
     const server = await open(teamServer(defaults()));
     await inProject();

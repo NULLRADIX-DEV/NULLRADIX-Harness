@@ -71,6 +71,7 @@ export function teamServer(
   const switches = new Map<string, Row>();
   if (options.globalSwitch) switches.set('', options.globalSwitch);
   let refuse: Handler | null = null;
+  let gate: Promise<void> | null = null;
   const created: CreateTeamTemplate[] = [];
   const patches: { id: string; body: UpdateTeamTemplate }[] = [];
   const deletes: { id: string; version: number }[] = [];
@@ -156,6 +157,11 @@ export function teamServer(
     'POST /api/v1/team-templates': async (request) => {
       const body = (await request.json()) as CreateTeamTemplate;
       created.push(body);
+      if (gate) {
+        const held = gate;
+        gate = null;
+        await held;
+      }
       const answer = takeRefusal(request);
       if (answer) return answer;
       const scope = body.projectId ?? null;
@@ -212,6 +218,16 @@ export function teamServer(
     // the next write answers this instead of working
     refuseNext: (handler: Handler) => {
       refuse = handler;
+    },
+    // the next create waits until the returned function is called
+    holdNextCreate: () => {
+      let release: () => void = () => undefined;
+      gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        release();
+      };
     },
     // another client changed a row: the next read and the next save see it
     change: (id: string, over: Partial<TeamTemplate>) => {
