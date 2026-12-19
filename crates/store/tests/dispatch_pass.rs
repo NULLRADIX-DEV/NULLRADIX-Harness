@@ -16914,6 +16914,18 @@ async fn a_waiting_overlapping_part_starts_only_after_the_merge_and_from_the_new
 }
 
 impl Fixture {
+    /// A team whose only part ran out of attempts: the team and its ticket are blocked.
+    async fn team_with_exhausted_part(&self) -> (String, nullradix_app::teams::TeamRecord) {
+        let (key, team) = self.team_with_parts(&one_part()).await;
+        for _ in 0..2 {
+            let run = self.open_builders(&team).await[0];
+            self.end_member(run, RunOutcome::Succeeded, None).await;
+            self.passes(2).await;
+        }
+        let team = self.team_of(&key).await.unwrap();
+        assert_eq!(team.state, nullradix_domain::TeamState::Blocked);
+        (key, team)
+    }
     /// A one-part team whose part is merged, so it stands in the checks of its round.
     async fn team_checking(&self) -> (String, nullradix_app::teams::TeamRecord) {
         let (key, mut team) = self.team_built(&one_part()).await;
@@ -17272,7 +17284,7 @@ async fn all_reviewers_passing_passes_the_team_and_marks_the_ticket_done() {
 
 #[tokio::test]
 async fn a_passed_team_with_review_before_merge_leaves_its_ticket_to_the_review_gate() {
-    use nullradix_domain::{TeamState, TicketStatus};
+    use nullradix_domain::{TeamState, TicketStatus, review_reason};
     let f = fixture().await;
     let (key, team) = f.team_reviewing().await;
     f.review_on().await;
@@ -17281,12 +17293,9 @@ async fn a_passed_team_with_review_before_merge_leaves_its_ticket_to_the_review_
     f.passes(1).await;
     assert_eq!(f.team_after(&team).await.state, TeamState::Passed);
     let record = f.record(&key).await;
-    assert_ne!(record.status, TicketStatus::InProgress);
-    assert_ne!(
-        record.status,
-        TicketStatus::Done,
-        "the review gate holds the ticket"
-    );
+    // the review gate holds the ticket with the reason of a review
+    assert_eq!(record.status, TicketStatus::Blocked);
+    assert_eq!(record.blocked_reason, Some(review_reason()));
 }
 
 #[tokio::test]
@@ -17822,6 +17831,30 @@ async fn an_orchestrator_that_asks_twice_falls_back_to_one_part_and_the_question
 }
 
 #[tokio::test]
+async fn a_person_reopening_a_done_ticket_is_not_overruled_by_its_passed_team() {
+    use nullradix_domain::{TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    f.reviewers_pass(&team, &key).await;
+    f.end_reviewers(&team).await;
+    f.passes(1).await;
+    assert_eq!(f.record(&key).await.status, TicketStatus::Done);
+    let version = f.record(&key).await.version;
+    let patch = TicketPatch {
+        status: Some(String::from("in-progress")),
+        ..TicketPatch::default()
+    };
+    f.clock.0.fetch_add(1000, Ordering::SeqCst);
+    f.tickets
+        .update(&key, &patch, &f.person, version, FORCE)
+        .await
+        .unwrap();
+    f.passes(2).await;
+    assert_eq!(f.team_after(&team).await.state, TeamState::Passed);
+    assert_eq!(f.record(&key).await.status, TicketStatus::InProgress);
+}
+
+#[tokio::test]
 async fn a_passed_team_whose_ticket_was_left_in_progress_is_finished_by_the_next_pass() {
     use nullradix_domain::{TeamState, TicketStatus};
     let f = fixture().await;
@@ -17840,8 +17873,196 @@ async fn a_passed_team_whose_ticket_was_left_in_progress_is_finished_by_the_next
         .update(&key, &patch, &f.person, version, FORCE)
         .await
         .unwrap();
+    let mut passed = f.team_after(&team).await;
+    passed.finished_at = Some(f.clock.now());
+    nullradix_app::teams::TeamRepository::update_team(f.store.as_ref(), &passed, f.clock.now())
+        .await
+        .unwrap();
     assert_eq!(f.record(&key).await.status, TicketStatus::InProgress);
     assert_eq!(f.team_after(&team).await.state, TeamState::Passed);
     f.passes(1).await;
+    assert_eq!(f.record(&key).await.status, TicketStatus::Done);
+}
+
+#[tokio::test]
+async fn a_gate_that_failed_after_the_ticket_was_done_is_tried_again() {
+    use nullradix_domain::{TicketStatus, review_reason};
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    f.reviewers_pass(&team, &key).await;
+    f.end_reviewers(&team).await;
+    // the merge of the ticket fails, so its folder stays while the gate is tried again
+    *f.git.fail_merge.lock().unwrap() = Some(AppError::unavailable("runner-failed", "boom"));
+    let report = f.dispatcher.pass.run().await;
+    assert!(
+        report.errors.iter().all(|error| error.contains("boom")),
+        "{report:?}"
+    );
+    assert_eq!(f.record(&key).await.status, TicketStatus::Done);
+    assert_eq!(f.jobs_of(&key).await.len(), 1);
+    // the team passed again after that merge was queued: the done ticket never met the gate
+    f.review_on().await;
+    let mut passed = f.team_after(&team).await;
+    passed.finished_at = Some(Timestamp::from_millis(f.clock.now().as_millis() + 1000));
+    nullradix_app::teams::TeamRepository::update_team(f.store.as_ref(), &passed, f.clock.now())
+        .await
+        .unwrap();
+    f.passes(1).await;
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Blocked);
+    assert_eq!(record.blocked_reason, Some(review_reason()));
+    f.dispatcher.starter.wait_idle().await;
+}
+
+#[tokio::test]
+async fn a_team_that_passes_while_the_ticket_cannot_be_done_blocks_the_ticket_once() {
+    use nullradix_domain::{TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    f.ask_as_agent(&key).await;
+    f.reviewers_pass(&team, &key).await;
+    f.end_reviewers(&team).await;
+    f.passes(1).await;
+    assert_eq!(f.team_after(&team).await.state, TeamState::Passed);
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Blocked);
+    let reason = record.blocked_reason.clone().unwrap_or_default();
+    assert!(
+        reason.starts_with("Team passed, ticket cannot be done:"),
+        "{reason}"
+    );
+    // the later passes neither fail nor hold the ticket again
+    f.passes(3).await;
+    let again = f.record(&key).await;
+    assert_eq!(again.status, TicketStatus::Blocked);
+    assert_eq!(again.version, record.version);
+}
+
+#[tokio::test]
+async fn a_person_resuming_a_part_that_ran_out_of_attempts_builds_it_again() {
+    use nullradix_app::teams::ResumeRequest;
+    use nullradix_domain::{TeamPartState, TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, blocked) = f.team_with_exhausted_part().await;
+    f.dispatcher
+        .service
+        .teams()
+        .resume_by_person(&key, blocked.version, &ResumeRequest::default())
+        .await
+        .unwrap();
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(team.state, TeamState::Building);
+    assert_eq!(team.hold_reason, None);
+    let part = f.parts_of(&team).await.remove(0);
+    assert_eq!((part.state, part.attempts), (TeamPartState::Waiting, 0));
+    assert_eq!(f.record(&key).await.status, TicketStatus::InProgress);
+    // the part is built again by a new builder
+    f.passes(2).await;
+    assert_eq!(f.open_builders(&team).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_resume_with_a_budget_of_zero_or_less_is_refused_before_anything_changes() {
+    use nullradix_app::teams::ResumeRequest;
+    use nullradix_domain::{TeamPartState, TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, blocked) = f.team_with_exhausted_part().await;
+    for request in [
+        ResumeRequest {
+            budget_cents: Some(0),
+            ..ResumeRequest::default()
+        },
+        ResumeRequest {
+            budget_tokens: Some(-5),
+            ..ResumeRequest::default()
+        },
+    ] {
+        let error = f
+            .dispatcher
+            .service
+            .teams()
+            .resume_by_person(&key, blocked.version, &request)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "team-budget-invalid");
+    }
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(
+        (team.state, team.version),
+        (TeamState::Blocked, blocked.version)
+    );
+    let part = f.parts_of(&team).await.remove(0);
+    assert_eq!(part.state, TeamPartState::Failed);
+    assert_eq!(f.record(&key).await.status, TicketStatus::Blocked);
+}
+
+#[tokio::test]
+async fn a_resume_after_a_reviewer_without_a_verdict_is_refused_with_the_cause() {
+    use nullradix_app::teams::ResumeRequest;
+    use nullradix_domain::{TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    let seats = f.reviewers_of(&team).await;
+    f.review_as(seats[0].run, &key, "pass", &[]).await.unwrap();
+    f.end_reviewers(&team).await;
+    f.passes(2).await;
+    f.end_reviewers(&team).await;
+    f.passes(2).await;
+    let blocked = f.team_after(&team).await;
+    assert_eq!(blocked.state, TeamState::Blocked);
+    let error = f
+        .dispatcher
+        .service
+        .teams()
+        .resume_by_person(&key, blocked.version, &ResumeRequest::default())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "team-resume-refused");
+    assert!(error.message().contains("no valid verdict"), "{error}");
+    assert_eq!(f.team_after(&team).await.version, blocked.version);
+    assert_eq!(f.record(&key).await.status, TicketStatus::Blocked);
+}
+
+#[tokio::test]
+async fn a_second_round_that_passes_ends_with_the_ticket_done() {
+    use nullradix_domain::{RoundVerdict, TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    let seats = f.reviewers_of(&team).await;
+    f.review_as(seats[0].run, &key, "pass", &[]).await.unwrap();
+    let findings = [Fixture::must_finding("Wrong result")];
+    f.review_as(seats[1].run, &key, "changes", &findings)
+        .await
+        .unwrap();
+    f.end_reviewers(&team).await;
+    f.passes(2).await;
+    let second = f.team_after(&team).await;
+    assert_eq!((second.state, second.round), (TeamState::Building, 2));
+    // the fix builder builds, the checks pass, and both reviewers pass
+    f.passes(2).await;
+    f.finish_builders(&second).await;
+    f.passes(3).await;
+    let mut team = f.team_after(&second).await;
+    for _ in 0..4 {
+        if team.state == TeamState::Reviewing {
+            break;
+        }
+        f.passes(1).await;
+        team = f.team_after(&second).await;
+    }
+    assert_eq!((team.state, team.round), (TeamState::Reviewing, 2));
+    // the reviewers of the round are seated by the next pass
+    f.passes(1).await;
+    for member in f.reviewers_of(&team).await {
+        if member.round == 2 {
+            f.review_as(member.run, &key, "pass", &[]).await.unwrap();
+        }
+    }
+    f.end_reviewers(&team).await;
+    f.passes(1).await;
+    let done = f.team_after(&team).await;
+    assert_eq!(done.state, TeamState::Passed);
+    let rounds = f.store.rounds(done.id).await.unwrap();
+    assert_eq!(rounds[1].verdict, Some(RoundVerdict::Pass));
     assert_eq!(f.record(&key).await.status, TicketStatus::Done);
 }

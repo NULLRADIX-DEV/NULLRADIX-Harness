@@ -16,12 +16,12 @@ use super::settle::paused_kind;
 use super::snapshot::template_of;
 use super::step::TeamStep;
 use super::writes::{NewMember, Seating};
-use crate::AppError;
 use crate::dispatch::checks::Checked;
 use crate::dispatch::pass::{PassContext, PassReport};
 use crate::dispatch::runs::StartDispatchRun;
 use crate::dispatcher_prompts::{DiffBase, ReviewPrompt};
-use crate::tickets::WriteOptions;
+use crate::tickets::{TicketView, WriteOptions};
+use crate::{AppError, ErrorKind};
 
 /// Messages of the channel a reviewer gets in its instruction.
 const MESSAGES_IN_PROMPT: usize = 20;
@@ -206,7 +206,7 @@ impl TeamStep {
                 let paused = self.paused_reviewers(team.round, members, active).await?;
                 phase.reviews = reviews_fact_of(team.round, &slots, members, active, &paused);
                 if matches!(phase.reviews, ReviewsFact::Settled { .. }) {
-                    phase.tree_problem = self.tree_problem(team, key).await?;
+                    phase.tree_problem = self.service.tree_problem(team, key).await?;
                     phase.tree_changed = phase.tree_problem.is_some();
                 }
             }
@@ -239,47 +239,6 @@ impl TeamStep {
             }
         }
         Ok(paused)
-    }
-
-    /// Why the ticket branch or its folder is not as the round left it; none when it is.
-    pub(super) async fn tree_problem(
-        &self,
-        team: &TeamRecord,
-        key: &str,
-    ) -> Result<Option<String>, AppError> {
-        let services = &self.service.parts;
-        let detail = services.tickets.get(key).await?;
-        let record = detail.view.ticket.record();
-        let expected = if team.state == TeamState::Reviewing {
-            let rounds = services.teams.rounds(team.id).await?;
-            rounds
-                .iter()
-                .find(|row| row.round == team.round)
-                .and_then(|row| row.tip.clone())
-        } else {
-            team.base_commit.clone()
-        };
-        if let (Some(branch), Some(expected), Some(root)) = (
-            record.branch.as_deref(),
-            expected.as_deref(),
-            self.service.root_of(record).await?,
-        ) {
-            let tip = services.git.branch_tip(&root, branch).await?;
-            if tip.as_deref() != Some(expected) {
-                let now = tip.as_deref().unwrap_or("none");
-                return Ok(Some(format!(
-                    "the branch {branch} moved from {expected} to {now}"
-                )));
-            }
-        }
-        if let Some(folder) = record.worktree.as_deref()
-            && !services.git.clean(folder).await?
-        {
-            return Ok(Some(format!(
-                "the ticket folder {folder} has changes that are not committed"
-            )));
-        }
-        Ok(None)
     }
 
     /// Runs the checks of the round once, in the ticket folder, under the anchor run.
@@ -500,30 +459,29 @@ impl TeamStep {
         let detail = services.tickets.get(key).await?;
         let record = detail.view.ticket.record();
         let agent = context.config.team_agent(key);
-        if record.status != TicketStatus::InProgress
-            || record.assignee.as_deref() != Some(agent.as_str())
-        {
-            return Ok(());
-        }
-        let acceptance = record
-            .acceptance
-            .trim()
-            .is_empty()
-            .then(|| format!("The team passed its review in round {}.", team.round));
-        let actor = self.service.actor().await?;
-        let view = services
-            .tickets
-            .move_to(
-                key,
-                Some("done"),
-                acceptance.as_deref(),
-                actor,
-                Some(record.version),
-                WriteOptions::default(),
-            )
-            .await?;
-        let (Some(evaluate), Some(anchor)) = (&self.evaluate, anchor_of(members, team.round))
-        else {
+        let ours = record.assignee.as_deref() == Some(agent.as_str());
+        let view = match record.status {
+            TicketStatus::InProgress if ours => {
+                let Some(view) = self.move_done(team, key, record, context).await? else {
+                    return Ok(());
+                };
+                view
+            }
+            // done but never given to the gate: the gate step is tried again
+            TicketStatus::Done => detail.view,
+            _ => return Ok(()),
+        };
+        let stored = services
+            .teams
+            .rounds(team.id)
+            .await?
+            .iter()
+            .find(|row| row.round == team.round)
+            .and_then(|row| row.anchor_run);
+        let (Some(evaluate), Some(anchor)) = (
+            &self.evaluate,
+            stored.or_else(|| anchor_of(members, team.round)),
+        ) else {
             return Ok(());
         };
         let run = services.runs.get(anchor).await?;
@@ -534,18 +492,85 @@ impl TeamStep {
         Ok(())
     }
 
-    /// Passed teams whose ticket was left in progress, for example by a stopped pass.
-    pub(super) async fn finish_passed(&self, context: &PassContext) -> Result<(), AppError> {
-        let services = &self.service.parts;
-        for team in services.teams.passed_teams().await? {
-            let Some(key) = services.teams.ticket_key(team.ticket).await? else {
-                continue;
-            };
-            let members = services.teams.members(team.id).await?;
-            self.finish_ticket(&team, &key.to_string(), &members, context)
-                .await?;
+    /// Moves the ticket to done; a refused move blocks the ticket once and gives none.
+    async fn move_done(
+        &self,
+        team: &TeamRecord,
+        key: &str,
+        record: &TicketRecord,
+        context: &PassContext,
+    ) -> Result<Option<TicketView>, AppError> {
+        let acceptance = record
+            .acceptance
+            .trim()
+            .is_empty()
+            .then(|| format!("The team passed its review in round {}.", team.round));
+        let actor = self.service.actor().await?;
+        let moved = self
+            .service
+            .parts
+            .tickets
+            .move_to(
+                key,
+                Some("done"),
+                acceptance.as_deref(),
+                actor,
+                Some(record.version),
+                WriteOptions::default(),
+            )
+            .await;
+        match moved {
+            Ok(view) => Ok(Some(view)),
+            Err(error)
+                if error.kind() == ErrorKind::Invalid
+                    && matches!(
+                        error.code(),
+                        "dependency-open" | "question-open" | "acceptance-missing"
+                    ) =>
+            {
+                let reason = format!("Team passed, ticket cannot be done: {}", error.message());
+                let since = team.finished_at.unwrap_or(context.now);
+                self.hold_ticket(&reason, key, since, context).await?;
+                Ok(None)
+            }
+            Err(error) => Err(error),
         }
-        Ok(())
+    }
+
+    /// Passed teams whose ticket was left in progress, or done without the gate: tried again.
+    pub(super) async fn finish_passed(&self, context: &PassContext, report: &mut PassReport) {
+        let services = &self.service.parts;
+        let (left, ungated) = tokio::join!(
+            services.teams.passed_teams(),
+            services.teams.passed_teams_without_merge()
+        );
+        let mut teams = Vec::new();
+        for found in [left, ungated] {
+            match found {
+                Ok(found) => teams.extend(found),
+                Err(error) => report
+                    .errors
+                    .push(format!("passed teams: {}", error.message())),
+            }
+        }
+        for team in teams {
+            if let Err(error) = self.finish_one(&team, context).await {
+                let message = format!("finish team {}: {}", team.id, error.message());
+                self.log.error(&message, None).await;
+                report.errors.push(message);
+            }
+        }
+    }
+
+    /// One passed team of the recovery; a failure is for the caller to note.
+    async fn finish_one(&self, team: &TeamRecord, context: &PassContext) -> Result<(), AppError> {
+        let services = &self.service.parts;
+        let Some(key) = services.teams.ticket_key(team.ticket).await? else {
+            return Ok(());
+        };
+        let members = services.teams.members(team.id).await?;
+        self.finish_ticket(team, &key.to_string(), &members, context)
+            .await
     }
 
     /// The reviewers a start is for: the seats of the template without a run, or without a verdict.

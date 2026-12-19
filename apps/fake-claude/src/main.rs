@@ -46,7 +46,7 @@ fn main() -> ExitCode {
         }
         "edit" => edit(),
         "review" => review(),
-        "team" => team(),
+        "team" => team(&prompt),
         // a stream starting and never ending, for timeouts
         "hang" => {
             write(lines(&[init_event()]).as_bytes());
@@ -395,13 +395,13 @@ fn review() -> ExitCode {
 }
 
 /// Mode `team`: answers with the team tool call of the role in `NULLRADIX_TEAM_ROLE`.
-fn team() -> ExitCode {
+fn team(prompt: &str) -> ExitCode {
     let Ok(role) = env::var("NULLRADIX_TEAM_ROLE") else {
         let _ = io::stderr().write_all(b"NULLRADIX_TEAM_ROLE is not set");
         return ExitCode::from(2);
     };
     let part = env::var("NULLRADIX_TEAM_PART").unwrap_or_default();
-    let Some((tool, input)) = team_answer(&role, &part) else {
+    let Some((tool, input)) = team_answer(&role, &part, prompt) else {
         let _ = io::stderr().write_all(b"NULLRADIX_TEAM_ROLE names no role");
         return ExitCode::from(2);
     };
@@ -569,7 +569,7 @@ fn answer_split(input: &Value) -> Result<(), String> {
 }
 
 /// The tool a role calls and its input; none for a name that is no role.
-fn team_answer(role: &str, part: &str) -> Option<(&'static str, Value)> {
+fn team_answer(role: &str, part: &str, prompt: &str) -> Option<(&'static str, Value)> {
     match role {
         // one part over the whole tree, or two apart ones with `FAKE_CLAUDE_TEAM_PARTS=2`
         "orchestrator" => Some(("team_split", split_input())),
@@ -579,16 +579,17 @@ fn team_answer(role: &str, part: &str) -> Option<(&'static str, Value)> {
             json!({ "status": "done", "summary": format!("Built part {part}.") }),
         )),
         // a pass, or changes with one finding when `FAKE_CLAUDE_TEAM_VERDICT=changes`
-        "reviewer" => Some(("team_review", review_input())),
+        "reviewer" => Some(("team_review", review_input(prompt))),
         _ => None,
     }
 }
 
 /// The review a reviewer gives.
-fn review_input() -> Value {
+fn review_input(prompt: &str) -> Value {
     let verdict = env::var("FAKE_CLAUDE_TEAM_VERDICT").unwrap_or_default();
-    // `changes-first` asks for changes in round 1 and passes the later rounds
-    let first = verdict == "changes-first" && team_round() == Some(1);
+    // `changes-first`: only the reviewer of correctness asks, in round 1, so no two seats race
+    let first =
+        verdict == "changes-first" && prompt.contains("Correctness.") && team_round() == Some(1);
     if verdict == "changes" || first {
         return json!({ "verdict": "changes", "findings": [
             { "severity": "must", "path": "team-part-1.txt", "line": 1,

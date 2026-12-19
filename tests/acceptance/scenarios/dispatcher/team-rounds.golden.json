@@ -955,18 +955,16 @@
             "seq": 9
           },
           {
-            "authorKind": "member",
-            "body": "[must] team-part-1.txt:1 The part needs another look.",
+            "authorKind": "system",
+            "body": "Round 1 ended with changes; round 2 starts with 1 fix part(s).",
             "createdAt": "<TIME>",
             "id": "<ID-28>",
-            "kind": "finding",
-            "role": "reviewer",
-            "runId": "<ID-9>",
+            "kind": "status",
             "seq": 10
           },
           {
             "authorKind": "system",
-            "body": "Round 1 ended with changes; round 2 starts with 1 fix part(s).",
+            "body": "Part 2-r2 starts on builder 1.",
             "createdAt": "<TIME>",
             "id": "<ID-29>",
             "kind": "status",
@@ -974,7 +972,7 @@
           },
           {
             "authorKind": "system",
-            "body": "Part 2-r2 starts on builder 1.",
+            "body": "Part 2-r2 is built: Built part 2-r2.",
             "createdAt": "<TIME>",
             "id": "<ID-30>",
             "kind": "status",
@@ -982,7 +980,7 @@
           },
           {
             "authorKind": "system",
-            "body": "Part 2-r2 is built: Built part 2-r2.",
+            "body": "All parts are built; the rest is merged.",
             "createdAt": "<TIME>",
             "id": "<ID-31>",
             "kind": "status",
@@ -990,7 +988,7 @@
           },
           {
             "authorKind": "system",
-            "body": "All parts are built; the rest is merged.",
+            "body": "Part 2-r2 is merged into ticket/ARC-0001-build-the-login.",
             "createdAt": "<TIME>",
             "id": "<ID-32>",
             "kind": "status",
@@ -998,7 +996,7 @@
           },
           {
             "authorKind": "system",
-            "body": "Part 2-r2 is merged into ticket/ARC-0001-build-the-login.",
+            "body": "All 1 part(s) are merged; the checks come next.",
             "createdAt": "<TIME>",
             "id": "<ID-33>",
             "kind": "status",
@@ -1006,7 +1004,7 @@
           },
           {
             "authorKind": "system",
-            "body": "All 1 part(s) are merged; the checks come next.",
+            "body": "The checks passed; the reviewers start.",
             "createdAt": "<TIME>",
             "id": "<ID-34>",
             "kind": "status",
@@ -1014,19 +1012,11 @@
           },
           {
             "authorKind": "system",
-            "body": "The checks passed; the reviewers start.",
+            "body": "The team passed in round 2.",
             "createdAt": "<TIME>",
             "id": "<ID-35>",
             "kind": "status",
             "seq": 17
-          },
-          {
-            "authorKind": "system",
-            "body": "The team passed in round 2.",
-            "createdAt": "<TIME>",
-            "id": "<ID-36>",
-            "kind": "status",
-            "seq": 18
           }
         ],
         "more": false
@@ -1059,14 +1049,14 @@
         "error": null,
         "exitCode": null,
         "finishedAt": null,
-        "id": "<ID-37>",
+        "id": "<ID-36>",
         "label": "git log",
         "result": null,
         "startedAt": "<TIME>",
         "status": "running",
         "version": 2
       },
-      "location": "/api/v1/runs/<ID-37>",
+      "location": "/api/v1/runs/<ID-36>",
       "status": 201
     }
   },
@@ -1074,13 +1064,13 @@
     "field": "status",
     "name": "the ticket history finished",
     "reached": "succeeded",
-    "wait": "/api/v1/runs/<ID-37>"
+    "wait": "/api/v1/runs/<ID-36>"
   },
   {
     "name": "the ticket history printed",
     "request": {
       "method": "GET",
-      "path": "/api/v1/runs/<ID-37>/output"
+      "path": "/api/v1/runs/<ID-36>/output"
     },
     "response": {
       "json": {
@@ -1130,14 +1120,14 @@
         "error": null,
         "exitCode": null,
         "finishedAt": null,
-        "id": "<ID-38>",
+        "id": "<ID-37>",
         "label": "git branch",
         "result": null,
         "startedAt": "<TIME>",
         "status": "running",
         "version": 2
       },
-      "location": "/api/v1/runs/<ID-38>",
+      "location": "/api/v1/runs/<ID-37>",
       "status": 201
     }
   },
@@ -1145,13 +1135,13 @@
     "field": "status",
     "name": "the part branches finished",
     "reached": "succeeded",
-    "wait": "/api/v1/runs/<ID-38>"
+    "wait": "/api/v1/runs/<ID-37>"
   },
   {
     "name": "the part branches printed",
     "request": {
       "method": "GET",
-      "path": "/api/v1/runs/<ID-38>/output"
+      "path": "/api/v1/runs/<ID-37>/output"
     },
     "response": {
       "json": {

@@ -15,7 +15,7 @@ Important:
 - Do not touch the ticket: it is not assigned to you, so do not claim it, do not change its status, do not comment on it.
 - Do not create links, junctions or symlinks to the main folder or other worktrees. Install missing dependencies in the worktree itself.
 - Read files with Read and change them with Edit or Write; use Bash only for commands (tests, build, git), always in the foreground.
-{{findings}}
+{{replies}}
 {{checks}}
 {{teamMessages}}
 - Run tests, build and lint; commit your work on the branch.

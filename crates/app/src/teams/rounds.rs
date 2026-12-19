@@ -170,9 +170,10 @@ impl TeamStep {
         next.round = next_round;
         next.state = TeamState::Building;
         next.hold_reason = None;
+        // a lost version race is redone by the next pass: nothing is written twice
         let Some(written) = services
             .teams
-            .give_parts(team, &parts, &next, context.now)
+            .give_parts(team, &[], &parts, &next, context.now)
             .await?
         else {
             return Ok(());

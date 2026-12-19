@@ -1,12 +1,15 @@
 //! What a person does to a team: stop it with its ticket, or resume a blocked or held one.
 
-use nullradix_domain::{RoundVerdict, TeamPartState, TeamState, TicketStatus, Version};
+use nullradix_domain::{
+    CONFLICT_UNRESOLVED_TEXT, NO_VERDICT_TEXT, RoundVerdict, SPLIT_CHANGED_TEXT, TREE_MOVED_TEXT,
+    TeamPartState, TeamState, TicketStatus, Version,
+};
 
-use super::records::TeamRecord;
+use super::records::{TeamPartRecord, TeamRecord};
 use super::rounds::{findings_of, fix_parts};
 use super::start::TeamService;
 use crate::AppError;
-use crate::tickets::WriteOptions;
+use crate::tickets::{TicketPatch, WriteOptions};
 
 /// Most rounds a team may reach by resuming, as the tables allow.
 pub const RESUME_ROUNDS_MAX: u32 = 10;
@@ -85,6 +88,7 @@ impl TeamService {
         version: Version,
         request: &ResumeRequest,
     ) -> Result<(), AppError> {
+        check_budgets(request)?;
         let team = self.team_at(key, version).await?;
         if !matches!(team.state, TeamState::Blocked | TeamState::Held) {
             return Err(AppError::conflict(
@@ -93,7 +97,6 @@ impl TeamService {
             ));
         }
         let services = &self.parts;
-        let now = services.clock.now();
         let rounds = services.teams.rounds(team.id).await?;
         let verdict = rounds
             .iter()
@@ -108,7 +111,55 @@ impl TeamService {
         next.hold_reason = None;
         next.budget_cents = request.budget_cents.or(team.budget_cents);
         next.budget_tokens = request.budget_tokens.or(team.budget_tokens);
+        let (fixes, resets) = self
+            .plan_resume(&team, key, request, verdict, used_up, &mut next)
+            .await?;
+        // the ticket moves first: a team that is building with a blocked ticket is stopped
+        let reason = self.unblock_ticket(key).await?;
+        let now = services.clock.now();
+        let written = services
+            .teams
+            .give_parts(&team, &resets, &fixes, &next, now)
+            .await;
+        let written = match written {
+            Ok(Some(written)) => written,
+            // the team write was lost: the ticket is held again as it was
+            Ok(None) => {
+                self.reblock_ticket(key, reason).await;
+                return Err(AppError::version_conflict("team", team.id));
+            }
+            Err(error) => {
+                self.reblock_ticket(key, reason).await;
+                return Err(error);
+            }
+        };
+        if let Some(change) = &written.change {
+            services.signal.notify(change);
+        }
+        let note = if request.extra_round {
+            format!("The team resumes with round {}.", next.round)
+        } else {
+            String::from("The team resumes.")
+        };
+        if let Err(error) = services.channel.status(&written.value, &note).await {
+            tracing::warn!(team = %team.id, error = %error.message(), "cannot post the resume");
+        }
+        Ok(())
+    }
+
+    /// The fix parts and the parts to reset of a resume; `next` gets the round and the state.
+    async fn plan_resume(
+        &self,
+        team: &TeamRecord,
+        key: &str,
+        request: &ResumeRequest,
+        verdict: Option<RoundVerdict>,
+        used_up: bool,
+        next: &mut TeamRecord,
+    ) -> Result<(Vec<TeamPartRecord>, Vec<TeamPartRecord>), AppError> {
+        let services = &self.parts;
         let mut fixes = Vec::new();
+        let mut resets = Vec::new();
         if request.extra_round {
             if team.max_rounds >= RESUME_ROUNDS_MAX {
                 return Err(AppError::invalid(
@@ -128,7 +179,7 @@ impl TeamService {
             let first = services.teams.parts(team.id, 1).await?;
             let members = services.teams.members(team.id).await?;
             fixes = fix_parts(
-                &team,
+                team,
                 &first,
                 &findings_of(&members, team.round),
                 verdict == RoundVerdict::FailedChecks,
@@ -141,16 +192,18 @@ impl TeamService {
                 "the rounds are used up: resume with an extra round",
             ));
         } else {
+            self.check_cause(team, key).await?;
             let parts = services.teams.parts(team.id, team.round).await?;
-            for part in parts
+            resets = parts
                 .iter()
                 .filter(|part| part.state == TeamPartState::Failed)
-            {
-                let mut again = part.clone();
-                again.state = TeamPartState::Waiting;
-                again.attempts = 0;
-                services.teams.update_part(&again, now).await?;
-            }
+                .map(|part| {
+                    let mut again = part.clone();
+                    again.state = TeamPartState::Waiting;
+                    again.attempts = 0;
+                    again
+                })
+                .collect();
             let open = parts.iter().any(|part| part.state != TeamPartState::Merged);
             next.state = if parts.is_empty() {
                 TeamState::Splitting
@@ -160,32 +213,50 @@ impl TeamService {
                 TeamState::Checking
             };
         }
-        // the ticket moves first: a team that is building with a blocked ticket is stopped
-        self.unblock_ticket(key).await?;
-        let Some(written) = services.teams.give_parts(&team, &fixes, &next, now).await? else {
-            return Err(AppError::version_conflict("team", team.id));
-        };
-        if let Some(change) = &written.change {
-            services.signal.notify(change);
-        }
-        let note = if request.extra_round {
-            format!("The team resumes with round {}.", next.round)
-        } else {
-            String::from("The team resumes.")
-        };
-        if let Err(error) = services.channel.status(&written.value, &note).await {
-            tracing::warn!(team = %team.id, error = %error.message(), "cannot post the resume");
-        }
-        Ok(())
+        Ok((fixes, resets))
     }
 
-    /// Moves a blocked ticket of the team back to in progress.
-    async fn unblock_ticket(&self, key: &str) -> Result<(), AppError> {
+    /// Refuses a plain resume of a block that would come back at once, and says why.
+    async fn check_cause(&self, team: &TeamRecord, key: &str) -> Result<(), AppError> {
+        let Some(reason) = team.hold_reason.as_deref() else {
+            return Ok(());
+        };
+        let refuse = |why: &str| {
+            Err(AppError::conflict(
+                "team-resume-refused",
+                format!("{why}: stop the team and plan the ticket again"),
+            ))
+        };
+        if reason.contains(NO_VERDICT_TEXT) {
+            return refuse("a reviewer of the round gave no valid verdict");
+        }
+        if reason.contains(CONFLICT_UNRESOLVED_TEXT) {
+            return refuse("the merge conflict of a part is still not resolved");
+        }
+        // the tree must be as the round left it: a person may have put it back
+        let tree = if reason.contains(TREE_MOVED_TEXT) {
+            let mut reviewing = team.clone();
+            reviewing.state = TeamState::Reviewing;
+            self.tree_problem(&reviewing, key).await?
+        } else if reason.contains(SPLIT_CHANGED_TEXT) {
+            self.tree_problem(team, key).await?
+        } else {
+            None
+        };
+        match tree {
+            Some(problem) => refuse(&format!("the ticket is still not as it was: {problem}")),
+            None => Ok(()),
+        }
+    }
+
+    /// Moves a blocked ticket of the team back to in progress; the reason it was blocked for.
+    async fn unblock_ticket(&self, key: &str) -> Result<Option<String>, AppError> {
         let detail = self.parts.tickets.get(key).await?;
         let record = detail.view.ticket.record();
         if record.status != TicketStatus::Blocked {
-            return Ok(());
+            return Ok(None);
         }
+        let reason = record.blocked_reason.clone();
         let actor = self.actor().await?;
         self.parts
             .tickets
@@ -198,6 +269,87 @@ impl TeamService {
                 WriteOptions::default(),
             )
             .await?;
-        Ok(())
+        Ok(Some(reason.unwrap_or_default()))
     }
+
+    /// Blocks the ticket again after a resume that did not happen; a failure is only logged.
+    async fn reblock_ticket(&self, key: &str, reason: Option<String>) {
+        let Some(reason) = reason else {
+            return;
+        };
+        let undone = async {
+            let detail = self.parts.tickets.get(key).await?;
+            let record = detail.view.ticket.record();
+            let patch = TicketPatch {
+                status: Some(String::from("blocked")),
+                blocked_reason: Some(Some(reason)),
+                ..TicketPatch::default()
+            };
+            let actor = self.actor().await?;
+            self.parts
+                .tickets
+                .update(key, &patch, actor, record.version, WriteOptions::default())
+                .await
+        };
+        if let Err(error) = undone.await {
+            tracing::warn!(error = %error.message(), "cannot block the ticket again");
+        }
+    }
+
+    /// Why the ticket branch or its folder is not as the round left it; none when it is.
+    pub(super) async fn tree_problem(
+        &self,
+        team: &TeamRecord,
+        key: &str,
+    ) -> Result<Option<String>, AppError> {
+        let services = &self.parts;
+        let detail = services.tickets.get(key).await?;
+        let record = detail.view.ticket.record();
+        let expected = if team.state == TeamState::Reviewing {
+            let rounds = services.teams.rounds(team.id).await?;
+            rounds
+                .iter()
+                .find(|row| row.round == team.round)
+                .and_then(|row| row.tip.clone())
+        } else {
+            team.base_commit.clone()
+        };
+        if let (Some(branch), Some(expected), Some(root)) = (
+            record.branch.as_deref(),
+            expected.as_deref(),
+            self.root_of(record).await?,
+        ) {
+            let tip = services.git.branch_tip(&root, branch).await?;
+            if tip.as_deref() != Some(expected) {
+                let now = tip.as_deref().unwrap_or("none");
+                return Ok(Some(format!(
+                    "the branch {branch} moved from {expected} to {now}"
+                )));
+            }
+        }
+        if let Some(folder) = record.worktree.as_deref()
+            && !services.git.clean(folder).await?
+        {
+            return Ok(Some(format!(
+                "the ticket folder {folder} has changes that are not committed"
+            )));
+        }
+        Ok(None)
+    }
+}
+
+/// A budget a person sets is a positive amount, as the tables require.
+fn check_budgets(request: &ResumeRequest) -> Result<(), AppError> {
+    for value in [request.budget_cents, request.budget_tokens]
+        .into_iter()
+        .flatten()
+    {
+        if value <= 0 {
+            return Err(AppError::invalid(
+                "team-budget-invalid",
+                "a budget is more than zero",
+            ));
+        }
+    }
+    Ok(())
 }

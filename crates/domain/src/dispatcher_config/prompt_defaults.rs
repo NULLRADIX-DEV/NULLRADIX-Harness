@@ -143,9 +143,13 @@ const TOUCHES: PlaceholderInfo = info(
 );
 const ROUND: PlaceholderInfo = info("round", "Number of the round, from 1");
 const MAX_ROUNDS: PlaceholderInfo = info("maxRounds", "Most rounds the team may use");
+const REPLIES: PlaceholderInfo = info(
+    "replies",
+    "Replies of the builders of earlier rounds to review findings; empty when there are none",
+);
 const FINDINGS: PlaceholderInfo = info(
     "findings",
-    "Review findings to take into account, with replies; empty when there are none",
+    "Findings of earlier rounds to take into account; empty when there are none",
 );
 const TEAM_MESSAGES: PlaceholderInfo = info(
     "teamMessages",
@@ -195,7 +199,7 @@ const BUILD_PLACEHOLDERS: [PlaceholderInfo; 12] = [
     TOUCHES,
     ROUND,
     MAX_ROUNDS,
-    FINDINGS,
+    REPLIES,
     CHECKS,
     TEAM_MESSAGES,
 ];
@@ -328,6 +332,7 @@ mod tests {
             "round",
             "maxRounds",
             "findings",
+            "replies",
             "teamMessages",
             "focus",
             "diffCommand",

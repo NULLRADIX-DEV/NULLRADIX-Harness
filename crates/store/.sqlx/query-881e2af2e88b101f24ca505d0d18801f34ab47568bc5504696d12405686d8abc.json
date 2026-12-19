@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE team_parts SET state = ?, attempts = ?, version = version + 1\n             WHERE team_id = ? AND round = ? AND position = ? AND version = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "881e2af2e88b101f24ca505d0d18801f34ab47568bc5504696d12405686d8abc"
+}

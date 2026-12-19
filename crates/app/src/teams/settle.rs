@@ -398,7 +398,7 @@ impl TeamStep {
     }
 
     /// Blocks the ticket of a team that was blocked just now; a person's move later stays.
-    async fn hold_ticket(
+    pub(super) async fn hold_ticket(
         &self,
         reason: &str,
         key: &str,

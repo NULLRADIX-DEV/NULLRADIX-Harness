@@ -671,7 +671,7 @@ impl DispatcherPromptService {
             ("maxRounds", input.max_rounds.to_string()),
             ("teamMessages", message_lines(&input.messages)),
             (
-                "findings",
+                "replies",
                 bullet_lines("Earlier replies of the builders", &input.replies),
             ),
         ]

@@ -213,7 +213,11 @@ fn team_of(
             .iter()
             .find(|template| template.name == name)
             .cloned(),
-        TeamChoice::Team { template: None } => templates.first().cloned(),
+        // an automatic choice never takes a default that cannot start
+        TeamChoice::Team { template: None } => templates
+            .first()
+            .filter(|template| template.validate().is_ok())
+            .cloned(),
     }
 }
 
@@ -476,6 +480,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_automatic_team_never_takes_a_default_template_that_cannot_start() {
+        let mut broken = nullradix_domain::team::default_template();
+        broken.members[0].profile = Some(nullradix_domain::PROFILE_GONE.to_owned());
+        let good = nullradix_domain::team::default_template();
+        let none: [String; 0] = [];
+        assert!(team_of(&none, None, true, &[broken.clone()]).is_none());
+        assert!(team_of(&none, Some(EstimateMode::Team), false, &[broken.clone()]).is_none());
+        assert!(team_of(&none, None, true, &[good]).is_some());
+        // a label that names the template keeps it, so the readiness check can say why not
+        let label = vec![format!("team:{}", broken.name)];
+        assert!(team_of(&label, None, false, &[broken]).is_some());
+    }
     #[test]
     fn only_a_current_proposal_or_confirmation_with_a_level_gives_a_build_its_level() {
         let found = stored(Some(Level::Strong));

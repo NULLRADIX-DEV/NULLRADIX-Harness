@@ -26340,7 +26340,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version-conflict`, `team-not-active`, `team-not-resumable`, `team-rounds-used-up` or `team-no-round-to-start` */
+            /** @description `version-conflict`, `team-not-active`, `team-not-resumable`, `team-rounds-used-up`, `team-no-round-to-start` or `team-resume-refused` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -26349,7 +26349,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `team-rounds-max`: a team has at most 10 rounds */
+            /** @description `team-rounds-max` (a team has at most 10 rounds) or `team-budget-invalid` (a budget is more than zero) */
             422: {
                 headers: {
                     [name: string]: unknown;

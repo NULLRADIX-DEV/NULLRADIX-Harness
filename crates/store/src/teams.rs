@@ -197,6 +197,38 @@ async fn touch(
     Ok(change_feed::record(connection, Entity::Team, ticket, op, at).await?)
 }
 
+/// Sets the parts back to the state they carry; false when one was changed meanwhile.
+async fn reset_parts(
+    connection: &mut SqliteConnection,
+    resets: &[TeamPartRecord],
+) -> Result<bool, AppError> {
+    for part in resets {
+        let team_id = part.team.as_uuid();
+        let round = i64::from(part.round);
+        let position = i64::from(part.position);
+        let state = part.state.as_str();
+        let attempts = i64::from(part.attempts);
+        let version = part.version.value();
+        let done = sqlx::query!(
+            "UPDATE team_parts SET state = ?, attempts = ?, version = version + 1
+             WHERE team_id = ? AND round = ? AND position = ? AND version = ?",
+            state,
+            attempts,
+            team_id,
+            round,
+            position,
+            version,
+        )
+        .execute(&mut *connection)
+        .await
+        .map_err(database)?;
+        if done.rows_affected() == 0 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Records a change of the team `team`; a team that is gone leaves no change.
 async fn touch_team(
     connection: &mut SqliteConnection,
@@ -475,7 +507,7 @@ impl Store {
         teams_of(rows)
     }
 
-    /// The newest team of each ticket when it passed and the ticket is still in progress.
+    /// The newest team of each ticket when it passed and the ticket was left in progress.
     pub async fn passed_teams(&self) -> Result<Vec<TeamRecord>, AppError> {
         let rows = sqlx::query_as!(
             TeamRow,
@@ -486,8 +518,36 @@ impl Store {
                       x.finished_at, x.version
                FROM teams x JOIN tickets t ON t.id = x.ticket_id
                WHERE x.state = 'passed' AND t.status = 'in-progress'
+                 AND t.updated_at <= x.finished_at
                  AND x.id = (SELECT y.id FROM teams y WHERE y.ticket_id = x.ticket_id
                              ORDER BY y.created_at DESC, y.id DESC LIMIT 1)
+               ORDER BY x.created_at, x.rowid"#,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)?;
+        teams_of(rows)
+    }
+
+    /// The newest team of each ticket when it passed, its ticket is done and no merge was queued.
+    pub async fn passed_teams_without_merge(&self) -> Result<Vec<TeamRecord>, AppError> {
+        let rows = sqlx::query_as!(
+            TeamRow,
+            r#"SELECT x.id AS "id: Uuid", x.ticket_id AS "ticket_id: Uuid",
+                      x.template_id AS "template_id: Uuid", x.template, x.origin, x.state,
+                      x.round, x.max_rounds, x.base_commit, x.hold_reason, x.budget_cents,
+                      x.budget_tokens, x.budget_warned_at, x.created_at, x.updated_at,
+                      x.finished_at, x.version
+               FROM teams x JOIN tickets t ON t.id = x.ticket_id
+               WHERE x.state = 'passed' AND t.status = 'done'
+                 AND x.id = (SELECT y.id FROM teams y WHERE y.ticket_id = x.ticket_id
+                             ORDER BY y.created_at DESC, y.id DESC LIMIT 1)
+                 AND EXISTS (SELECT 1 FROM worktree_tickets w WHERE w.ticket_id = t.id)
+                 AND NOT EXISTS (
+                       SELECT 1 FROM merge_jobs j
+                       WHERE j.since >= x.finished_at
+                         AND j.worktree_id IN (SELECT w.worktree_id FROM worktree_tickets w
+                                               WHERE w.ticket_id = t.id))
                ORDER BY x.created_at, x.rowid"#,
         )
         .fetch_all(&self.reader)
@@ -607,10 +667,11 @@ impl Store {
         })
     }
 
-    /// Inserts the parts and writes `next` over `team` in one write, at the version of `team`.
+    /// Resets the parts, inserts new ones and writes `next` over `team` at the version of `team`.
     pub async fn give_parts(
         &self,
         team: &TeamRecord,
+        resets: &[TeamPartRecord],
         parts: &[TeamPartRecord],
         next: &TeamRecord,
         at: Timestamp,
@@ -657,6 +718,9 @@ impl Store {
                 .await;
             return missed(exists, "team", team.id);
         };
+        if !reset_parts(&mut tx, resets).await? {
+            return Ok(None);
+        }
         for part in parts {
             let round = i64::from(part.round);
             let position = i64::from(part.position);
@@ -1278,6 +1342,10 @@ impl nullradix_app::teams::TeamRepository for Store {
         Store::passed_teams(self).await
     }
 
+    async fn passed_teams_without_merge(&self) -> Result<Vec<TeamRecord>, AppError> {
+        Store::passed_teams_without_merge(self).await
+    }
+
     async fn ticket_key(&self, ticket: Id<Ticket>) -> Result<Option<TicketKey>, AppError> {
         Store::ticket_key(self, ticket).await
     }
@@ -1331,11 +1399,12 @@ impl nullradix_app::teams::TeamRepository for Store {
     async fn give_parts(
         &self,
         team: &TeamRecord,
+        resets: &[TeamPartRecord],
         parts: &[TeamPartRecord],
         next: &TeamRecord,
         at: Timestamp,
     ) -> Result<Option<Recorded<TeamRecord>>, AppError> {
-        Store::give_parts(self, team, parts, next, at).await
+        Store::give_parts(self, team, resets, parts, next, at).await
     }
 
     async fn merge_part(&self, merged: &MergedPart<'_>) -> Result<Option<PartMerged>, AppError> {
