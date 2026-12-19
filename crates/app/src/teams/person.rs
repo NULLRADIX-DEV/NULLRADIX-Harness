@@ -125,11 +125,11 @@ impl TeamService {
             Ok(Some(written)) => written,
             // the team write was lost: the ticket is held again as it was
             Ok(None) => {
-                self.reblock_ticket(key, reason).await;
+                self.reblock_ticket(&team, key, reason).await;
                 return Err(AppError::version_conflict("team", team.id));
             }
             Err(error) => {
-                self.reblock_ticket(key, reason).await;
+                self.reblock_ticket(&team, key, reason).await;
                 return Err(error);
             }
         };
@@ -227,18 +227,20 @@ impl TeamService {
                 format!("{why}: stop the team and plan the ticket again"),
             ))
         };
-        if reason.contains(NO_VERDICT_TEXT) {
+        if reason.starts_with(NO_VERDICT_TEXT) {
             return refuse("a reviewer of the round gave no valid verdict");
         }
-        if reason.contains(CONFLICT_UNRESOLVED_TEXT) {
+        if reason.starts_with("Team: merge conflict of part")
+            && reason.contains(CONFLICT_UNRESOLVED_TEXT)
+        {
             return refuse("the merge conflict of a part is still not resolved");
         }
         // the tree must be as the round left it: a person may have put it back
-        let tree = if reason.contains(TREE_MOVED_TEXT) {
+        let tree = if reason.starts_with(TREE_MOVED_TEXT) {
             let mut reviewing = team.clone();
             reviewing.state = TeamState::Reviewing;
             self.tree_problem(&reviewing, key).await?
-        } else if reason.contains(SPLIT_CHANGED_TEXT) {
+        } else if reason.starts_with(SPLIT_CHANGED_TEXT) {
             self.tree_problem(team, key).await?
         } else {
             None
@@ -273,11 +275,23 @@ impl TeamService {
     }
 
     /// Blocks the ticket again after a resume that did not happen; a failure is only logged.
-    async fn reblock_ticket(&self, key: &str, reason: Option<String>) {
+    async fn reblock_ticket(&self, team: &TeamRecord, key: &str, reason: Option<String>) {
         let Some(reason) = reason else {
             return;
         };
+        let reason = if reason.trim().is_empty() {
+            String::from("Team resume failed")
+        } else {
+            reason
+        };
         let undone = async {
+            // another resume that won the team write owns the ticket now
+            let still = self.parts.teams.team(team.id).await?;
+            let waiting =
+                still.is_some_and(|now| matches!(now.state, TeamState::Blocked | TeamState::Held));
+            if !waiting {
+                return Ok(());
+            }
             let detail = self.parts.tickets.get(key).await?;
             let record = detail.view.ticket.record();
             let patch = TicketPatch {
@@ -290,6 +304,7 @@ impl TeamService {
                 .tickets
                 .update(key, &patch, actor, record.version, WriteOptions::default())
                 .await
+                .map(drop)
         };
         if let Err(error) = undone.await {
             tracing::warn!(error = %error.message(), "cannot block the ticket again");

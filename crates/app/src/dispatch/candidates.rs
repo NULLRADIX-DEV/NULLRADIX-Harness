@@ -214,10 +214,18 @@ fn team_of(
             .find(|template| template.name == name)
             .cloned(),
         // an automatic choice never takes a default that cannot start
-        TeamChoice::Team { template: None } => templates
-            .first()
-            .filter(|template| template.validate().is_ok())
-            .cloned(),
+        TeamChoice::Team { template: None } => {
+            let first = templates.first()?;
+            if let Err(error) = first.validate() {
+                tracing::info!(
+                    template = %first.name,
+                    error = %error,
+                    "the default team template cannot start; the ticket runs single"
+                );
+                return None;
+            }
+            Some(first.clone())
+        }
     }
 }
 

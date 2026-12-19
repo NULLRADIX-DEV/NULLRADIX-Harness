@@ -147,6 +147,10 @@ const REPLIES: PlaceholderInfo = info(
     "replies",
     "Replies of the builders of earlier rounds to review findings; empty when there are none",
 );
+const OLD_FINDINGS: PlaceholderInfo = info(
+    "findings",
+    "The old name of replies in a build prompt: the same text",
+);
 const FINDINGS: PlaceholderInfo = info(
     "findings",
     "Findings of earlier rounds to take into account; empty when there are none",
@@ -189,7 +193,7 @@ const MERGE_PARTS_PLACEHOLDERS: [PlaceholderInfo; 10] = [
     TEAM_MESSAGES,
 ];
 
-const BUILD_PLACEHOLDERS: [PlaceholderInfo; 12] = [
+const BUILD_PLACEHOLDERS: [PlaceholderInfo; 13] = [
     TICKET_ID,
     TITLE,
     PART_BRANCH,
@@ -200,6 +204,7 @@ const BUILD_PLACEHOLDERS: [PlaceholderInfo; 12] = [
     ROUND,
     MAX_ROUNDS,
     REPLIES,
+    OLD_FINDINGS,
     CHECKS,
     TEAM_MESSAGES,
 ];
@@ -307,7 +312,11 @@ mod tests {
             assert_eq!(unknown_role_placeholders(role, text), Vec::<String>::new());
             assert!(missing_role_parts(role, text).is_empty(), "{role:?}");
             let used = placeholder_names(text);
-            for placeholder in role_placeholders(role) {
+            // the old name of the replies is for stored prompts only
+            let current = role_placeholders(role).iter().filter(|placeholder| {
+                !(role == RolePrompt::Build && placeholder.name == "findings")
+            });
+            for placeholder in current {
                 assert!(
                     used.iter().any(|name| name == placeholder.name),
                     "{role:?} {}",

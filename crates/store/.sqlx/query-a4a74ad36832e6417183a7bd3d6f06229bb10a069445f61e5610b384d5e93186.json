@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT x.id AS \"id: Uuid\", x.ticket_id AS \"ticket_id: Uuid\",\n                      x.template_id AS \"template_id: Uuid\", x.template, x.origin, x.state,\n                      x.round, x.max_rounds, x.base_commit, x.hold_reason, x.budget_cents,\n                      x.budget_tokens, x.budget_warned_at, x.created_at, x.updated_at,\n                      x.finished_at, x.version\n               FROM teams x JOIN tickets t ON t.id = x.ticket_id\n               WHERE x.state = 'passed' AND t.status = 'done'\n                 AND x.id = (SELECT y.id FROM teams y WHERE y.ticket_id = x.ticket_id\n                             ORDER BY y.created_at DESC, y.id DESC LIMIT 1)\n                 AND EXISTS (SELECT 1 FROM worktree_tickets w WHERE w.ticket_id = t.id)\n                 AND NOT EXISTS (\n                       SELECT 1 FROM merge_jobs j\n                       WHERE j.since >= x.finished_at\n                         AND j.worktree_id IN (SELECT w.worktree_id FROM worktree_tickets w\n                                               WHERE w.ticket_id = t.id))\n               ORDER BY x.created_at, x.rowid",
+  "query": "SELECT x.id AS \"id: Uuid\", x.ticket_id AS \"ticket_id: Uuid\",\n                      x.template_id AS \"template_id: Uuid\", x.template, x.origin, x.state,\n                      x.round, x.max_rounds, x.base_commit, x.hold_reason, x.budget_cents,\n                      x.budget_tokens, x.budget_warned_at, x.created_at, x.updated_at,\n                      x.finished_at, x.version\n               FROM teams x JOIN tickets t ON t.id = x.ticket_id\n               WHERE x.state = 'passed' AND t.status = 'done'\n                 AND x.id = (SELECT y.id FROM teams y WHERE y.ticket_id = x.ticket_id\n                             ORDER BY y.created_at DESC, y.id DESC LIMIT 1)\n                 AND EXISTS (SELECT 1 FROM worktree_tickets w WHERE w.ticket_id = t.id)\n                 AND NOT EXISTS (\n                       SELECT 1 FROM merge_jobs j\n                       WHERE (j.since >= x.finished_at\n                              OR j.phase IN ('pending', 'waiting', 'conflict_session'))\n                         AND j.worktree_id IN (SELECT w.worktree_id FROM worktree_tickets w\n                                               WHERE w.ticket_id = t.id))\n               ORDER BY x.created_at, x.rowid",
   "describe": {
     "columns": [
       {
@@ -214,5 +214,5 @@
       false
     ]
   },
-  "hash": "c08c7156b46737ebfb442b3dd610344e0d503d8c0fd06227c742d995abc48267"
+  "hash": "a4a74ad36832e6417183a7bd3d6f06229bb10a069445f61e5610b384d5e93186"
 }

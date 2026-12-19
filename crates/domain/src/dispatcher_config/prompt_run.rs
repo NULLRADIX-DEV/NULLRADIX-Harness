@@ -269,13 +269,18 @@ pub fn render_role_prompt(
     if !unknown.is_empty() {
         return Err(UnknownPlaceholders(unknown));
     }
-    let all: PromptValues = role_placeholders(role)
+    let mut all: PromptValues = role_placeholders(role)
         .iter()
         .map(|known| {
             let value = given.get(known.name).cloned().unwrap_or_default();
             (known.name.to_owned(), value)
         })
         .collect();
+    // a build prompt may still name the replies by their old name
+    if role == RolePrompt::Build {
+        let replies = all.get("replies").cloned().unwrap_or_default();
+        all.insert(String::from("findings"), replies);
+    }
     render_template(template, &all)
 }
 
@@ -509,6 +514,16 @@ mod tests {
         assert_eq!(error.0, ["nope", "agent"]);
         let fine = render_role_prompt(RolePrompt::Review, Some("Check {{ticketId}}"), &given);
         assert_eq!(fine.as_deref(), Ok("Check ARC-9"));
+    }
+
+    #[test]
+    fn a_stored_build_prompt_may_still_use_the_old_name_of_the_replies() {
+        let given = role_values(&[("replies", "Fixed it")]);
+        let own = "Earlier: {{findings}} / {{replies}}";
+        let text = render_role_prompt(RolePrompt::Build, Some(own), &given).unwrap();
+        assert_eq!(text, "Earlier: Fixed it / Fixed it");
+        let review = render_role_prompt(RolePrompt::Review, Some("{{findings}}"), &given);
+        assert_eq!(review.as_deref(), Ok(""));
     }
 
     #[test]

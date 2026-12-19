@@ -432,7 +432,7 @@ impl TeamStep {
         let services = &self.service.parts;
         let mut next = team.clone();
         next.state = TeamState::Passed;
-        next.finished_at = Some(context.now);
+        next.finished_at = Some(services.clock.now());
         let Some(written) = services.teams.update_team(&next, context.now).await? else {
             return Ok(());
         };
@@ -460,6 +460,7 @@ impl TeamStep {
         let record = detail.view.ticket.record();
         let agent = context.config.team_agent(key);
         let ours = record.assignee.as_deref() == Some(agent.as_str());
+        let was_done = record.status == TicketStatus::Done;
         let view = match record.status {
             TicketStatus::InProgress if ours => {
                 let Some(view) = self.move_done(team, key, record, context).await? else {
@@ -485,6 +486,10 @@ impl TeamStep {
             return Ok(());
         };
         let run = services.runs.get(anchor).await?;
+        // a gate that took this run already is not asked again on every pass
+        if was_done && evaluate.gate().held(view.ticket.record(), &run).await? {
+            return Ok(());
+        }
         evaluate
             .gate()
             .finished(view.ticket.record(), &run, &context.config)

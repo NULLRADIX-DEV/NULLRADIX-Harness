@@ -782,6 +782,209 @@ impl AccountPauseRepository for InjectingPauses {
     }
 }
 
+/// The team store of the store; the next `give_parts` finds the team moved on by another writer.
+struct RacingTeams {
+    inner: Arc<Store>,
+    lose_next_give: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait]
+impl nullradix_app::teams::TeamRepository for RacingTeams {
+    async fn insert_team(
+        &self,
+        new: &nullradix_app::teams::writes::NewTeam,
+    ) -> Result<
+        nullradix_app::teams::writes::Recorded<nullradix_app::teams::records::TeamRecord>,
+        nullradix_app::teams::writes::TeamInsertError,
+    > {
+        nullradix_app::teams::TeamRepository::insert_team(self.inner.as_ref(), new).await
+    }
+
+    async fn update_team(
+        &self,
+        team: &nullradix_app::teams::records::TeamRecord,
+        at: Timestamp,
+    ) -> Result<
+        Option<nullradix_app::teams::writes::Recorded<nullradix_app::teams::records::TeamRecord>>,
+        AppError,
+    > {
+        nullradix_app::teams::TeamRepository::update_team(self.inner.as_ref(), team, at).await
+    }
+
+    async fn team(
+        &self,
+        id: nullradix_domain::Id<nullradix_domain::Team>,
+    ) -> Result<Option<nullradix_app::teams::records::TeamRecord>, AppError> {
+        nullradix_app::teams::TeamRepository::team(self.inner.as_ref(), id).await
+    }
+
+    async fn active_team(
+        &self,
+        ticket: nullradix_domain::Id<nullradix_domain::Ticket>,
+    ) -> Result<Option<nullradix_app::teams::records::TeamRecord>, AppError> {
+        nullradix_app::teams::TeamRepository::active_team(self.inner.as_ref(), ticket).await
+    }
+
+    async fn active_teams(
+        &self,
+    ) -> Result<Vec<nullradix_app::teams::records::TeamRecord>, AppError> {
+        nullradix_app::teams::TeamRepository::active_teams(self.inner.as_ref()).await
+    }
+
+    async fn passed_teams(
+        &self,
+    ) -> Result<Vec<nullradix_app::teams::records::TeamRecord>, AppError> {
+        nullradix_app::teams::TeamRepository::passed_teams(self.inner.as_ref()).await
+    }
+
+    async fn passed_teams_without_merge(
+        &self,
+    ) -> Result<Vec<nullradix_app::teams::records::TeamRecord>, AppError> {
+        nullradix_app::teams::TeamRepository::passed_teams_without_merge(self.inner.as_ref()).await
+    }
+
+    async fn ticket_key(
+        &self,
+        ticket: nullradix_domain::Id<nullradix_domain::Ticket>,
+    ) -> Result<Option<nullradix_domain::TicketKey>, AppError> {
+        nullradix_app::teams::TeamRepository::ticket_key(self.inner.as_ref(), ticket).await
+    }
+
+    async fn active_ticket_keys(&self) -> Result<HashSet<String>, AppError> {
+        nullradix_app::teams::TeamRepository::active_ticket_keys(self.inner.as_ref()).await
+    }
+
+    async fn passed_ticket_keys(&self) -> Result<HashSet<String>, AppError> {
+        nullradix_app::teams::TeamRepository::passed_ticket_keys(self.inner.as_ref()).await
+    }
+
+    async fn parts(
+        &self,
+        team: nullradix_domain::Id<nullradix_domain::Team>,
+        round: u32,
+    ) -> Result<Vec<nullradix_app::teams::records::TeamPartRecord>, AppError> {
+        nullradix_app::teams::TeamRepository::parts(self.inner.as_ref(), team, round).await
+    }
+
+    async fn members(
+        &self,
+        team: nullradix_domain::Id<nullradix_domain::Team>,
+    ) -> Result<Vec<nullradix_app::teams::records::TeamMemberRecord>, AppError> {
+        nullradix_app::teams::TeamRepository::members(self.inner.as_ref(), team).await
+    }
+
+    async fn open_mergers(
+        &self,
+    ) -> Result<Vec<nullradix_app::teams::records::TeamMemberRecord>, AppError> {
+        nullradix_app::teams::TeamRepository::open_mergers(self.inner.as_ref()).await
+    }
+
+    async fn member(
+        &self,
+        run: nullradix_domain::Id<nullradix_domain::Run>,
+    ) -> Result<Option<nullradix_app::teams::records::TeamMemberRecord>, AppError> {
+        nullradix_app::teams::TeamRepository::member(self.inner.as_ref(), run).await
+    }
+
+    async fn settle_member(
+        &self,
+        run: nullradix_domain::Id<nullradix_domain::Run>,
+        at: Timestamp,
+    ) -> Result<nullradix_app::teams::writes::Recorded<bool>, AppError> {
+        nullradix_app::teams::TeamRepository::settle_member(self.inner.as_ref(), run, at).await
+    }
+
+    async fn settle_member_with(
+        &self,
+        run: nullradix_domain::Id<nullradix_domain::Run>,
+        at: Timestamp,
+        part: Option<&nullradix_app::teams::records::TeamPartRecord>,
+        team: Option<&nullradix_app::teams::records::TeamRecord>,
+    ) -> Result<nullradix_app::teams::writes::Recorded<bool>, AppError> {
+        nullradix_app::teams::TeamRepository::settle_member_with(
+            self.inner.as_ref(),
+            run,
+            at,
+            part,
+            team,
+        )
+        .await
+    }
+
+    async fn update_part(
+        &self,
+        part: &nullradix_app::teams::records::TeamPartRecord,
+        at: Timestamp,
+    ) -> Result<
+        Option<
+            nullradix_app::teams::writes::Recorded<nullradix_app::teams::records::TeamPartRecord>,
+        >,
+        AppError,
+    > {
+        nullradix_app::teams::TeamRepository::update_part(self.inner.as_ref(), part, at).await
+    }
+
+    async fn give_parts(
+        &self,
+        team: &nullradix_app::teams::records::TeamRecord,
+        resets: &[nullradix_app::teams::records::TeamPartRecord],
+        parts: &[nullradix_app::teams::records::TeamPartRecord],
+        next: &nullradix_app::teams::records::TeamRecord,
+        at: Timestamp,
+    ) -> Result<
+        Option<nullradix_app::teams::writes::Recorded<nullradix_app::teams::records::TeamRecord>>,
+        AppError,
+    > {
+        if self.lose_next_give.swap(false, Ordering::SeqCst) {
+            // another resume wins the team write first
+            let mut won = team.clone();
+            won.state = nullradix_domain::TeamState::Building;
+            won.hold_reason = None;
+            nullradix_app::teams::TeamRepository::update_team(self.inner.as_ref(), &won, at)
+                .await?;
+        }
+        nullradix_app::teams::TeamRepository::give_parts(
+            self.inner.as_ref(),
+            team,
+            resets,
+            parts,
+            next,
+            at,
+        )
+        .await
+    }
+
+    async fn merge_part(
+        &self,
+        merged: &nullradix_app::teams::writes::MergedPart<'_>,
+    ) -> Result<Option<nullradix_app::teams::writes::PartMerged>, AppError> {
+        nullradix_app::teams::TeamRepository::merge_part(self.inner.as_ref(), merged).await
+    }
+
+    async fn insert_round(
+        &self,
+        round: &nullradix_app::teams::records::TeamRoundRecord,
+        at: Timestamp,
+    ) -> Result<nullradix_app::teams::writes::Recorded<bool>, AppError> {
+        nullradix_app::teams::TeamRepository::insert_round(self.inner.as_ref(), round, at).await
+    }
+
+    async fn update_round(
+        &self,
+        round: &nullradix_app::teams::records::TeamRoundRecord,
+        at: Timestamp,
+    ) -> Result<nullradix_app::teams::writes::Recorded<bool>, AppError> {
+        nullradix_app::teams::TeamRepository::update_round(self.inner.as_ref(), round, at).await
+    }
+
+    async fn rounds(
+        &self,
+        team: nullradix_domain::Id<nullradix_domain::Team>,
+    ) -> Result<Vec<nullradix_app::teams::records::TeamRoundRecord>, AppError> {
+        nullradix_app::teams::TeamRepository::rounds(self.inner.as_ref(), team).await
+    }
+}
+
 /// The run store of the store, failing single run reads while its flag is set.
 struct FlakyRuns {
     inner: Arc<Store>,
@@ -1367,6 +1570,7 @@ impl nullradix_app::teams::TeamTemplateSource for Templates {
 }
 
 struct Fixture {
+    racing: Arc<RacingTeams>,
     templates: Arc<Templates>,
     catalog: Arc<nullradix_app::teams::TeamCatalog>,
     rules: Arc<Rules>,
@@ -1642,6 +1846,10 @@ async fn fixture_from(automatic: bool, stored: bool) -> Fixture {
     } else {
         templates.clone()
     };
+    let racing = Arc::new(RacingTeams {
+        inner: store.clone(),
+        lose_next_give: std::sync::atomic::AtomicBool::new(false),
+    });
     let dispatcher = assemble(DispatcherDeps {
         config: config.clone(),
         states: store.clone(),
@@ -1680,7 +1888,7 @@ async fn fixture_from(automatic: bool, stored: bool) -> Fixture {
         estimates: estimates.clone(),
         drafts_dir: std::env::temp_dir(),
         cli_probe: cli.clone(),
-        teams: store.clone(),
+        teams: racing.clone(),
         team_channel: Arc::new(nullradix_app::teams::TeamChannel::new(
             store.clone(),
             store.clone(),
@@ -1692,6 +1900,7 @@ async fn fixture_from(automatic: bool, stored: bool) -> Fixture {
         team_policy: nullradix_app::teams::TeamStartPolicy { automatic },
     });
     Fixture {
+        racing,
         run_reads,
         templates,
         catalog,
@@ -14179,6 +14388,62 @@ async fn team_single_starts_a_work_run_even_when_teams_are_the_default() {
 }
 
 #[tokio::test]
+async fn a_default_team_on_a_shared_worktree_starts_a_work_run_with_the_work_agent() {
+    let f = fixture().await;
+    f.templates.by_default.store(true, Ordering::SeqCst);
+    f.configure(|config| {
+        config.enabled = true;
+        config.review_before_merge = false;
+        config.wip = 1;
+        config.join_worktrees = nullradix_domain::JoinWorktrees::SameSpec;
+    })
+    .await;
+    let first = f
+        .ready_in("First of the spec", &["auto"], Some("one-spec"))
+        .await;
+    let second = f
+        .ready_in("Second of the spec", &["auto"], Some("one-spec"))
+        .await;
+    for key in [&first, &second] {
+        f.worktrees
+            .start(
+                key,
+                f.local,
+                ROOT,
+                StartMode::AutoJoin,
+                false,
+                false,
+                &f.person,
+            )
+            .await
+            .unwrap();
+        f.tickets
+            .release(
+                key,
+                Some("planned"),
+                &f.person,
+                None,
+                WriteOptions::default(),
+            )
+            .await
+            .unwrap();
+    }
+    assert!(f.worktrees.shared(&first).await.unwrap());
+    let report = f.dispatcher.pass.run().await;
+    assert_eq!(report.started, [first.clone()], "{report:?}");
+    // a team chosen by the default switch works alone, so this ticket is single
+    assert!(f.team_of(&first).await.is_none());
+    assert_eq!(
+        f.active_runs().await[0].dispatch().unwrap().kind,
+        nullradix_domain::RunKind::Work
+    );
+    assert_eq!(
+        f.record(&first).await.assignee.as_deref(),
+        Some("worker-ARC-0001")
+    );
+}
+
+#[tokio::test]
 async fn the_by_default_switch_starts_a_team_without_a_label() {
     let f = fixture().await;
     f.templates.by_default.store(true, Ordering::SeqCst);
@@ -17900,6 +18165,18 @@ async fn a_gate_that_failed_after_the_ticket_was_done_is_tried_again() {
     );
     assert_eq!(f.record(&key).await.status, TicketStatus::Done);
     assert_eq!(f.jobs_of(&key).await.len(), 1);
+    // the merge job of that try is over, so only the gate is missing
+    let job = f.jobs_of(&key).await.remove(0).job;
+    let cancelled = job.clone().cancelled(f.clock.now());
+    nullradix_app::dispatch::merge_jobs::MergeJobRepository::save(
+        f.store.as_ref(),
+        &cancelled,
+        job.record().version,
+        f.clock.now(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     // the team passed again after that merge was queued: the done ticket never met the gate
     f.review_on().await;
     let mut passed = f.team_after(&team).await;
@@ -17912,6 +18189,69 @@ async fn a_gate_that_failed_after_the_ticket_was_done_is_tried_again() {
     assert_eq!(record.status, TicketStatus::Blocked);
     assert_eq!(record.blocked_reason, Some(review_reason()));
     f.dispatcher.starter.wait_idle().await;
+}
+
+#[tokio::test]
+async fn a_ticket_a_person_made_done_from_the_review_hold_is_left_alone_by_the_recovery() {
+    use nullradix_domain::{TicketStatus, review_reason};
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    f.review_on().await;
+    f.reviewers_pass(&team, &key).await;
+    f.end_reviewers(&team).await;
+    f.passes(1).await;
+    let held = f.record(&key).await;
+    assert_eq!(held.status, TicketStatus::Blocked);
+    assert_eq!(held.blocked_reason, Some(review_reason()));
+    // a person decides without the accept button: the ticket is done, no merge is queued
+    f.tickets
+        .move_to(&key, Some("done"), None, &f.person, None, FORCE)
+        .await
+        .unwrap();
+    let done = f.record(&key).await;
+    assert_eq!(done.status, TicketStatus::Done);
+    let waiting =
+        nullradix_app::teams::TeamRepository::passed_teams_without_merge(f.store.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(waiting.len(), 1);
+    f.passes(3).await;
+    let after = f.record(&key).await;
+    assert_eq!(after.status, TicketStatus::Done);
+    assert_eq!(after.version, done.version);
+    assert!(f.jobs_of(&key).await.is_empty());
+    f.dispatcher.starter.wait_idle().await;
+}
+
+#[tokio::test]
+async fn a_passed_team_with_an_older_open_merge_job_is_not_a_case_for_the_recovery() {
+    use nullradix_domain::TicketStatus;
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    f.reviewers_pass(&team, &key).await;
+    f.end_reviewers(&team).await;
+    // the merge fails, so its job stays open while the ticket is done
+    *f.git.fail_merge.lock().unwrap() = Some(AppError::unavailable("runner-failed", "boom"));
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.record(&key).await.status, TicketStatus::Done);
+    let jobs = f.jobs_of(&key).await;
+    assert_eq!(jobs.len(), 1);
+    assert!(
+        jobs[0].job.record().phase.active(),
+        "{:?}",
+        jobs[0].job.record().phase
+    );
+    // the team passed after the job was queued: the job is still the answer, not a new try
+    let mut passed = f.team_after(&team).await;
+    passed.finished_at = Some(Timestamp::from_millis(f.clock.now().as_millis() + 1000));
+    nullradix_app::teams::TeamRepository::update_team(f.store.as_ref(), &passed, f.clock.now())
+        .await
+        .unwrap();
+    let waiting =
+        nullradix_app::teams::TeamRepository::passed_teams_without_merge(f.store.as_ref())
+            .await
+            .unwrap();
+    assert!(waiting.is_empty(), "{waiting:?}");
 }
 
 #[tokio::test]
@@ -17959,6 +18299,26 @@ async fn a_person_resuming_a_part_that_ran_out_of_attempts_builds_it_again() {
     // the part is built again by a new builder
     f.passes(2).await;
     assert_eq!(f.open_builders(&team).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_resume_that_lost_the_team_write_leaves_the_ticket_to_the_winner() {
+    use nullradix_app::teams::ResumeRequest;
+    use nullradix_domain::{TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, blocked) = f.team_with_exhausted_part().await;
+    f.racing.lose_next_give.store(true, Ordering::SeqCst);
+    let lost = f
+        .dispatcher
+        .service
+        .teams()
+        .resume_by_person(&key, blocked.version, &ResumeRequest::default())
+        .await;
+    assert!(lost.is_err());
+    // the other resume owns the team now, so the ticket is not blocked again under it
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(team.state, TeamState::Building);
+    assert_eq!(f.record(&key).await.status, TicketStatus::InProgress);
 }
 
 #[tokio::test]

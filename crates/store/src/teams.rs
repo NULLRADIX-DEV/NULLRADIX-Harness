@@ -529,7 +529,7 @@ impl Store {
         teams_of(rows)
     }
 
-    /// The newest team of each ticket when it passed, its ticket is done and no merge was queued.
+    /// The newest team of each ticket when it passed, its ticket is done and no merge is queued.
     pub async fn passed_teams_without_merge(&self) -> Result<Vec<TeamRecord>, AppError> {
         let rows = sqlx::query_as!(
             TeamRow,
@@ -545,7 +545,8 @@ impl Store {
                  AND EXISTS (SELECT 1 FROM worktree_tickets w WHERE w.ticket_id = t.id)
                  AND NOT EXISTS (
                        SELECT 1 FROM merge_jobs j
-                       WHERE j.since >= x.finished_at
+                       WHERE (j.since >= x.finished_at
+                              OR j.phase IN ('pending', 'waiting', 'conflict_session'))
                          AND j.worktree_id IN (SELECT w.worktree_id FROM worktree_tickets w
                                                WHERE w.ticket_id = t.id))
                ORDER BY x.created_at, x.rowid"#,
