@@ -26340,7 +26340,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `version-conflict`, `team-not-active`, `team-not-resumable`, `team-rounds-used-up`, `team-no-round-to-start` or `team-resume-refused` */
+            /** @description `version-conflict`, `team-not-active`, `team-not-resumable`, `team-rounds-used-up`, `team-no-round-to-start`, `team-resume-refused` or `team-budget-reached` (the budget is spent already: raise it) */
             409: {
                 headers: {
                     [name: string]: unknown;

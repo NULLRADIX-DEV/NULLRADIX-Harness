@@ -1998,7 +1998,7 @@ const FORCE: WriteOptions = WriteOptions {
 };
 
 impl Fixture {
-    /// A restart: new pass objects on the same store, runs and clock.
+    /// A restart: new pass objects, same store; budget service and old tasks stay.
     fn restart(&mut self) {
         self.dispatcher = (self.rebuild)();
     }
@@ -18776,7 +18776,7 @@ async fn a_project_budget_hold_stops_the_member_starts_of_its_team() {
     assert!(
         f.channel_text(&f.record_by_id(team.ticket).await)
             .await
-            .contains("waits for the budget")
+            .contains("waits for a budget hold")
     );
     f.budgets
         .release(budget.budget.record().id, budget.budget.record().version)
@@ -18902,4 +18902,161 @@ async fn the_real_minutes_of_a_team_ticket_are_the_wall_clock_of_its_team() {
     assert_eq!(f.team_after(&team).await.state, TeamState::Passed);
     // the member runs lasted no time on the fake clock: the minutes are the team's
     assert_eq!(f.estimate_of(&key).await.unwrap().actual_minutes, Some(20));
+}
+
+#[tokio::test]
+async fn the_minutes_a_crash_cost_a_passed_team_are_written_by_the_next_pass() {
+    use nullradix_domain::TeamState;
+    let f = fixture().await;
+    f.templates.by_default.store(true, Ordering::SeqCst);
+    let key = f.estimated_build("Do it.").await;
+    let team = f.team_of(&key).await.unwrap();
+    f.advance(7);
+    let run = f.orchestrator_of(&team).await;
+    f.team_channel()
+        .report_split(run, None, &one_part())
+        .await
+        .unwrap();
+    f.end_run(&key, RunOutcome::Succeeded, Some(0), None).await;
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    f.advance(8);
+    f.finish_builders(&team).await;
+    for _ in 0..8 {
+        if f.team_of(&key).await.unwrap().state == TeamState::Reviewing {
+            break;
+        }
+        f.passes(1).await;
+    }
+    f.passes(2).await;
+    let team = f.team_of(&key).await.unwrap();
+    assert_eq!(team.state, TeamState::Reviewing);
+    assert_eq!(f.reviewers_of(&team).await.len(), 2);
+    // nothing is written while the team works
+    assert_eq!(f.estimate_of(&key).await.unwrap().actual_minutes, None);
+    f.advance(5);
+    // the estimate cannot be read when the team passes, as in a crash after the write
+    f.estimates.get_fails.store(true, Ordering::SeqCst);
+    f.reviewers_pass(&team, &key).await;
+    f.end_reviewers(&team).await;
+    f.passes(1).await;
+    assert_eq!(f.team_after(&team).await.state, TeamState::Passed);
+    f.estimates.get_fails.store(false, Ordering::SeqCst);
+    assert_eq!(f.estimate_of(&key).await.unwrap().actual_minutes, None);
+    // the pass stopped before it finished the ticket: the recovery finds the team again
+    let version = f.record(&key).await.version;
+    let patch = TicketPatch {
+        status: Some(String::from("in-progress")),
+        ..TicketPatch::default()
+    };
+    f.tickets
+        .update(&key, &patch, &f.person, version, FORCE)
+        .await
+        .unwrap();
+    let mut passed = f.team_after(&team).await;
+    passed.finished_at = Some(f.clock.now());
+    nullradix_app::teams::TeamRepository::update_team(f.store.as_ref(), &passed, f.clock.now())
+        .await
+        .unwrap();
+    f.passes(2).await;
+    // the member runs lasted no time on the fake clock: the minutes are the team's
+    assert_eq!(f.estimate_of(&key).await.unwrap().actual_minutes, Some(20));
+}
+
+impl Fixture {
+    /// A one-part team whose builder ended with `cost_usd` and whose merge conflicts.
+    async fn conflicting_team_costing(
+        &self,
+        cents: i64,
+        cost_usd: f64,
+    ) -> (String, nullradix_app::teams::TeamRecord) {
+        let (key, team) = self.team_with_parts(&one_part()).await;
+        let team = self.set_team_budget(&team, cents).await;
+        self.keep_branches(&team).await;
+        let run = self.open_builders(&team).await.remove(0);
+        self.builder_done_costing(run, cost_usd).await;
+        for _ in 0..30 {
+            self.git
+                .merges
+                .lock()
+                .unwrap()
+                .push_back(MergeOutcome::Conflict { files: Vec::new() });
+        }
+        (key, team)
+    }
+}
+
+#[tokio::test]
+async fn a_conflicting_part_at_the_team_budget_holds_the_team_once() {
+    use nullradix_app::notifier::NoticeKind;
+    use nullradix_domain::{TeamState, TicketStatus};
+    let f = fixture().await;
+    let (key, team) = f.conflicting_team_costing(100, 1.20).await;
+    f.passes(6).await;
+    let held = f.team_after(&team).await;
+    assert_eq!(held.state, TeamState::Held);
+    assert!(f.resolvers_of(&held).await.is_empty());
+    assert_eq!(f.record(&key).await.status, TicketStatus::Blocked);
+    assert_eq!(f.budget_notices(NoticeKind::BudgetReached).len(), 1);
+    f.passes(3).await;
+    assert_eq!(f.budget_notices(NoticeKind::BudgetReached).len(), 1);
+}
+
+#[tokio::test]
+async fn a_conflict_under_a_global_hold_waits_once_and_is_resolved_after_the_lift() {
+    let f = fixture().await;
+    let budget = f.budget("all", (None, None), "day", 0.40).await;
+    let (key, team) = f.conflicting_team_costing(10_000, 0.50).await;
+    f.passes(6).await;
+    let team = f.team_after(&team).await;
+    assert!(f.resolvers_of(&team).await.is_empty());
+    let waits = |text: String| text.matches("waits for a budget hold").count();
+    assert_eq!(waits(f.channel_text(&key).await), 1);
+    f.passes(3).await;
+    assert_eq!(waits(f.channel_text(&key).await), 1);
+    f.budgets
+        .release(budget.budget.record().id, budget.budget.record().version)
+        .await
+        .unwrap();
+    f.passes(4).await;
+    assert!(!f.resolvers_of(&team).await.is_empty());
+    assert!(f.channel_text(&key).await.contains("hold is lifted"));
+}
+
+#[tokio::test]
+async fn a_plain_resume_of_a_held_team_keeps_the_attempts_of_its_parts() {
+    use nullradix_app::teams::ResumeRequest;
+    use nullradix_domain::TeamPartState;
+    let f = fixture().await;
+    let (key, team, second) = f.team_one_builder_costing(100, 1.20).await;
+    f.builder_done_costing(second, 0.0).await;
+    f.passes(6).await;
+    let held = f.team_after(&team).await;
+    // a part that used its attempts before the hold is no budget matter
+    let part = f.parts_of(&held).await.remove(0);
+    let failed = nullradix_app::teams::TeamPartRecord {
+        state: TeamPartState::Failed,
+        attempts: 2,
+        ..part
+    };
+    nullradix_app::teams::TeamRepository::update_part(
+        f.store.as_ref(),
+        &failed,
+        Timestamp::from_millis(START),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let more = ResumeRequest {
+        budget_cents: Some(500),
+        ..ResumeRequest::default()
+    };
+    f.dispatcher
+        .service
+        .teams()
+        .resume_by_person(&key, held.version, &more)
+        .await
+        .unwrap();
+    let part = f.parts_of(&held).await.remove(0);
+    assert_eq!((part.state, part.attempts), (TeamPartState::Failed, 2));
 }

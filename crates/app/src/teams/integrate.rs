@@ -132,7 +132,7 @@ impl TeamStep {
         }))
     }
 
-    /// Merges the built part into the ticket branch, or starts the run that resolves its conflict.
+    /// Merges a built part or starts its conflict run; true if a budget stops that run.
     pub(super) async fn integrate(
         &self,
         team: &TeamRecord,
@@ -141,7 +141,7 @@ impl TeamStep {
         held: bool,
         context: &PassContext,
         report: &mut PassReport,
-    ) -> Result<(), AppError> {
+    ) -> Result<bool, AppError> {
         let services = &self.service.parts;
         let position = u32::try_from(position).unwrap_or(u32::MAX);
         let parts = services.teams.parts(team.id, team.round).await?;
@@ -149,22 +149,24 @@ impl TeamStep {
             .into_iter()
             .find(|part| part.position == position && part.state == TeamPartState::Built)
         else {
-            return Ok(());
+            return Ok(false);
         };
         let detail = services.tickets.get(key).await?;
         let Some(ticket) = self.ticket_of(detail.view.ticket.record()).await? else {
-            return Ok(());
+            return Ok(false);
         };
         let label = part_label(position, team.round);
         let Some(branch) = part.branch.clone() else {
             let reason = format!("Team: part {label} has no branch to merge");
-            return self.block(team, &reason, key, context).await;
+            self.block(team, &reason, key, context).await?;
+            return Ok(false);
         };
         let git = &services.git;
         let known = git.branch_tip(&ticket.root, &branch).await?;
         let Some(tip) = known.or_else(|| part.tip.clone()) else {
             let reason = format!("Team: part {label} lost its branch {branch}");
-            return self.block(team, &reason, key, context).await;
+            self.block(team, &reason, key, context).await?;
+            return Ok(false);
         };
         // a merge a crash cut off from its write, or a conflict resolved by hand
         if git
@@ -174,7 +176,7 @@ impl TeamStep {
             let note = format!("Part {label} is in {} already.", ticket.branch);
             self.merged(team, &part, &tip, None, &note, &ticket, key)
                 .await?;
-            return Ok(());
+            return Ok(false);
         }
         let request = MergeRequest {
             root: ticket.root.clone(),
@@ -187,7 +189,8 @@ impl TeamStep {
             Ok(outcome) => outcome,
             Err(error) if BLOCKING_CODES.contains(&error.code()) => {
                 let reason = format!("Team: part {label} cannot be merged: {}", error.message());
-                return self.block(team, &reason, key, context).await;
+                self.block(team, &reason, key, context).await?;
+                return Ok(false);
             }
             Err(error) => return Err(error),
         };
@@ -196,15 +199,17 @@ impl TeamStep {
                 let note = format!("Part {label} is merged into {}.", ticket.branch);
                 self.merged(team, &part, &tip, None, &note, &ticket, key)
                     .await?;
-                Ok(())
+                Ok(false)
             }
             MergeOutcome::Conflict { files } => {
                 // a held budget starts no run, and a merge alone is no start
                 if context.idle.is_some() || held {
-                    return Ok(());
+                    self.note_wait(team, true, false, context).await;
+                    return Ok(true);
                 }
                 self.start_resolver(team, &part, &files, &ticket, key, context, report)
-                    .await
+                    .await?;
+                Ok(false)
             }
             // the folder takes the merge once it is clean; no attempt is counted meanwhile
             MergeOutcome::Held { kind, place, text } => {
@@ -213,11 +218,12 @@ impl TeamStep {
                 if let Err(error) = services.channel.status_once(team, &body).await {
                     tracing::warn!(team = %team.id, error = %error.message(), "cannot post hold");
                 }
-                Ok(())
+                Ok(false)
             }
             MergeOutcome::Refused { reason } => {
                 let reason = format!("Team: part {label} cannot be merged: {reason}");
-                self.block(team, &reason, key, context).await
+                self.block(team, &reason, key, context).await?;
+                Ok(false)
             }
         }
     }

@@ -608,6 +608,26 @@ impl TeamChannel {
         Ok(())
     }
 
+    /// Which of the bodies the newest status of the team that is one of them says: its index.
+    pub async fn newest_status_of(
+        &self,
+        team: &TeamRecord,
+        bodies: &[&str],
+    ) -> Result<Option<usize>, AppError> {
+        let recent = self
+            .repository
+            .messages_before(team.ticket, i64::MAX, PAGE_MAX)
+            .await?;
+        let found = recent.iter().rev().find_map(|message| {
+            let ours = message.kind == MessageKind::Status
+                && message.author == MessageAuthor::System
+                && message.team == Some(team.id);
+            ours.then(|| bodies.iter().position(|body| *body == message.body))
+                .flatten()
+        });
+        Ok(found)
+    }
+
     /// A status message that says a part failed, keeping the reason for the block of the team.
     pub async fn failure(
         &self,

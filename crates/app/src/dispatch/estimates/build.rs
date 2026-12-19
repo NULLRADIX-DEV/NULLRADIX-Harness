@@ -50,11 +50,16 @@ impl EstimateService {
     async fn team_millis(
         &self,
         ticket: Id<Ticket>,
+        confirmed_at: Timestamp,
         now: Timestamp,
     ) -> Result<Option<i64>, AppError> {
         let Some(team) = self.parts.teams.latest_team(ticket).await? else {
             return Ok(None);
         };
+        // a team of an earlier confirmation is no clock of this build
+        if team.created_at < confirmed_at {
+            return Ok(None);
+        }
         // a stopped team gives no time: its ticket went back to the board
         if team.state == TeamState::Stopped {
             return Ok(None);
@@ -75,7 +80,7 @@ impl EstimateService {
         confirmed_at: Timestamp,
         now: Timestamp,
     ) -> Result<i64, AppError> {
-        if let Some(millis) = self.team_millis(ticket, now).await? {
+        if let Some(millis) = self.team_millis(ticket, confirmed_at, now).await? {
             return Ok(millis);
         }
         let runs = self.work_runs(key).await?;
@@ -89,11 +94,14 @@ impl EstimateService {
         let Some(current) = self.parts.repository.get(record.id).await? else {
             return Ok(());
         };
-        if current.state != EstimateState::Confirmed {
+        let Some(confirmed_at) = current
+            .confirmed_at
+            .filter(|_| current.state == EstimateState::Confirmed)
+        else {
             return Ok(());
-        }
+        };
         let now = self.parts.clock.now();
-        let Some(spent) = self.team_millis(record.id, now).await? else {
+        let Some(spent) = self.team_millis(record.id, confirmed_at, now).await? else {
             return Ok(());
         };
         let real = minutes_up(spent).max(1);

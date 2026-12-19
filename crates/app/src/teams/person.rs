@@ -222,7 +222,9 @@ impl TeamService {
             let parts = services.teams.parts(team.id, team.round).await?;
             resets = parts
                 .iter()
-                .filter(|part| part.state == TeamPartState::Failed)
+                .filter(|part| {
+                    part.state == TeamPartState::Failed && team.state == TeamState::Blocked
+                })
                 .map(|part| {
                     let mut again = part.clone();
                     again.state = TeamPartState::Waiting;

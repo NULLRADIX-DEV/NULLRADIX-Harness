@@ -49,6 +49,23 @@ impl std::fmt::Debug for TeamStep {
     }
 }
 
+const WAIT_BODY: &str = "The team waits for a budget hold to lift.";
+const LIFT_BODY: &str = "The budget hold is lifted: the team goes on.";
+
+/// Whether a step starts a member run.
+fn starts_member(actions: &[TeamAction]) -> bool {
+    actions.iter().any(|action| {
+        matches!(
+            action,
+            TeamAction::StartOrchestrator
+                | TeamAction::StartBuilder { .. }
+                | TeamAction::StartReviewers
+                | TeamAction::RestartReviewers
+                | TeamAction::ResolveConflict { .. }
+        )
+    })
+}
+
 /// What the spend of a team means; without limits nothing does.
 struct TeamBudgetState {
     check: TeamBudgetCheck,
@@ -453,6 +470,7 @@ impl TeamStep {
             .merge_fact_of(&team, members, next_merge_of(&step_parts))
             .await?;
         let phase = self.phase_of(&team, key, members, active, context).await?;
+        // the spend is read once per step: a run that ends meanwhile counts at the next one
         let budget = self.budget_of(&team).await?;
         let facts = TeamFacts {
             state: team.state,
@@ -470,10 +488,11 @@ impl TeamStep {
             budget: budget.check,
         };
         let actions = team_step(&facts);
-        self.note_wait(&team, &actions, context).await;
+        let starts = starts_member(&actions);
         let merging = actions
             .iter()
             .any(|action| matches!(action, TeamAction::MergePart { .. }));
+        self.note_wait(&team, starts, merging, context).await;
         let mut fallback = None;
         // a warning writes the team: the actions after it go on from the written one
         let mut current = team;
@@ -513,8 +532,15 @@ impl TeamStep {
                 }
                 TeamAction::MergePart { position } | TeamAction::ResolveConflict { position } => {
                     let held = facts.budget == TeamBudgetCheck::Hold;
-                    self.integrate(team, position, key, held, context, report)
+                    let stood_back = self
+                        .integrate(team, position, key, held, context, report)
                         .await?;
+                    // a conflict that no budget lets a run resolve is the hold itself
+                    let running = members.iter().any(|member| member.settled_at.is_none());
+                    if stood_back && held && !running {
+                        let reason = hold_text(budget.percent);
+                        return self.hold_budget(team, &reason, key, context).await;
+                    }
                 }
                 TeamAction::RunChecks
                 | TeamAction::StartReviewers
@@ -583,26 +609,35 @@ impl TeamStep {
         Ok(Some(written.value))
     }
 
-    /// Says once in the channel that a global or project budget keeps the starts back.
-    async fn note_wait(&self, team: &TeamRecord, actions: &[TeamAction], context: &PassContext) {
-        let Some(IdleReason::Budget(reason)) = &context.idle else {
-            return;
-        };
-        let starts = actions.iter().any(|action| {
-            matches!(
-                action,
-                TeamAction::StartOrchestrator
-                    | TeamAction::StartBuilder { .. }
-                    | TeamAction::StartReviewers
-                    | TeamAction::RestartReviewers
-                    | TeamAction::ResolveConflict { .. }
-            )
-        });
-        if !starts {
+    /// Says once that a global or project budget keeps the starts back, and once that it lifted.
+    pub(super) async fn note_wait(
+        &self,
+        team: &TeamRecord,
+        starting: bool,
+        merging: bool,
+        context: &PassContext,
+    ) {
+        let waiting = matches!(context.idle, Some(IdleReason::Budget(_)));
+        if !(starting || merging && !waiting) {
             return;
         }
-        let body = format!("The team waits for the budget: {reason}");
-        if let Err(error) = self.service.parts.channel.status_once(team, &body).await {
+        let channel = &self.service.parts.channel;
+        let newest = match channel
+            .newest_status_of(team, &[WAIT_BODY, LIFT_BODY])
+            .await
+        {
+            Ok(newest) => newest,
+            Err(error) => {
+                tracing::warn!(team = %team.id, error = %error.message(), "cannot read the wait");
+                return;
+            }
+        };
+        let body = match (waiting, newest) {
+            (true, Some(0)) | (false, None | Some(1)) => return,
+            (true, _) => WAIT_BODY,
+            (false, Some(_)) => LIFT_BODY,
+        };
+        if let Err(error) = channel.status(team, body).await {
             tracing::warn!(team = %team.id, error = %error.message(), "cannot post the wait");
         }
     }
@@ -717,7 +752,12 @@ impl PassStep for TeamStep {
     async fn run(&self, context: &PassContext, report: &mut PassReport) -> Result<(), AppError> {
         let teams = self.service.parts.teams.active_teams().await?;
         let holds = match &self.budgets {
-            Some(budgets) if !teams.is_empty() => budgets.holds(context.now).await?,
+            Some(budgets) if !teams.is_empty() => {
+                budgets.holds(context.now).await.unwrap_or_else(|error| {
+                    tracing::warn!(error = %error.message(), "cannot read the budget holds");
+                    BudgetHolds::default()
+                })
+            }
             _ => BudgetHolds::default(),
         };
         for team in teams {

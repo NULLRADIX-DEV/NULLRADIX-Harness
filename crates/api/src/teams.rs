@@ -863,7 +863,7 @@ pub(crate) async fn stop_team(
         (status = 401, body = Problem),
         (status = 403, description = "`team-needs-person` for a run or session of an agent", body = Problem),
         (status = 404, description = "`ticket-not-found` or `team-not-found`", body = Problem),
-        (status = 409, description = "`version-conflict`, `team-not-active`, `team-not-resumable`, `team-rounds-used-up`, `team-no-round-to-start` or `team-resume-refused`", body = Problem),
+        (status = 409, description = "`version-conflict`, `team-not-active`, `team-not-resumable`, `team-rounds-used-up`, `team-no-round-to-start`, `team-resume-refused` or `team-budget-reached` (the budget is spent already: raise it)", body = Problem),
         (status = 422, description = "`team-rounds-max` (a team has at most 10 rounds) or `team-budget-invalid` (a budget is more than zero)", body = Problem),
     )
 )]
