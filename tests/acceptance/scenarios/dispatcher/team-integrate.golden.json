@@ -463,6 +463,8 @@
             "tip": "<COMMIT>"
           }
         ],
+        "spentCents": 129,
+        "spentTokens": 5070,
         "state": "reviewing",
         "ticketKey": "ARC-0001",
         "updatedAt": "<TIME>",

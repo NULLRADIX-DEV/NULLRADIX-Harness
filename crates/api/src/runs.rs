@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::auth::require_token;
 use crate::dispatch_runs::{DispatchDto, RunDetailDto, RunKindDto, RunResultDto};
 use crate::run_log::{drained, json_body};
+use crate::teams::RunTeamDto;
 use crate::{API_PREFIX, ApiError, ApiJson, ApiPath, ApiQuery, ApiState, Problem};
 
 const DEFAULT_LIST: u32 = 50;
@@ -65,6 +66,9 @@ pub struct RunDto {
     pub dispatch: Option<DispatchDto>,
     /// What was read from the output once a Claude run ended.
     pub result: Option<RunResultDto>,
+    /// The seat of a member run of a team; left out for other runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<RunTeamDto>,
     pub version: i64,
 }
 
@@ -81,6 +85,7 @@ impl From<Run> for RunDto {
             finished_at: run.finished_at().map(Timestamp::as_millis),
             dispatch: run.dispatch().map(DispatchDto::from),
             result: run.result().map(RunResultDto::from),
+            team: None,
             version: run.version().value(),
         }
     }
@@ -207,12 +212,22 @@ pub(crate) async fn list_runs(
         claude_session,
         run: query.run_id.map(Id::from_uuid),
     });
-    let items = state
+    let runs = state
         .dispatch_runs
         .list(subject, query.kind.map(Into::into), link, limit)
-        .await?
+        .await?;
+    // one read for every seat of the page, never one per run
+    let ids: Vec<Id<Run>> = runs.iter().map(Run::id).collect();
+    let mut seats = state.team_channel.run_seats(&ids).await?;
+    let items = runs
         .into_iter()
-        .map(RunDto::from)
+        .map(|run| {
+            let team = seats.remove(&run.id()).map(RunTeamDto::from);
+            RunDto {
+                team,
+                ..RunDto::from(run)
+            }
+        })
         .collect();
     Ok(Json(RunList { items }))
 }
@@ -271,13 +286,15 @@ pub(crate) async fn get_run(
     State(state): State<ApiState>,
     ApiPath(path): ApiPath<RunPath>,
 ) -> Result<Json<RunDetailDto>, ApiError> {
-    Ok(Json(
-        state
-            .dispatch_runs
-            .detail(Id::from_uuid(path.id))
-            .await?
-            .into(),
-    ))
+    let id = Id::from_uuid(path.id);
+    let mut detail = RunDetailDto::from(state.dispatch_runs.detail(id).await?);
+    detail.run.team = state
+        .team_channel
+        .run_seats(&[id])
+        .await?
+        .remove(&id)
+        .map(RunTeamDto::from);
+    Ok(Json(detail))
 }
 
 #[utoipa::path(

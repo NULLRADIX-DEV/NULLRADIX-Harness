@@ -1,0 +1,100 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT p.key AS \"project!: String\", t.number AS \"number!: i64\",\n                      x.state AS \"state!: String\", x.round AS \"round!: i64\",\n                      x.max_rounds AS \"max_rounds!: i64\", x.hold_reason,\n                      (SELECT COUNT(*) FROM team_parts q\n                        WHERE q.team_id = x.id AND q.round = x.round) AS \"total!: i64\",\n                      (SELECT COUNT(*) FROM team_parts q\n                        WHERE q.team_id = x.id AND q.round = x.round\n                          AND q.state IN ('built', 'merged')) AS \"built!: i64\"\n               FROM teams x JOIN tickets t ON t.id = x.ticket_id\n               JOIN projects p ON p.id = t.project_id\n               WHERE t.board_id = ?\n                 AND x.id = (SELECT y.id FROM teams y WHERE y.ticket_id = x.ticket_id\n                             ORDER BY y.created_at DESC, y.rowid DESC LIMIT 1)\n               ORDER BY t.number",
+  "describe": {
+    "columns": [
+      {
+        "name": "project!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "number!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tickets",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "state!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "round!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "round"
+          }
+        }
+      },
+      {
+        "name": "max_rounds!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "max_rounds"
+          }
+        }
+      },
+      {
+        "name": "hold_reason",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teams",
+            "name": "hold_reason"
+          }
+        }
+      },
+      {
+        "name": "total!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "built!: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "070b57ba1f2d5105a296c2243183308a96c86929c841f42480cefc53f6fe3cad"
+}

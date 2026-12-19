@@ -36,6 +36,12 @@ pub fn spend_percent(budget: TeamBudget, spend: Spend) -> Option<u32> {
     by_cost.into_iter().chain(by_tokens).max()
 }
 
+/// The cost in whole cents, rounded down.
+#[must_use]
+pub fn spend_cents(spend: Spend) -> i64 {
+    i64::try_from(dollar_nanos(spend.cost_usd) / NANOS_PER_CENT).unwrap_or(i64::MAX)
+}
+
 /// The warning comes once, `warned` tells that it did; the hold comes at every check.
 #[must_use]
 pub fn check_budget(budget: TeamBudget, spend: Spend, warned: bool) -> TeamBudgetCheck {
@@ -73,6 +79,13 @@ mod tests {
         cents: Some(1000),
         tokens: None,
     };
+
+    #[test]
+    fn the_cost_in_cents_rounds_down() {
+        assert_eq!(spend_cents(spend(0.0, 0)), 0);
+        assert_eq!(spend_cents(spend(1.239, 5)), 123);
+        assert_eq!(spend_cents(spend(-3.0, 0)), 0);
+    }
 
     #[test]
     fn no_limit_never_warns_or_holds() {

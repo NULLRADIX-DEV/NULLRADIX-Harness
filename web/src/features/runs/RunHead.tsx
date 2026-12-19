@@ -9,6 +9,7 @@ import {
 } from './format';
 import { Badge } from '../../shared/ui/Badge';
 import { minutesText, passedBudget } from '../estimates/format';
+import { roleLabel } from '../teams/labels';
 import type { Run } from './queries';
 
 // Badge, title and muted facts of a run; the content of its disclosure button.
@@ -40,6 +41,11 @@ export function RunHead({
     <>
       <span className={`run-status run-tone-${outcome.tone}`}>{outcome.label}</span>
       <span className="run-title">{runTitle(run)}</span>
+      {run.team && (
+        <Badge size="sm" tone="accent" title="Seat in the team of the ticket">
+          {roleLabel(run.team)}
+        </Badge>
+      )}
       {profile && (
         <Badge size="sm" tone={profile.agent === 'codex' ? 'accent' : 'neutral'}>
           {profile.agent === 'codex' ? 'Codex' : 'Claude'}

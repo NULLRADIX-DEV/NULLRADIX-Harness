@@ -684,6 +684,7 @@
             "step": "build"
           },
           {
+            "focus": "correctness",
             "reportedAt": "<TIME>",
             "role": "reviewer",
             "round": 1,
@@ -693,6 +694,7 @@
             "step": "review"
           },
           {
+            "focus": "security",
             "reportedAt": "<TIME>",
             "role": "reviewer",
             "round": 1,
@@ -739,6 +741,8 @@
             "verdict": "pass"
           }
         ],
+        "spentCents": 216,
+        "spentTokens": 8450,
         "state": "passed",
         "ticketKey": "ARC-0001",
         "updatedAt": "<TIME>",

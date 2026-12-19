@@ -3,10 +3,11 @@
 use async_trait::async_trait;
 use nullradix_app::AppError;
 use nullradix_app::teams::{
-    AppendError, AppendLimits, MemberReport, NewTeamMessage, Recorded, TeamChannelRepository,
-    TeamMemberRecord, TeamMessageRecord, TeamPartRecord, TeamRecord, TeamRoundRecord, Written,
+    AppendError, AppendLimits, MemberReport, NewTeamMessage, Recorded, TeamCardRecord,
+    TeamChannelRepository, TeamMemberRecord, TeamMessageRecord, TeamPartRecord, TeamRecord,
+    TeamRoundRecord, Written,
 };
-use nullradix_domain::{Id, Run, Team, Ticket, TicketKey, Timestamp};
+use nullradix_domain::{Board, Id, Run, Spend, Team, Ticket, TicketKey, Timestamp};
 
 use crate::Store;
 use crate::error::database;
@@ -41,6 +42,18 @@ impl TeamChannelRepository for Store {
 
     async fn member(&self, run: Id<Run>) -> Result<Option<TeamMemberRecord>, AppError> {
         Store::member(self, run).await
+    }
+
+    async fn spend(&self, team: Id<Team>) -> Result<Spend, AppError> {
+        self.team_spend(team).await
+    }
+
+    async fn seats(&self, runs: &[Id<Run>]) -> Result<Vec<(TeamMemberRecord, String)>, AppError> {
+        Store::seats(self, runs).await
+    }
+
+    async fn board_teams(&self, board: Id<Board>) -> Result<Vec<TeamCardRecord>, AppError> {
+        Store::board_teams(self, board).await
     }
 
     async fn messages(
