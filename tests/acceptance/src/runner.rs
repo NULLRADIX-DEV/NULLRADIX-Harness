@@ -26,6 +26,7 @@ pub(crate) fn play(scenario: &Scenario, binaries: &Binaries) -> anyhow::Result<V
             ("WORK", &daemon.work),
             ("HOME", daemon.home.path()),
             ("FAKE_CLAUDE", &binaries.fake_claude),
+            ("NULLRADIX", &binaries.nullradix),
         ],
         &[
             (
