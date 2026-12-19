@@ -475,7 +475,7 @@ describe('RunTimeline team messages', () => {
       ],
     });
     const view = await transcript();
-    expect(await view.findByText('orchestrator to builder:1')).toBeInTheDocument();
+    expect(await view.findByText('Orchestrator to Builder 2')).toBeInTheDocument();
     expect(await view.findByText('tests')).toContainHTML('<strong>tests</strong>');
     const rows = view.getAllByRole('listitem').map((row) => row.className);
     expect(rows).toEqual(['rt-row rt-row-say', 'rt-row rt-row-team', 'rt-row rt-row-say']);
@@ -490,9 +490,9 @@ describe('RunTimeline team messages', () => {
       ],
     });
     const view = await transcript();
-    const own = await view.findByText('builder to everyone, this run');
+    const own = await view.findByText('Builder to everyone, this run');
     expect(own.closest('.rt-note')).toHaveClass('own');
-    expect(view.getByText('builder to everyone').closest('.rt-note')).not.toHaveClass('own');
+    expect(view.getByText('Builder to everyone').closest('.rt-note')).not.toHaveClass('own');
   });
 
   it('cuts a long message until asked for', async () => {
@@ -506,6 +506,13 @@ describe('RunTimeline team messages', () => {
     expect(view.getByRole('button', { name: 'Show less' }).previousElementSibling).not.toHaveClass(
       'clamped',
     );
+  });
+
+  it('reads the messages again once the log has ended', async () => {
+    const { api } = show(timed());
+    await waitFor(() => {
+      expect(api.requests(`GET /api/v1/runs/${RUN}/team-messages`).length).toBeGreaterThan(1);
+    });
   });
 
   it('shows the messages of a run that logged nothing', async () => {
@@ -524,7 +531,7 @@ describe('RunTimeline team messages', () => {
 
   it('adds a message that arrives while the run goes on', async () => {
     const queue: TeamMessage[] = [];
-    const api = fakeApi({
+    fakeApi({
       [`GET /api/v1/runs/${RUN}/log`]: () => json(200, timed()),
       [`GET /api/v1/runs/${RUN}/team-messages`]: () => json(200, { items: queue, more: false }),
     });
@@ -538,7 +545,6 @@ describe('RunTimeline team messages', () => {
     );
     const view = await transcript();
     await view.findByText('first step');
-    expect(api.requests(`GET /api/v1/runs/${RUN}/team-messages`)).toHaveLength(1);
     queue.push(teamMessage(1, { body: 'news' }));
     await act(async () => {
       await client.invalidateQueries({ queryKey: ['run-team-messages'] });

@@ -115,6 +115,7 @@ describe('CostsPage', () => {
     expect(await screen.findByText('ARC-0001')).toBeInTheDocument();
     expect(queries(api).some((query) => query.get('groupBy') === 'team')).toBe(true);
     expect(screen.getByRole('columnheader', { name: 'Team' })).toBeInTheDocument();
+    expect(screen.getByText('t1')).toHaveClass('mono');
     expect(screen.getByText(/Showing the 200 most expensive teams/)).toBeInTheDocument();
     expect(screen.queryByText(/most expensive tickets/)).not.toBeInTheDocument();
   });

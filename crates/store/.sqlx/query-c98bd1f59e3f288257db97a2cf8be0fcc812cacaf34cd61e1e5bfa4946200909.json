@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id: Uuid\", ticket_id AS \"ticket_id: Uuid\",\n                      team_id AS \"team_id: Uuid\", seq, author_kind,\n                      run_id AS \"run_id: Uuid\", actor_id AS \"actor_id: Uuid\", role, to_role,\n                      to_slot, kind, body, data, created_at\n               FROM team_messages\n               WHERE ticket_id = ?1 AND seq > ?2 AND created_at >= ?3 AND created_at <= ?4\n                 AND (run_id = ?5 OR to_role IS NULL\n                      OR (to_role = ?6 AND (to_slot IS NULL OR to_slot = ?7)))\n               ORDER BY seq LIMIT ?8",
+  "query": "SELECT id AS \"id: Uuid\", ticket_id AS \"ticket_id: Uuid\",\n                      team_id AS \"team_id: Uuid\", seq, author_kind,\n                      run_id AS \"run_id: Uuid\", actor_id AS \"actor_id: Uuid\", role, to_role,\n                      to_slot, kind, body, data, created_at\n               FROM team_messages\n               WHERE ticket_id = ?1 AND seq > ?2 AND created_at >= ?3 AND created_at <= ?4\n                 AND team_id = ?9\n                 AND (run_id = ?5 OR to_role IS NULL\n                      OR (to_role = ?6 AND (to_slot IS NULL OR to_slot = ?7)))\n               ORDER BY seq LIMIT ?8",
   "describe": {
     "columns": [
       {
@@ -159,7 +159,7 @@
       }
     ],
     "parameters": {
-      "Right": 8
+      "Right": 9
     },
     "nullable": [
       false,
@@ -178,5 +178,5 @@
       false
     ]
   },
-  "hash": "7eef96801e3b7466591be151c9cf9b14df3c618f2f45abcc30d3d7cc56aa5848"
+  "hash": "c98bd1f59e3f288257db97a2cf8be0fcc812cacaf34cd61e1e5bfa4946200909"
 }

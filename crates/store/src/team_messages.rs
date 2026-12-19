@@ -319,6 +319,7 @@ impl Store {
         limit: u32,
     ) -> Result<Vec<TeamMessageRecord>, AppError> {
         let ticket = view.ticket.as_uuid();
+        let team = view.team.as_uuid();
         let run = view.run.as_uuid();
         let role = view.role.as_str();
         let slot = i64::from(view.slot);
@@ -333,6 +334,7 @@ impl Store {
                       to_slot, kind, body, data, created_at
                FROM team_messages
                WHERE ticket_id = ?1 AND seq > ?2 AND created_at >= ?3 AND created_at <= ?4
+                 AND team_id = ?9
                  AND (run_id = ?5 OR to_role IS NULL
                       OR (to_role = ?6 AND (to_slot IS NULL OR to_slot = ?7)))
                ORDER BY seq LIMIT ?8"#,
@@ -344,6 +346,7 @@ impl Store {
             role,
             slot,
             limit,
+            team,
         )
         .fetch_all(&self.reader)
         .await

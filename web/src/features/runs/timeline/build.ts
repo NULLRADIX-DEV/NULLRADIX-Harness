@@ -1,4 +1,5 @@
 import { fileDiffs } from './diff';
+import { seatLabel } from './teamLabels';
 import { MAIN_AGENT, type Agent, type StepUsage, type Timeline, type TimelineItem } from './model';
 
 // A line of the log as the daemon gives it, its event as a value where it is a whole object.
@@ -520,17 +521,16 @@ export interface TeamMessageInput {
 function author(message: TeamMessageInput): string {
   if (message.authorKind === 'person') return 'Person';
   if (message.authorKind === 'system') return 'Team';
-  return message.role ?? 'member';
+  return message.role ? seatLabel(message.role) : 'Member';
 }
 
 function addressee(message: TeamMessageInput): string {
-  if (!message.toRole) return 'everyone';
-  return message.toSlot === null || message.toSlot === undefined
-    ? message.toRole
-    : `${message.toRole}:${String(message.toSlot)}`;
+  return message.toRole ? seatLabel(message.toRole, message.toSlot) : 'everyone';
 }
 
-function teamItem(message: TeamMessageInput, runId: string): TimelineItem {
+type TeamItem = Extract<TimelineItem, { kind: 'team' }>;
+
+function teamItem(message: TeamMessageInput, runId: string): TeamItem {
   return {
     key: `team-${message.id}`,
     seq: message.seq,
@@ -546,16 +546,16 @@ function teamItem(message: TeamMessageInput, runId: string): TimelineItem {
   };
 }
 
-// The timeline with the channel messages of the run placed by time; the same one with none.
-export function withTeam(
-  timeline: Timeline,
-  messages: readonly TeamMessageInput[],
-  runId: string,
-): Timeline {
-  if (messages.length === 0) return timeline;
-  const notes = messages
+// The messages of the channel as timeline items, oldest first.
+export function teamNotes(messages: readonly TeamMessageInput[], runId: string): TeamItem[] {
+  return messages
     .map((message) => teamItem(message, runId))
     .sort((left, right) => (left.at ?? 0) - (right.at ?? 0) || left.seq - right.seq);
+}
+
+// The timeline with the notes placed by time; the same one with none.
+export function withTeam(timeline: Timeline, notes: readonly TeamItem[]): Timeline {
+  if (notes.length === 0) return timeline;
   const items: TimelineItem[] = [];
   let next = 0;
   // a step without a time takes the one before it

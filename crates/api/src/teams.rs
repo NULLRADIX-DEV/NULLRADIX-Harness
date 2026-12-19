@@ -1551,6 +1551,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_run_reads_nothing_of_another_team_of_the_same_ticket() {
+        let api = with_ticket().await;
+        let old = start_team(&api).await;
+        let run = seated(
+            &api,
+            old,
+            TeamRole::Builder,
+            0,
+            Timestamp::from_millis(1_000),
+        )
+        .await;
+        say_all(&api, old, vec![("old team", person(None, 1_100))]).await;
+        let mut record = api.store.team(old).await.unwrap().unwrap();
+        record.state = nullradix_domain::TeamState::Stopped;
+        let at = Timestamp::from_millis(1_150);
+        api.store.update_team(&record, at).await.unwrap().unwrap();
+        let newer = start_team(&api).await;
+        say_all(&api, newer, vec![("new team", person(None, 1_200))]).await;
+        let url = format!("/api/v1/runs/{}/team-messages", run.id());
+        let (status, page) = call(&api, "GET", &url, None, None).await;
+        assert_eq!((status, bodies(&page)), (200, vec!["old team"]));
+    }
+
+    #[tokio::test]
     async fn the_messages_of_a_run_come_in_pages_by_number() {
         let api = with_ticket().await;
         let team = start_team(&api).await;

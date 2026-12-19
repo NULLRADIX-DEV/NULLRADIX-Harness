@@ -134,6 +134,7 @@ pub struct MessagePage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunView {
     pub ticket: Id<Ticket>,
+    pub team: Id<Team>,
     pub run: Id<Run>,
     pub role: TeamRole,
     pub slot: u32,
@@ -363,6 +364,7 @@ impl TeamChannel {
         let until = found.finished_at().unwrap_or_else(|| self.clock.now());
         let view = RunView {
             ticket: team.ticket,
+            team: team.id,
             run,
             role: member.role,
             slot: member.slot,

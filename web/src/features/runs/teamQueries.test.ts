@@ -67,10 +67,10 @@ describe('runTeamMessagesQuery', () => {
 });
 
 describe('teamMessagesLive', () => {
-  it('reloads on a new message and when a run ends', () => {
+  it('reloads on a new message only', () => {
     const keys = [teamMessageKeys.all];
     expect(teamMessagesLive['team-message']).toEqual(keys);
-    expect(teamMessagesLive['run']).toEqual(keys);
+    expect(Object.keys(teamMessagesLive)).toEqual(['team-message']);
     expect(teamMessageKeys.run(RUN).slice(0, 1)).toEqual(teamMessageKeys.all);
   });
 });

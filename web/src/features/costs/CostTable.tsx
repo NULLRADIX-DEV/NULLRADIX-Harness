@@ -49,6 +49,16 @@ function Name({ by, group, boards }: { by: CostsBy; group: CostGroup; boards: re
       </>
     );
   }
+  if (by === 'team' && group.key !== 'none') {
+    return (
+      <>
+        <span>{group.label}</span>
+        <span className="cost-name-text muted mono" title={group.key}>
+          {group.key.slice(-6)}
+        </span>
+      </>
+    );
+  }
   return <span className={by === 'model' ? 'mono' : undefined}>{group.label}</span>;
 }
 

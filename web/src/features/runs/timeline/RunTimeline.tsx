@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import {
   useCallback,
@@ -15,8 +16,8 @@ import { Button } from '../../../shared/ui/Button';
 import { FormError } from '../../../shared/ui/FormError';
 import { Segmented } from '../../../shared/ui/Segmented';
 import { useRunEvents } from '../queries';
-import { useRunTeamMessages } from '../teamQueries';
-import { TimelineBuilder, withTeam } from './build';
+import { teamMessageKeys, useRunTeamMessages } from '../teamQueries';
+import { TimelineBuilder, teamNotes, withTeam } from './build';
 import { FILTERS, MAIN_AGENT, filterOf, type FilterKind, type TimelineItem } from './model';
 import { TimelineRow } from './TimelineRow';
 import './timeline.css';
@@ -211,9 +212,13 @@ export function RunTimeline({
   onFinished?: () => void;
 }) {
   const log = useRunEvents(runId);
+  const client = useQueryClient();
   useEffect(() => {
-    if (log.finished) onFinished?.();
-  }, [log.finished, onFinished]);
+    if (!log.finished) return;
+    onFinished?.();
+    // the span of the run is closed now, so the messages are read again
+    void client.invalidateQueries({ queryKey: teamMessageKeys.run(runId) });
+  }, [log.finished, onFinished, client, runId]);
   // the timeline goes on from the lines already read; the count says how many there are
   const [incremental] = useState(() => new TimelineBuilder());
   const built = useMemo(
@@ -221,10 +226,8 @@ export function RunTimeline({
     [incremental, log.lines, log.count, log.finished],
   );
   const team = useRunTeamMessages(runId);
-  const timeline = useMemo(
-    () => withTeam(built, team.data ?? [], runId),
-    [built, team.data, runId],
-  );
+  const notes = useMemo(() => teamNotes(team.data ?? [], runId), [team.data, runId]);
+  const timeline = useMemo(() => withTeam(built, notes), [built, notes]);
   const [hidden, setHidden] = useState<ReadonlySet<FilterKind>>(new Set());
   const [chosen, setChosen] = useState(MAIN_AGENT);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -329,7 +332,11 @@ export function RunTimeline({
               : 'No lines yet.'}
         </p>
       )}
-      {team.isError && <p className="muted">Could not load the team messages.</p>}
+      {team.isError && (
+        <p className="form-error" role="status">
+          Could not load the team messages.
+        </p>
+      )}
       <FormError message={problemMessage(log.refused, {}, 'Could not load the transcript.')} />
       {log.retrying && <p className="form-error">Cannot reach the transcript, retrying.</p>}
     </section>

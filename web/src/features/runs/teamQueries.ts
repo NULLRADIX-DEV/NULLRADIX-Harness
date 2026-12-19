@@ -5,7 +5,7 @@ import type { ChangeRegistry } from '../../shared/live/registry';
 
 export type TeamMessage = components['schemas']['TeamMessageDto'];
 
-// The daemon's page size and the most pages one run reads; a run posts 200 messages at most.
+// The daemon's page size; 25 pages of 200 hold the 5000 messages of a channel (CHANNEL_MAX).
 export const TEAM_PAGE = 200;
 export const TEAM_PAGES_MAX = 25;
 
@@ -14,10 +14,9 @@ export const teamMessageKeys = {
   run: (runId: string) => [...teamMessageKeys.all, runId] as const,
 };
 
-// A new message, or a run that ends and closes its span, changes what a run shows.
+// A new message changes what a run shows; the end of a run is handled by its timeline.
 export const teamMessagesLive: ChangeRegistry = {
   'team-message': [teamMessageKeys.all],
-  run: [teamMessageKeys.all],
 };
 
 // What the run wrote or was sent in its lifetime; empty for a run outside any team.
