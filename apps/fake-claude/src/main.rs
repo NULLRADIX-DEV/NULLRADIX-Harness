@@ -558,17 +558,28 @@ const BRIDGE_BASE_ENV: [&str; 9] = [
     "APPDATA",
 ];
 
+/// Coverage builds write their profile into the working folder without it, dirtying the tree.
+const COVERAGE_ENV: &str = "LLVM_PROFILE_FILE";
+
+/// The variables of `found` the bridge starts with, before the configured ones.
+fn bridge_base_env(
+    found: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Vec<(&'static str, std::ffi::OsString)> {
+    BRIDGE_BASE_ENV
+        .iter()
+        .chain([&COVERAGE_ENV])
+        .filter_map(|name| found(name).map(|value| (*name, value)))
+        .collect()
+}
+
 /// Starts the bridge as Codex does and calls one tool over stdio; the answer is its text.
 fn mcp_call(tool: &str, input: &Value) -> Result<String, String> {
     let server = mcp_server().ok_or_else(|| String::from("no mcp_servers.nullradix in -c"))?;
     // like Codex: a small base env plus the configured one, so the -c env alone must suffice
-    let base = BRIDGE_BASE_ENV
-        .iter()
-        .filter_map(|name| std::env::var_os(name).map(|value| (*name, value)));
     let mut child = Command::new(&server.command)
         .args(&server.args)
         .env_clear()
-        .envs(base)
+        .envs(bridge_base_env(|name| env::var_os(name)))
         .envs(server.env.iter().map(|(name, value)| (name, value)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -607,8 +618,8 @@ fn mcp_call(tool: &str, input: &Value) -> Result<String, String> {
         answer = if failed { Err(text) } else { Ok(text) };
         break;
     }
+    // the bridge ends on the closed input; no kill races its exit
     drop(stdin);
-    let _ = child.kill();
     let _ = child.wait();
     answer
 }
@@ -1014,4 +1025,19 @@ fn codex_login(args: &[String]) -> ExitCode {
     }
     write(b"\nSuccessfully logged in\n");
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bridge_keeps_the_coverage_profile_so_it_writes_none_into_the_ticket_folder() {
+        let kept = bridge_base_env(|name| Some(name.into()));
+        let names: Vec<&str> = kept.iter().map(|(name, _)| *name).collect();
+        assert!(names.contains(&"LLVM_PROFILE_FILE"), "{names:?}");
+        assert!(names.contains(&"PATH"), "{names:?}");
+        let none: Vec<(&str, std::ffi::OsString)> = Vec::new();
+        assert_eq!(bridge_base_env(|_| None), none);
+    }
 }
