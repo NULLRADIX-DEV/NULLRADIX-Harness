@@ -9,6 +9,14 @@ pub const SPLIT_ATTEMPTS_MAX: u32 = 2;
 pub const CONFLICT_ATTEMPTS_MAX: u32 = 2;
 /// Reviewer runs without a valid verdict are restarted this often per round.
 pub const REVIEW_RESTARTS_MAX: u32 = 1;
+/// Block reason of a reviewer that ended twice without a valid verdict.
+pub const NO_VERDICT_TEXT: &str = "Team: a reviewer ended without a valid verdict";
+/// Block reason of a review whose tip or tree moved.
+pub const TREE_MOVED_TEXT: &str = "Team: the tip moved or the tree changed during the review";
+/// Block reason of a split that changed the ticket.
+pub const SPLIT_CHANGED_TEXT: &str = "Team: the split changed the ticket";
+/// Words of the block reason of a conflict that its resolvers did not settle.
+pub const CONFLICT_UNRESOLVED_TEXT: &str = "not resolved after";
 
 /// Where the split stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,7 +279,7 @@ fn merge_action(facts: &TeamFacts<'_>) -> Option<TeamAction> {
         MergeFact::Conflict { position, failed } if failed >= CONFLICT_ATTEMPTS_MAX => {
             Some(TeamAction::Block {
                 reason: format!(
-                    "Team: merge conflict of part {} not resolved after {failed} attempts",
+                    "Team: merge conflict of part {} {CONFLICT_UNRESOLVED_TEXT} {failed} attempts",
                     position + 1
                 ),
             })
@@ -353,9 +361,7 @@ fn reviewing(facts: &TeamFacts<'_>) -> Vec<TeamAction> {
         return vec![TeamAction::Pass];
     }
     if facts.tree_changed {
-        return block(String::from(
-            "Team: the tip moved or the tree changed during the review",
-        ));
+        return block(String::from(TREE_MOVED_TEXT));
     }
     match facts.reviews {
         ReviewsFact::NotStarted => vec![TeamAction::StartReviewers],
@@ -366,9 +372,7 @@ fn reviewing(facts: &TeamFacts<'_>) -> Vec<TeamAction> {
             if restarts < REVIEW_RESTARTS_MAX {
                 vec![TeamAction::RestartReviewers]
             } else {
-                block(String::from(
-                    "Team: a reviewer ended without a valid verdict",
-                ))
+                block(String::from(NO_VERDICT_TEXT))
             }
         }
         ReviewsFact::Settled { changes: true, .. } => after_round(facts, RoundVerdict::Changes),

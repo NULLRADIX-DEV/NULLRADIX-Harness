@@ -14,6 +14,7 @@ use nullradix_domain::{
 };
 
 use super::records::{TeamMemberRecord, TeamPartRecord, TeamRecord};
+use super::report::build_report_of;
 use super::snapshot::template_of;
 use super::start::{Seat, TeamService};
 use super::writes::{NewMember, Seating};
@@ -651,6 +652,17 @@ impl TeamService {
         Ok(())
     }
 
+    /// What the builders of the rounds before this one reported, one line each.
+    async fn earlier_replies(&self, team: &TeamRecord) -> Result<Vec<String>, AppError> {
+        let members = self.parts.teams.members(team.id).await?;
+        Ok(members
+            .iter()
+            .filter(|member| member.round < team.round && member.role == TeamRole::Builder)
+            .filter_map(|member| member.report.as_deref().and_then(build_report_of))
+            .map(|built| built.summary.replace('\n', " "))
+            .collect())
+    }
+
     /// The run of the builder, the member row and the part state in one write.
     async fn seat_builder(
         &self,
@@ -692,6 +704,7 @@ impl TeamService {
             .find(|member| u32::try_from(member.slot).ok() == Some(launch.slot))
             .and_then(|member| member.prompt.clone());
         let messages = self.messages_for(&team, launch.slot).await?;
+        let replies = self.earlier_replies(&team).await?;
         let prompt = self
             .parts
             .prompts
@@ -705,6 +718,7 @@ impl TeamService {
                 round: team.round,
                 max_rounds: team.max_rounds,
                 messages,
+                replies,
                 own: own.as_deref(),
             })
             .await?;
@@ -718,7 +732,11 @@ impl TeamService {
                 slot: launch.slot,
                 part: Some(launch.position),
                 round: team.round,
-                step: MemberStep::Build,
+                step: if team.round > 1 {
+                    MemberStep::Fix
+                } else {
+                    MemberStep::Build
+                },
             },
             part: Some(launch.label.clone()),
             expected: Some(team.version),

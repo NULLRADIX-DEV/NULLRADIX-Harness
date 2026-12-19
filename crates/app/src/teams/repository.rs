@@ -24,6 +24,10 @@ pub trait TeamRepository: Send + Sync {
     async fn active_team(&self, ticket: Id<Ticket>) -> Result<Option<TeamRecord>, AppError>;
     /// Every team that is not over, oldest first.
     async fn active_teams(&self) -> Result<Vec<TeamRecord>, AppError>;
+    /// The newest team of each ticket that passed while its ticket was left in progress.
+    async fn passed_teams(&self) -> Result<Vec<TeamRecord>, AppError>;
+    /// The newest team of each ticket that passed, whose ticket is done and no merge was queued.
+    async fn passed_teams_without_merge(&self) -> Result<Vec<TeamRecord>, AppError>;
     /// The key of a ticket; none when it is gone.
     async fn ticket_key(&self, ticket: Id<Ticket>) -> Result<Option<TicketKey>, AppError>;
     /// The keys of the tickets whose team is not over.
@@ -52,10 +56,11 @@ pub trait TeamRepository: Send + Sync {
         part: &TeamPartRecord,
         at: Timestamp,
     ) -> Result<Option<Recorded<TeamPartRecord>>, AppError>;
-    /// Gives the parts and moves the team to `next` in one write at the version of `team`.
+    /// Resets the parts, gives new ones and moves the team to `next` in one write at its version.
     async fn give_parts(
         &self,
         team: &TeamRecord,
+        resets: &[TeamPartRecord],
         parts: &[TeamPartRecord],
         next: &TeamRecord,
         at: Timestamp,

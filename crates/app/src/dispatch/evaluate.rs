@@ -46,6 +46,10 @@ pub trait DoneGate: Send + Sync {
     async fn held(&self, _ticket: &TicketRecord, _run: &Run) -> Result<bool, AppError> {
         Ok(false)
     }
+    /// Whether the gate finished its work on this run, not only began it.
+    async fn taken(&self, ticket: &TicketRecord, run: &Run) -> Result<bool, AppError> {
+        self.held(ticket, run).await
+    }
 }
 
 /// Holds and merges nothing yet.
@@ -149,6 +153,12 @@ impl EvaluateRuns {
     pub fn with_gate(mut self, gate: Arc<dyn DoneGate>) -> Self {
         self.gate = gate;
         self
+    }
+
+    /// The gate a done ticket goes through.
+    #[must_use]
+    pub fn gate(&self) -> Arc<dyn DoneGate> {
+        Arc::clone(&self.gate)
     }
 
     /// Has the usage at the end of each settled run recorded for the reserves.

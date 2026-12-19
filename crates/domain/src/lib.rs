@@ -324,14 +324,15 @@ pub use snippet::{
 pub use spec_progress::{Bucket, SpecProgress, SpecedTicket, bucket, spec_progress};
 pub use step::{STEP_MAX, Step, StepEdit, StepError};
 pub use team::{
-    BUILDERS_MAX, BUILDERS_MIN, CONFLICT_ATTEMPTS_MAX, ChecksFact, FINDING_PATH_MAX,
-    FINDING_TEXT_MAX, FINDINGS_MAX, FIX_PARTS_MAX, FieldProblem, FindingFields, FindingSeverity,
-    FixRouting, GeneralFix, MemberStep, MergeFact, MessageAuthor, MessageKind, PART_BRIEF_MAX,
-    PART_TITLE_MAX, PART_TOUCHES_MAX, PROFILE_GONE, PartFields, PartFixes, REVIEW_RESTARTS_MAX,
-    REVIEWERS_MAX, ROUNDS_DEFAULT, ROUNDS_MAX, ROUNDS_MIN, ResolverRun, ResolverState, ReviewError,
-    ReviewFinding, ReviewFocus, ReviewReport, ReviewVerdict, ReviewsFact, RoundDecision,
-    RoundVerdict, RoutePart, SLOTS_MAX, SPLIT_ATTEMPTS_MAX, SPLIT_PARTS_MAX, SchedulePart,
-    SplitError, SplitFact, StepPart, TEAM_PROMPT_MAX, TEAM_TEMPLATE_NAME_MAX, Team, TeamAction,
+    BUILDERS_MAX, BUILDERS_MIN, CONFLICT_ATTEMPTS_MAX, CONFLICT_UNRESOLVED_TEXT, ChecksFact,
+    FINDING_PATH_MAX, FINDING_TEXT_MAX, FINDINGS_MAX, FIX_PARTS_MAX, FieldProblem, FindingFields,
+    FindingSeverity, FixRouting, GeneralFix, MemberStep, MergeFact, MessageAuthor, MessageKind,
+    NO_VERDICT_TEXT, PART_BRIEF_MAX, PART_TITLE_MAX, PART_TOUCHES_MAX, PROFILE_GONE, PartFields,
+    PartFixes, REVIEW_RESTARTS_MAX, REVIEWERS_MAX, ROUNDS_DEFAULT, ROUNDS_MAX, ROUNDS_MIN,
+    ResolverRun, ResolverState, ReviewError, ReviewFinding, ReviewFocus, ReviewReport,
+    ReviewVerdict, ReviewsFact, RoundDecision, RoundVerdict, RoutePart, SLOTS_MAX,
+    SPLIT_ATTEMPTS_MAX, SPLIT_CHANGED_TEXT, SPLIT_PARTS_MAX, SchedulePart, SplitError, SplitFact,
+    StepPart, TEAM_PROMPT_MAX, TEAM_TEMPLATE_NAME_MAX, TREE_MOVED_TEXT, Team, TeamAction,
     TeamBudget, TeamBudgetCheck, TeamChoice, TeamFacts, TeamMember, TeamMessage, TeamOrigin,
     TeamPart, TeamPartState, TeamRole, TeamState, TeamTemplate, TemplateProblem, VerdictFields,
     branch_subject, check_budget, choose_team, decide_round, fallback_part, hold_text, merge_fact,

@@ -30,6 +30,7 @@ use crate::boards::{self, BoardRepository};
 use crate::budgets::BudgetService;
 use crate::dispatcher_config::DispatcherConfigService;
 use crate::runs::{RunFilter, RunService};
+use crate::teams::TeamService;
 use crate::tickets::{TicketService, TicketView, WriteOptions};
 use crate::worktrees::WorktreeRepository;
 use crate::{AppError, Clock};
@@ -229,6 +230,7 @@ pub struct DispatcherService {
     merge_jobs: Arc<dyn MergeJobRepository>,
     worktrees: Arc<dyn WorktreeRepository>,
     budgets: Arc<BudgetService>,
+    teams: Arc<TeamService>,
     clock: Arc<dyn Clock>,
     local: Arc<dyn LocalTime>,
     /// Time between passes of the scheduler; none when no scheduler runs.
@@ -261,6 +263,7 @@ pub struct ControlParts {
     pub merge_jobs: Arc<dyn MergeJobRepository>,
     pub worktrees: Arc<dyn WorktreeRepository>,
     pub budgets: Arc<BudgetService>,
+    pub teams: Arc<TeamService>,
     pub clock: Arc<dyn Clock>,
     pub local: Arc<dyn LocalTime>,
     pub interval: Option<Duration>,
@@ -288,10 +291,17 @@ impl DispatcherService {
             merge_jobs: parts.merge_jobs,
             worktrees: parts.worktrees,
             budgets: parts.budgets,
+            teams: parts.teams,
             clock: parts.clock,
             local: parts.local,
             interval: parts.interval,
         }
+    }
+
+    /// The teams, for the stop and resume of a person.
+    #[must_use]
+    pub const fn teams(&self) -> &Arc<TeamService> {
+        &self.teams
     }
 
     /// Whether the Codex CLI is installed, and which version.

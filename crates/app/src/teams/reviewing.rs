@@ -1,7 +1,6 @@
 //! The checks and the reviews of a team: run once per round, read when they ended, then judged.
 
 use std::collections::HashSet;
-use std::fmt::Write;
 use std::path::PathBuf;
 
 use nullradix_domain::{
@@ -17,11 +16,12 @@ use super::settle::paused_kind;
 use super::snapshot::template_of;
 use super::step::TeamStep;
 use super::writes::{NewMember, Seating};
-use crate::AppError;
 use crate::dispatch::checks::Checked;
 use crate::dispatch::pass::{PassContext, PassReport};
 use crate::dispatch::runs::StartDispatchRun;
 use crate::dispatcher_prompts::{DiffBase, ReviewPrompt};
+use crate::tickets::{TicketView, WriteOptions};
+use crate::{AppError, ErrorKind};
 
 /// Messages of the channel a reviewer gets in its instruction.
 const MESSAGES_IN_PROMPT: usize = 20;
@@ -125,22 +125,13 @@ pub(super) fn reviews_fact_of(
 }
 
 /// The last member run of the round that is no reviewer: the run the checks are filed under.
-fn anchor_of(members: &[TeamMemberRecord], round: u32) -> Option<Id<Run>> {
+pub(super) fn anchor_of(members: &[TeamMemberRecord], round: u32) -> Option<Id<Run>> {
     let of_round = || members.iter().rev().filter(|member| member.round == round);
     of_round()
         .find(|member| member.role != TeamRole::Reviewer)
         .or_else(|| of_round().next())
         .or(members.last())
         .map(|member| member.run)
-}
-
-/// What a round that ended without a pass is called in a reason.
-const fn verdict_word(verdict: RoundVerdict) -> &'static str {
-    match verdict {
-        RoundVerdict::Pass => "pass",
-        RoundVerdict::Changes => "changes",
-        RoundVerdict::FailedChecks => "failed-checks",
-    }
 }
 
 /// The verdict the facts decide, once the round can be judged.
@@ -215,7 +206,7 @@ impl TeamStep {
                 let paused = self.paused_reviewers(team.round, members, active).await?;
                 phase.reviews = reviews_fact_of(team.round, &slots, members, active, &paused);
                 if matches!(phase.reviews, ReviewsFact::Settled { .. }) {
-                    phase.tree_problem = self.tree_problem(team, key).await?;
+                    phase.tree_problem = self.service.tree_problem(team, key).await?;
                     phase.tree_changed = phase.tree_problem.is_some();
                 }
             }
@@ -248,47 +239,6 @@ impl TeamStep {
             }
         }
         Ok(paused)
-    }
-
-    /// Why the ticket branch or its folder is not as the round left it; none when it is.
-    pub(super) async fn tree_problem(
-        &self,
-        team: &TeamRecord,
-        key: &str,
-    ) -> Result<Option<String>, AppError> {
-        let services = &self.service.parts;
-        let detail = services.tickets.get(key).await?;
-        let record = detail.view.ticket.record();
-        let expected = if team.state == TeamState::Reviewing {
-            let rounds = services.teams.rounds(team.id).await?;
-            rounds
-                .iter()
-                .find(|row| row.round == team.round)
-                .and_then(|row| row.tip.clone())
-        } else {
-            team.base_commit.clone()
-        };
-        if let (Some(branch), Some(expected), Some(root)) = (
-            record.branch.as_deref(),
-            expected.as_deref(),
-            self.service.root_of(record).await?,
-        ) {
-            let tip = services.git.branch_tip(&root, branch).await?;
-            if tip.as_deref() != Some(expected) {
-                let now = tip.as_deref().unwrap_or("none");
-                return Ok(Some(format!(
-                    "the branch {branch} moved from {expected} to {now}"
-                )));
-            }
-        }
-        if let Some(folder) = record.worktree.as_deref()
-            && !services.git.clean(folder).await?
-        {
-            return Ok(Some(format!(
-                "the ticket folder {folder} has changes that are not committed"
-            )));
-        }
-        Ok(None)
     }
 
     /// Runs the checks of the round once, in the ticket folder, under the anchor run.
@@ -430,15 +380,15 @@ impl TeamStep {
                         .await?;
                 }
             }
-            // new rounds with fix builders come later: the verdict is kept and the team blocked
-            TeamAction::StartRound(_) => {
+            TeamAction::StartRound(next) => {
                 if let Some(verdict) = decided(team.state, phase) {
-                    self.end_round(team, verdict, phase, key, context).await?;
+                    self.start_round(team, *next, verdict, phase, members, context)
+                        .await?;
                     return Ok(true);
                 }
             }
             TeamAction::Pass => {
-                self.pass_team(team, context).await?;
+                self.pass_team(team, key, members, context).await?;
                 return Ok(true);
             }
             TeamAction::Block { reason } => {
@@ -469,35 +419,12 @@ impl TeamStep {
         self.block(team, &reason, key, context).await
     }
 
-    /// Ends a round that cannot go on yet: its verdict is kept and the team is blocked.
-    pub(super) async fn end_round(
-        &self,
-        team: &TeamRecord,
-        verdict: RoundVerdict,
-        phase: &Phase,
-        key: &str,
-        context: &PassContext,
-    ) -> Result<(), AppError> {
-        self.record_verdict(team, verdict, context).await?;
-        let mut reason = format!(
-            "Team: round {} ended with {}; a new round is not available yet",
-            team.round,
-            verdict_word(verdict)
-        );
-        if let Some(note) = phase
-            .check_note
-            .as_deref()
-            .filter(|_| verdict == RoundVerdict::FailedChecks)
-        {
-            let _ = write!(reason, " (checks: {note})");
-        }
-        self.block(team, &reason, key, context).await
-    }
-
-    /// Passes the team: the verdict is kept and the team ends; the ticket is left to T9.
+    /// Passes the team: the verdict is kept, the team ends and its ticket is done.
     pub(super) async fn pass_team(
         &self,
         team: &TeamRecord,
+        key: &str,
+        members: &[TeamMemberRecord],
         context: &PassContext,
     ) -> Result<(), AppError> {
         self.record_verdict(team, RoundVerdict::Pass, context)
@@ -505,7 +432,7 @@ impl TeamStep {
         let services = &self.service.parts;
         let mut next = team.clone();
         next.state = TeamState::Passed;
-        next.finished_at = Some(context.now);
+        next.finished_at = Some(services.clock.now());
         let Some(written) = services.teams.update_team(&next, context.now).await? else {
             return Ok(());
         };
@@ -516,7 +443,139 @@ impl TeamStep {
         if let Err(error) = services.channel.status(&written.value, &note).await {
             tracing::warn!(team = %team.id, error = %error.message(), "cannot post the pass");
         }
+        self.finish_ticket(&written.value, key, members, context)
+            .await
+    }
+
+    /// Marks the ticket of a passed team done as the team, then hands it to the done gate.
+    pub(super) async fn finish_ticket(
+        &self,
+        team: &TeamRecord,
+        key: &str,
+        members: &[TeamMemberRecord],
+        context: &PassContext,
+    ) -> Result<(), AppError> {
+        let services = &self.service.parts;
+        let detail = services.tickets.get(key).await?;
+        let record = detail.view.ticket.record();
+        let agent = context.config.team_agent(key);
+        let ours = record.assignee.as_deref() == Some(agent.as_str());
+        let was_done = record.status == TicketStatus::Done;
+        let view = match record.status {
+            TicketStatus::InProgress if ours => {
+                let Some(view) = self.move_done(team, key, record, context).await? else {
+                    return Ok(());
+                };
+                view
+            }
+            // done but never given to the gate: the gate step is tried again
+            TicketStatus::Done => detail.view,
+            _ => return Ok(()),
+        };
+        let stored = services
+            .teams
+            .rounds(team.id)
+            .await?
+            .iter()
+            .find(|row| row.round == team.round)
+            .and_then(|row| row.anchor_run);
+        let (Some(evaluate), Some(anchor)) = (
+            &self.evaluate,
+            stored.or_else(|| anchor_of(members, team.round)),
+        ) else {
+            return Ok(());
+        };
+        let run = services.runs.get(anchor).await?;
+        // a gate that took this run already is not asked again on every pass
+        if was_done && evaluate.gate().taken(view.ticket.record(), &run).await? {
+            return Ok(());
+        }
+        evaluate
+            .gate()
+            .finished(view.ticket.record(), &run, &context.config)
+            .await?;
         Ok(())
+    }
+
+    /// Moves the ticket to done; a refused move blocks the ticket once and gives none.
+    async fn move_done(
+        &self,
+        team: &TeamRecord,
+        key: &str,
+        record: &TicketRecord,
+        context: &PassContext,
+    ) -> Result<Option<TicketView>, AppError> {
+        let acceptance = record
+            .acceptance
+            .trim()
+            .is_empty()
+            .then(|| format!("The team passed its review in round {}.", team.round));
+        let actor = self.service.actor().await?;
+        let moved = self
+            .service
+            .parts
+            .tickets
+            .move_to(
+                key,
+                Some("done"),
+                acceptance.as_deref(),
+                actor,
+                Some(record.version),
+                WriteOptions::default(),
+            )
+            .await;
+        match moved {
+            Ok(view) => Ok(Some(view)),
+            Err(error)
+                if error.kind() == ErrorKind::Invalid
+                    && matches!(
+                        error.code(),
+                        "dependency-open" | "question-open" | "acceptance-missing"
+                    ) =>
+            {
+                let reason = format!("Team passed, ticket cannot be done: {}", error.message());
+                let since = team.finished_at.unwrap_or(context.now);
+                self.hold_ticket(&reason, key, since, context).await?;
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Passed teams whose ticket was left in progress, or done without the gate: tried again.
+    pub(super) async fn finish_passed(&self, context: &PassContext, report: &mut PassReport) {
+        let services = &self.service.parts;
+        let (left, ungated) = tokio::join!(
+            services.teams.passed_teams(),
+            services.teams.passed_teams_without_merge()
+        );
+        let mut teams = Vec::new();
+        for found in [left, ungated] {
+            match found {
+                Ok(found) => teams.extend(found),
+                Err(error) => report
+                    .errors
+                    .push(format!("passed teams: {}", error.message())),
+            }
+        }
+        for team in teams {
+            if let Err(error) = self.finish_one(&team, context).await {
+                let message = format!("finish team {}: {}", team.id, error.message());
+                self.log.error(&message, None).await;
+                report.errors.push(message);
+            }
+        }
+    }
+
+    /// One passed team of the recovery; a failure is for the caller to note.
+    async fn finish_one(&self, team: &TeamRecord, context: &PassContext) -> Result<(), AppError> {
+        let services = &self.service.parts;
+        let Some(key) = services.teams.ticket_key(team.ticket).await? else {
+            return Ok(());
+        };
+        let members = services.teams.members(team.id).await?;
+        self.finish_ticket(team, &key.to_string(), &members, context)
+            .await
     }
 
     /// The reviewers a start is for: the seats of the template without a run, or without a verdict.
@@ -763,11 +822,17 @@ impl TeamStep {
             .filter_map(|member| member.report.as_deref().and_then(build_report_of))
             .map(|built| built.summary.replace('\n', " "))
             .collect();
+        let replies = members
+            .iter()
+            .filter(|member| member.round < team.round && member.role == TeamRole::Builder)
+            .filter_map(|member| member.report.as_deref().and_then(build_report_of))
+            .map(|built| format!("builder reply: {}", built.summary.replace('\n', " ")));
         let findings = members
             .iter()
             .filter(|member| member.round < team.round && member.role == TeamRole::Reviewer)
             .filter_map(|member| member.report.as_deref().and_then(review_report_of))
             .flat_map(|review| review.findings.iter().map(finding_line).collect::<Vec<_>>())
+            .chain(replies)
             .collect();
         Ok(Material {
             parts,

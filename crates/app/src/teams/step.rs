@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    DispatcherConfig, Id, MemberStep, Run, SplitFact, StepPart, TeamAction, TeamBudgetCheck,
-    TeamFacts, TeamPart, TeamPartState, TeamRole, TeamState, TicketStatus, Timestamp, Version,
-    fallback_part, next_merge_of, part_label, part_launch_key, team_step,
+    DispatcherConfig, Id, MemberStep, Run, SPLIT_CHANGED_TEXT, SplitFact, StepPart, TeamAction,
+    TeamBudgetCheck, TeamFacts, TeamPart, TeamPartState, TeamRole, TeamState, TicketStatus,
+    Timestamp, Version, fallback_part, next_merge_of, part_label, part_launch_key, team_step,
 };
 
 use super::build::{BUILDER_ATTEMPTS, PartStart};
@@ -514,8 +514,8 @@ impl TeamStep {
         context: &PassContext,
     ) -> Result<(), AppError> {
         // the orchestrator reads only: the branch and its folder must be as they were
-        if let Some(problem) = self.tree_problem(team, key).await? {
-            let reason = format!("Team: the split changed the ticket: {problem}");
+        if let Some(problem) = self.service.tree_problem(team, key).await? {
+            let reason = format!("{SPLIT_CHANGED_TEXT}: {problem}");
             return self.block(team, &reason, key, context).await;
         }
         self.give(team, parts, context.now).await
@@ -536,7 +536,7 @@ impl TeamStep {
             .service
             .parts
             .teams
-            .give_parts(team, &records, &next, now)
+            .give_parts(team, &[], &records, &next, now)
             .await?;
         let Some(written) = written else {
             return Ok(());
@@ -569,6 +569,7 @@ impl PassStep for TeamStep {
                 report.errors.push(message);
             }
         }
+        self.finish_passed(context, report).await;
         for member in self.service.parts.teams.open_mergers().await? {
             if let Err(error) = self.settle_stopped_merger(&member, context).await {
                 let message = format!("resolver {}: {}", member.run, error.message());

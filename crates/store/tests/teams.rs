@@ -615,7 +615,7 @@ async fn giving_parts_is_guarded_by_the_version_and_leaves_nothing_when_stale() 
         .await
         .unwrap();
     let error = store
-        .give_parts(&team, &parts, &next, Timestamp::from_millis(30))
+        .give_parts(&team, &[], &parts, &next, Timestamp::from_millis(30))
         .await
         .unwrap_err();
     assert_eq!(
@@ -633,14 +633,14 @@ async fn giving_parts_is_guarded_by_the_version_and_leaves_nothing_when_stale() 
     let mut next = current.clone();
     next.state = TeamState::Building;
     let given = store
-        .give_parts(&current, &parts, &next, Timestamp::from_millis(31))
+        .give_parts(&current, &[], &parts, &next, Timestamp::from_millis(31))
         .await
         .unwrap()
         .unwrap();
     assert_eq!(given.value.state, TeamState::Building);
     assert_eq!(store.parts(team.id, 1).await.unwrap().len(), 2);
     let error = store
-        .give_parts(&current, &parts, &next, Timestamp::from_millis(32))
+        .give_parts(&current, &[], &parts, &next, Timestamp::from_millis(32))
         .await
         .unwrap_err();
     assert_eq!(error.code(), "version-conflict");

@@ -10,7 +10,7 @@ use nullradix_domain::{
     LabelOverrides, Level, NotReady, ProfileChoice, ReadinessMode, Run, RunAgent, RunKind,
     RunTrigger, SETUP_REASON, SetupState, StartText, SystemMarker, TeamOrigin, TeamRole,
     TeamTemplate, TicketKey, TicketRecord, TicketStatus, Timestamp, Version, choose_profile,
-    escalate, failed_attempts, label_overrides, run_agent, start_comment,
+    escalate, failed_attempts, label_overrides, run_agent, start_comment, team_label,
 };
 use parking_lot::Mutex;
 use tokio::sync::OnceCell;
@@ -489,7 +489,7 @@ impl TicketStarter {
         if self.cancel.is_cancelled() {
             return Ok(StartOutcome::ShuttingDown);
         }
-        let Some(fresh) = self.candidates.fresh(config, key, mode).await? else {
+        let Some(mut fresh) = self.candidates.fresh(config, key, mode).await? else {
             return Ok(StartOutcome::NotReady(if mode == ReadinessMode::Person {
                 NotReady::NotPlanned.to_string()
             } else {
@@ -507,6 +507,20 @@ impl TicketStarter {
                 "the repository is not reachable",
             )));
         };
+        // a team never builds in a worktree other tickets work in as well; nothing is claimed
+        let planned = fresh.ticket().record();
+        if fresh.team.is_some()
+            && planned.branch.is_some()
+            && self.worktrees.shared(&key.to_string()).await?
+        {
+            // a label asked for the team; a team chosen by estimate or default works alone
+            if team_label(&planned.labels).is_some() {
+                return Ok(StartOutcome::NotReady(String::from(
+                    "the ticket shares a worktree; a team needs its own",
+                )));
+            }
+            fresh.team = None;
+        }
         let record = fresh.ticket().record();
         if let Some(path) = &record.worktree
             && let Some(busy) = self.folder_in_use(path).await?
@@ -515,12 +529,6 @@ impl TicketStarter {
         }
         let actor = self.actor().await?;
         let text = key.to_string();
-        // a team never builds in a worktree other tickets work in as well; nothing is claimed
-        if fresh.team.is_some() && record.branch.is_some() && self.worktrees.shared(&text).await? {
-            return Ok(StartOutcome::NotReady(String::from(
-                "the ticket shares a worktree; a team needs its own",
-            )));
-        }
         let comments = self.tickets.get(&text).await?.comments;
         let earlier = failed_attempts(
             comments.iter().map(|line| line.comment.record()),
