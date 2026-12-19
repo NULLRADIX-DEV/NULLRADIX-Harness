@@ -249,4 +249,10 @@ impl DoneGate for ReviewGate {
         }
         Ok(true)
     }
+
+    async fn taken(&self, ticket: &TicketRecord, run: &Run) -> Result<bool, AppError> {
+        // a hold without its block or comment was cut short and is finished again
+        Ok(self.review.held(run.id()).await?
+            && (self.review.blocked(run.id()).await? || self.commented(ticket, run).await?))
+    }
 }

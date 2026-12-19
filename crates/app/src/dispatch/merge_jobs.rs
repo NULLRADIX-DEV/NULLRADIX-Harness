@@ -193,4 +193,8 @@ impl DoneGate for MergeGate {
     async fn held(&self, ticket: &TicketRecord, run: &Run) -> Result<bool, AppError> {
         self.inner.held(ticket, run).await
     }
+
+    async fn taken(&self, ticket: &TicketRecord, run: &Run) -> Result<bool, AppError> {
+        self.inner.taken(ticket, run).await
+    }
 }

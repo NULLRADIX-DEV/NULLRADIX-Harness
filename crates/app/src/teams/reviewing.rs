@@ -487,7 +487,7 @@ impl TeamStep {
         };
         let run = services.runs.get(anchor).await?;
         // a gate that took this run already is not asked again on every pass
-        if was_done && evaluate.gate().held(view.ticket.record(), &run).await? {
+        if was_done && evaluate.gate().taken(view.ticket.record(), &run).await? {
             return Ok(());
         }
         evaluate

@@ -18192,6 +18192,53 @@ async fn a_gate_that_failed_after_the_ticket_was_done_is_tried_again() {
 }
 
 #[tokio::test]
+async fn a_review_hold_that_never_blocked_the_done_ticket_is_finished_by_the_recovery() {
+    use nullradix_domain::{TeamRole, TicketStatus, review_reason};
+    let f = fixture().await;
+    let (key, team) = f.team_reviewing().await;
+    f.reviewers_pass(&team, &key).await;
+    f.end_reviewers(&team).await;
+    // the merge of the ticket fails, so its folder stays while the gate is tried again
+    *f.git.fail_merge.lock().unwrap() = Some(AppError::unavailable("runner-failed", "boom"));
+    f.dispatcher.pass.run().await;
+    assert_eq!(f.record(&key).await.status, TicketStatus::Done);
+    let job = f.jobs_of(&key).await.remove(0).job;
+    let cancelled = job.clone().cancelled(f.clock.now());
+    nullradix_app::dispatch::merge_jobs::MergeJobRepository::save(
+        f.store.as_ref(),
+        &cancelled,
+        job.record().version,
+        f.clock.now(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    f.review_on().await;
+    let mut passed = f.team_after(&team).await;
+    passed.finished_at = Some(Timestamp::from_millis(f.clock.now().as_millis() + 1000));
+    nullradix_app::teams::TeamRepository::update_team(f.store.as_ref(), &passed, f.clock.now())
+        .await
+        .unwrap();
+    // the gate made its hold, then the pass was lost before the ticket was blocked
+    let members = nullradix_app::teams::TeamRepository::members(f.store.as_ref(), team.id)
+        .await
+        .unwrap();
+    let anchor = members
+        .iter()
+        .rev()
+        .find(|member| member.round == passed.round && member.role != TeamRole::Reviewer)
+        .map(|member| member.run)
+        .unwrap();
+    f.earlier_review(&key, anchor, f.clock.now().as_millis())
+        .await;
+    f.passes(1).await;
+    let record = f.record(&key).await;
+    assert_eq!(record.status, TicketStatus::Blocked);
+    assert_eq!(record.blocked_reason, Some(review_reason()));
+    f.dispatcher.starter.wait_idle().await;
+}
+
+#[tokio::test]
 async fn a_ticket_a_person_made_done_from_the_review_hold_is_left_alone_by_the_recovery() {
     use nullradix_domain::{TicketStatus, review_reason};
     let f = fixture().await;
