@@ -545,15 +545,34 @@ fn mcp_server() -> Option<McpServer> {
     })
 }
 
+/// The variables a started MCP server keeps from the environment of Codex.
+const BRIDGE_BASE_ENV: [&str; 9] = [
+    "PATH",
+    "PATHEXT",
+    "SystemRoot",
+    "TEMP",
+    "TMP",
+    "HOME",
+    "USERPROFILE",
+    "LOCALAPPDATA",
+    "APPDATA",
+];
+
 /// Starts the bridge as Codex does and calls one tool over stdio; the answer is its text.
 fn mcp_call(tool: &str, input: &Value) -> Result<String, String> {
     let server = mcp_server().ok_or_else(|| String::from("no mcp_servers.nullradix in -c"))?;
+    // like Codex: a small base env plus the configured one, so the -c env alone must suffice
+    let base = BRIDGE_BASE_ENV
+        .iter()
+        .filter_map(|name| std::env::var_os(name).map(|value| (*name, value)));
     let mut child = Command::new(&server.command)
         .args(&server.args)
+        .env_clear()
+        .envs(base)
         .envs(server.env.iter().map(|(name, value)| (name, value)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::inherit())
         .spawn()
         .map_err(|error| format!("cannot run {}: {error}", server.command))?;
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
