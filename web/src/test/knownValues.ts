@@ -20,6 +20,7 @@ export const EVERYWHERE: KnownValues = {
   labels: ['api', 'docs', 'manual', 'web'],
   labelKeywords: ['auto', 'profile:large', 'model:opus', 'effort:high', 'account:max'],
   models: ['sonnet', 'opus', 'haiku'],
+  codexModels: [],
   permissionModes: ['default', 'acceptEdits', 'plan'],
   tools: ['Bash', 'Read', 'Bash(git diff:*)'],
 };

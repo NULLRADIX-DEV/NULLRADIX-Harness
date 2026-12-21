@@ -167,7 +167,7 @@ pub fn effort_problem(effort: &str) -> Option<String> {
         .then(|| format!("unknown effort \"{effort}\" ({})", EFFORT_LEVELS.join(", ")))
 }
 
-/// Why an effort level is refused for an agent; Codex runs `max` as `xhigh`.
+/// Why an effort level is refused for an agent; `ultra` is refused for both.
 #[must_use]
 pub fn agent_effort_problem(_agent: AgentKind, effort: &str) -> Option<String> {
     effort_problem(effort)
@@ -1539,7 +1539,7 @@ mod tests {
     }
 
     #[test]
-    fn every_effort_level_is_good_for_codex_and_max_runs_as_xhigh() {
+    fn every_effort_level_is_good_for_codex_and_ultra_is_refused() {
         for level in EFFORT_LEVELS {
             let config = changed(|config| {
                 let mut profile = codex_profile("cx", "default");
@@ -1550,7 +1550,8 @@ mod tests {
         }
         assert_eq!(agent_effort_problem(AgentKind::Codex, "max"), None);
         assert!(agent_effort_problem(AgentKind::Codex, "extreme").is_some());
-        assert_eq!(AgentKind::Codex.effort("max"), "xhigh");
+        assert!(agent_effort_problem(AgentKind::Codex, "ultra").is_some());
+        assert!(agent_effort_problem(AgentKind::Claude, "ultra").is_some());
     }
 
     #[test]

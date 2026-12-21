@@ -18,6 +18,7 @@ use nullradix_app::code_map::{
     CHECK_EVERY, CodeMapParts, CodeMapService, ExtractorVersions, IndexListener,
 };
 use nullradix_app::code_query::{CodeQueryParts, CodeQueryService};
+use nullradix_app::codex_catalog::CodexCatalog;
 use nullradix_app::comments::CommentService;
 use nullradix_app::customizations::CustomizationService;
 use nullradix_app::dependency_graph::DependencyGraphService;
@@ -561,12 +562,19 @@ async fn serve(
         retries: deciding.retries,
         drafts: deciding.drafts,
         notes: board.notes,
-        known_values: Arc::new(KnownValueService::new(
-            Arc::new(store.clone()),
-            Arc::new(store.clone()),
-            Arc::new(store.clone()),
-            Arc::new(store.clone()),
-        )),
+        known_values: Arc::new(
+            KnownValueService::new(
+                Arc::new(store.clone()),
+                Arc::new(store.clone()),
+                Arc::new(store.clone()),
+                Arc::new(store.clone()),
+            )
+            .with_codex_catalog(Arc::new(CodexCatalog::new(
+                Arc::new(store.clone()),
+                Arc::new(codex_accounts(config)),
+                Arc::new(SystemClock),
+            ))),
+        ),
         inbox: board.inbox,
         runners,
         person: board.person,

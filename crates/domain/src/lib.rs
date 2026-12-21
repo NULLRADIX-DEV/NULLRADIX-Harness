@@ -86,7 +86,7 @@ pub use account::{
     AccountName, AccountSlug, CONFIG_DIR_MAX, ConfigDir, DEFAULT_SLUG, Limit, RunToken,
     TOKEN_PREFIX,
 };
-pub use agent::AgentKind;
+pub use agent::{AgentKind, CodexModel};
 pub use board::{Actor, ActorKind, ActorName, Board, BoardError, BoardName, BoardRecord};
 pub use board_rules::{
     AREA_ENTRIES_MAX, AREA_MAX, DependencyIndex, LABEL_MAX, RuleError, areas_overlap,

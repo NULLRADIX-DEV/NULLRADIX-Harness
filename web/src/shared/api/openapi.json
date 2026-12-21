@@ -24833,6 +24833,35 @@
           "found"
         ]
       },
+      "CodexModelDto": {
+        "type": "object",
+        "description": "A model Codex offers, with the effort levels it takes.",
+        "required": [
+          "slug",
+          "name",
+          "efforts"
+        ],
+        "properties": {
+          "defaultEffort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "efforts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          }
+        }
+      },
       "CodexSettingsDto": {
         "type": "object",
         "description": "How the dispatcher calls Codex and the model and effort it uses without a profile's own.",
@@ -29131,10 +29160,18 @@
           "labels",
           "labelKeywords",
           "models",
+          "codexModels",
           "permissionModes",
           "tools"
         ],
         "properties": {
+          "codexModels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodexModelDto"
+            },
+            "description": "The Codex model list of the Codex accounts; empty without one."
+          },
           "labelKeywords": {
             "type": "array",
             "items": {

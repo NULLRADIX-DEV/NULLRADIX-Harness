@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    AgentKind, CheckReport, DeniedTool, DispatchRun, DispatcherConfig, Id, LabelOverrides, Profile,
-    QuestionKey, Run, RunAgent, RunKind, RunProfile, RunTrigger, TicketKey, run_agent,
+    AgentKind, CheckReport, CodexModel, DeniedTool, DispatchRun, DispatcherConfig, Id,
+    LabelOverrides, Profile, QuestionKey, Run, RunAgent, RunKind, RunProfile, RunTrigger,
+    TicketKey, run_agent,
 };
 use tokio::sync::Semaphore;
 use uuid::Uuid;
@@ -144,6 +145,8 @@ struct Call<'a> {
     subject: &'a str,
     run_id: &'a str,
     config_dir: Option<&'a str>,
+    /// The models of the Codex home of the run; empty for other agents.
+    codex_models: &'a [CodexModel],
     team: Option<TeamSeat<'a>>,
 }
 
@@ -334,6 +337,7 @@ impl DispatchRuns {
             .as_ref()
             .and_then(|account| account.config_dir())
             .map(nullradix_domain::ConfigDir::as_str);
+        let codex_models = self.codex_models(profile.agent, account.as_ref()).await;
         let (invocation, stdin) = self.call(
             &request,
             &Call {
@@ -342,6 +346,7 @@ impl DispatchRuns {
                 subject: &subject,
                 run_id: &run_id,
                 config_dir,
+                codex_models: &codex_models,
                 team: seating.map(|seating| TeamSeat {
                     role: seating.member.role,
                     part: seating.part.as_deref(),
@@ -408,6 +413,21 @@ impl DispatchRuns {
             })
     }
 
+    /// The models listed in the Codex home of a Codex run; none for any other run.
+    async fn codex_models(
+        &self,
+        agent: AgentKind,
+        account: Option<&nullradix_domain::Account>,
+    ) -> Vec<CodexModel> {
+        match (agent, &self.codex) {
+            (AgentKind::Codex, Some(codex)) => codex
+                .models(account.and_then(nullradix_domain::Account::config_dir))
+                .await
+                .map_or_else(Vec::new, |read| read.models),
+            _ => Vec::new(),
+        }
+    }
+
     /// The program call of the run and the text its input gets, for the agent of its profile.
     fn call(&self, request: &StartDispatchRun, call: &Call<'_>) -> (Invocation, String) {
         let Call {
@@ -416,6 +436,7 @@ impl DispatchRuns {
             subject,
             run_id,
             config_dir,
+            codex_models,
             team,
         } = *call;
         let ticket_key = (!request.kind.is_about_question()).then_some(subject);
@@ -448,6 +469,7 @@ impl DispatchRuns {
                     run_id,
                     cwd: &request.cwd,
                     codex_home: config_dir,
+                    codex_models,
                     session_context: Some(&hint),
                     team,
                     prompt: &for_agent(request.prompt.clone(), profile.agent, request.kind),

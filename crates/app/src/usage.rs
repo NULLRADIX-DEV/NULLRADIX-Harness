@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use nullradix_domain::{Account, AccountKind, ConfigDir, Id, Timestamp};
+use nullradix_domain::{Account, AccountKind, CodexModel, ConfigDir, Id, Timestamp};
 use parking_lot::Mutex;
 use strum::IntoStaticStr;
 
@@ -143,6 +143,14 @@ pub struct CodexUsage {
     pub seven_day: Option<UsageWindow>,
 }
 
+/// The model list Codex keeps in a home, with the time it fetched it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodexCatalogRead {
+    pub models: Vec<CodexModel>,
+    /// Absent when Codex wrote no readable time; such a list counts as the oldest.
+    pub fetched_at: Option<Timestamp>,
+}
+
 /// A Codex login read a moment ago, so one status poll reads the file once.
 #[derive(Clone)]
 struct CodexRead(CodexLoginRead);
@@ -154,6 +162,10 @@ pub trait CodexAccounts: Send + Sync {
     async fn login(&self, dir: Option<&ConfigDir>) -> CodexLoginRead;
     /// The limits of the newest session files, none when they hold none.
     async fn limits(&self, dir: Option<&ConfigDir>) -> Option<CodexUsage>;
+    /// The pickable models in the home, none when the list is missing or unreadable.
+    async fn models(&self, _dir: Option<&ConfigDir>) -> Option<CodexCatalogRead> {
+        None
+    }
     /// The `CODEX_HOME` of the account, with `~` resolved.
     fn folder(&self, dir: Option<&ConfigDir>) -> String;
     /// Keeps `rules/nullradix.rules` in the home with this content; an equal file stays untouched.
