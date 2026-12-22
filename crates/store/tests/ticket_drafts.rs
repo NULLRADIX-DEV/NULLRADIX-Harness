@@ -408,6 +408,7 @@ fn drafts_over(
         config: config.clone(),
         accounts: accounts.clone(),
         picker: picker(store, accounts, runs, signal),
+        codex: None,
         boards: store.clone(),
         projects: store.clone(),
         tickets: tickets.clone(),

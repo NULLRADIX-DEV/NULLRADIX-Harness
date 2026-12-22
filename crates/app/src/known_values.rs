@@ -4,11 +4,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    Board, Id, Project, allowed_models, known_tools, label_keywords, team_label_keywords,
+    Board, CodexModel, Id, Project, allowed_models, known_tools, label_keywords,
+    team_label_keywords,
 };
 
 use crate::AppError;
 use crate::accounts::AccountRepository;
+use crate::codex_catalog::CodexCatalog;
 use crate::dispatcher_config::DispatcherConfigRepository;
 use crate::projects::{self, ProjectRepository};
 
@@ -54,6 +56,8 @@ pub struct DispatcherValues {
     pub label_keywords: Vec<String>,
     /// Model aliases the configuration takes, Fable only once it is allowed.
     pub models: Vec<String>,
+    /// The Codex model list of every Codex account; empty without one.
+    pub codex_models: Vec<CodexModel>,
     pub tools: Vec<String>,
 }
 
@@ -84,6 +88,7 @@ pub struct KnownValueService {
     projects: Arc<dyn ProjectRepository>,
     config: Arc<dyn DispatcherConfigRepository>,
     accounts: Arc<dyn AccountRepository>,
+    codex: Option<Arc<CodexCatalog>>,
 }
 
 impl std::fmt::Debug for KnownValueService {
@@ -105,7 +110,15 @@ impl KnownValueService {
             projects,
             config,
             accounts,
+            codex: None,
         }
+    }
+
+    /// Lists the Codex models of the accounts next to the Claude aliases.
+    #[must_use]
+    pub fn with_codex_catalog(mut self, catalog: Arc<CodexCatalog>) -> Self {
+        self.codex = Some(catalog);
+        self
     }
 
     pub async fn board(
@@ -144,7 +157,15 @@ impl KnownValueService {
             .iter()
             .map(|account| account.slug().clone())
             .collect();
-        let mut keywords = label_keywords(&config, &slugs);
+        let codex_models = match &self.codex {
+            Some(catalog) => catalog.models().await?,
+            None => Vec::new(),
+        };
+        let codex_slugs: Vec<String> = codex_models
+            .iter()
+            .map(|model| model.slug.clone())
+            .collect();
+        let mut keywords = label_keywords(&config, &slugs, &codex_slugs);
         let teams = team_label_keywords(&self.values.team_template_names().await?);
         let fresh: Vec<String> = teams
             .into_iter()
@@ -157,6 +178,7 @@ impl KnownValueService {
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
+            codex_models,
             tools: known_tools(&config),
         })
     }

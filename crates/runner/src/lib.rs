@@ -8,6 +8,7 @@ mod claude_login;
 mod cleanup;
 mod cli_probe;
 mod codex_accounts;
+mod codex_models;
 mod curl;
 mod detached;
 mod ensure;

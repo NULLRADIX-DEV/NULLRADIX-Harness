@@ -24,6 +24,7 @@ use crate::tickets::{
     Kind, NewTicket, Placement, Reach, TicketService, TicketView, TicketWrite, WriteOptions,
     refuse_open_title,
 };
+use crate::usage::CodexAccounts;
 use crate::{AppError, Change, ChangeSignal, ErrorKind, FieldProblem};
 
 /// Prefix of the label of a draft run; the board id follows.
@@ -64,6 +65,8 @@ pub struct DraftParts {
     pub config: Arc<DispatcherConfigService>,
     pub accounts: Arc<AccountService>,
     pub picker: Arc<AccountPicker>,
+    /// Where the models of a Codex home are read.
+    pub codex: Option<Arc<dyn CodexAccounts>>,
     pub boards: Arc<dyn BoardRepository>,
     pub projects: Arc<dyn ProjectRepository>,
     /// Writes the tickets of an accepted draft.
@@ -417,6 +420,7 @@ impl TicketDrafts {
             config: parts.config.clone(),
             accounts: parts.accounts.clone(),
             picker: parts.picker.clone(),
+            codex: parts.codex.clone(),
             memory_plugin: parts.memory_plugin.clone(),
             folder: parts.folder.clone(),
         });

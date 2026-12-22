@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
 
-use nullradix_domain::{AgentKind, CodexSettings, Profile, RunKind};
+use nullradix_domain::{AgentKind, CodexModel, CodexSettings, Profile, RunKind};
 
 use super::invocation::{DRAFT_TIMEOUT, Invocation, TeamSeat, set_team_env};
 use crate::hooks::{SESSION_VAR, TICKET_VAR};
@@ -64,6 +64,8 @@ pub struct CodexInvocationInput<'a> {
     pub cwd: &'a Path,
     /// Folder of the chosen account (`CODEX_HOME`); none keeps Codex's own home.
     pub codex_home: Option<&'a str>,
+    /// The models of the chosen account's home; the effort of the run follows its model.
+    pub codex_models: &'a [CodexModel],
     /// The memory text a Claude session reads at its start; it opens the prompt.
     pub session_context: Option<&'a str>,
     /// Set for a member run of a team.
@@ -79,6 +81,8 @@ pub struct CodexDraftInput<'a> {
     pub run_id: &'a str,
     pub cwd: &'a Path,
     pub codex_home: Option<&'a str>,
+    /// The models of the chosen account's home, as for any other run.
+    pub codex_models: &'a [CodexModel],
     pub prompt: &'a str,
 }
 
@@ -159,9 +163,15 @@ fn model(codex: &CodexSettings, profile: &Profile) -> Option<String> {
 }
 
 /// The effort of a run in Codex's own names.
-fn effort(codex: &CodexSettings, profile: &Profile) -> Option<String> {
-    let level = profile.effort.as_ref().or(codex.effort.as_ref())?;
-    Some(AgentKind::Codex.effort(level).to_owned())
+fn effort(parts: &Parts<'_>) -> Option<String> {
+    let level = parts
+        .profile
+        .effort
+        .as_ref()
+        .or(parts.codex.effort.as_ref())?;
+    let model = model(parts.codex, parts.profile)
+        .and_then(|slug| parts.models.iter().find(|model| model.slug == slug));
+    Some(AgentKind::Codex.effort(level, model).to_owned())
 }
 
 /// What one call is made of, whatever the kind of run.
@@ -171,6 +181,7 @@ struct Parts<'a> {
     sandbox: CodexSandbox,
     cwd: &'a Path,
     mcp: Option<McpServer<'a>>,
+    models: &'a [CodexModel],
     /// A folder that is no repository needs this.
     skip_repo_check: bool,
     run_id: &'a str,
@@ -192,7 +203,7 @@ fn args(parts: &Parts<'_>) -> Vec<String> {
         args.push(String::from("--skip-git-repo-check"));
     }
     config(&mut args, "approval_policy", "'never'");
-    if let Some(effort) = effort(parts.codex, parts.profile) {
+    if let Some(effort) = effort(parts) {
         config(&mut args, "model_reasoning_effort", &toml_string(&effort));
     }
     config(&mut args, "model_reasoning_summary", "'concise'");
@@ -264,6 +275,7 @@ pub fn build(input: &CodexInvocationInput<'_>) -> CodexCall {
             home: input.daemon_home,
             profile: input.daemon_profile,
         }),
+        models: input.codex_models,
         skip_repo_check: false,
         run_id: input.run_id,
     };
@@ -289,6 +301,7 @@ pub fn draft(input: &CodexDraftInput<'_>) -> CodexCall {
         sandbox: CodexSandbox::ReadOnly,
         cwd: input.cwd,
         mcp: None,
+        models: input.codex_models,
         // drafts run in the drafts folder, which is no repository
         skip_repo_check: true,
         run_id: input.run_id,
@@ -347,6 +360,7 @@ mod tests {
             run_id: "run-1",
             cwd: Path::new("/work/repo"),
             codex_home: Some("/accounts/codex-1"),
+            codex_models: &[],
             session_context: None,
             team: None,
             prompt: "Do the ticket.",
@@ -360,6 +374,7 @@ mod tests {
             run_id: "run-2",
             cwd: Path::new("/drafts"),
             codex_home: Some("/accounts/codex-1"),
+            codex_models: &[],
             prompt: "Answer.",
         })
     }
@@ -594,24 +609,87 @@ mod tests {
         );
     }
 
-    #[test]
-    fn max_effort_runs_as_xhigh_and_no_effort_leaves_the_key_out() {
+    fn model_of(slug: &str, efforts: &[&str]) -> CodexModel {
+        CodexModel {
+            slug: slug.to_owned(),
+            name: slug.to_owned(),
+            efforts: efforts.iter().map(|effort| (*effort).to_owned()).collect(),
+            default_effort: None,
+            listed: true,
+        }
+    }
+
+    fn effort_of(
+        models: &[CodexModel],
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Option<String> {
         let config = config();
-        let max = call_with(RunKind::Work, &config, None, |profile| {
-            profile.effort = Some(String::from("max"));
+        let mut profile = profile();
+        profile.model = model.map(str::to_owned);
+        profile.effort = effort.map(str::to_owned);
+        let call = build(&CodexInvocationInput {
+            codex_models: models,
+            ..base(&config, &profile)
+        });
+        value_of(&call.invocation.args, "model_reasoning_effort")
+            .map(|value| value.trim_matches('\'').to_owned())
+    }
+
+    #[test]
+    fn max_effort_stays_max_for_a_model_that_lists_it_and_runs_as_xhigh_otherwise() {
+        let models = [
+            model_of("gpt-6.2-sol", &["low", "xhigh", "max"]),
+            model_of("gpt-6-luna", &["low", "xhigh"]),
+        ];
+        let effort = |model, level| effort_of(&models, model, level);
+        assert_eq!(
+            effort(Some("gpt-6.2-sol"), Some("max")).as_deref(),
+            Some("max")
+        );
+        assert_eq!(
+            effort(Some("gpt-6-luna"), Some("max")).as_deref(),
+            Some("xhigh")
+        );
+        assert_eq!(
+            effort(Some("gpt-unknown"), Some("max")).as_deref(),
+            Some("xhigh")
+        );
+        assert_eq!(
+            effort(Some("default"), Some("max")).as_deref(),
+            Some("xhigh")
+        );
+        assert_eq!(effort(None, Some("max")).as_deref(), Some("xhigh"));
+        assert_eq!(
+            effort_of(&[], Some("gpt-6.2-sol"), Some("max")).as_deref(),
+            Some("xhigh")
+        );
+        assert_eq!(
+            effort(Some("gpt-6.2-sol"), Some("high")).as_deref(),
+            Some("high")
+        );
+    }
+
+    #[test]
+    fn the_model_of_the_codex_settings_decides_max_when_the_profile_names_none() {
+        let models = [model_of("gpt-6.2-sol", &["max"])];
+        let mut config = config();
+        config.codex.model = Some(String::from("gpt-6.2-sol"));
+        let mut profile = profile();
+        profile.effort = Some(String::from("max"));
+        let call = build(&CodexInvocationInput {
+            codex_models: &models,
+            ..base(&config, &profile)
         });
         assert_eq!(
-            value_of(&max.invocation.args, "model_reasoning_effort"),
-            Some("'xhigh'")
+            value_of(&call.invocation.args, "model_reasoning_effort"),
+            Some("'max'")
         );
-        let high = call_with(RunKind::Work, &config, None, |profile| {
-            profile.effort = Some(String::from("high"));
-        });
-        assert_eq!(
-            value_of(&high.invocation.args, "model_reasoning_effort"),
-            Some("'high'")
-        );
-        let mut bare = config.clone();
+    }
+
+    #[test]
+    fn no_effort_leaves_the_key_out() {
+        let mut bare = config();
         bare.codex.effort = None;
         let none = call_with(RunKind::Work, &bare, None, |profile| profile.effort = None);
         assert_eq!(

@@ -39,13 +39,14 @@ use nullradix_app::session_detail::{
     ChangeRequest, DiffRequest, FileDiff, SessionChanges, TranscriptChunk, TranscriptRead,
     TranscriptSource, TranscriptSummary,
 };
+use nullradix_app::usage::{CodexAccounts, CodexCatalogRead, CodexLoginRead, CodexUsage};
 use nullradix_app::worktrees::{
     CreatedWorktree, EnsureWorktree, EnsuredWorktree, NewWorktree, RemoveWorktree, WorktreeRemoval,
 };
 use nullradix_app::{AppError, ChangeSignal, Clock, ErrorKind, SystemClock, UuidV7Generator};
 use nullradix_domain::{
-    Account, AccountSlug, Board, ConfigDir, DispatchRun, DocPath, Id, Project, Run, RunEnd,
-    RunKind, RunLabel, RunOutcome, RunProfile, RunStatus, RunTrigger, Version,
+    Account, AccountSlug, Board, CodexModel, ConfigDir, DispatchRun, DocPath, Id, Project, Run,
+    RunEnd, RunKind, RunLabel, RunOutcome, RunProfile, RunStatus, RunTrigger, Version,
 };
 use nullradix_store::Store;
 use serde_json::json;
@@ -371,6 +372,41 @@ struct Fixture {
     dir: nullradix_testkit::TestDir,
 }
 
+/// Codex homes whose one model lists `max`.
+struct MaxModels;
+
+#[async_trait]
+impl CodexAccounts for MaxModels {
+    async fn login(&self, _dir: Option<&ConfigDir>) -> CodexLoginRead {
+        CodexLoginRead::Missing
+    }
+
+    async fn limits(&self, _dir: Option<&ConfigDir>) -> Option<CodexUsage> {
+        None
+    }
+
+    fn folder(&self, _dir: Option<&ConfigDir>) -> String {
+        String::new()
+    }
+
+    async fn ensure_rules(&self, _dir: Option<&ConfigDir>, _content: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn models(&self, _dir: Option<&ConfigDir>) -> Option<CodexCatalogRead> {
+        Some(CodexCatalogRead {
+            models: vec![CodexModel {
+                slug: String::from("gpt-deep"),
+                name: String::from("Deep"),
+                efforts: vec![String::from("max")],
+                default_effort: None,
+                listed: true,
+            }],
+            fetched_at: None,
+        })
+    }
+}
+
 fn picker(
     store: &Arc<Store>,
     accounts: &Arc<AccountService>,
@@ -482,6 +518,7 @@ async fn fixture() -> Fixture {
         config: config.clone(),
         accounts: accounts.clone(),
         picker: picker(&store, &accounts, &runs, &signal),
+        codex: Some(Arc::new(MaxModels)),
         memory_plugin: String::from("nullradix"),
         folder: folder.clone(),
     });
@@ -841,8 +878,8 @@ async fn a_codex_draft_runs_read_only_and_its_last_message_is_the_answer() {
     for profile in &mut config.profiles {
         if profile.name == name {
             profile.agent = nullradix_domain::AgentKind::Codex;
-            profile.model = None;
-            profile.effort = None;
+            profile.model = Some(String::from("gpt-deep"));
+            profile.effort = Some(String::from("max"));
         }
     }
     fx.config.update(config, view.version, None).await.unwrap();
@@ -855,6 +892,8 @@ async fn a_codex_draft_runs_read_only_and_its_last_message_is_the_answer() {
     assert_eq!(spec.agent, Some(nullradix_domain::AgentKind::Codex));
     let sandbox = spec.args.iter().position(|arg| arg == "-s").unwrap();
     assert_eq!(spec.args[sandbox + 1], "read-only");
+    let effort = String::from("model_reasoning_effort='max'");
+    assert!(spec.args.contains(&effort), "{:?}", spec.args);
     assert!(spec.stdin.unwrap().contains("open questions"));
     let message = json!([{ "title": "Which store?", "description": "A or B." }]).to_string();
     let event = |value: serde_json::Value| value.to_string();

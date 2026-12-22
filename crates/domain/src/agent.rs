@@ -39,13 +39,32 @@ impl AgentKind {
         }
     }
 
-    /// The effort level as the CLI of this agent names it.
+    /// The effort level as the CLI of this agent names it; `model` is the Codex model of the run.
     #[must_use]
-    pub fn effort(self, level: &str) -> &str {
+    pub fn effort<'a>(self, level: &'a str, model: Option<&CodexModel>) -> &'a str {
         match (self, level) {
-            (Self::Codex, "max") => "xhigh",
+            (Self::Codex, "max") if !model.is_some_and(|model| model.lists("max")) => "xhigh",
             _ => level,
         }
+    }
+}
+
+/// A model Codex offers an account, read from its own model list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodexModel {
+    pub slug: String,
+    pub name: String,
+    /// The effort levels the model takes, as Codex names them.
+    pub efforts: Vec<String>,
+    pub default_effort: Option<String>,
+    /// Codex offers it for picking; a hidden model still runs when named.
+    pub listed: bool,
+}
+
+impl CodexModel {
+    #[must_use]
+    pub fn lists(&self, effort: &str) -> bool {
+        self.efforts.iter().any(|listed| listed == effort)
     }
 }
 
@@ -72,13 +91,27 @@ mod tests {
         assert_eq!(AgentKind::Codex.account_kind(), AccountKind::Codex);
     }
 
+    fn model(slug: &str, efforts: &[&str]) -> CodexModel {
+        CodexModel {
+            slug: slug.to_owned(),
+            name: slug.to_owned(),
+            efforts: efforts.iter().map(|effort| (*effort).to_owned()).collect(),
+            default_effort: None,
+            listed: true,
+        }
+    }
+
     #[test]
-    fn codex_has_no_max_effort_and_runs_it_as_xhigh() {
-        assert_eq!(AgentKind::Codex.effort("max"), "xhigh");
-        assert_eq!(AgentKind::Claude.effort("max"), "max");
+    fn codex_runs_max_as_max_only_for_a_model_that_lists_it() {
+        let with_max = model("gpt-6.2-sol", &["low", "high", "xhigh", "max"]);
+        let without = model("gpt-6.1", &["low", "high", "xhigh"]);
+        assert_eq!(AgentKind::Codex.effort("max", Some(&with_max)), "max");
+        assert_eq!(AgentKind::Codex.effort("max", Some(&without)), "xhigh");
+        assert_eq!(AgentKind::Codex.effort("max", None), "xhigh");
+        assert_eq!(AgentKind::Claude.effort("max", None), "max");
         for level in ["low", "medium", "high", "xhigh"] {
-            assert_eq!(AgentKind::Codex.effort(level), level);
-            assert_eq!(AgentKind::Claude.effort(level), level);
+            assert_eq!(AgentKind::Codex.effort(level, None), level);
+            assert_eq!(AgentKind::Claude.effort(level, None), level);
         }
     }
 }

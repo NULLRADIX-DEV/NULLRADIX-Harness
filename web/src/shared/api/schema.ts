@@ -4867,6 +4867,13 @@ export interface components {
         };
         /** @enum {string} */
         CodexCliStatus: "not-checked" | "not-found" | "failed" | "found";
+        /** @description A model Codex offers, with the effort levels it takes. */
+        CodexModelDto: {
+            defaultEffort?: string | null;
+            efforts: string[];
+            name: string;
+            slug: string;
+        };
         /** @description How the dispatcher calls Codex and the model and effort it uses without a profile's own. */
         CodexSettingsDto: {
             /** @description `codex` or a full path. */
@@ -6307,6 +6314,8 @@ export interface components {
         };
         /** @description Labels of every board and the values the dispatcher settings take. */
         KnownValues: {
+            /** @description The Codex model list of the Codex accounts; empty without one. */
+            codexModels: components["schemas"]["CodexModelDto"][];
             /** @description Labels the dispatcher reads, such as `profile:large` or `model:opus`. */
             labelKeywords: string[];
             labels: string[];

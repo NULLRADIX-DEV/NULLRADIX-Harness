@@ -1,0 +1,98 @@
+{
+  "fetched_at": "2026-12-21T13:52:45.084341500Z",
+  "etag": "W/\"scrubbed\"",
+  "client_version": "0.179.0",
+  "identity": "scrubbed",
+  "models": [
+    {
+      "slug": "gpt-6.2-sol",
+      "display_name": "GPT-6.2-Sol",
+      "description": "A capable model.",
+      "default_reasoning_level": "low",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "low"
+        },
+        {
+          "effort": "medium",
+          "description": "medium"
+        },
+        {
+          "effort": "high",
+          "description": "high"
+        },
+        {
+          "effort": "xhigh",
+          "description": "xhigh"
+        },
+        {
+          "effort": "max",
+          "description": "max"
+        },
+        {
+          "effort": "ultra",
+          "description": "ultra"
+        },
+        {
+          "effort": "persistent",
+          "description": "persistent"
+        }
+      ],
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "priority": 1,
+      "context_window": 272000
+    },
+    {
+      "slug": "gpt-6-luna",
+      "display_name": "GPT-6-Luna",
+      "description": "A small model.",
+      "default_reasoning_level": "medium",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "low"
+        },
+        {
+          "effort": "medium",
+          "description": "medium"
+        },
+        {
+          "effort": "high",
+          "description": "high"
+        },
+        {
+          "effort": "xhigh",
+          "description": "xhigh"
+        }
+      ],
+      "shell_type": "unified_exec",
+      "visibility": "list",
+      "priority": 2
+    },
+    {
+      "slug": "gpt-reserve",
+      "display_name": "GPT-Reserve",
+      "description": "Hidden.",
+      "default_reasoning_level": "medium",
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "low"
+        },
+        {
+          "effort": "max",
+          "description": "max"
+        }
+      ],
+      "shell_type": "unified_exec",
+      "visibility": "hide",
+      "priority": 3
+    },
+    {
+      "slug": "gpt-bare",
+      "visibility": "list"
+    }
+  ]
+}

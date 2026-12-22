@@ -12,6 +12,7 @@ pub mod claude_theme;
 mod clock;
 pub mod code_map;
 pub mod code_query;
+pub mod codex_catalog;
 pub mod comments;
 pub mod commits;
 pub mod costs;

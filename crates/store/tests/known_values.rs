@@ -4,7 +4,10 @@ mod common;
 
 use std::sync::Arc;
 
+use async_trait::async_trait;
+use nullradix_app::accounts::AccountRepository;
 use nullradix_app::boards::{BoardService, local_person};
+use nullradix_app::codex_catalog::CodexCatalog;
 use nullradix_app::comments::Author;
 use nullradix_app::known_values::{
     BoardValues, KeyValues, KnownValueRepository, KnownValueService, ProjectValues, Titled,
@@ -14,8 +17,12 @@ use nullradix_app::projects::ProjectService;
 use nullradix_app::questions::{NewQuestion, QuestionService};
 use nullradix_app::repositories::RunnerService;
 use nullradix_app::tickets::{NewTicket, TicketPatch, TicketService, WriteOptions};
+use nullradix_app::usage::{CodexAccounts, CodexCatalogRead, CodexLoginRead, CodexUsage};
 use nullradix_app::{AppError, ChangeSignal, SystemClock, UuidV7Generator};
-use nullradix_domain::{Actor, Board, Id, Project, allowed_models};
+use nullradix_domain::{
+    Account, AccountKind, AccountName, AccountSlug, Actor, Board, CodexModel, ConfigDir, Id,
+    Project, Timestamp, allowed_models,
+};
 use nullradix_store::Store;
 
 const PERSON: WriteOptions = WriteOptions {
@@ -394,7 +401,84 @@ async fn dispatcher_values_follow_the_stored_configuration_and_accounts() {
     }
     assert!(!values.label_keywords.contains(&String::from("model:fable")));
     assert_eq!(values.models, allowed_models(false));
+    assert_eq!(values.codex_models, Vec::new());
     assert!(!values.models.contains(&String::from("fable")));
     assert!(values.tools.contains(&String::from("Read")));
     assert!(values.tools.contains(&String::from("Bash(git diff:*)")));
+}
+
+/// The model list of every Codex home, the same for all.
+struct CodexLists(Vec<CodexModel>);
+
+#[async_trait]
+impl CodexAccounts for CodexLists {
+    async fn login(&self, _dir: Option<&ConfigDir>) -> CodexLoginRead {
+        CodexLoginRead::Missing
+    }
+
+    async fn limits(&self, _dir: Option<&ConfigDir>) -> Option<CodexUsage> {
+        None
+    }
+
+    async fn models(&self, _dir: Option<&ConfigDir>) -> Option<CodexCatalogRead> {
+        Some(CodexCatalogRead {
+            models: self.0.clone(),
+            fetched_at: None,
+        })
+    }
+
+    fn folder(&self, _dir: Option<&ConfigDir>) -> String {
+        String::new()
+    }
+
+    async fn ensure_rules(&self, _dir: Option<&ConfigDir>, _content: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn dispatcher_values_list_the_models_of_the_codex_accounts_after_the_claude_aliases() {
+    let fx = fixture().await;
+    let account = Account::new(
+        Id::from_uuid(uuid::Uuid::now_v7()),
+        AccountSlug::parse("gpt").unwrap(),
+        AccountName::parse("Gpt").unwrap(),
+        ConfigDir::from_stored(String::from("/accounts/gpt")),
+        9,
+        Timestamp::from_millis(0),
+    )
+    .of_kind(AccountKind::Codex);
+    AccountRepository::insert(fx.store.as_ref(), &account)
+        .await
+        .unwrap();
+    let model = CodexModel {
+        slug: String::from("gpt-6.2-sol"),
+        name: String::from("GPT-6.2-Sol"),
+        efforts: vec![String::from("low"), String::from("max")],
+        default_effort: Some(String::from("low")),
+        listed: true,
+    };
+    let catalog = CodexCatalog::new(
+        fx.store.clone(),
+        Arc::new(CodexLists(vec![model.clone()])),
+        Arc::new(SystemClock),
+    );
+    let values = KnownValueService::new(
+        fx.store.clone(),
+        fx.store.clone(),
+        fx.store.clone(),
+        fx.store.clone(),
+    )
+    .with_codex_catalog(Arc::new(catalog));
+    let dispatcher = values.dispatcher().await.unwrap();
+    assert_eq!(dispatcher.codex_models, vec![model]);
+    let at = |keyword: &str| {
+        dispatcher
+            .label_keywords
+            .iter()
+            .position(|word| word == keyword)
+    };
+    assert!(at("model:gpt-6.2-sol") > at("model:opus[1m]"));
+    assert!(at("model:gpt-6.2-sol") < at("effort:low"));
+    assert_eq!(dispatcher.models, allowed_models(false));
 }

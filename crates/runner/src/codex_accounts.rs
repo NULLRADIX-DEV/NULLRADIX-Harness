@@ -8,7 +8,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use nullradix_app::usage::{CodexAccounts, CodexLogin, CodexLoginRead, CodexUsage, UsageWindow};
+use nullradix_app::usage::{
+    CodexAccounts, CodexCatalogRead, CodexLogin, CodexLoginRead, CodexUsage, UsageWindow,
+};
 use nullradix_app::{Clock, SystemClock};
 use nullradix_domain::{ConfigDir, NetworkShares, Timestamp};
 use serde_json::Value;
@@ -346,6 +348,13 @@ impl CodexAccounts for LocalCodexAccounts {
             .await
             .ok()
             .flatten()
+    }
+
+    async fn models(&self, dir: Option<&ConfigDir>) -> Option<CodexCatalogRead> {
+        if self.refused(dir) {
+            return None;
+        }
+        crate::codex_models::read_models(self.home_of(dir)?).await
     }
 
     fn folder(&self, dir: Option<&ConfigDir>) -> String {
@@ -774,6 +783,20 @@ mod tests {
         assert_eq!(fs::read_dir(&rules).unwrap().count(), 1);
         assert!(reader.ensure_rules(None, "x").await.is_err());
         assert!(!temp.path().join(".codex").exists());
+    }
+
+    #[tokio::test]
+    async fn the_models_come_from_the_cache_file_in_the_folder_of_the_account() {
+        let temp = nullradix_testkit::tempdir();
+        let reader = accounts(temp.path());
+        let folder = temp.path().join("gpt");
+        fs::create_dir_all(&folder).unwrap();
+        let cache = r#"{"models": [{"slug": "gpt-x", "visibility": "list"}]}"#;
+        fs::write(folder.join("models_cache.json"), cache).unwrap();
+        let read = reader.models(Some(&dir(temp.path()))).await.unwrap();
+        assert_eq!(read.models[0].slug, "gpt-x");
+        // the own home of the person is never read
+        assert_eq!(reader.models(None).await, None);
     }
 
     #[test]

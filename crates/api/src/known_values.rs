@@ -3,7 +3,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use nullradix_app::boards::CreatedBranch;
 use nullradix_app::known_values::{BoardValues, KeyValues, ProjectValues, Titled};
-use nullradix_domain::{Id, PERMISSION_MODES};
+use nullradix_domain::{CodexModel, Id, PERMISSION_MODES};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -83,9 +83,32 @@ pub struct KnownValues {
     pub label_keywords: Vec<String>,
     /// Aliases the stored settings take, Fable only once it is allowed; full names work as well.
     pub models: Vec<String>,
+    /// The Codex model list of the Codex accounts; empty without one.
+    pub codex_models: Vec<CodexModelDto>,
     pub permission_modes: Vec<String>,
     /// Tool names for the allowed tools, such as `Read` or `Bash(git diff:*)`.
     pub tools: Vec<String>,
+}
+
+/// A model Codex offers, with the effort levels it takes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexModelDto {
+    pub slug: String,
+    pub name: String,
+    pub efforts: Vec<String>,
+    pub default_effort: Option<String>,
+}
+
+impl From<CodexModel> for CodexModelDto {
+    fn from(model: CodexModel) -> Self {
+        Self {
+            slug: model.slug,
+            name: model.name,
+            efforts: model.efforts,
+            default_effort: model.default_effort,
+        }
+    }
 }
 
 /// Ticket and question keys of every project, newest first, 1000 each at most.
@@ -311,6 +334,11 @@ pub(crate) async fn known_values(
         labels: state.known_values.ticket_labels().await?,
         label_keywords: dispatcher.label_keywords,
         models: dispatcher.models,
+        codex_models: dispatcher
+            .codex_models
+            .into_iter()
+            .map(CodexModelDto::from)
+            .collect(),
         permission_modes: owned(&PERMISSION_MODES),
         tools: dispatcher.tools,
     }))

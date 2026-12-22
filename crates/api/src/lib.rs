@@ -251,8 +251,8 @@ pub use interface_settings::{
     RailHoverDto,
 };
 pub use known_values::{
-    BoardKnownValues, BranchList, CreatedBranchDto, KnownKeys, KnownValues, NewBranch,
-    ProjectKnownValues, TitledKeyDto,
+    BoardKnownValues, BranchList, CodexModelDto, CreatedBranchDto, KnownKeys, KnownValues,
+    NewBranch, ProjectKnownValues, TitledKeyDto,
 };
 pub use limits::BACKUP_TIMEOUT;
 pub use limits::Limits;
@@ -1538,6 +1538,13 @@ pub(crate) mod tests {
             &self,
             _dir: Option<&nullradix_domain::ConfigDir>,
         ) -> Option<nullradix_app::usage::CodexUsage> {
+            None
+        }
+
+        async fn models(
+            &self,
+            _dir: Option<&nullradix_domain::ConfigDir>,
+        ) -> Option<nullradix_app::usage::CodexCatalogRead> {
             None
         }
 

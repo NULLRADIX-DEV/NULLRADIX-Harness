@@ -326,6 +326,7 @@ pub fn assemble(deps: DispatcherDeps) -> Dispatcher {
         config: deps.config.clone(),
         accounts: deps.accounts.clone(),
         picker: accounts.clone(),
+        codex: deps.dispatch.codex_accounts(),
         boards: deps.boards.clone(),
         projects: deps.projects,
         tickets: deps.tickets.clone(),

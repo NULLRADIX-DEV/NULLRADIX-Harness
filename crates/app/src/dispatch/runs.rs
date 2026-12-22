@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    AgentKind, CheckReport, DeniedTool, DispatchRun, DispatcherConfig, Id, LabelOverrides, Profile,
-    QuestionKey, Run, RunAgent, RunKind, RunProfile, RunTrigger, TicketKey, run_agent,
+    Account, AgentKind, CheckReport, CodexModel, DeniedTool, DispatchRun, DispatcherConfig, Id,
+    LabelOverrides, Profile, QuestionKey, Run, RunAgent, RunKind, RunProfile, RunTrigger,
+    TicketKey, run_agent,
 };
 use tokio::sync::Semaphore;
 use uuid::Uuid;
@@ -144,6 +145,8 @@ struct Call<'a> {
     subject: &'a str,
     run_id: &'a str,
     config_dir: Option<&'a str>,
+    /// The models of the Codex home of the run; empty for other agents.
+    codex_models: &'a [CodexModel],
     team: Option<TeamSeat<'a>>,
 }
 
@@ -154,6 +157,21 @@ pub struct McpServer {
     pub program: Option<String>,
     pub home: Option<String>,
     pub profile: Option<String>,
+}
+
+/// The models listed in the Codex home of a Codex run; none for any other run.
+pub(super) async fn codex_models(
+    codex: Option<&dyn CodexAccounts>,
+    agent: AgentKind,
+    account: Option<&Account>,
+) -> Vec<CodexModel> {
+    match (agent, codex) {
+        (AgentKind::Codex, Some(codex)) => codex
+            .models(account.and_then(Account::config_dir))
+            .await
+            .map_or_else(Vec::new, |read| read.models),
+        _ => Vec::new(),
+    }
 }
 
 impl std::fmt::Debug for DispatchRuns {
@@ -241,6 +259,11 @@ impl DispatchRuns {
     pub fn with_codex_accounts(mut self, codex: Arc<dyn CodexAccounts>) -> Self {
         self.codex = Some(codex);
         self
+    }
+
+    /// The port to the Codex homes, for the other runs that read them.
+    pub(super) fn codex_accounts(&self) -> Option<Arc<dyn CodexAccounts>> {
+        self.codex.clone()
     }
 
     /// Names the program Codex runs start the memory server with.
@@ -334,6 +357,8 @@ impl DispatchRuns {
             .as_ref()
             .and_then(|account| account.config_dir())
             .map(nullradix_domain::ConfigDir::as_str);
+        let codex_models =
+            codex_models(self.codex.as_deref(), profile.agent, account.as_ref()).await;
         let (invocation, stdin) = self.call(
             &request,
             &Call {
@@ -342,6 +367,7 @@ impl DispatchRuns {
                 subject: &subject,
                 run_id: &run_id,
                 config_dir,
+                codex_models: &codex_models,
                 team: seating.map(|seating| TeamSeat {
                     role: seating.member.role,
                     part: seating.part.as_deref(),
@@ -416,6 +442,7 @@ impl DispatchRuns {
             subject,
             run_id,
             config_dir,
+            codex_models,
             team,
         } = *call;
         let ticket_key = (!request.kind.is_about_question()).then_some(subject);
@@ -448,6 +475,7 @@ impl DispatchRuns {
                     run_id,
                     cwd: &request.cwd,
                     codex_home: config_dir,
+                    codex_models,
                     session_context: Some(&hint),
                     team,
                     prompt: &for_agent(request.prompt.clone(), profile.agent, request.kind),

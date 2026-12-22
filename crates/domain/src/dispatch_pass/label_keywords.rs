@@ -4,9 +4,13 @@ use super::account_choice::ACCOUNT_LABEL_PREFIX;
 use super::escalation::{AGENT_LABEL_PREFIX, EFFORT_LABEL, MODEL_LABEL};
 use super::profile_choice::PROFILE_LABEL_PREFIX;
 
-/// Labels the dispatcher reads under `config`, each once; refused models are left out.
+/// Labels the dispatcher reads, each once; Codex model slugs follow the Claude aliases.
 #[must_use]
-pub fn label_keywords(config: &DispatcherConfig, accounts: &[AccountSlug]) -> Vec<String> {
+pub fn label_keywords(
+    config: &DispatcherConfig,
+    accounts: &[AccountSlug],
+    codex_models: &[String],
+) -> Vec<String> {
     let plain = [
         config.opt_in_label.as_deref(),
         config.opt_out_label.as_deref(),
@@ -24,6 +28,7 @@ pub fn label_keywords(config: &DispatcherConfig, accounts: &[AccountSlug]) -> Ve
         .map(|agent| format!("{AGENT_LABEL_PREFIX}{agent}"));
     let models = allowed_models(config.allow_fable)
         .into_iter()
+        .chain(codex_models.iter().map(String::as_str))
         .map(|model| format!("{MODEL_LABEL}{model}"));
     let efforts = EFFORT_LEVELS
         .into_iter()
@@ -65,7 +70,7 @@ mod tests {
     #[test]
     fn keywords_name_the_switch_labels_profiles_models_efforts_and_accounts() {
         let config = DispatcherConfig::default();
-        let keywords = label_keywords(&config, &slugs(&["max", "work"]));
+        let keywords = label_keywords(&config, &slugs(&["max", "work"]), &[]);
         let switches = [
             config.opt_in_label.clone().unwrap(),
             config.opt_out_label.clone().unwrap(),
@@ -85,7 +90,7 @@ mod tests {
 
     #[test]
     fn the_agent_labels_are_listed_for_the_dropdown() {
-        let keywords = label_keywords(&DispatcherConfig::default(), &[]);
+        let keywords = label_keywords(&DispatcherConfig::default(), &[], &[]);
         let at = |keyword: &str| keywords.iter().position(|found| found == keyword);
         assert!(at("agent:claude").is_some());
         assert!(at("agent:codex").is_some());
@@ -96,7 +101,7 @@ mod tests {
     #[test]
     fn the_efforts_come_first_then_the_levels_and_none_is_a_problem() {
         let config = DispatcherConfig::default();
-        let keywords = label_keywords(&config, &[]);
+        let keywords = label_keywords(&config, &[], &[]);
         let efforts: Vec<&str> = keywords
             .iter()
             .filter_map(|keyword| keyword.strip_prefix(EFFORT_LABEL))
@@ -120,23 +125,38 @@ mod tests {
     #[test]
     fn fable_is_offered_only_once_it_is_allowed() {
         let mut config = DispatcherConfig::default();
-        let refused = label_keywords(&config, &[]);
+        let refused = label_keywords(&config, &[], &[]);
         assert!(
             !refused
                 .iter()
                 .any(|keyword| keyword.contains("fable") || keyword == "model:best")
         );
         config.allow_fable = true;
-        let allowed = label_keywords(&config, &[]);
+        let allowed = label_keywords(&config, &[], &[]);
         assert!(allowed.contains(&String::from("model:fable")));
         assert!(allowed.contains(&String::from("model:best")));
+    }
+
+    #[test]
+    fn codex_models_are_listed_after_the_claude_aliases_and_once() {
+        let config = DispatcherConfig::default();
+        let codex = [String::from("gpt-6.2-sol"), String::from("opus")];
+        let keywords = label_keywords(&config, &[], &codex);
+        let at = |keyword: &str| keywords.iter().position(|found| found == keyword);
+        assert!(at("model:gpt-6.2-sol") > at("model:opus[1m]"));
+        assert!(at("model:gpt-6.2-sol") < at("effort:low"));
+        assert_eq!(
+            keywords.iter().filter(|word| *word == "model:opus").count(),
+            1
+        );
+        assert!(!label_keywords(&config, &[], &[]).contains(&String::from("model:gpt-6.2-sol")));
     }
 
     #[test]
     fn a_label_set_twice_is_offered_once() {
         let mut config = DispatcherConfig::default();
         config.opt_out_label.clone_from(&config.opt_in_label);
-        let keywords = label_keywords(&config, &[]);
+        let keywords = label_keywords(&config, &[], &[]);
         let opt_in = config.opt_in_label.clone().unwrap();
         assert_eq!(
             keywords
@@ -150,9 +170,14 @@ mod tests {
     #[test]
     fn every_keyword_reads_back_as_what_it_names() {
         let config = DispatcherConfig::default();
-        for keyword in label_keywords(&config, &slugs(&["max"])) {
+        let codex = ["gpt-6.2-sol", "codex-mini", "o3"].map(String::from);
+        for keyword in label_keywords(&config, &slugs(&["max"]), &codex) {
             let labels = vec![keyword.clone()];
-            let read = label_overrides(&config, &labels, AgentKind::Claude);
+            let agent = match keyword.strip_prefix(MODEL_LABEL) {
+                Some(model) if codex.iter().any(|slug| slug == model) => AgentKind::Codex,
+                _ => AgentKind::Claude,
+            };
+            let read = label_overrides(&config, &labels, agent);
             let named = keyword
                 .strip_prefix(MODEL_LABEL)
                 .is_none_or(|model| read.model.as_deref() == Some(model))

@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use nullradix_domain::{AgentKind, DispatcherConfig, Id, Profile, Run, RunStatus, run_agent};
+use nullradix_domain::{
+    AgentKind, CodexModel, DispatcherConfig, Id, Profile, Run, RunStatus, run_agent,
+};
 use parking_lot::Mutex;
 use serde_json::Value;
 
@@ -13,12 +15,13 @@ use super::accounts::{AccountPick, AccountPicker, AccountRequest, PickMode};
 use super::codex_invocation::{self, CodexDraftInput};
 use super::codex_stream::CodexStream;
 use super::invocation::{self, DraftInvocationInput, Invocation, resolved_profile};
-use super::runs::profile_unknown;
+use super::runs::{codex_models, profile_unknown};
 use super::stream::{Joined, LineJoiner, Pipe};
 use crate::AppError;
 use crate::accounts::AccountService;
 use crate::dispatcher_config::DispatcherConfigService;
 use crate::runs::{OutputStream, RunService, RunSpec};
+use crate::usage::CodexAccounts;
 
 /// Output lines read per page.
 const PAGE_LINES: u32 = 1000;
@@ -31,6 +34,8 @@ pub struct AnswerParts {
     pub config: Arc<DispatcherConfigService>,
     pub accounts: Arc<AccountService>,
     pub picker: Arc<AccountPicker>,
+    /// Where the models of a Codex home are read.
+    pub codex: Option<Arc<dyn CodexAccounts>>,
     /// The plugin serving the memory tools, whose tools the run is denied.
     pub memory_plugin: String,
     /// The empty folder the runs work in.
@@ -231,7 +236,9 @@ impl AnswerRuns {
         let config_dir = account
             .config_dir()
             .map(nullradix_domain::ConfigDir::as_str);
-        let (invocation, stdin) = self.call(&config, profile, &run_id, config_dir, prompt);
+        let models = codex_models(self.parts.codex.as_deref(), profile.agent, Some(&account)).await;
+        let (invocation, stdin) =
+            self.call(&config, profile, &run_id, (config_dir, &models), prompt);
         let spec = RunSpec {
             program: invocation.program,
             args: invocation.args,
@@ -256,7 +263,7 @@ impl AnswerRuns {
         config: &DispatcherConfig,
         profile: &Profile,
         run_id: &str,
-        config_dir: Option<&str>,
+        (config_dir, models): (Option<&str>, &[CodexModel]),
         prompt: String,
     ) -> (Invocation, String) {
         match profile.agent {
@@ -278,6 +285,7 @@ impl AnswerRuns {
                     run_id,
                     cwd: &self.parts.folder,
                     codex_home: config_dir,
+                    codex_models: models,
                     prompt: &prompt,
                 });
                 (call.invocation, call.stdin)
