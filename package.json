@@ -38,12 +38,12 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@tauri-apps/cli": "2.13.0",
+    "@tauri-apps/cli": "2.13.1",
     "eslint": "10.17.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.15.0",
-    "lefthook": "2.3.2",
-    "prettier": "3.10.2",
-    "typescript-eslint": "8.75.0"
+    "lefthook": "2.3.3",
+    "prettier": "3.10.3",
+    "typescript-eslint": "8.76.0"
   }
 }
