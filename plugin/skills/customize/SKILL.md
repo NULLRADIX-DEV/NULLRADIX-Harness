@@ -7,7 +7,7 @@ description: Manage NULLRADIX customizations - copy a shipped skill or output st
 
 Customizations are skills and output styles (`<point>` is `skill` or `output-style`) that the user stored in the daemon. They start from the shipped text and replace it, or add a new name. `nullradix install` puts every active customization on top of the shipped plugin files and updates the Claude accounts. A change is live only after `nullradix install`.
 
-Under Codex: `nullradix install` does not update the Codex plugin yet, so say that the change is not live there. Output styles are not part of the Codex plugin.
+Under Codex: `nullradix install` (it needs the `claude` command) updates the staged plugin files but does not install them into Codex, so do not promise that the change is live there. Output styles are not part of the Codex plugin.
 
 ## Commands
 

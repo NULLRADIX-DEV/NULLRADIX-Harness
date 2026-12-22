@@ -1,7 +1,7 @@
 {
   "name": "nullradix",
   "version": "0.21.0",
-  "description": "Board, tickets, sessions and worktrees for parallel Claude Code sessions.",
+  "description": "Board, tickets, sessions and worktrees for parallel coding agent sessions.",
   "skills": "./skills/",
   "mcpServers": "./codex.mcp.json",
   "hooks": {},

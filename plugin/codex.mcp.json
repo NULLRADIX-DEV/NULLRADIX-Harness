@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "memory": {
+    "nullradix": {
       "command": "./bin/nullradix",
       "args": ["mcp"],
       "cwd": ".",
