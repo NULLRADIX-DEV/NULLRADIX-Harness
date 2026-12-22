@@ -330,6 +330,7 @@ export function NewTicketDialog({
               {...aria('labels')}
               value={draft.labels}
               options={labels.options}
+              groups={labels.groups}
               problem={labels.problem}
               separator=","
               placeholder="comma separated"

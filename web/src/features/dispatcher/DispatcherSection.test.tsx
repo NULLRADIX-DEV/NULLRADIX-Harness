@@ -1064,13 +1064,13 @@ describe('DispatcherSection agents', () => {
     await userEvent.keyboard('{Escape}');
 
     await choose(dialog.getByLabelText('Agent'), 'Codex');
-    // the Claude model and the level Codex lacks are dropped with the agent
+    // the Claude model is dropped with the agent, a level both know stays
     expect(combobox(screen.getByRole('dialog'), 'Model').value).toBe('');
     await userEvent.click(combobox(screen.getByRole('dialog'), 'Model'));
     expect(screen.queryByRole('option', { name: 'sonnet' })).not.toBeInTheDocument();
     await userEvent.click(dialog.getByLabelText('Effort'));
-    expect(await optionList()).toEqual(['Default', 'low', 'medium', 'high', 'xhigh']);
-    expect(dialog.getByLabelText('Effort')).toHaveTextContent('Default');
+    expect(await optionList()).toEqual(['Default', 'low', 'medium', 'high', 'xhigh', 'max']);
+    expect(dialog.getByLabelText('Effort')).toHaveTextContent('max');
   });
 
   it('sends the agent, the typed Codex model and the fallback', async () => {
@@ -1267,13 +1267,13 @@ describe('DispatcherSection agents', () => {
       const form = await open('claude');
       expect(textbox(form, 'Claude command')).toBeInTheDocument();
       expect(textbox(form, 'Codex command')).toHaveValue('codex');
-      expect(textbox(form, 'Codex model')).toHaveValue('default');
+      expect(combobox(form, 'Codex model')).toHaveValue('default');
       expect(textbox(form, 'Codex extra arguments (one per line)')).toHaveValue('');
 
       await userEvent.clear(textbox(form, 'Codex command'));
       await userEvent.type(textbox(form, 'Codex command'), '/opt/codex');
-      await userEvent.clear(textbox(form, 'Codex model'));
-      await userEvent.type(textbox(form, 'Codex model'), 'gpt-5.5');
+      await userEvent.clear(combobox(form, 'Codex model'));
+      await userEvent.type(combobox(form, 'Codex model'), 'gpt-5.5');
       await userEvent.type(
         textbox(form, 'Codex extra arguments (one per line)'),
         '--search{Enter}-c x=1{Enter}',
@@ -1294,13 +1294,6 @@ describe('DispatcherSection agents', () => {
         expect(textbox(form, 'Codex command')).toHaveValue('/opt/codex');
       });
       expect(textbox(form, 'Codex extra arguments (one per line)')).toHaveValue('--search\n-c x=1');
-    });
-
-    it('offers no max effort for Codex', async () => {
-      dispatcherServer();
-      const form = await open('claude');
-      await userEvent.click(within(form).getByLabelText('Codex effort'));
-      expect(await optionList()).toEqual(['Default', 'low', 'medium', 'high', 'xhigh']);
     });
 
     it('asks for the confirmation of the command like the Claude command', async () => {
@@ -1365,5 +1358,201 @@ describe('DispatcherSection agents', () => {
     expect(second.getByText('fallback: small')).toBeInTheDocument();
     // the cells of the table keep their order and text
     expect(cells(form, 'profile 2')[0]).toBe('medium');
+  });
+});
+
+describe('the Codex models in the dispatcher settings', () => {
+  const ACCOUNTS = [account('default', 'Default'), account('gpt', 'GPT', true, 'codex')];
+  const MODELS = [
+    {
+      slug: 'gpt-6.2-sol',
+      name: 'GPT-6.2 Sol',
+      efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+      defaultEffort: 'medium',
+    },
+    { slug: 'gpt-6.1', name: 'GPT-6.1', efforts: ['low', 'high'], defaultEffort: null },
+  ];
+  const OFFERED = ['default', 'gpt-6.2-sol GPT-6.2 Sol', 'gpt-6.1 GPT-6.1'];
+  const ALL = ['Default', 'low', 'medium', 'high', 'xhigh', 'max'];
+  const UNLISTED = 'Not in the list of Codex models.';
+
+  // profile 2 runs Codex, the other two stay with Claude
+  function codexServer(
+    change: (config: DispatcherConfig) => void = () => undefined,
+    models = MODELS,
+  ) {
+    const config = defaultConfig();
+    const medium = config.profiles[1];
+    if (!medium) throw new Error('the fixture has profiles');
+    medium.agent = 'codex';
+    medium.model = null;
+    medium.effort = null;
+    change(config);
+    const server = dispatcherServer(configView(config), { accounts: ACCOUNTS });
+    for (const [route, handler] of Object.entries(knownValueRoutes()))
+      server.api.set(route, handler);
+    server.api.set('GET /api/v1/known-values', () =>
+      json(200, { ...EVERYWHERE, codexModels: models }),
+    );
+    return server;
+  }
+
+  async function profile(number: number) {
+    const form = await open('profiles');
+    await within(form).findByRole('listitem', { name: 'profile 1' });
+    await userEvent.click(
+      within(form).getByRole('button', { name: `Edit profile ${String(number)}` }),
+    );
+    const element = screen.getByRole('dialog');
+    return { form, element, dialog: within(element) };
+  }
+
+  async function efforts(select: HTMLElement): Promise<string[]> {
+    await userEvent.click(select);
+    // the lists of the other fields are hidden, so these are the options of the select
+    const options = await screen.findAllByRole('option');
+    const names = options.map((option) => option.textContent);
+    await userEvent.keyboard('{Escape}');
+    return names;
+  }
+
+  // waits until the list of the field shows what the daemon knows
+  async function loaded(field: HTMLElement, option = /gpt-6\.1/) {
+    await userEvent.click(field);
+    await screen.findByRole('option', { name: option });
+    await userEvent.tab();
+  }
+
+  async function retype(field: HTMLElement, text: string) {
+    await userEvent.clear(field);
+    await userEvent.type(field, text);
+    await userEvent.tab();
+  }
+
+  it('offers the catalog for a Codex profile and the aliases for a Claude one', async () => {
+    codexServer();
+    const codex = await profile(2);
+    expect(await offered(codex.element, 'Model')).toEqual(OFFERED);
+    await userEvent.tab();
+    await userEvent.click(codex.dialog.getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(within(codex.form).getByRole('button', { name: 'Edit profile 1' }));
+    expect(await offered(screen.getByRole('dialog'), 'Model')).toEqual(EVERYWHERE.models);
+  });
+
+  it('offers the efforts the chosen model lists and never ultra', async () => {
+    codexServer();
+    const { element, dialog } = await profile(2);
+    const model = combobox(element, 'Model');
+    const effort = dialog.getByLabelText('Effort');
+    await loaded(model);
+
+    await retype(model, 'gpt-6.1');
+    expect(await efforts(effort)).toEqual(['Default', 'low', 'high']);
+    await retype(model, 'gpt-6.2-sol');
+    expect(await efforts(effort)).toEqual(ALL);
+    await retype(model, 'default');
+    expect(await efforts(effort)).toEqual(ALL);
+    await retype(model, 'gpt-9');
+    expect(await efforts(effort)).toEqual(ALL);
+  });
+
+  it('keeps a chosen effort the new model lacks and says so', async () => {
+    const server = codexServer();
+    const { form, element, dialog } = await profile(2);
+    const effort = dialog.getByLabelText('Effort');
+    await loaded(combobox(element, 'Model'));
+    await choose(effort, 'max');
+
+    await retype(combobox(element, 'Model'), 'gpt-6.1');
+    expect(effort).toHaveTextContent('max (not supported by the model)');
+    expect(await efforts(effort)).toEqual([
+      'Default',
+      'low',
+      'high',
+      'max (not supported by the model)',
+    ]);
+    await userEvent.click(dialog.getByRole('button', { name: 'Apply' }));
+    await save(form);
+    await waitFor(() => {
+      expect(server.saves).toHaveLength(1);
+    });
+    expect(server.saves[0]?.config.profiles[1]).toMatchObject({ model: 'gpt-6.1', effort: 'max' });
+  });
+
+  it('marks a typed model that is not in the list', async () => {
+    codexServer();
+    const { element, dialog } = await profile(2);
+    const model = combobox(element, 'Model');
+
+    await retype(model, 'gpt-9');
+    expect(await dialog.findByText(UNLISTED)).toBeInTheDocument();
+    expect(model).toHaveAccessibleDescription(UNLISTED);
+    // the start of a listed name is no listed name
+    await retype(model, 'gpt-6');
+    expect(dialog.getByText(UNLISTED)).toBeInTheDocument();
+    for (const listed of ['gpt-6.1', 'default']) {
+      await retype(model, listed);
+      expect(dialog.queryByText(UNLISTED)).not.toBeInTheDocument();
+    }
+  });
+
+  it('marks nothing and offers nothing without a list', async () => {
+    codexServer(undefined, []);
+    const claude = await profile(1);
+    await loaded(combobox(claude.element, 'Model'), /sonnet/);
+    await userEvent.click(claude.dialog.getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(within(claude.form).getByRole('button', { name: 'Edit profile 2' }));
+    const element = screen.getByRole('dialog');
+    const dialog = within(element);
+    const model = combobox(element, 'Model');
+
+    await userEvent.type(model, 'gpt-9');
+    expect(model).toHaveValue('gpt-9');
+    expect(dialog.queryByRole('option')).not.toBeInTheDocument();
+    expect(dialog.queryByText(UNLISTED)).not.toBeInTheDocument();
+    expect(await efforts(dialog.getByLabelText('Effort'))).toEqual(ALL);
+  });
+
+  it('follows the model of the Codex settings for a profile without its own', async () => {
+    codexServer((config) => {
+      config.codex = { ...config.codex, model: 'gpt-6.1', command: 'codex', extraArgs: [] };
+    });
+    const { element, dialog } = await profile(2);
+    await loaded(combobox(element, 'Model'));
+    expect(await efforts(dialog.getByLabelText('Effort'))).toEqual(['Default', 'low', 'high']);
+  });
+
+  it('offers the catalog and its efforts in the Codex settings', async () => {
+    codexServer();
+    const form = await open('claude');
+    const model = combobox(form, 'Codex model');
+    const effort = within(form).getByLabelText('Codex effort');
+    expect(await offered(form, 'Codex model')).toEqual(OFFERED);
+
+    await retype(model, 'gpt-6.1');
+    expect(await efforts(effort)).toEqual(['Default', 'low', 'high']);
+    expect(within(form).queryByText(UNLISTED, { exact: false })).not.toBeInTheDocument();
+    await retype(model, 'gpt-9');
+    expect(await efforts(effort)).toEqual(ALL);
+    expect(model).toHaveAccessibleDescription(new RegExp(UNLISTED));
+  });
+
+  it('offers the catalog and its efforts to a Codex estimator and keeps max', async () => {
+    codexServer((config) => {
+      const estimator = config.estimator;
+      if (!estimator) throw new Error('the fixture has an estimator');
+      config.estimator = { ...estimator, model: null, effort: 'max' };
+    });
+    const form = await open('research');
+    const effort = within(form).getByLabelText('Estimator effort');
+
+    await choose(within(form).getByLabelText('Estimator agent'), 'Codex');
+    expect(effort).toHaveTextContent('max');
+    expect(await offered(form, 'Estimator model')).toEqual(OFFERED);
+    await retype(combobox(form, 'Estimator model'), 'gpt-6.1');
+    expect(effort).toHaveTextContent('max (not supported by the model)');
+    await retype(combobox(form, 'Estimator model'), 'gpt-9');
+    expect(effort).toHaveTextContent(/^max$/);
+    expect(combobox(form, 'Estimator model')).toHaveAccessibleDescription(UNLISTED);
   });
 });

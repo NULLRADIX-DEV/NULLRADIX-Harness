@@ -184,6 +184,7 @@ export function TemplateDialog({
               {...aria('labels', labelsProblem)}
               value={draft.labels}
               options={labels.options}
+              groups={labels.groups}
               problem={labels.problem}
               separator=","
               placeholder="comma separated"

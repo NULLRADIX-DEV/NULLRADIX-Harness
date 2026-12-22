@@ -456,19 +456,30 @@ describe('project checks', () => {
 });
 
 describe('the agent of a profile', () => {
-  it('gives Codex every level but max', () => {
-    expect(effortLevels('claude')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
-    expect(effortLevels('codex')).toEqual(['low', 'medium', 'high', 'xhigh']);
+  it('gives a Codex model the levels it lists and every other model all of them', () => {
+    const all = ['low', 'medium', 'high', 'xhigh', 'max'];
+    const catalog = [{ slug: 'gpt-a', name: 'A', efforts: ['ultra', 'high', 'low'] }];
+    expect(effortLevels('codex', 'gpt-a', catalog)).toEqual(['low', 'high']);
+    expect(effortLevels('codex', ' gpt-a ', catalog)).toEqual(['low', 'high']);
+    for (const model of ['default', '', 'gpt-b']) {
+      expect(effortLevels('codex', model, catalog)).toEqual(all);
+    }
+    // a Claude name is never looked up in the Codex list
+    expect(effortLevels('claude', 'gpt-a', catalog)).toEqual(all);
   });
 
-  it('drops the model, a level and the accounts the new agent cannot use', () => {
+  it('drops the model and the accounts the new agent cannot use and keeps a known level', () => {
     const kinds = new Map([
       ['max', 'claude'],
       ['gpt', 'codex'],
     ]);
     const fields = { model: 'opus', effort: 'max', accounts: ['max', 'gpt', 'gone'] };
-    expect(withAgent(fields, 'codex', kinds)).toEqual({ model: '', effort: '', accounts: ['gpt'] });
-    expect(withAgent({ ...fields, effort: 'high' }, 'codex', kinds).effort).toBe('high');
+    expect(withAgent(fields, 'codex', kinds)).toEqual({
+      model: '',
+      effort: 'max',
+      accounts: ['gpt'],
+    });
+    expect(withAgent({ ...fields, effort: 'ultra' }, 'codex', kinds).effort).toBe('');
     expect(withAgent(fields, 'claude', kinds)).toEqual({
       model: '',
       effort: 'max',

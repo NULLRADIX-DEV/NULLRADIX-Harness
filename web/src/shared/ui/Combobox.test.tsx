@@ -360,3 +360,46 @@ describe('suggest', () => {
     expect(suggest(['ui'], 'x, ui, y', ',')).toEqual({ matches: [], fresh: ['x', 'y'] });
   });
 });
+
+describe('Combobox groups', () => {
+  const GROUPS = [
+    { label: 'Claude', options: ['model:opus'] },
+    { label: 'Codex', options: ['model:gpt'] },
+  ];
+
+  function Grouped() {
+    const [value, setValue] = useState('');
+    return (
+      <Combobox
+        aria-label="Labels"
+        value={value}
+        onChange={setValue}
+        // a board label of Codex comes before the keywords
+        options={['model:gpt', 'api', 'model:opus', 'web']}
+        groups={GROUPS}
+      />
+    );
+  }
+
+  it('lists each group together and moves through them as shown', async () => {
+    render(<Grouped />);
+    await userEvent.click(field());
+    expect(shown()).toEqual(['model:opus', 'model:gpt', 'api', 'web']);
+    const codex = screen.getByRole('group', { name: 'Codex' });
+    expect(within(codex).getByRole('option')).toHaveTextContent('model:gpt');
+
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
+    const active = screen.getByRole('option', { selected: true });
+    expect(active).toHaveTextContent('model:gpt');
+    expect(field()).toHaveAttribute('aria-activedescendant', active.id);
+    await userEvent.keyboard('{Enter}');
+    expect(field()).toHaveValue('model:gpt');
+  });
+
+  it('has no heading for a group without a match', async () => {
+    render(<Grouped />);
+    await userEvent.type(field(), 'opus');
+    expect(screen.getByRole('group', { name: 'Claude' })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Codex' })).not.toBeInTheDocument();
+  });
+});

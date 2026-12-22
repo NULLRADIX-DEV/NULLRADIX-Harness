@@ -26,7 +26,7 @@ export function LabelsField({
   const labelId = useId();
   const errorId = useId();
   const [text, setText] = useState('');
-  const { options, problem: unknown } = useTicketLabelChoices(board.projectId, board.id);
+  const { options, groups, problem: unknown } = useTicketLabelChoices(board.projectId, board.id);
   const open = options?.filter((option) => !labels.some((label) => sameLabel(label, option)));
   // a failed list cannot tell what is new
   const knowing = options !== undefined && unknown === undefined;
@@ -77,6 +77,7 @@ export function LabelsField({
         aria-describedby={problem === undefined ? undefined : errorId}
         value={text}
         options={open}
+        groups={groups}
         problem={unknown}
         maxLength={LABEL_MAX}
         placeholder="Add a label, then press Enter"

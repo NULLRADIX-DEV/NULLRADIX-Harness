@@ -8,11 +8,13 @@ import {
 import { api, type components } from '../../shared/api/client';
 import { unwrap } from '../../shared/api/errors';
 import type { ChangeRegistry } from '../../shared/live/registry';
+import type { OptionGroup } from '../../shared/ui/Combobox';
 import { boardsQuery } from '../boards/queries';
 
 export type BoardKnownValues = components['schemas']['BoardKnownValues'];
 export type ProjectKnownValues = components['schemas']['ProjectKnownValues'];
 export type KnownValues = components['schemas']['KnownValues'];
+export type CodexModel = components['schemas']['CodexModelDto'];
 export type TitledKey = components['schemas']['TitledKeyDto'];
 export type CreatedBranch = components['schemas']['CreatedBranchDto'];
 
@@ -112,8 +114,10 @@ export interface Choices {
   // None while a list is still loading; a failed list adds nothing.
   options: string[] | undefined;
   problem: string | undefined;
-  // Titles of ticket and question keys.
+  // Titles of ticket and question keys, names of Codex models.
   hints?: ReadonlyMap<string, string>;
+  // Options listed together under a heading.
+  groups?: readonly OptionGroup[];
 }
 
 interface Source<T> {
@@ -145,6 +149,19 @@ function picked<T, K extends keyof T>(source: Source<T>, list: K): Source<T[K]> 
   return { isError: source.isError, data: source.data?.[list] };
 }
 
+// The `model:` labels of each agent; a name both know is Claude's.
+function modelGroups(values: KnownValues | undefined): OptionGroup[] {
+  const label = (model: string) => `model:${model}`;
+  const claude = (values?.models ?? []).map(label);
+  const codex = (values?.codexModels ?? [])
+    .map((model) => label(model.slug))
+    .filter((option) => !claude.includes(option));
+  return [
+    { label: 'Claude', options: claude },
+    { label: 'Codex', options: codex },
+  ];
+}
+
 type BoardList = 'labels' | 'assignees' | 'specs' | 'noteLabels';
 
 // One list of what the board holds.
@@ -164,7 +181,10 @@ export function useBranchChoices(projectId: string, boardId: string): Choices {
 export function useTicketLabelChoices(projectId: string, boardId: string): Choices {
   const board = useQuery(boardKnownValuesQuery(projectId, boardId));
   const everywhere = useQuery(knownValuesQuery());
-  return choices(picked(board, 'labels'), picked(everywhere, 'labelKeywords'));
+  return {
+    ...choices(picked(board, 'labels'), picked(everywhere, 'labelKeywords')),
+    groups: modelGroups(everywhere.data),
+  };
 }
 
 // Labels in use on the boards of a project, then the labels the dispatcher reads.
@@ -184,7 +204,11 @@ export function useProjectLabelChoices(projectId: string): Choices {
     ...known.map((board) => picked(board, 'labels')),
     picked(everywhere, 'labelKeywords'),
   );
-  return { ...all, options: all.options && [...new Set(all.options)] };
+  return {
+    ...all,
+    options: all.options && [...new Set(all.options)],
+    groups: modelGroups(everywhere.data),
+  };
 }
 
 export function useQuestionTagChoices(projectId: string): Choices {
@@ -220,8 +244,29 @@ export function useKnownChoices(list: KnownList): Choices {
   return choices(picked(everywhere, list));
 }
 
-// The daemon lists only the Claude aliases; Codex model names are typed.
+const NO_MODELS: readonly CodexModel[] = [];
+
+// The Codex models of every account; none while loading or without a model list.
+export function useCodexModels(): readonly CodexModel[] {
+  const everywhere = useQuery(knownValuesQuery());
+  return everywhere.data?.codexModels ?? NO_MODELS;
+}
+
 export function useModelChoices(agent: 'claude' | 'codex'): Choices {
-  const claude = useKnownChoices('models');
-  return agent === 'codex' ? { options: [], problem: undefined } : claude;
+  const everywhere = useQuery(knownValuesQuery());
+  if (agent === 'claude') return choices(picked(everywhere, 'models'));
+  const models = everywhere.data?.codexModels;
+  const listed = choices({
+    isError: everywhere.isError,
+    data: models?.map((model) => model.slug),
+  });
+  // without a list there is nothing to pick from, not even `default`
+  if (!models?.length) return listed;
+  return {
+    ...listed,
+    options: [...new Set(['default', ...models.map((model) => model.slug)])],
+    hints: new Map(
+      models.filter((model) => model.name !== model.slug).map((model) => [model.slug, model.name]),
+    ),
+  };
 }

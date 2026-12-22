@@ -14,7 +14,7 @@ import {
 import { FakeEventSource } from '../../test/eventSource';
 import { choose } from '../../test/select';
 import { json, problem } from '../../test/fakeApi';
-import { knownValueRoutes, optionNames } from '../../test/knownValues';
+import { EVERYWHERE, knownValueRoutes, optionNames } from '../../test/knownValues';
 import { KNOWN_VALUES_PROBLEM } from '../knownValues/queries';
 import { renderApp } from '../../test/renderApp';
 import type { HistoryLine, Step, Ticket } from '../tickets/queries';
@@ -385,6 +385,29 @@ describe('TicketPanel', () => {
       labels: ['web', 'model:opus'],
       version: 1,
     });
+  });
+
+  it('lists the model labels under their agent', async () => {
+    const { api } = server();
+    for (const [route, handler] of Object.entries(knownValueRoutes())) api.set(route, handler);
+    api.set('GET /api/v1/known-values', () =>
+      json(200, {
+        ...EVERYWHERE,
+        labelKeywords: ['auto', 'model:opus', 'model:gpt-6.2-sol', 'effort:high'],
+        codexModels: [{ slug: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', efforts: [] }],
+      }),
+    );
+    renderApp('/board');
+    const panel = await openTicket();
+    const labels = panel.getByRole('combobox', { name: 'Labels' });
+    await userEvent.type(labels, ', ');
+    const list = await panel.findByRole('listbox', { name: 'Labels' });
+    const group = (name: string) => optionNames(within(list).getByRole('group', { name }));
+
+    await waitFor(() => {
+      expect(group('Claude')).toEqual(['model:opus']);
+    });
+    expect(group('Codex')).toEqual(['model:gpt-6.2-sol']);
   });
 
   it('offers the assignees, and the target branches in use with those of the repository', async () => {

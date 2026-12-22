@@ -1,12 +1,46 @@
+import type { CodexModel } from '../knownValues/queries';
 import type { DispatcherConfig, ProfileDto, RuleDto } from './queries';
 
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
 export type Agent = NonNullable<ProfileDto['agent']>;
 
-// Codex has no max level; the daemon would run it as xhigh.
-export function effortLevels(agent: Agent): readonly string[] {
-  return agent === 'codex' ? EFFORT_LEVELS.filter((level) => level !== 'max') : EFFORT_LEVELS;
+// A Codex model has the levels it lists; `default` and a model outside the list have them all.
+export function effortLevels(
+  agent: Agent,
+  model: string,
+  catalog: readonly CodexModel[],
+): readonly string[] {
+  const listed =
+    agent === 'codex' ? catalog.find((entry) => entry.slug === model.trim()) : undefined;
+  if (listed === undefined) return EFFORT_LEVELS;
+  return EFFORT_LEVELS.filter((level) => listed.efforts.includes(level));
+}
+
+// The levels to pick from; a stored level the model lacks stays visible until changed.
+export function effortOptions(
+  agent: Agent,
+  model: string,
+  catalog: readonly CodexModel[],
+  current: string,
+): { value: string; label: string }[] {
+  const levels = effortLevels(agent, model, catalog);
+  const options = levels.map((level) => ({ value: level, label: level }));
+  if (current === '' || levels.includes(current)) return options;
+  return [...options, { value: current, label: `${current} (not supported by the model)` }];
+}
+
+export const UNLISTED_MODEL = 'Not in the list of Codex models.';
+
+// A typed Codex model no list knows; without a list nothing can tell.
+export function unlistedModel(
+  agent: Agent,
+  model: string,
+  catalog: readonly CodexModel[],
+): boolean {
+  const slug = model.trim();
+  if (agent !== 'codex' || slug === '' || slug === 'default' || catalog.length === 0) return false;
+  return !catalog.some((entry) => entry.slug === slug);
 }
 
 // What a profile keeps of its model, effort and accounts when its agent changes.
@@ -18,7 +52,7 @@ export function withAgent(
   return {
     // the model names of one agent mean nothing to the other
     model: '',
-    effort: effortLevels(agent).includes(fields.effort) ? fields.effort : '',
+    effort: EFFORT_LEVELS.some((level) => level === fields.effort) ? fields.effort : '',
     accounts: onlyOf(fields.accounts, agent, kinds),
   };
 }
