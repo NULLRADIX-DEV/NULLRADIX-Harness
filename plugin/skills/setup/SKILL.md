@@ -7,7 +7,7 @@ description: Install the NULLRADIX plugin into the Claude folders, set up the cu
 
 Run the steps yourself; ask only where stated.
 
-Under Codex: `nullradix install` does not install the plugin into Codex yet (`codex plugin list` shows what Codex has). Do steps 1 and 2 only if the person also uses Claude Code; `nullradix install` stops without the `claude` command. In step 3 only bind the board (`nullradix board list`, `nullradix board repo <board> <path>`); run `nullradix init` only if Claude Code is used in this project too. If the daemon is not running, start it with `nullradix serve` in another terminal.
+Under Codex: `nullradix install` does not install the plugin into Codex yet (`codex plugin list` shows what Codex has). Do steps 1 and 2 only if the person also uses Claude Code; `nullradix install` stops without the `claude` command. In step 3 run `nullradix init` only if Claude Code is used in this project too. Otherwise `nullradix board list` shows the repository of each board; if none has this one, ask which board belongs here and bind it with `nullradix board repo <board> <path>`. If the daemon is not running, start it with `nullradix serve` in another terminal.
 
 1. Install: `nullradix install` (idempotent; `--dry-run` shows what it would do). It installs the plugin into the Claude folder of every account. If it reports the daemon is not running, start it with `nullradix serve` in another terminal and run it again.
 2. Check: `nullradix --help`. Tell the user in one sentence that new Claude sessions pick the plugin up.
