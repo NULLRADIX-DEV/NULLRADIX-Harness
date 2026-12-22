@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "nullradix": {
+      "command": "./bin/nullradix",
+      "args": ["mcp"],
+      "cwd": ".",
+      "env_vars": ["NULLRADIX_RUN", "NULLRADIX_SESSION"]
+    }
+  }
+}

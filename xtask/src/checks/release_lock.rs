@@ -15,6 +15,7 @@ const VERSION_FILES: &[(&str, &str, &str)] = &[
     ("apps/desktop/Cargo.toml", "toml", "$.package.version"),
     ("apps/desktop/tauri.conf.json", "json", "$.version"),
     ("plugin/.claude-plugin/plugin.json", "json", "$.version"),
+    ("plugin/.codex-plugin/plugin.json", "json", "$.version"),
 ];
 
 /// Names of lockfile packages from this repository, those with no registry source.

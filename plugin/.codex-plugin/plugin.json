@@ -1,0 +1,15 @@
+{
+  "name": "nullradix",
+  "version": "0.21.0",
+  "description": "Board, tickets, sessions and worktrees for parallel coding agent sessions.",
+  "skills": "./skills/",
+  "mcpServers": "./codex.mcp.json",
+  "hooks": {},
+  "interface": {
+    "displayName": "NULLRADIX",
+    "shortDescription": "Board, tickets, sessions and worktrees",
+    "developerName": "NULLRADIX-Dev",
+    "category": "Developer Tools",
+    "websiteURL": "https://github.com/NULLRADIX-DEV/NULLRADIX-Harness#readme"
+  }
+}

@@ -25,6 +25,16 @@ const SKILLS: [&str; 8] = [
     "wayfinder",
 ];
 const SKILL_LIMIT_BYTES: usize = 10_000;
+/// Names only Claude Code has; "claude" also covers its commands, folders and agent name.
+const CLAUDE_ONLY: [&str; 6] = [
+    "claude",
+    "todowrite",
+    "askuserquestion",
+    "`task`",
+    "task tool",
+    "mcp__plugin_",
+];
+const CODEX_NOTE: &str = "under codex";
 const GERMAN_WORDS: [&str; 8] = [
     "und", "nicht", "wird", "oder", "ist", "eine", "einen", "dass",
 ];
@@ -136,6 +146,111 @@ fn the_manifest_names_only_existing_files() {
             assert!(plugin_dir().join(relative).exists(), "{key}: {path}");
         }
     }
+}
+
+#[test]
+fn the_codex_manifest_matches_the_claude_one() {
+    let claude = json(".claude-plugin/plugin.json");
+    let codex = json(".codex-plugin/plugin.json");
+    for key in ["name", "version"] {
+        assert_eq!(codex[key], claude[key], "{key}");
+    }
+    let description = codex["description"].as_str().unwrap();
+    assert!(!description.is_empty() && !description.contains("Claude"));
+}
+
+fn manifest_paths(value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::String(text) if text.starts_with("./") => found.push(text.clone()),
+        Value::Array(items) => items.iter().for_each(|item| manifest_paths(item, found)),
+        Value::Object(fields) => fields.values().for_each(|item| manifest_paths(item, found)),
+        _ => {}
+    }
+}
+
+#[test]
+fn the_codex_manifest_names_only_existing_files() {
+    let manifest = json(".codex-plugin/plugin.json");
+    assert_eq!(manifest["skills"], "./skills/");
+    assert_eq!(manifest["mcpServers"], "./codex.mcp.json");
+    let mut paths = Vec::new();
+    manifest_paths(&manifest, &mut paths);
+    for path in paths {
+        assert!(plugin_dir().join(&path).exists(), "{path}");
+    }
+}
+
+/// Without the key Codex would load the Claude hooks from `hooks/hooks.json`.
+#[test]
+fn the_codex_manifest_keeps_the_claude_hooks_out() {
+    let manifest = json(".codex-plugin/plugin.json");
+    assert_eq!(manifest["hooks"], serde_json::json!({}));
+}
+
+#[test]
+fn the_codex_mcp_server_starts_in_the_plugin_folder() {
+    let claude = json(".mcp.json");
+    let codex = json("codex.mcp.json");
+    let server = &codex["mcpServers"]["nullradix"];
+    assert_eq!(server["command"], format!("./{INSTALLED_BINARY}"));
+    assert_eq!(server["args"], claude["mcpServers"]["memory"]["args"]);
+    assert_eq!(server["cwd"], ".");
+    let passed: BTreeSet<&str> = server["env_vars"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let set: BTreeSet<&str> = claude["mcpServers"]["memory"]["env"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(passed, set);
+}
+
+/// The Claude-only names a skill uses that no line of a Codex note names.
+fn unexplained(skill: &str) -> Vec<&'static str> {
+    let lower = skill.to_lowercase();
+    CLAUDE_ONLY
+        .into_iter()
+        .filter(|name| lower.contains(name))
+        .filter(|name| {
+            !lower
+                .lines()
+                .any(|line| line.contains(CODEX_NOTE) && line.contains(name))
+        })
+        .collect()
+}
+
+#[test]
+fn a_skill_naming_a_claude_only_tool_has_a_codex_note() {
+    for name in SKILLS {
+        let text = fs::read_to_string(plugin_dir().join("skills").join(name).join("SKILL.md"));
+        assert_eq!(unexplained(&text.unwrap()), Vec::<&str>::new(), "{name}");
+    }
+}
+
+#[test]
+fn every_claude_only_name_is_noticed() {
+    for (text, name) in [
+        ("Run `claude plugin list`.", "claude"),
+        ("Look in ~/.claude.", "claude"),
+        ("Track it with TodoWrite.", "todowrite"),
+        ("Ask with AskUserQuestion.", "askuserquestion"),
+        ("Start a `Task` for it.", "`task`"),
+        ("Use the Task tool.", "task tool"),
+        ("Call mcp__plugin_x__search.", "mcp__plugin_"),
+    ] {
+        assert_eq!(unexplained(text), [name], "{text}");
+        let noted = format!("{text}\nUnder Codex: there is no {name}.");
+        assert_eq!(unexplained(&noted), Vec::<&str>::new(), "{text}");
+    }
+    let other = "Under Codex write `codex` for `claude`.\nTrack it with TodoWrite.";
+    assert_eq!(unexplained(other), ["todowrite"]);
+    let plain = unexplained("Each task ends with a check.");
+    assert_eq!(plain, Vec::<&str>::new());
 }
 
 #[test]
