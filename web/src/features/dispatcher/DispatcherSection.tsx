@@ -524,14 +524,17 @@ function AutoRuns({ form, errors, edit }: FormProps) {
             { value: 'codex', label: 'Codex' },
           ]}
           onChange={(value) => {
-            set('estimatorAgent', value === 'codex' ? 'codex' : 'claude');
+            const agent = value === 'codex' ? 'codex' : 'claude';
+            if (agent === form.estimatorAgent) return;
+            // the model names of one agent mean nothing to the other, as in the profile dialog
+            edit((current) => ({ ...current, estimatorAgent: agent, estimatorModel: '' }));
           }}
         />
         <TextSetting
           label={LABEL.estimator.estimatorModel}
           choices={models}
           marksNew={false}
-          placeholder="CLI default"
+          placeholder={form.estimatorAgent === 'codex' ? 'Codex setting' : 'CLI default'}
           hint={
             unlistedModel(form.estimatorAgent, form.estimatorModel, catalog)
               ? UNLISTED_MODEL
@@ -547,10 +550,13 @@ function AutoRuns({ form, errors, edit }: FormProps) {
           label={LABEL.estimator.estimatorEffort}
           value={form.estimatorEffort}
           error={errors['estimator.effort']}
-          options={[
-            { value: '', label: 'Default' },
-            ...effortOptions(form.estimatorAgent, runsOn, catalog, form.estimatorEffort),
-          ]}
+          options={effortOptions(
+            form.estimatorAgent,
+            runsOn,
+            catalog,
+            form.estimatorEffort,
+            form.codexEffort,
+          )}
           onChange={(value) => {
             set('estimatorEffort', value);
           }}
@@ -694,10 +700,7 @@ function CodexSettings({ form, errors, edit }: FormProps) {
         label={LABEL.codex.codexEffort}
         value={form.codexEffort}
         error={errors['codex.effort']}
-        options={[
-          { value: '', label: 'Default' },
-          ...effortOptions('codex', form.codexModel, catalog, form.codexEffort),
-        ]}
+        options={effortOptions('codex', form.codexModel, catalog, form.codexEffort)}
         onChange={(value) => {
           set('codexEffort', value);
         }}

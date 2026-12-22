@@ -181,14 +181,16 @@ function ProfileDialog({
   accounts,
   others,
   codexModel,
+  codexEffort,
   onApply,
   onClose,
 }: {
   title: string;
   initial: ProfileFields;
   accounts: readonly AccountChoice[];
-  // the model of the Codex settings, which a Codex profile without its own runs on
+  // the model and effort of the Codex settings, for a Codex profile without its own
   codexModel: string;
+  codexEffort: string;
   // the other profiles, which a fallback can point to
   others: readonly { name: string; fallback: string }[];
   onApply: (fields: ProfileFields) => void;
@@ -293,10 +295,7 @@ function ProfileDialog({
           <span>{PROFILE_FIELD.effort}</span>
           <Select
             value={draft.effort}
-            options={[
-              { value: '', label: 'Default' },
-              ...effortOptions(draft.agent, runsOn, catalog, draft.effort),
-            ]}
+            options={effortOptions(draft.agent, runsOn, catalog, draft.effort, codexEffort)}
             onChange={(effort) => {
               set({ effort });
             }}
@@ -471,6 +470,7 @@ export function ProfilesEditor({
           initial={profileFields(shown)}
           accounts={accounts}
           codexModel={form.codexModel}
+          codexEffort={form.codexEffort}
           others={form.profiles
             .filter((profile) => profile.key !== open.key && profile.name.trim() !== '')
             .map((profile) => ({ name: profile.name.trim(), fallback: profile.fallback }))}

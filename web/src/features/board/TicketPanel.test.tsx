@@ -14,7 +14,7 @@ import {
 import { FakeEventSource } from '../../test/eventSource';
 import { choose } from '../../test/select';
 import { json, problem } from '../../test/fakeApi';
-import { EVERYWHERE, knownValueRoutes, optionNames } from '../../test/knownValues';
+import { BOARD_VALUES, EVERYWHERE, knownValueRoutes, optionNames } from '../../test/knownValues';
 import { KNOWN_VALUES_PROBLEM } from '../knownValues/queries';
 import { renderApp } from '../../test/renderApp';
 import type { HistoryLine, Step, Ticket } from '../tickets/queries';
@@ -408,6 +408,32 @@ describe('TicketPanel', () => {
       expect(group('Claude')).toEqual(['model:opus']);
     });
     expect(group('Codex')).toEqual(['model:gpt-6.2-sol']);
+  });
+
+  it('puts a model label no list holds under the agent its name tells', async () => {
+    const { api } = server();
+    for (const [route, handler] of Object.entries(knownValueRoutes())) api.set(route, handler);
+    const claude = ['model:claude-opus-4-1', 'model:fable', 'model:sonnet[1m]'];
+    const codex = ['model:gpt-5', 'model:codex-mini', 'model:o3'];
+    const neither = ['model:mystery', 'model:opusx', 'model:o-x', 'gpt-5'];
+    api.set(`GET /api/v1/projects/${PROJECT_ID}/boards/${BOARD_ID}/known-values`, () =>
+      json(200, { ...BOARD_VALUES, labels: [...neither, ...codex, ...claude] }),
+    );
+    renderApp('/board');
+    const panel = await openTicket();
+    await userEvent.type(panel.getByRole('combobox', { name: 'Labels' }), ', ');
+    const list = await panel.findByRole('listbox', { name: 'Labels' });
+    const group = (name: string) => optionNames(within(list).getByRole('group', { name }));
+
+    await waitFor(() => {
+      expect(group('Claude')).toEqual([...claude, 'model:opus']);
+    });
+    expect(group('Codex')).toEqual(codex);
+    for (const label of neither) {
+      expect(
+        within(list).getByRole('option', { name: label }).closest('[role="group"]'),
+      ).toBeNull();
+    }
   });
 
   it('offers the assignees, and the target branches in use with those of the repository', async () => {

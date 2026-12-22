@@ -149,16 +149,29 @@ function picked<T, K extends keyof T>(source: Source<T>, list: K): Source<T[K]> 
   return { isError: source.isError, data: source.data?.[list] };
 }
 
-// The `model:` labels of each agent; a name both know is Claude's.
-function modelGroups(values: KnownValues | undefined): OptionGroup[] {
-  const label = (model: string) => `model:${model}`;
-  const claude = (values?.models ?? []).map(label);
+// Names that tell their agent, for `model:` labels no list holds.
+const CLAUDE_NAMES = /^(claude-|(default|sonnet|opus|haiku|fable|best|opusplan)(\[1m\])?$)/;
+const CODEX_NAMES = /^(gpt-|codex-|o\d)/;
+
+// The `model:` labels of each agent; a name both lists know is Claude's.
+function modelGroups(
+  values: KnownValues | undefined,
+  options: readonly string[] | undefined,
+): OptionGroup[] {
+  const prefix = 'model:';
+  const claude = (values?.models ?? []).map((model) => `${prefix}${model}`);
   const codex = (values?.codexModels ?? [])
-    .map((model) => label(model.slug))
+    .map((model) => `${prefix}${model.slug}`)
     .filter((option) => !claude.includes(option));
+  const listed = new Set([...claude, ...codex]);
+  const others = (options ?? []).filter(
+    (option) => option.startsWith(prefix) && !listed.has(option),
+  );
+  const named = (family: RegExp) =>
+    others.filter((option) => family.test(option.slice(prefix.length)));
   return [
-    { label: 'Claude', options: claude },
-    { label: 'Codex', options: codex },
+    { label: 'Claude', options: [...claude, ...named(CLAUDE_NAMES)] },
+    { label: 'Codex', options: [...codex, ...named(CODEX_NAMES)] },
   ];
 }
 
@@ -181,10 +194,8 @@ export function useBranchChoices(projectId: string, boardId: string): Choices {
 export function useTicketLabelChoices(projectId: string, boardId: string): Choices {
   const board = useQuery(boardKnownValuesQuery(projectId, boardId));
   const everywhere = useQuery(knownValuesQuery());
-  return {
-    ...choices(picked(board, 'labels'), picked(everywhere, 'labelKeywords')),
-    groups: modelGroups(everywhere.data),
-  };
+  const all = choices(picked(board, 'labels'), picked(everywhere, 'labelKeywords'));
+  return { ...all, groups: modelGroups(everywhere.data, all.options) };
 }
 
 // Labels in use on the boards of a project, then the labels the dispatcher reads.
@@ -204,11 +215,8 @@ export function useProjectLabelChoices(projectId: string): Choices {
     ...known.map((board) => picked(board, 'labels')),
     picked(everywhere, 'labelKeywords'),
   );
-  return {
-    ...all,
-    options: all.options && [...new Set(all.options)],
-    groups: modelGroups(everywhere.data),
-  };
+  const options = all.options && [...new Set(all.options)];
+  return { ...all, options, groups: modelGroups(everywhere.data, options) };
 }
 
 export function useQuestionTagChoices(projectId: string): Choices {
@@ -244,12 +252,10 @@ export function useKnownChoices(list: KnownList): Choices {
   return choices(picked(everywhere, list));
 }
 
-const NO_MODELS: readonly CodexModel[] = [];
-
-// The Codex models of every account; none while loading or without a model list.
-export function useCodexModels(): readonly CodexModel[] {
+// The Codex models of every account; unknown while loading and after a failed load.
+export function useCodexModels(): readonly CodexModel[] | undefined {
   const everywhere = useQuery(knownValuesQuery());
-  return everywhere.data?.codexModels ?? NO_MODELS;
+  return everywhere.data?.codexModels;
 }
 
 export function useModelChoices(agent: 'claude' | 'codex'): Choices {

@@ -5,29 +5,63 @@ export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
 export type Agent = NonNullable<ProfileDto['agent']>;
 
-// A Codex model has the levels it lists; `default` and a model outside the list have them all.
+// A Codex model has the levels it lists; one that lists none, or no listed one, has them all.
 export function effortLevels(
   agent: Agent,
   model: string,
-  catalog: readonly CodexModel[],
+  catalog: readonly CodexModel[] | undefined,
 ): readonly string[] {
   const listed =
-    agent === 'codex' ? catalog.find((entry) => entry.slug === model.trim()) : undefined;
-  if (listed === undefined) return EFFORT_LEVELS;
+    agent === 'codex' ? catalog?.find((entry) => entry.slug === model.trim()) : undefined;
+  if (listed === undefined || listed.efforts.length === 0) return EFFORT_LEVELS;
   return EFFORT_LEVELS.filter((level) => listed.efforts.includes(level));
 }
 
-// The levels to pick from; a stored level the model lacks stays visible until changed.
+// What to say about a level; nothing while the list of Codex models is unknown.
+function effortNotes(
+  agent: Agent,
+  model: string,
+  catalog: readonly CodexModel[] | undefined,
+  level: string,
+): string[] {
+  if (catalog === undefined) return [];
+  const notes: string[] = [];
+  if (!effortLevels(agent, model, catalog).includes(level)) {
+    notes.push('not supported by the model');
+  }
+  // Codex keeps `max` only for a model that lists it
+  const kept = catalog.some(
+    (entry) => entry.slug === model.trim() && entry.efforts.includes('max'),
+  );
+  if (agent === 'codex' && level === 'max' && !kept) notes.push('runs as xhigh');
+  return notes;
+}
+
+function noted(text: string, notes: readonly string[]): string {
+  return notes.length === 0 ? text : `${text} (${notes.join(', ')})`;
+}
+
+// Default first, with the level a Codex run inherits; a stored level the model lacks stays listed.
 export function effortOptions(
   agent: Agent,
   model: string,
-  catalog: readonly CodexModel[],
+  catalog: readonly CodexModel[] | undefined,
   current: string,
+  inherited = '',
 ): { value: string; label: string }[] {
   const levels = effortLevels(agent, model, catalog);
-  const options = levels.map((level) => ({ value: level, label: level }));
-  if (current === '' || levels.includes(current)) return options;
-  return [...options, { value: current, label: `${current} (not supported by the model)` }];
+  const listed = current === '' || levels.includes(current) ? levels : [...levels, current];
+  const fallback =
+    agent === 'codex' && inherited !== ''
+      ? noted('Default', [inherited, ...effortNotes(agent, model, catalog, inherited)])
+      : 'Default';
+  return [
+    { value: '', label: fallback },
+    ...listed.map((level) => ({
+      value: level,
+      label: noted(level, effortNotes(agent, model, catalog, level)),
+    })),
+  ];
 }
 
 export const UNLISTED_MODEL = 'Not in the list of Codex models.';
@@ -36,10 +70,11 @@ export const UNLISTED_MODEL = 'Not in the list of Codex models.';
 export function unlistedModel(
   agent: Agent,
   model: string,
-  catalog: readonly CodexModel[],
+  catalog: readonly CodexModel[] | undefined,
 ): boolean {
   const slug = model.trim();
-  if (agent !== 'codex' || slug === '' || slug === 'default' || catalog.length === 0) return false;
+  if (agent !== 'codex' || slug === '' || slug === 'default') return false;
+  if (catalog === undefined || catalog.length === 0) return false;
   return !catalog.some((entry) => entry.slug === slug);
 }
 

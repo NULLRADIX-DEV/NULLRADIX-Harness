@@ -164,8 +164,13 @@ export function Combobox({
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(-1);
   const [caret, setCaret] = useState<number | null>(null);
-  const { matches, fresh } = suggest(options ?? [], value, separator, hints);
-  const shown = sections(matches.slice(0, MAX_SHOWN), groups ?? []);
+  const [edited, setEdited] = useState(false);
+  // a single value picked before would filter the list down to itself, so all of it is listed
+  const whole = !edited && separator === undefined && (options?.includes(value) ?? false);
+  const { matches, fresh } = suggest(options ?? [], whole ? '' : value, separator, hints);
+  const capped = matches.slice(0, MAX_SHOWN);
+  if (whole && !capped.includes(value)) capped.splice(-1, 1, value);
+  const shown = sections(capped, groups ?? []);
   const items = shown.flatMap((section) => section.items);
   const inLast = separator === undefined || caret === null || caret > value.lastIndexOf(separator);
   const marked =
@@ -174,14 +179,18 @@ export function Combobox({
   const showing = open && !readOnly && inLast;
   const expanded = showing && items.length > 0;
   const noticed = showing && problem !== undefined;
-  const current = expanded && active >= 0 && active < items.length ? active : -1;
+  const picked = active >= 0 && active < items.length ? active : whole ? items.indexOf(value) : -1;
+  const current = expanded ? picked : -1;
   const optionId = (at: number) => `${listId}-${String(at)}`;
 
   useLayoutEffect(() => {
     const list = listRef.current;
     const option = current >= 0 ? document.getElementById(`${listId}-${String(current)}`) : null;
     if (!list || !option) return;
-    if (option.offsetTop < list.scrollTop) list.scrollTop = option.offsetTop;
+    // the first of a group brings its heading along
+    const group = option.closest<HTMLElement>('li[role="group"]');
+    const lead = group?.querySelector('[role="option"]') === option ? group : option;
+    if (lead.offsetTop < list.scrollTop) list.scrollTop = lead.offsetTop;
     const bottom = option.offsetTop + option.offsetHeight;
     if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
   }, [current, place, listId]);
@@ -221,6 +230,7 @@ export function Combobox({
   function close() {
     setOpen(false);
     setActive(-1);
+    setEdited(false);
   }
 
   function choose(option: string) {
@@ -236,7 +246,8 @@ export function Combobox({
   function step(key: string, altKey: boolean) {
     if (!expanded) {
       setOpen(true);
-      setActive(altKey ? -1 : key === 'ArrowDown' ? 0 : items.length - 1);
+      // the value of a whole list is the active one without a step
+      setActive(altKey || whole ? -1 : key === 'ArrowDown' ? 0 : items.length - 1);
       return;
     }
     if (altKey) {
@@ -323,6 +334,7 @@ export function Combobox({
             track(event);
             setOpen(true);
             setActive(-1);
+            setEdited(true);
           }}
           onSelect={track}
           onClick={() => {

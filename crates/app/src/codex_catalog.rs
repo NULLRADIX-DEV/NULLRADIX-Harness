@@ -105,9 +105,9 @@ impl CodexCatalog {
             .collect();
         let mut homes: Vec<String> = accounts.iter().map(|(home, _)| home.clone()).collect();
         homes.sort_unstable();
-        let now = self.clock.now();
+        // the time after the lock, or the list of a parallel read looks like a clock set back
         if let Some(cached) = &self.state.lock().cached
-            && cached.current(&homes, now)
+            && cached.current(&homes, self.clock.now())
         {
             return Ok(cached.models.clone());
         }
@@ -453,6 +453,40 @@ mod tests {
         *rig.homes.takes.lock() = 20_000;
         rig.catalog.models().await.unwrap();
         rig.catalog.models().await.unwrap();
+        assert_eq!(*rig.homes.reads.lock(), 1);
+    }
+
+    /// A clock that, asked while the cache is free, lets a parallel read store its list just after.
+    #[derive(Default)]
+    struct Racing(std::sync::OnceLock<std::sync::Weak<CodexCatalog>>);
+
+    impl Clock for Racing {
+        fn now(&self) -> Timestamp {
+            if let Some(catalog) = self.0.get().and_then(std::sync::Weak::upgrade)
+                && let Some(mut state) = catalog.state.try_lock()
+                && let Some(cached) = &mut state.cached
+            {
+                cached.at = at(1_000_001);
+            }
+            at(1_000_000)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_list_a_parallel_read_just_stored_counts_as_current() {
+        let rig = rig(
+            vec![account(1, AccountKind::Codex)],
+            &[("/homes/1", read(100, &[("gpt-a", "a")]))],
+        );
+        let clock = Arc::new(Racing::default());
+        let catalog = Arc::new(CodexCatalog::new(
+            rig.accounts.clone(),
+            rig.homes.clone(),
+            clock.clone(),
+        ));
+        clock.0.set(Arc::downgrade(&catalog)).unwrap();
+        catalog.models().await.unwrap();
+        catalog.models().await.unwrap();
         assert_eq!(*rig.homes.reads.lock(), 1);
     }
 
