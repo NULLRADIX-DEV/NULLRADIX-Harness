@@ -5,7 +5,7 @@ description: Implement a board ticket test-first (by key, or the next planned on
 
 # Implement a ticket
 
-Change status, steps and comments only through `nullradix`. NULLRADIX creates worktrees, not you.
+Change status, steps and comments only through `nullradix`. NULLRADIX creates worktrees, not you. Under Codex write `codex` wherever the commands here say `claude`.
 
 ## 1. Pick and understand
 
@@ -24,7 +24,7 @@ Change status, steps and comments only through `nullradix`. NULLRADIX creates wo
 
 1. Split the work into small steps. Implement each part with a subagent with fresh context (`superpowers:subagent-driven-development` when installed); do not implement in the main run. Subagents never change the ticket.
 2. Write a failing test and see it fail, implement, refactor (`superpowers:test-driven-development` when installed). Check off each step right after it is done: `nullradix step check ARC-42 1`.
-3. Follow the project rules in `CLAUDE.md`: small functions, brief comments.
+3. Follow the project rules (`CLAUDE.md`, `AGENTS.md`): small functions, brief comments.
 4. Run type check and affected tests regularly and the full suite once at the end. Never claim "done" without a command result.
 5. Have a subagent review the diff before the ticket goes to done.
 6. Commit in the worktree with meaningful messages.

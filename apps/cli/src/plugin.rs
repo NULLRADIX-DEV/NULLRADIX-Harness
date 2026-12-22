@@ -21,6 +21,14 @@ const FILES: &[(&str, &str)] = &[
     ),
     (".mcp.json", include_str!("../../../plugin/.mcp.json")),
     (
+        ".codex-plugin/plugin.json",
+        include_str!("../../../plugin/.codex-plugin/plugin.json"),
+    ),
+    (
+        "codex.mcp.json",
+        include_str!("../../../plugin/codex.mcp.json"),
+    ),
+    (
         "hooks/hooks.json",
         include_str!("../../../plugin/hooks/hooks.json"),
     ),
@@ -73,6 +81,8 @@ const FILES: &[(&str, &str)] = &[
 const MANIFEST: &str = ".claude-plugin/plugin.json";
 const HOOKS: &str = "hooks/hooks.json";
 const MCP: &str = ".mcp.json";
+const CODEX_MANIFEST: &str = ".codex-plugin/plugin.json";
+const CODEX_MCP: &str = "codex.mcp.json";
 const STATE_FILE: &str = ".nullradix-stage.json";
 /// Suffix of a program renamed away while it ran.
 const ASIDE: &str = ".old";
@@ -180,7 +190,8 @@ pub(crate) fn render(
         let content = match *path {
             MANIFEST => text(&manifest(profile, version, shipped)?)?,
             HOOKS => text(&hooks(profile, home, shipped)?)?,
-            MCP => text(&mcp_servers(profile, home, shipped)?)?,
+            CODEX_MANIFEST => text(&codex_manifest(profile, version, shipped)?)?,
+            MCP | CODEX_MCP => text(&mcp_servers(profile, home, shipped)?)?,
             _ => (*shipped).to_owned(),
         };
         files.push(((*path).to_owned(), content));
@@ -199,6 +210,14 @@ fn manifest(profile: Profile, version: &str, shipped: &str) -> anyhow::Result<Va
     manifest["name"] = json!(profile.plugin_name());
     manifest["displayName"] = json!(profile.display_name());
     manifest["version"] = json!(version);
+    Ok(manifest)
+}
+
+fn codex_manifest(profile: Profile, version: &str, shipped: &str) -> anyhow::Result<Value> {
+    let mut manifest: Value = serde_json::from_str(shipped)?;
+    manifest["name"] = json!(profile.plugin_name());
+    manifest["version"] = json!(version);
+    manifest["interface"]["displayName"] = json!(profile.display_name());
     Ok(manifest)
 }
 
@@ -832,6 +851,25 @@ mod tests {
                 .unwrap()
                 .contains("nullradix-dev-local")
         );
+    }
+
+    #[test]
+    fn the_staged_codex_files_name_the_profile_and_the_version() {
+        for profile in [Profile::Dev, Profile::Release] {
+            let files = render(profile, "0.1.5", None, &[]).unwrap();
+            let get = |path: &str| -> Value {
+                let file = files.iter().find(|(name, _)| name == path).unwrap();
+                serde_json::from_str(&file.1).unwrap()
+            };
+            let manifest = get(CODEX_MANIFEST);
+            assert_eq!(manifest["name"], profile.plugin_name());
+            assert_eq!(manifest["version"], "0.1.5");
+            assert_eq!(manifest["interface"]["displayName"], profile.display_name());
+            assert_eq!(
+                get(CODEX_MCP)["mcpServers"]["memory"]["args"],
+                json!(["--profile", profile.flag(), "mcp"])
+            );
+        }
     }
 
     #[test]

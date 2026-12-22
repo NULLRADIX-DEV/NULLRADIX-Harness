@@ -10,6 +10,7 @@
       {
         "files": [
           "plugin/.claude-plugin/plugin.json",
+          "plugin/.codex-plugin/plugin.json",
           "apps/desktop/tauri.conf.json"
         ],
         "options": {

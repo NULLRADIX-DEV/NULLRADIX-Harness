@@ -16,7 +16,7 @@ The board is the task tracker. Change tickets only through `nullradix`, never by
 5. A missing decision from the user is a question (`nullradix question add ... --ticket KEY`), not a blocked reason.
 6. Order belongs in dependencies (`--depends-on`), not in the description.
 7. A finding about something else is a note, not a comment and not a ticket on suspicion.
-8. Pass `--author claude` (`--agent claude` for claim) on every write, steps and create included, so the history shows who acted.
+8. Pass `--author claude` (`--agent claude` for claim) on every write, steps and create included, so the history shows who acted. Under Codex write `codex` wherever the commands here say `claude`.
 9. Never use `--force`, delete, switch or create boards or projects without being told to.
 
 ## Columns
