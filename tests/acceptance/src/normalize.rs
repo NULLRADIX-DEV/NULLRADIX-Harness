@@ -13,7 +13,7 @@ static UUID: LazyLock<Option<Regex>> = LazyLock::new(|| {
     .ok()
 });
 static SECRET: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\b[0-9a-f]{64}\b").ok());
-/// A full git object name, as `git -c core.abbrev=40` prints commits.
+/// A full git object name, as `git worktree list --porcelain` prints commits.
 static COMMIT: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\b[0-9a-f]{40}\b").ok());
 /// The short commit a merge note names, such as `merged into main (7b8d004)`.
 static MERGED: LazyLock<Option<Regex>> =

@@ -574,10 +574,9 @@
     "request": {
       "body": {
         "args": [
-          "-c",
-          "core.abbrev=40",
           "worktree",
-          "list"
+          "list",
+          "--porcelain"
         ],
         "cwd": "<WORK>/arches",
         "label": "git worktree list",
@@ -620,7 +619,7 @@
     "exitCode": 0,
     "name": "the worktrees",
     "stderr": "",
-    "stdout": "<WORK>/arches                    <COMMIT> [main]\n<WORK>/arches-worktrees/ARC-0001 <COMMIT> [ticket/ARC-0001-fix-the-loewen-login]\n<WORK>/arches-worktrees/ARC-0004 <COMMIT> [ticket/ARC-0004-release-notes]\n"
+    "stdout": "worktree <WORK>/arches\nHEAD <COMMIT>\nbranch refs/heads/main\n\nworktree <WORK>/arches-worktrees/ARC-0001\nHEAD <COMMIT>\nbranch refs/heads/ticket/ARC-0001-fix-the-loewen-login\n\nworktree <WORK>/arches-worktrees/ARC-0004\nHEAD <COMMIT>\nbranch refs/heads/ticket/ARC-0004-release-notes\n\n"
   },
   {
     "name": "a started ticket stays in its repository when fetched",

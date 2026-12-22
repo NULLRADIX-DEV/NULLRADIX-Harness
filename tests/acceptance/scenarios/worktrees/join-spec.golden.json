@@ -364,10 +364,9 @@
     "request": {
       "body": {
         "args": [
-          "-c",
-          "core.abbrev=40",
           "worktree",
-          "list"
+          "list",
+          "--porcelain"
         ],
         "cwd": "<WORK>/arches",
         "label": "git worktree list",
@@ -410,6 +409,6 @@
     "exitCode": 0,
     "name": "the worktrees",
     "stderr": "",
-    "stdout": "<WORK>/arches                    <COMMIT> [main]\n<WORK>/arches-worktrees/ARC-0001 <COMMIT> [ticket/ARC-0001-login-form]\n<WORK>/arches-worktrees/ARC-0002 <COMMIT> [ticket/ARC-0002-board-page]\n<WORK>/arches-worktrees/ARC-0003 <COMMIT> [ticket/ARC-0003-login-test]\n<WORK>/arches-worktrees/ARC-0005 <COMMIT> [ticket/ARC-0005-loose-end]\n<WORK>/arches-worktrees/ARC-0006 <COMMIT> [ticket/ARC-0006-login-tidy]\n"
+    "stdout": "worktree <WORK>/arches\nHEAD <COMMIT>\nbranch refs/heads/main\n\nworktree <WORK>/arches-worktrees/ARC-0001\nHEAD <COMMIT>\nbranch refs/heads/ticket/ARC-0001-login-form\n\nworktree <WORK>/arches-worktrees/ARC-0002\nHEAD <COMMIT>\nbranch refs/heads/ticket/ARC-0002-board-page\n\nworktree <WORK>/arches-worktrees/ARC-0003\nHEAD <COMMIT>\nbranch refs/heads/ticket/ARC-0003-login-test\n\nworktree <WORK>/arches-worktrees/ARC-0005\nHEAD <COMMIT>\nbranch refs/heads/ticket/ARC-0005-loose-end\n\nworktree <WORK>/arches-worktrees/ARC-0006\nHEAD <COMMIT>\nbranch refs/heads/ticket/ARC-0006-login-tidy\n\n"
   }
 ]
