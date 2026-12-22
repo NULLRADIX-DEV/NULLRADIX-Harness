@@ -455,10 +455,9 @@
     "request": {
       "body": {
         "args": [
-          "-c",
-          "core.abbrev=40",
           "worktree",
-          "list"
+          "list",
+          "--porcelain"
         ],
         "cwd": "<WORK>/arches",
         "label": "git worktree list",
@@ -501,7 +500,7 @@
     "exitCode": 0,
     "name": "only the main checkout and the new worktree",
     "stderr": "",
-    "stdout": "<WORK>/arches                    <COMMIT> [main]\n<WORK>/arches-worktrees/ARC-0004 <COMMIT> [ticket/ARC-0004-last-thing]\n"
+    "stdout": "worktree <WORK>/arches\nHEAD <COMMIT>\nbranch refs/heads/main\n\nworktree <WORK>/arches-worktrees/ARC-0004\nHEAD <COMMIT>\nbranch refs/heads/ticket/ARC-0004-last-thing\n\n"
   },
   {
     "name": "list the branches",

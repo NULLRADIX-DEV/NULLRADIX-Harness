@@ -226,7 +226,7 @@
         "body": {
           "label": "git worktree list",
           "program": "git",
-          "args": ["-c", "core.abbrev=40", "worktree", "list"],
+          "args": ["worktree", "list", "--porcelain"],
           "cwd": "{{WORK}}/arches",
           "timeoutSeconds": 30
         }
