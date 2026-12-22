@@ -44,7 +44,10 @@ use nullradix_app::tickets::{
     CardSnapshot, NewTicket, TicketFilter, TicketRead, TicketRepository, TicketScope,
     TicketService, TicketSnapshot, TicketView, TicketWrite, WriteOptions,
 };
-use nullradix_app::usage::{AccountStatus, AccountUsage, UsageWindow};
+use nullradix_app::usage::{
+    AccountStatus, AccountUsage, CodexAccounts, CodexCatalogRead, CodexLoginRead, CodexUsage,
+    UsageWindow,
+};
 use nullradix_app::worktrees::{
     CreatedWorktree, EnsureWorktree, EnsuredWorktree, NewWorktree, RemoveWorktree, WorktreeRemoval,
 };
@@ -55,9 +58,9 @@ use nullradix_domain::doc::{DocSource, parse_source};
 use nullradix_domain::doc_draft::DraftSource;
 use nullradix_domain::ticket_draft::TicketDraft;
 use nullradix_domain::{
-    Account, AccountSlug, Actor, Board, ConfigDir, DispatchRun, DocPath, Id, Priority, Project,
-    Run, RunEnd, RunKind, RunLabel, RunOutcome, RunProfile, RunStatus, RunTrigger, TicketKey,
-    TicketStatus, Version,
+    Account, AccountKind, AccountSlug, Actor, AgentKind, Board, CodexModel, ConfigDir, DispatchRun,
+    DocPath, Id, Priority, Project, Run, RunEnd, RunKind, RunLabel, RunOutcome, RunProfile,
+    RunStatus, RunTrigger, TicketKey, TicketStatus, Version,
 };
 use nullradix_store::Store;
 use serde_json::json;
@@ -394,6 +397,44 @@ fn ticket_service(
     ))
 }
 
+/// Only the home of the account `Codex` has a model, which lists `max`.
+struct MaxModels;
+
+#[async_trait]
+impl CodexAccounts for MaxModels {
+    async fn login(&self, _dir: Option<&ConfigDir>) -> CodexLoginRead {
+        CodexLoginRead::Missing
+    }
+
+    async fn limits(&self, _dir: Option<&ConfigDir>) -> Option<CodexUsage> {
+        None
+    }
+
+    fn folder(&self, _dir: Option<&ConfigDir>) -> String {
+        String::new()
+    }
+
+    async fn ensure_rules(&self, _dir: Option<&ConfigDir>, _content: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn models(&self, dir: Option<&ConfigDir>) -> Option<CodexCatalogRead> {
+        if dir.map(ConfigDir::as_str) != Some("/accounts/codex") {
+            return None;
+        }
+        Some(CodexCatalogRead {
+            models: vec![CodexModel {
+                slug: String::from("gpt-deep"),
+                name: String::from("Deep"),
+                efforts: vec![String::from("max")],
+                default_effort: None,
+                listed: true,
+            }],
+            fetched_at: None,
+        })
+    }
+}
+
 fn drafts_over(
     store: &Arc<Store>,
     config: &Arc<DispatcherConfigService>,
@@ -593,7 +634,7 @@ async fn a_start_writes_a_plain_run_with_the_draft_call() {
         format!("ticket-draft {}", fx.board.id())
     );
     let spec = fx.last_spec();
-    assert_eq!(spec.agent, Some(nullradix_domain::AgentKind::Claude));
+    assert_eq!(spec.agent, Some(AgentKind::Claude));
     assert_eq!(spec.cwd, fx.folder);
     assert_eq!(spec.timeout, Some(Duration::from_mins(5)));
     assert_eq!(spec.args[0], "-p");
@@ -1038,7 +1079,7 @@ async fn runs_that_are_no_drafts_are_not_found() {
         profile: RunProfile {
             id: None,
             name: String::from("medium"),
-            agent: nullradix_domain::AgentKind::Claude,
+            agent: AgentKind::Claude,
             fallback_from: None,
             model: None,
             effort: None,
@@ -1088,6 +1129,49 @@ async fn runs_that_are_no_drafts_are_not_found() {
         );
     }
     assert!(fx.runner.cancels.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_codex_draft_keeps_max_for_a_model_that_lists_it() {
+    let fx = fixture().await;
+    let drafts = TicketDrafts::new(DraftParts {
+        runs: fx.runs.clone(),
+        config: fx.config.clone(),
+        accounts: fx.accounts.clone(),
+        picker: picker(&fx.store, &fx.accounts, &fx.runs, &fx.signal),
+        codex: Some(Arc::new(MaxModels)),
+        boards: fx.store.clone(),
+        projects: fx.store.clone(),
+        tickets: fx.tickets.clone(),
+        signal: fx.signal.clone(),
+        memory_plugin: String::from("nullradix"),
+        folder: fx.folder.clone(),
+    });
+    let view = fx.config.get().await.unwrap();
+    let mut config = view.config;
+    let name = config.default_profile.clone();
+    for profile in &mut config.profiles {
+        if profile.name == name {
+            profile.agent = AgentKind::Codex;
+            profile.model = Some(String::from("gpt-deep"));
+            profile.effort = Some(String::from("max"));
+        }
+    }
+    fx.config.update(config, view.version, None).await.unwrap();
+    fx.accounts
+        .create_of_kind("Codex", None, AccountKind::Codex, None)
+        .await
+        .unwrap();
+
+    drafts
+        .start(fx.project, fx.board.id(), "Build a login.")
+        .await
+        .unwrap();
+
+    let spec = fx.last_spec();
+    assert_eq!(spec.agent, Some(AgentKind::Codex));
+    let effort = String::from("model_reasoning_effort='max'");
+    assert!(spec.args.contains(&effort), "{:?}", spec.args);
 }
 
 #[tokio::test]

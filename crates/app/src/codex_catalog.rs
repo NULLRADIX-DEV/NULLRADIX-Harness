@@ -53,13 +53,15 @@ impl std::fmt::Debug for CodexCatalog {
     }
 }
 
-/// The lists newest first, a model once; the first list to name a slug wins.
+/// The offered models of all lists, newest list first; the first list to offer a slug wins.
 fn merge(mut reads: Vec<CodexCatalogRead>) -> Vec<CodexModel> {
     reads.sort_by_key(|read| std::cmp::Reverse(read.fetched_at));
     let mut seen: HashSet<String> = HashSet::new();
     reads
         .into_iter()
         .flat_map(|read| read.models)
+        // before the merge, so a list that hides a model does not hide it for the others
+        .filter(offered)
         .filter(|model| seen.insert(model.slug.clone()))
         .collect()
 }
@@ -129,11 +131,11 @@ impl CodexCatalog {
             .iter()
             .filter_map(|(home, _)| state.reads.get(home).cloned())
             .collect();
-        let mut models = merge(kept);
-        models.retain(offered);
+        let models = merge(kept);
         state.cached = Some(Cached {
             homes,
-            at: now,
+            // after the reads, so a slow home does not use up the pause
+            at: self.clock.now(),
             ttl,
             models: models.clone(),
         });
@@ -222,6 +224,9 @@ mod tests {
     struct Homes {
         lists: Mutex<HashMap<String, CodexCatalogRead>>,
         reads: Mutex<u32>,
+        /// Milliseconds one read takes on the clock of the rig.
+        takes: Mutex<i64>,
+        now: Arc<Now>,
     }
 
     #[async_trait]
@@ -236,6 +241,8 @@ mod tests {
 
         async fn models(&self, dir: Option<&ConfigDir>) -> Option<CodexCatalogRead> {
             *self.reads.lock() += 1;
+            let mut now = self.now.0.lock();
+            *now = at(now.as_millis() + *self.takes.lock());
             self.lists.lock().get(dir?.as_str()).cloned()
         }
 
@@ -269,6 +276,7 @@ mod tests {
 
     fn rig(accounts: Vec<Account>, lists: &[(&str, CodexCatalogRead)]) -> Rig {
         let accounts = Arc::new(Accounts(Mutex::new(accounts)));
+        let now = Arc::new(Now(Mutex::new(at(1_000_000))));
         let homes = Arc::new(Homes {
             lists: Mutex::new(
                 lists
@@ -277,8 +285,9 @@ mod tests {
                     .collect(),
             ),
             reads: Mutex::new(0),
+            takes: Mutex::new(0),
+            now: now.clone(),
         });
-        let now = Arc::new(Now(Mutex::new(at(1_000_000))));
         Rig {
             catalog: CodexCatalog::new(accounts.clone(), homes.clone(), now.clone()),
             accounts,
@@ -381,11 +390,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_newest_list_decides_whether_a_model_is_hidden() {
-        let mut older = read(100, &[("gpt-a", "a"), ("gpt-b", "b")]);
+    async fn a_model_is_offered_when_any_account_lists_it() {
+        let mut older = read(
+            100,
+            &[("gpt-a", "old a"), ("gpt-b", "old b"), ("gpt-c", "c")],
+        );
         older.models[1].listed = false;
-        let mut newer = read(200, &[("gpt-a", "a"), ("gpt-b", "b")]);
+        older.models[2].listed = false;
+        let mut newer = read(
+            200,
+            &[("gpt-a", "new a"), ("gpt-b", "new b"), ("gpt-c", "c")],
+        );
         newer.models[0].listed = false;
+        newer.models[2].listed = false;
         let rig = rig(
             vec![
                 account(1, AccountKind::Codex),
@@ -393,7 +410,12 @@ mod tests {
             ],
             &[("/homes/1", older), ("/homes/2", newer)],
         );
-        assert_eq!(slugs(&rig.catalog.models().await.unwrap()), ["gpt-b"]);
+        let models = rig.catalog.models().await.unwrap();
+        let offered: Vec<_> = models
+            .iter()
+            .map(|model| (model.slug.as_str(), model.name.as_str()))
+            .collect();
+        assert_eq!(offered, [("gpt-b", "new b"), ("gpt-a", "old a")]);
     }
 
     #[tokio::test]
@@ -423,6 +445,15 @@ mod tests {
         assert_eq!(rig.catalog.models().await.unwrap(), Vec::new());
         *rig.now.0.lock() = at(1_000_000 + 15_000);
         assert_eq!(slugs(&rig.catalog.models().await.unwrap()), ["gpt-a"]);
+    }
+
+    #[tokio::test]
+    async fn the_pause_after_a_failed_read_starts_when_the_reads_are_done() {
+        let rig = rig(vec![account(1, AccountKind::Codex)], &[]);
+        *rig.homes.takes.lock() = 20_000;
+        rig.catalog.models().await.unwrap();
+        rig.catalog.models().await.unwrap();
+        assert_eq!(*rig.homes.reads.lock(), 1);
     }
 
     #[tokio::test]

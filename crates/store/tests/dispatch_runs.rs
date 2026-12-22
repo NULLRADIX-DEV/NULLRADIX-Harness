@@ -531,7 +531,7 @@ async fn make_codex(fx: &Fixture, profile: &str) {
     fx.config.update(config, view.version, None).await.unwrap();
 }
 
-/// A Codex home that takes its rules file and has one model that lists `max`.
+/// Takes the rules file; only the home of `Codex One` has a model, which lists `max`.
 struct RulesPort;
 
 #[async_trait]
@@ -552,7 +552,10 @@ impl CodexAccounts for RulesPort {
         Ok(())
     }
 
-    async fn models(&self, _dir: Option<&ConfigDir>) -> Option<CodexCatalogRead> {
+    async fn models(&self, dir: Option<&ConfigDir>) -> Option<CodexCatalogRead> {
+        if dir.map(ConfigDir::as_str) != Some("/accounts/codex-one") {
+            return None;
+        }
         Some(CodexCatalogRead {
             models: vec![CodexModel {
                 slug: String::from("gpt-deep"),
