@@ -163,9 +163,7 @@ pub trait CodexAccounts: Send + Sync {
     /// The limits of the newest session files, none when they hold none.
     async fn limits(&self, dir: Option<&ConfigDir>) -> Option<CodexUsage>;
     /// The pickable models in the home, none when the list is missing or unreadable.
-    async fn models(&self, _dir: Option<&ConfigDir>) -> Option<CodexCatalogRead> {
-        None
-    }
+    async fn models(&self, dir: Option<&ConfigDir>) -> Option<CodexCatalogRead>;
     /// The `CODEX_HOME` of the account, with `~` resolved.
     fn folder(&self, dir: Option<&ConfigDir>) -> String;
     /// Keeps `rules/nullradix.rules` in the home with this content; an equal file stays untouched.
@@ -1115,6 +1113,10 @@ mod tests {
             _content: &str,
         ) -> Result<(), String> {
             Ok(())
+        }
+
+        async fn models(&self, _dir: Option<&ConfigDir>) -> Option<CodexCatalogRead> {
+            None
         }
 
         async fn limits(&self, _dir: Option<&ConfigDir>) -> Option<CodexUsage> {

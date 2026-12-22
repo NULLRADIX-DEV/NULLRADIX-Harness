@@ -456,6 +456,7 @@ async fn dispatcher_values_list_the_models_of_the_codex_accounts_after_the_claud
         name: String::from("GPT-6.2-Sol"),
         efforts: vec![String::from("low"), String::from("max")],
         default_effort: Some(String::from("low")),
+        listed: true,
     };
     let catalog = CodexCatalog::new(
         fx.store.clone(),

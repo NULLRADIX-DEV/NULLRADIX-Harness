@@ -32,14 +32,14 @@ use nullradix_app::session_detail::{
     TranscriptSource, TranscriptSummary,
 };
 use nullradix_app::tickets::{NewTicket, TicketService, WriteOptions};
-use nullradix_app::usage::{CodexAccounts, CodexLoginRead, CodexUsage};
+use nullradix_app::usage::{CodexAccounts, CodexCatalogRead, CodexLoginRead, CodexUsage};
 use nullradix_app::worktrees::{
     CreatedWorktree, EnsureWorktree, EnsuredWorktree, NewWorktree, RemoveWorktree, WorktreeRemoval,
 };
 use nullradix_app::{AppError, ChangeSignal, SystemClock, UuidV7Generator};
 use nullradix_domain::{
     AbortCategory, AccountKind, AccountSlug, AgentKind, CheckReport, CheckResult, CheckStatus,
-    ConfigDir, Id, Run, RunEnd, RunKind, RunOutcome, RunStatus, Screenshot,
+    CodexModel, ConfigDir, Id, Run, RunEnd, RunKind, RunOutcome, RunStatus, Screenshot,
 };
 use nullradix_store::Store;
 
@@ -531,7 +531,7 @@ async fn make_codex(fx: &Fixture, profile: &str) {
     fx.config.update(config, view.version, None).await.unwrap();
 }
 
-/// A Codex home that takes its rules file.
+/// A Codex home that takes its rules file and has one model that lists `max`.
 struct RulesPort;
 
 #[async_trait]
@@ -550,6 +550,61 @@ impl CodexAccounts for RulesPort {
 
     async fn ensure_rules(&self, _dir: Option<&ConfigDir>, _content: &str) -> Result<(), String> {
         Ok(())
+    }
+
+    async fn models(&self, _dir: Option<&ConfigDir>) -> Option<CodexCatalogRead> {
+        Some(CodexCatalogRead {
+            models: vec![CodexModel {
+                slug: String::from("gpt-deep"),
+                name: String::from("Deep"),
+                efforts: vec![String::from("max")],
+                default_effort: None,
+                listed: false,
+            }],
+            fetched_at: None,
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_codex_run_keeps_max_when_the_model_in_its_account_home_lists_it() {
+    // the model of the profile, of a `model:` label and of the Codex settings, the effort sent
+    let cases = [
+        (Some("gpt-deep"), None, None, "max"),
+        (Some("gpt-5-codex"), Some("gpt-deep"), None, "max"),
+        (None, None, Some("gpt-deep"), "max"),
+        (Some("default"), None, Some("gpt-deep"), "xhigh"),
+    ];
+    for (profile_model, label, setting, sent) in cases {
+        let mut fx = fixture().await;
+        fx.dispatch = fx.dispatch.with_codex_accounts(Arc::new(RulesPort));
+        make_codex(&fx, "medium").await;
+        let view = fx.config.get().await.unwrap();
+        let mut config = view.config;
+        config.codex.model = setting.map(str::to_owned);
+        for found in &mut config.profiles {
+            if found.name == "medium" {
+                found.model = profile_model.map(str::to_owned);
+                found.effort = Some(String::from("max"));
+            }
+        }
+        fx.config.update(config, view.version, None).await.unwrap();
+        let account = fx
+            .accounts
+            .create_of_kind("Codex One", None, AccountKind::Codex, None)
+            .await
+            .unwrap();
+        let mut start = request("ARC-0001");
+        start.account = Some(account.id());
+        start.overrides.model = label.map(str::to_owned);
+        fx.dispatch.start(start).await.unwrap();
+        let spec = fx.runner.specs.lock().unwrap().pop().unwrap();
+        let effort = format!("model_reasoning_effort='{sent}'");
+        assert!(
+            spec.args.contains(&effort),
+            "{profile_model:?} {label:?} {setting:?}: {:?}",
+            spec.args
+        );
     }
 }
 

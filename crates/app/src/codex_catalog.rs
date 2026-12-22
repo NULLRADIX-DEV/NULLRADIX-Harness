@@ -1,9 +1,12 @@
 //! The Codex models of every Codex account, merged from the model lists in their homes.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use nullradix_domain::{AccountKind, CodexModel, ConfigDir, Timestamp};
+use nullradix_domain::{
+    AccountKind, AgentKind, CodexModel, ConfigDir, Timestamp, agent_model_problem,
+};
 use parking_lot::Mutex;
 
 use crate::accounts::AccountRepository;
@@ -12,19 +15,36 @@ use crate::{AppError, Clock};
 
 /// How long a merged list stays current.
 pub const CATALOG_TTL: Duration = Duration::from_mins(10);
+/// How long it stays current when the list of an account could not be read.
+pub const RETRY_TTL: Duration = Duration::from_secs(15);
 
 /// The Codex accounts a list was read for, and the list.
 struct Cached {
     homes: Vec<String>,
     at: Timestamp,
+    ttl: Duration,
     models: Vec<CodexModel>,
+}
+
+impl Cached {
+    /// A clock set back ends it too, as its age is then unknown.
+    fn current(&self, homes: &[String], now: Timestamp) -> bool {
+        self.homes == homes && now >= self.at && now.saturating_since(self.at) < self.ttl
+    }
+}
+
+#[derive(Default)]
+struct State {
+    cached: Option<Cached>,
+    /// The last list read of each account, by id and folder.
+    reads: HashMap<String, CodexCatalogRead>,
 }
 
 pub struct CodexCatalog {
     accounts: Arc<dyn AccountRepository>,
     codex: Arc<dyn CodexAccounts>,
     clock: Arc<dyn Clock>,
-    cached: Mutex<Option<Cached>>,
+    state: Mutex<State>,
 }
 
 impl std::fmt::Debug for CodexCatalog {
@@ -36,13 +56,17 @@ impl std::fmt::Debug for CodexCatalog {
 /// The lists newest first, a model once; the first list to name a slug wins.
 fn merge(mut reads: Vec<CodexCatalogRead>) -> Vec<CodexModel> {
     reads.sort_by_key(|read| std::cmp::Reverse(read.fetched_at));
-    let mut merged: Vec<CodexModel> = Vec::new();
-    for model in reads.into_iter().flat_map(|read| read.models) {
-        if !merged.iter().any(|known| known.slug == model.slug) {
-            merged.push(model);
-        }
-    }
-    merged
+    let mut seen: HashSet<String> = HashSet::new();
+    reads
+        .into_iter()
+        .flat_map(|read| read.models)
+        .filter(|model| seen.insert(model.slug.clone()))
+        .collect()
+}
+
+/// Whether a person may pick the model: Codex lists it and the dispatcher takes its name.
+fn offered(model: &CodexModel) -> bool {
+    model.listed && agent_model_problem(AgentKind::Codex, &model.slug, false).is_none()
 }
 
 impl CodexCatalog {
@@ -56,7 +80,7 @@ impl CodexCatalog {
             accounts,
             codex,
             clock,
-            cached: Mutex::new(None),
+            state: Mutex::default(),
         }
     }
 
@@ -68,35 +92,49 @@ impl CodexCatalog {
             .await?
             .into_iter()
             .filter(|account| account.kind() == AccountKind::Codex)
-            .collect();
-        let mut homes: Vec<String> = accounts
-            .iter()
             .map(|account| {
-                format!(
+                let home = format!(
                     "{}:{}",
                     account.id().as_uuid(),
                     account.config_dir().map_or("", ConfigDir::as_str)
-                )
+                );
+                (home, account)
             })
             .collect();
+        let mut homes: Vec<String> = accounts.iter().map(|(home, _)| home.clone()).collect();
         homes.sort_unstable();
         let now = self.clock.now();
-        if let Some(cached) = &*self.cached.lock()
-            && cached.homes == homes
-            && now.saturating_since(cached.at) < CATALOG_TTL
+        if let Some(cached) = &self.state.lock().cached
+            && cached.current(&homes, now)
         {
             return Ok(cached.models.clone());
         }
-        let mut reads = Vec::new();
-        for account in &accounts {
-            if let Some(read) = self.codex.models(account.config_dir()).await {
-                reads.push(read);
+        let mut fresh = Vec::new();
+        for (home, account) in &accounts {
+            fresh.push((home, self.codex.models(account.config_dir()).await));
+        }
+        let mut state = self.state.lock();
+        let mut ttl = CATALOG_TTL;
+        for (home, read) in fresh {
+            match read {
+                Some(read) => {
+                    state.reads.insert(home.clone(), read);
+                }
+                // the last good list stays, and the account is tried again soon
+                None => ttl = RETRY_TTL,
             }
         }
-        let models = merge(reads);
-        *self.cached.lock() = Some(Cached {
+        state.reads.retain(|home, _| homes.contains(home));
+        let kept = accounts
+            .iter()
+            .filter_map(|(home, _)| state.reads.get(home).cloned())
+            .collect();
+        let mut models = merge(kept);
+        models.retain(offered);
+        state.cached = Some(Cached {
             homes,
             at: now,
+            ttl,
             models: models.clone(),
         });
         Ok(models)
@@ -124,6 +162,7 @@ mod tests {
             name: name.to_owned(),
             efforts: vec![String::from("low")],
             default_effort: None,
+            listed: true,
         }
     }
 
@@ -181,7 +220,7 @@ mod tests {
 
     /// Model lists by home folder; counts how often each one was read.
     struct Homes {
-        lists: HashMap<String, CodexCatalogRead>,
+        lists: Mutex<HashMap<String, CodexCatalogRead>>,
         reads: Mutex<u32>,
     }
 
@@ -197,7 +236,7 @@ mod tests {
 
         async fn models(&self, dir: Option<&ConfigDir>) -> Option<CodexCatalogRead> {
             *self.reads.lock() += 1;
-            self.lists.get(dir?.as_str()).cloned()
+            self.lists.lock().get(dir?.as_str()).cloned()
         }
 
         fn folder(&self, _dir: Option<&ConfigDir>) -> String {
@@ -231,10 +270,12 @@ mod tests {
     fn rig(accounts: Vec<Account>, lists: &[(&str, CodexCatalogRead)]) -> Rig {
         let accounts = Arc::new(Accounts(Mutex::new(accounts)));
         let homes = Arc::new(Homes {
-            lists: lists
-                .iter()
-                .map(|(dir, read)| ((*dir).to_owned(), read.clone()))
-                .collect(),
+            lists: Mutex::new(
+                lists
+                    .iter()
+                    .map(|(dir, read)| ((*dir).to_owned(), read.clone()))
+                    .collect(),
+            ),
             reads: Mutex::new(0),
         });
         let now = Arc::new(Now(Mutex::new(at(1_000_000))));
@@ -337,5 +378,89 @@ mod tests {
             ["gpt-b", "gpt-a"]
         );
         assert_eq!(*rig.homes.reads.lock(), 3);
+    }
+
+    #[tokio::test]
+    async fn the_newest_list_decides_whether_a_model_is_hidden() {
+        let mut older = read(100, &[("gpt-a", "a"), ("gpt-b", "b")]);
+        older.models[1].listed = false;
+        let mut newer = read(200, &[("gpt-a", "a"), ("gpt-b", "b")]);
+        newer.models[0].listed = false;
+        let rig = rig(
+            vec![
+                account(1, AccountKind::Codex),
+                account(2, AccountKind::Codex),
+            ],
+            &[("/homes/1", older), ("/homes/2", newer)],
+        );
+        assert_eq!(slugs(&rig.catalog.models().await.unwrap()), ["gpt-b"]);
+    }
+
+    #[tokio::test]
+    async fn a_slug_the_dispatcher_refuses_is_not_offered() {
+        let listed = [
+            ("opus", "opus"),
+            ("gpt a", "spaced"),
+            ("GPT-6", "capitals"),
+            ("gpt-ok", "ok"),
+        ];
+        let rig = rig(
+            vec![account(1, AccountKind::Codex)],
+            &[("/homes/1", read(100, &listed))],
+        );
+        assert_eq!(slugs(&rig.catalog.models().await.unwrap()), ["gpt-ok"]);
+    }
+
+    #[tokio::test]
+    async fn a_list_that_could_not_be_read_is_tried_again_after_fifteen_seconds() {
+        let rig = rig(vec![account(1, AccountKind::Codex)], &[]);
+        assert_eq!(rig.catalog.models().await.unwrap(), Vec::new());
+        rig.homes
+            .lists
+            .lock()
+            .insert(String::from("/homes/1"), read(100, &[("gpt-a", "a")]));
+        *rig.now.0.lock() = at(1_000_000 + 14_000);
+        assert_eq!(rig.catalog.models().await.unwrap(), Vec::new());
+        *rig.now.0.lock() = at(1_000_000 + 15_000);
+        assert_eq!(slugs(&rig.catalog.models().await.unwrap()), ["gpt-a"]);
+    }
+
+    #[tokio::test]
+    async fn a_read_list_survives_a_later_read_that_fails() {
+        let rig = rig(
+            vec![account(1, AccountKind::Codex)],
+            &[("/homes/1", read(100, &[("gpt-a", "a")]))],
+        );
+        rig.catalog.models().await.unwrap();
+        rig.homes.lists.lock().clear();
+        *rig.now.0.lock() = at(1_000_000 + 600_000);
+        assert_eq!(slugs(&rig.catalog.models().await.unwrap()), ["gpt-a"]);
+        assert_eq!(*rig.homes.reads.lock(), 2);
+    }
+
+    #[tokio::test]
+    async fn the_list_of_a_removed_account_is_forgotten() {
+        let rig = rig(
+            vec![account(1, AccountKind::Codex)],
+            &[("/homes/1", read(100, &[("gpt-a", "a")]))],
+        );
+        rig.catalog.models().await.unwrap();
+        rig.accounts.0.lock().clear();
+        assert_eq!(rig.catalog.models().await.unwrap(), Vec::new());
+        rig.homes.lists.lock().clear();
+        rig.accounts.0.lock().push(account(1, AccountKind::Codex));
+        assert_eq!(rig.catalog.models().await.unwrap(), Vec::new());
+    }
+
+    #[tokio::test]
+    async fn a_clock_set_back_reads_the_lists_again() {
+        let rig = rig(
+            vec![account(1, AccountKind::Codex)],
+            &[("/homes/1", read(100, &[("gpt-a", "a")]))],
+        );
+        rig.catalog.models().await.unwrap();
+        *rig.now.0.lock() = at(999_999);
+        rig.catalog.models().await.unwrap();
+        assert_eq!(*rig.homes.reads.lock(), 2);
     }
 }

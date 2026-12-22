@@ -81,6 +81,8 @@ pub struct CodexDraftInput<'a> {
     pub run_id: &'a str,
     pub cwd: &'a Path,
     pub codex_home: Option<&'a str>,
+    /// The models of the chosen account's home, as for any other run.
+    pub codex_models: &'a [CodexModel],
     pub prompt: &'a str,
 }
 
@@ -299,7 +301,7 @@ pub fn draft(input: &CodexDraftInput<'_>) -> CodexCall {
         sandbox: CodexSandbox::ReadOnly,
         cwd: input.cwd,
         mcp: None,
-        models: &[],
+        models: input.codex_models,
         // drafts run in the drafts folder, which is no repository
         skip_repo_check: true,
         run_id: input.run_id,
@@ -372,6 +374,7 @@ mod tests {
             run_id: "run-2",
             cwd: Path::new("/drafts"),
             codex_home: Some("/accounts/codex-1"),
+            codex_models: &[],
             prompt: "Answer.",
         })
     }
@@ -612,6 +615,7 @@ mod tests {
             name: slug.to_owned(),
             efforts: efforts.iter().map(|effort| (*effort).to_owned()).collect(),
             default_effort: None,
+            listed: true,
         }
     }
 

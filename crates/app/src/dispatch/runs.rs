@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nullradix_domain::{
-    AgentKind, CheckReport, CodexModel, DeniedTool, DispatchRun, DispatcherConfig, Id,
+    Account, AgentKind, CheckReport, CodexModel, DeniedTool, DispatchRun, DispatcherConfig, Id,
     LabelOverrides, Profile, QuestionKey, Run, RunAgent, RunKind, RunProfile, RunTrigger,
     TicketKey, run_agent,
 };
@@ -159,6 +159,21 @@ pub struct McpServer {
     pub profile: Option<String>,
 }
 
+/// The models listed in the Codex home of a Codex run; none for any other run.
+pub(super) async fn codex_models(
+    codex: Option<&dyn CodexAccounts>,
+    agent: AgentKind,
+    account: Option<&Account>,
+) -> Vec<CodexModel> {
+    match (agent, codex) {
+        (AgentKind::Codex, Some(codex)) => codex
+            .models(account.and_then(Account::config_dir))
+            .await
+            .map_or_else(Vec::new, |read| read.models),
+        _ => Vec::new(),
+    }
+}
+
 impl std::fmt::Debug for DispatchRuns {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DispatchRuns").finish_non_exhaustive()
@@ -244,6 +259,11 @@ impl DispatchRuns {
     pub fn with_codex_accounts(mut self, codex: Arc<dyn CodexAccounts>) -> Self {
         self.codex = Some(codex);
         self
+    }
+
+    /// The port to the Codex homes, for the other runs that read them.
+    pub(super) fn codex_accounts(&self) -> Option<Arc<dyn CodexAccounts>> {
+        self.codex.clone()
     }
 
     /// Names the program Codex runs start the memory server with.
@@ -337,7 +357,8 @@ impl DispatchRuns {
             .as_ref()
             .and_then(|account| account.config_dir())
             .map(nullradix_domain::ConfigDir::as_str);
-        let codex_models = self.codex_models(profile.agent, account.as_ref()).await;
+        let codex_models =
+            codex_models(self.codex.as_deref(), profile.agent, account.as_ref()).await;
         let (invocation, stdin) = self.call(
             &request,
             &Call {
@@ -411,21 +432,6 @@ impl DispatchRuns {
                     format!("the rules of the Codex home cannot be written: {reason}"),
                 )
             })
-    }
-
-    /// The models listed in the Codex home of a Codex run; none for any other run.
-    async fn codex_models(
-        &self,
-        agent: AgentKind,
-        account: Option<&nullradix_domain::Account>,
-    ) -> Vec<CodexModel> {
-        match (agent, &self.codex) {
-            (AgentKind::Codex, Some(codex)) => codex
-                .models(account.and_then(nullradix_domain::Account::config_dir))
-                .await
-                .map_or_else(Vec::new, |read| read.models),
-            _ => Vec::new(),
-        }
     }
 
     /// The program call of the run and the text its input gets, for the agent of its profile.

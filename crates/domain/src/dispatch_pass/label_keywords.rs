@@ -170,9 +170,14 @@ mod tests {
     #[test]
     fn every_keyword_reads_back_as_what_it_names() {
         let config = DispatcherConfig::default();
-        for keyword in label_keywords(&config, &slugs(&["max"]), &[]) {
+        let codex = ["gpt-6.2-sol", "codex-mini", "o3"].map(String::from);
+        for keyword in label_keywords(&config, &slugs(&["max"]), &codex) {
             let labels = vec![keyword.clone()];
-            let read = label_overrides(&config, &labels, AgentKind::Claude);
+            let agent = match keyword.strip_prefix(MODEL_LABEL) {
+                Some(model) if codex.iter().any(|slug| slug == model) => AgentKind::Codex,
+                _ => AgentKind::Claude,
+            };
+            let read = label_overrides(&config, &labels, agent);
             let named = keyword
                 .strip_prefix(MODEL_LABEL)
                 .is_none_or(|model| read.model.as_deref() == Some(model))

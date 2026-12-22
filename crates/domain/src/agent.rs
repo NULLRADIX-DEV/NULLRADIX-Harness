@@ -57,6 +57,8 @@ pub struct CodexModel {
     /// The effort levels the model takes, as Codex names them.
     pub efforts: Vec<String>,
     pub default_effort: Option<String>,
+    /// Codex offers it for picking; a hidden model still runs when named.
+    pub listed: bool,
 }
 
 impl CodexModel {
@@ -95,6 +97,7 @@ mod tests {
             name: slug.to_owned(),
             efforts: efforts.iter().map(|effort| (*effort).to_owned()).collect(),
             default_effort: None,
+            listed: true,
         }
     }
 

@@ -63,8 +63,8 @@ use nullradix_app::tickets::{
     TicketSnapshot, TicketWrite, WriteOptions,
 };
 use nullradix_app::usage::{
-    AccountStatus, AccountUsage, CodexAccounts, CodexLoginRead, CodexUsage, UsageReason,
-    UsageWindow,
+    AccountStatus, AccountUsage, CodexAccounts, CodexCatalogRead, CodexLoginRead, CodexUsage,
+    UsageReason, UsageWindow,
 };
 use nullradix_app::worktrees::{
     CreatedWorktree, EnsureWorktree, EnsuredWorktree, NewWorktree, RemoveWorktree, StartMode,
@@ -1539,6 +1539,10 @@ impl CodexAccounts for Rules {
     ) -> Result<(), String> {
         self.written.lock().unwrap().push(content.to_owned());
         Ok(())
+    }
+
+    async fn models(&self, _dir: Option<&nullradix_domain::ConfigDir>) -> Option<CodexCatalogRead> {
+        None
     }
 }
 

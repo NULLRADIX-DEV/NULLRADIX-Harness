@@ -1541,6 +1541,13 @@ pub(crate) mod tests {
             None
         }
 
+        async fn models(
+            &self,
+            _dir: Option<&nullradix_domain::ConfigDir>,
+        ) -> Option<nullradix_app::usage::CodexCatalogRead> {
+            None
+        }
+
         fn folder(&self, _dir: Option<&nullradix_domain::ConfigDir>) -> String {
             String::new()
         }

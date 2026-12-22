@@ -29,6 +29,14 @@
         {
           "effort": "max",
           "description": "max"
+        },
+        {
+          "effort": "ultra",
+          "description": "ultra"
+        },
+        {
+          "effort": "persistent",
+          "description": "persistent"
         }
       ],
       "shell_type": "unified_exec",
@@ -72,6 +80,10 @@
         {
           "effort": "low",
           "description": "low"
+        },
+        {
+          "effort": "max",
+          "description": "max"
         }
       ],
       "shell_type": "unified_exec",

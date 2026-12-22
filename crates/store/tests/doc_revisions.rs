@@ -483,6 +483,7 @@ async fn fixture() -> Fixture {
         config: config.clone(),
         accounts: accounts.clone(),
         picker: picker(&store, &accounts, &runs, &signal),
+        codex: None,
         memory_plugin: String::from("nullradix"),
         folder: folder.clone(),
     });

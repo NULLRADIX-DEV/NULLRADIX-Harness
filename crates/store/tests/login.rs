@@ -12,7 +12,8 @@ use nullradix_app::login::{
 };
 use nullradix_app::secrets::testing::memory_vault;
 use nullradix_app::usage::{
-    ClaudeLogins, CodexAccounts, CodexLogin, CodexLoginRead, CodexUsage, LoginRead,
+    ClaudeLogins, CodexAccounts, CodexCatalogRead, CodexLogin, CodexLoginRead, CodexUsage,
+    LoginRead,
 };
 use nullradix_app::{AppError, ChangeSignal, ErrorKind, SystemClock, UuidV7Generator};
 use nullradix_domain::{Account, AccountKind, AccountSlug, ConfigDir};
@@ -140,6 +141,10 @@ impl CodexAccounts for CodexFiles {
     }
 
     async fn limits(&self, _dir: Option<&ConfigDir>) -> Option<CodexUsage> {
+        None
+    }
+
+    async fn models(&self, _dir: Option<&ConfigDir>) -> Option<CodexCatalogRead> {
         None
     }
 
