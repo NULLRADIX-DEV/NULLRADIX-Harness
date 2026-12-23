@@ -794,28 +794,12 @@ impl<'t> Visit<'t> for Collector<'_> {
             generic,
         } = place;
         match node.kind() {
-            "compilation_unit" => {
-                let mut current = scope;
-                let mut nodes = Vec::new();
-                for child in children(node) {
-                    if child.kind() == "file_scoped_namespace_declaration" {
-                        current = self.namespace(child, current).unwrap_or(current);
-                    } else {
-                        nodes.push((
-                            child,
-                            Place {
-                                scope: current,
-                                ..place
-                            },
-                        ));
-                    }
-                }
-                Next::Nodes(nodes)
+            "namespace_declaration" | "file_scoped_namespace_declaration" => {
+                Next::Children(Place {
+                    scope: self.namespace(node, scope).unwrap_or(scope),
+                    ..place
+                })
             }
-            "namespace_declaration" => Next::Children(Place {
-                scope: self.namespace(node, scope).unwrap_or(scope),
-                ..place
-            }),
             "class_declaration"
             | "struct_declaration"
             | "interface_declaration"
@@ -857,7 +841,7 @@ impl<'t> Visit<'t> for Collector<'_> {
                 self.using(node, scope);
                 Next::Skip
             }
-            "comment" => Next::Skip,
+            "comment" | "documentation_comment" => Next::Skip,
             "block" => {
                 self.found.block_parent.insert(node.id(), member);
                 Next::Children(Place {
@@ -1154,21 +1138,17 @@ impl<'s> Extractor<'s> {
         let mut lines = Vec::new();
         let mut cursor = node.prev_sibling();
         while let Some(sibling) = cursor {
-            let line = if sibling.kind() == "comment" {
-                self.text(sibling).strip_prefix("///")
-            } else {
-                None
-            };
-            let Some(line) = line else {
+            if sibling.kind() != "documentation_comment" {
                 break;
-            };
-            lines.push(line);
+            }
+            lines.extend(self.text(sibling).lines().rev());
             cursor = sibling.prev_sibling();
         }
         lines
             .iter()
             .rev()
-            .map(|line| plain(line))
+            .filter_map(|line| line.trim_start().strip_prefix("///"))
+            .map(plain)
             .find(|line| !line.is_empty())
             .unwrap_or_default()
     }
@@ -1552,30 +1532,17 @@ impl<'t> Visit<'t> for Extractor<'_> {
             None => ctx,
         };
         match node.kind() {
-            "comment" => Next::Skip,
+            "comment" | "documentation_comment" => Next::Skip,
             "using_directive" => {
                 self.using(node);
                 Next::Skip
             }
-            "compilation_unit" => {
-                let mut current = ctx;
-                let mut nodes = Vec::new();
-                for child in children(node) {
-                    if child.kind() == "file_scoped_namespace_declaration" {
-                        match self.namespace(child, current) {
-                            Some(inner) => current = inner,
-                            None => return Next::Skip,
-                        }
-                    } else {
-                        nodes.push((child, current));
-                    }
+            "namespace_declaration" | "file_scoped_namespace_declaration" => {
+                match self.namespace(node, ctx) {
+                    Some(inner) => Next::Children(inner),
+                    None => Next::Skip,
                 }
-                Next::Nodes(nodes)
             }
-            "namespace_declaration" => match self.namespace(node, ctx) {
-                Some(inner) => Next::Children(inner),
-                None => Next::Skip,
-            },
             "class_declaration"
             | "struct_declaration"
             | "interface_declaration"
