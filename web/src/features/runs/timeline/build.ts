@@ -245,8 +245,7 @@ type ToolItem = Extract<TimelineItem, { kind: 'tool' }>;
 
 function sameUsage(left: StepUsage | null, right: StepUsage): boolean {
   return (
-    left !== null &&
-    left.input === right.input &&
+    left?.input === right.input &&
     left.output === right.output &&
     left.cacheRead === right.cacheRead &&
     left.cacheWrite === right.cacheWrite

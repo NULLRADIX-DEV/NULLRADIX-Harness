@@ -28,7 +28,7 @@ function ThemeNavIcon({
   const box = useRef<HTMLSpanElement>(null);
   const [empty, setEmpty] = useState(false);
   useLayoutEffect(() => {
-    setEmpty(box.current !== null && box.current.childNodes.length === 0);
+    setEmpty(box.current?.childNodes.length === 0);
   }, [Custom, name]);
   return (
     <>

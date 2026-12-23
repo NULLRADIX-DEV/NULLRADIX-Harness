@@ -50,7 +50,7 @@ export function CodePanel({ project }: { project: Project }) {
   const seen = useRef<{ name: string; indexedAt: number | null } | null>(null);
   useEffect(() => {
     const before = seen.current;
-    if (before !== null && before.name === name && before.indexedAt !== indexedAt) {
+    if (before?.name === name && before.indexedAt !== indexedAt) {
       void queryClient.invalidateQueries({ queryKey: codeKeys.data(project.id) });
     }
     seen.current = { name, indexedAt };

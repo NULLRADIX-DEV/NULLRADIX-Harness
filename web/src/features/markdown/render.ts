@@ -202,7 +202,7 @@ function renderTokens(source: string): Rendered {
   }
   flush();
   const marks = taskMarks(source, tokens);
-  return { parts, marks: marks !== null && marks.length === boxes ? marks : null };
+  return { parts, marks: marks?.length === boxes ? marks : null };
 }
 
 // The source with the box at `mark` ticked or cleared.
