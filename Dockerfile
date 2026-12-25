@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Static web UI, built once for every platform
-FROM --platform=$BUILDPLATFORM node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS web
+FROM --platform=$BUILDPLATFORM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS web
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY web/package.json web/
