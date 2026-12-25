@@ -162,7 +162,7 @@ pub trait CodexAccounts: Send + Sync {
     async fn login(&self, dir: Option<&ConfigDir>) -> CodexLoginRead;
     /// The limits of the newest session files, none when they hold none.
     async fn limits(&self, dir: Option<&ConfigDir>) -> Option<CodexUsage>;
-    /// The pickable models in the home, none when the list is missing or unreadable.
+    /// The models in the home, hidden ones included; none when the list is missing or unreadable.
     async fn models(&self, dir: Option<&ConfigDir>) -> Option<CodexCatalogRead>;
     /// The `CODEX_HOME` of the account, with `~` resolved.
     fn folder(&self, dir: Option<&ConfigDir>) -> String;

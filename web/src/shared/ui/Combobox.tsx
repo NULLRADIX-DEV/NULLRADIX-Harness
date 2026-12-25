@@ -17,6 +17,11 @@ const GAP = 4;
 const EDGE = 8;
 const MAX_HEIGHT = 240;
 
+export interface OptionGroup {
+  label: string;
+  options: readonly string[];
+}
+
 export interface ComboboxProps {
   value: string;
   onChange: (text: string) => void;
@@ -24,6 +29,8 @@ export interface ComboboxProps {
   options: readonly string[] | undefined;
   // Shown after an option and searched as well, such as the title of a ticket key.
   hints?: ReadonlyMap<string, string> | undefined;
+  // Options listed together under a heading, in the order of the groups.
+  groups?: readonly OptionGroup[] | undefined;
   // Set for a field holding a list; suggestions complete its last entry while the caret is in it.
   separator?: string;
   // Takes a picked option instead of the field; the field keeps what was typed.
@@ -91,6 +98,29 @@ export function suggest(
   return { matches: [...starting, ...holding], fresh };
 }
 
+interface Section {
+  label: string | null;
+  items: string[];
+}
+
+// Each group stays together, all of them where the first grouped option would be.
+function sections(items: string[], groups: readonly OptionGroup[]): Section[] {
+  const grouped = groups
+    .map((group) => ({
+      label: group.label,
+      items: items.filter((item) => group.options.includes(item)),
+    }))
+    .filter((group) => group.items.length > 0);
+  const inGroup = new Set(grouped.flatMap((group) => group.items));
+  const first = items.findIndex((item) => inGroup.has(item));
+  if (first < 0) return [{ label: null, items }];
+  return [
+    { label: null, items: items.slice(0, first) },
+    ...grouped,
+    { label: null, items: items.slice(first).filter((item) => !inGroup.has(item)) },
+  ];
+}
+
 // The field with `option` as its last entry; what comes before it stays as typed.
 function chosen(value: string, option: string, separator: string | undefined): string {
   if (separator === undefined) return option;
@@ -108,6 +138,7 @@ export function Combobox({
   onChange,
   options,
   hints,
+  groups,
   separator,
   onChoose,
   problem,
@@ -133,8 +164,14 @@ export function Combobox({
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(-1);
   const [caret, setCaret] = useState<number | null>(null);
-  const { matches, fresh } = suggest(options ?? [], value, separator, hints);
-  const items = matches.slice(0, MAX_SHOWN);
+  const [edited, setEdited] = useState(false);
+  // a single value picked before would filter the list down to itself, so all of it is listed
+  const whole = !edited && separator === undefined && (options?.includes(value) ?? false);
+  const { matches, fresh } = suggest(options ?? [], whole ? '' : value, separator, hints);
+  const capped = matches.slice(0, MAX_SHOWN);
+  if (whole && !capped.includes(value)) capped.splice(-1, 1, value);
+  const shown = sections(capped, groups ?? []);
+  const items = shown.flatMap((section) => section.items);
   const inLast = separator === undefined || caret === null || caret > value.lastIndexOf(separator);
   const marked =
     marksNew && fresh.length > 0 && options !== undefined && problem === undefined && !readOnly;
@@ -142,17 +179,21 @@ export function Combobox({
   const showing = open && !readOnly && inLast;
   const expanded = showing && items.length > 0;
   const noticed = showing && problem !== undefined;
-  const current = expanded && active >= 0 && active < items.length ? active : -1;
+  const picked = active >= 0 && active < items.length ? active : whole ? items.indexOf(value) : -1;
+  const current = expanded ? picked : -1;
   const optionId = (at: number) => `${listId}-${String(at)}`;
 
   useLayoutEffect(() => {
     const list = listRef.current;
-    const option = current >= 0 ? list?.children.item(current) : null;
-    if (!list || !(option instanceof HTMLElement)) return;
-    if (option.offsetTop < list.scrollTop) list.scrollTop = option.offsetTop;
+    const option = current >= 0 ? document.getElementById(`${listId}-${String(current)}`) : null;
+    if (!list || !option) return;
+    // the first of a group brings its heading along
+    const group = option.closest<HTMLElement>('li[role="group"]');
+    const lead = group?.querySelector('[role="option"]') === option ? group : option;
+    if (lead.offsetTop < list.scrollTop) list.scrollTop = lead.offsetTop;
     const bottom = option.offsetTop + option.offsetHeight;
     if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
-  }, [current, place]);
+  }, [current, place, listId]);
 
   // The list stays inside the window: above the field when there is more room there.
   useLayoutEffect(() => {
@@ -189,6 +230,7 @@ export function Combobox({
   function close() {
     setOpen(false);
     setActive(-1);
+    setEdited(false);
   }
 
   function choose(option: string) {
@@ -204,7 +246,8 @@ export function Combobox({
   function step(key: string, altKey: boolean) {
     if (!expanded) {
       setOpen(true);
-      setActive(altKey ? -1 : key === 'ArrowDown' ? 0 : items.length - 1);
+      // the value of a whole list is the active one without a step
+      setActive(altKey || whole ? -1 : key === 'ArrowDown' ? 0 : items.length - 1);
       return;
     }
     if (altKey) {
@@ -240,6 +283,32 @@ export function Combobox({
     onKeyDown?.(event);
   }
 
+  function row(item: string) {
+    const at = items.indexOf(item);
+    return (
+      <li
+        key={item}
+        id={optionId(at)}
+        role="option"
+        aria-selected={at === current}
+        className="combobox-option"
+        onClick={(event) => {
+          // a label around the field would pass the click on and open the list again
+          event.preventDefault();
+          choose(item);
+        }}
+      >
+        {item}
+        {hints?.has(item) === true && (
+          <>
+            {' '}
+            <span className="combobox-hint">{hints.get(item)}</span>
+          </>
+        )}
+      </li>
+    );
+  }
+
   return (
     <div className={readOnly ? 'combobox read-only' : 'combobox'}>
       <div ref={fieldRef} className="combobox-field">
@@ -265,6 +334,7 @@ export function Combobox({
             track(event);
             setOpen(true);
             setActive(-1);
+            setEdited(true);
           }}
           onSelect={track}
           onClick={() => {
@@ -294,28 +364,18 @@ export function Combobox({
             event.preventDefault();
           }}
         >
-          {items.map((item, at) => (
-            <li
-              key={item}
-              id={optionId(at)}
-              role="option"
-              aria-selected={at === current}
-              className="combobox-option"
-              onClick={(event) => {
-                // a label around the field would pass the click on and open the list again
-                event.preventDefault();
-                choose(item);
-              }}
-            >
-              {item}
-              {hints?.has(item) === true && (
-                <>
-                  {' '}
-                  <span className="combobox-hint">{hints.get(item)}</span>
-                </>
-              )}
-            </li>
-          ))}
+          {shown.map((section, group) => {
+            if (section.label === null) return section.items.map(row);
+            const labelId = `${listId}-group-${String(group)}`;
+            return (
+              <li key={`group-${section.label}`} role="group" aria-labelledby={labelId}>
+                <div id={labelId} className="combobox-group-label">
+                  {section.label}
+                </div>
+                <ul role="presentation">{section.items.map(row)}</ul>
+              </li>
+            );
+          })}
         </ul>
       </div>
       {marked && (

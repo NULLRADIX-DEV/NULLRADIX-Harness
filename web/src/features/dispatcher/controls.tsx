@@ -7,7 +7,7 @@ import { SettingRow, labelIdOf } from '../settings/SettingRow';
 
 interface Common {
   label: string;
-  hint?: string;
+  hint?: string | undefined;
   error?: string | undefined;
 }
 

@@ -9,6 +9,7 @@ import {
   changeProfile,
   checkForm,
   effortLevels,
+  effortOptions,
   folderProblem,
   moveCheckStep,
   moveLadderStep,
@@ -456,19 +457,76 @@ describe('project checks', () => {
 });
 
 describe('the agent of a profile', () => {
-  it('gives Codex every level but max', () => {
-    expect(effortLevels('claude')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
-    expect(effortLevels('codex')).toEqual(['low', 'medium', 'high', 'xhigh']);
+  it('gives a Codex model the levels it lists and every other model all of them', () => {
+    const all = ['low', 'medium', 'high', 'xhigh', 'max'];
+    const catalog = [{ slug: 'gpt-a', name: 'A', efforts: ['ultra', 'high', 'low'] }];
+    expect(effortLevels('codex', 'gpt-a', catalog)).toEqual(['low', 'high']);
+    expect(effortLevels('codex', ' gpt-a ', catalog)).toEqual(['low', 'high']);
+    for (const model of ['default', '', 'gpt-b']) {
+      expect(effortLevels('codex', model, catalog)).toEqual(all);
+    }
+    // a Claude name is never looked up in the Codex list
+    expect(effortLevels('claude', 'gpt-a', catalog)).toEqual(all);
+    // a model that names no level is not one without levels
+    expect(effortLevels('codex', 'gpt-c', [{ slug: 'gpt-c', name: 'C', efforts: [] }])).toEqual(
+      all,
+    );
   });
 
-  it('drops the model, a level and the accounts the new agent cannot use', () => {
+  it('says that max runs as xhigh unless the Codex model of the run lists it', () => {
+    const catalog = [
+      { slug: 'gpt-max', name: 'Max', efforts: ['high', 'max'] },
+      { slug: 'gpt-low', name: 'Low', efforts: ['low'] },
+      { slug: 'gpt-bare', name: 'Bare', efforts: [] },
+    ];
+    const max = (agent: 'claude' | 'codex', model: string) =>
+      effortOptions(agent, model, catalog, 'max').find((option) => option.value === 'max')?.label;
+    for (const model of ['default', '', 'gpt-typed', 'gpt-bare']) {
+      expect(max('codex', model)).toBe('max (runs as xhigh)');
+    }
+    expect(max('codex', 'gpt-max')).toBe('max');
+    expect(max('codex', 'gpt-low')).toBe('max (not supported by the model, runs as xhigh)');
+    expect(max('claude', 'default')).toBe('max');
+    expect(effortOptions('codex', 'default', undefined, 'max').map((o) => o.label)).toEqual([
+      'Default',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ]);
+  });
+
+  it('names the level a Codex run inherits in the Default option', () => {
+    const catalog = [{ slug: 'gpt-low', name: 'Low', efforts: ['low'] }];
+    const inherited = (agent: 'claude' | 'codex', model: string, level: string) =>
+      effortOptions(agent, model, catalog, '', level)[0]?.label;
+    expect(inherited('codex', 'gpt-low', 'low')).toBe('Default (low)');
+    expect(inherited('codex', 'gpt-low', 'high')).toBe(
+      'Default (high, not supported by the model)',
+    );
+    expect(inherited('codex', 'gpt-low', 'max')).toBe(
+      'Default (max, not supported by the model, runs as xhigh)',
+    );
+    expect(inherited('codex', 'default', 'max')).toBe('Default (max, runs as xhigh)');
+    expect(inherited('codex', 'default', '')).toBe('Default');
+    // only a Codex run takes the effort of the Codex settings
+    expect(inherited('claude', 'default', 'max')).toBe('Default');
+    expect(effortOptions('codex', 'default', undefined, '', 'max')[0]?.label).toBe('Default (max)');
+  });
+
+  it('drops the model and the accounts the new agent cannot use and keeps a known level', () => {
     const kinds = new Map([
       ['max', 'claude'],
       ['gpt', 'codex'],
     ]);
     const fields = { model: 'opus', effort: 'max', accounts: ['max', 'gpt', 'gone'] };
-    expect(withAgent(fields, 'codex', kinds)).toEqual({ model: '', effort: '', accounts: ['gpt'] });
-    expect(withAgent({ ...fields, effort: 'high' }, 'codex', kinds).effort).toBe('high');
+    expect(withAgent(fields, 'codex', kinds)).toEqual({
+      model: '',
+      effort: 'max',
+      accounts: ['gpt'],
+    });
+    expect(withAgent({ ...fields, effort: 'ultra' }, 'codex', kinds).effort).toBe('');
     expect(withAgent(fields, 'claude', kinds)).toEqual({
       model: '',
       effort: 'max',

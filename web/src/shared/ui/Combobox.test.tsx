@@ -350,6 +350,77 @@ describe('Combobox', () => {
   });
 });
 
+describe('Combobox opened on a known value', () => {
+  const current = () => screen.getByRole('option', { selected: true });
+
+  it('lists every value with the current one active and keeps it on Enter', async () => {
+    const enter = vi.fn();
+    render(<Field initial="Apple" onKeyDown={enter} />);
+    await userEvent.click(field());
+    expect(shown()).toEqual(LABELS);
+    expect(current()).toHaveTextContent('Apple');
+    expect(field()).toHaveAttribute('aria-activedescendant', current().id);
+
+    await userEvent.keyboard('{Enter}');
+    expect(field()).toHaveValue('Apple');
+    expect(field()).toHaveAttribute('aria-expanded', 'false');
+    expect(enter).not.toHaveBeenCalled();
+  });
+
+  it('opens on the arrow keys at the current value and steps from there', async () => {
+    render(<Field initial="Apple" />);
+    await userEvent.tab();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(current()).toHaveTextContent('Apple');
+    await userEvent.keyboard('{ArrowDown}');
+    expect(current()).toHaveTextContent('docs');
+    await userEvent.keyboard('{Escape}{ArrowUp}');
+    expect(current()).toHaveTextContent('Apple');
+    await userEvent.keyboard('{ArrowUp}');
+    expect(current()).toHaveTextContent('api');
+  });
+
+  it('changes nothing on Escape, even after a step to another value', async () => {
+    render(<Field initial="Apple" />);
+    await userEvent.click(field());
+    await userEvent.keyboard('{ArrowDown}');
+    expect(current()).toHaveTextContent('docs');
+    await userEvent.keyboard('{Escape}');
+    expect(field()).toHaveValue('Apple');
+    expect(field()).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('filters once the text is edited and lists all again on the next opening', async () => {
+    render(<Field initial="api" />);
+    await userEvent.type(field(), '{Backspace}i');
+    expect(field()).toHaveValue('api');
+    expect(shown()).toEqual(['api', 'rapid']);
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(field());
+    expect(shown()).toEqual(LABELS);
+    await userEvent.tab();
+    await userEvent.tab({ shift: true });
+    await userEvent.keyboard('{ArrowDown}');
+    expect(shown()).toEqual(LABELS);
+  });
+
+  it('keeps the current value among the shown ones of a long list', async () => {
+    const many = Array.from({ length: MAX_SHOWN + 5 }, (_, at) => `b-${String(at)}`);
+    const last = many[many.length - 1] ?? '';
+    render(<Field initial={last} options={many} />);
+    await userEvent.click(field());
+    expect(shown()).toHaveLength(MAX_SHOWN);
+    expect(current()).toHaveTextContent(last);
+  });
+
+  it('still completes the entry of a list by what it holds', async () => {
+    render(<Field initial="api" separator="," />);
+    await userEvent.click(field());
+    expect(shown()).toEqual(['api', 'rapid']);
+    expect(screen.queryByRole('option', { selected: true })).not.toBeInTheDocument();
+  });
+});
+
 describe('suggest', () => {
   it('drops repeated options and marks every unknown entry as new', () => {
     expect(suggest(['ui', 'ui', 'api'], '')).toEqual({ matches: ['ui', 'api'], fresh: [] });
@@ -358,5 +429,67 @@ describe('suggest', () => {
     expect(suggest(['ui', 'api'], 'ui,api', ',')).toEqual({ matches: ['api'], fresh: [] });
     expect(suggest(['ui'], 'ui, ui', ',')).toEqual({ matches: [], fresh: [] });
     expect(suggest(['ui'], 'x, ui, y', ',')).toEqual({ matches: [], fresh: ['x', 'y'] });
+  });
+});
+
+describe('Combobox groups', () => {
+  const GROUPS = [
+    { label: 'Claude', options: ['model:opus'] },
+    { label: 'Codex', options: ['model:gpt'] },
+  ];
+
+  function Grouped() {
+    const [value, setValue] = useState('');
+    return (
+      <Combobox
+        aria-label="Labels"
+        value={value}
+        onChange={setValue}
+        // a board label of Codex comes before the keywords
+        options={['model:gpt', 'api', 'model:opus', 'web']}
+        groups={GROUPS}
+      />
+    );
+  }
+
+  it('lists each group together and moves through them as shown', async () => {
+    render(<Grouped />);
+    await userEvent.click(field());
+    expect(shown()).toEqual(['model:opus', 'model:gpt', 'api', 'web']);
+    const codex = screen.getByRole('group', { name: 'Codex' });
+    expect(within(codex).getByRole('option')).toHaveTextContent('model:gpt');
+
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
+    const active = screen.getByRole('option', { selected: true });
+    expect(active).toHaveTextContent('model:gpt');
+    expect(field()).toHaveAttribute('aria-activedescendant', active.id);
+    await userEvent.keyboard('{Enter}');
+    expect(field()).toHaveValue('model:gpt');
+  });
+
+  it('scrolls the heading into view with the first option of its group', async () => {
+    render(<Grouped />);
+    await userEvent.click(field());
+    const list = screen.getByRole('listbox');
+    const codex = screen.getByRole('group', { name: 'Codex' });
+    // jsdom lays nothing out: the heading sits at 30, its option at 50
+    Object.defineProperty(list, 'clientHeight', { configurable: true, value: 200 });
+    Object.defineProperty(codex, 'offsetTop', { configurable: true, value: 30 });
+    Object.defineProperty(within(codex).getByRole('option'), 'offsetTop', {
+      configurable: true,
+      value: 50,
+    });
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
+    Object.defineProperty(list, 'scrollTop', { configurable: true, writable: true, value: 100 });
+
+    await userEvent.keyboard('{ArrowUp}');
+    expect(list.scrollTop).toBe(30);
+  });
+
+  it('has no heading for a group without a match', async () => {
+    render(<Grouped />);
+    await userEvent.type(field(), 'opus');
+    expect(screen.getByRole('group', { name: 'Claude' })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Codex' })).not.toBeInTheDocument();
   });
 });

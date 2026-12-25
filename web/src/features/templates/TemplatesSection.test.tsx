@@ -493,7 +493,12 @@ describe('TemplatesSection', () => {
       values(['bex-only']),
     );
     api.set('GET /api/v1/known-values', () =>
-      json(200, { labelKeywords: ['shared', 'model:opus'], labels: [] }),
+      json(200, {
+        labelKeywords: ['shared', 'model:opus'],
+        labels: [],
+        models: ['opus'],
+        codexModels: [],
+      }),
     );
     renderApp('/settings#ticket-templates');
     await userEvent.click(await screen.findByRole('button', { name: 'New template' }));
@@ -504,6 +509,8 @@ describe('TemplatesSection', () => {
     expect(options.some((text) => text.startsWith('arc-only'))).toBe(true);
     expect(options.some((text) => text.startsWith('model:opus'))).toBe(true);
     expect(options.some((text) => text.startsWith('bex-only'))).toBe(false);
+    const claude = screen.getByRole('group', { name: 'Claude' });
+    expect(within(claude).getByRole('option', { name: 'model:opus' })).toBeInTheDocument();
   });
 
   it('is found by the settings filter for bug', async () => {

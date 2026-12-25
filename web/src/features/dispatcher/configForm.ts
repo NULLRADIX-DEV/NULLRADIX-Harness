@@ -1,12 +1,81 @@
+import type { CodexModel } from '../knownValues/queries';
 import type { DispatcherConfig, ProfileDto, RuleDto } from './queries';
 
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
 export type Agent = NonNullable<ProfileDto['agent']>;
 
-// Codex has no max level; the daemon would run it as xhigh.
-export function effortLevels(agent: Agent): readonly string[] {
-  return agent === 'codex' ? EFFORT_LEVELS.filter((level) => level !== 'max') : EFFORT_LEVELS;
+// A Codex model has the levels it lists; one that lists none, or no listed one, has them all.
+export function effortLevels(
+  agent: Agent,
+  model: string,
+  catalog: readonly CodexModel[] | undefined,
+): readonly string[] {
+  const listed =
+    agent === 'codex' ? catalog?.find((entry) => entry.slug === model.trim()) : undefined;
+  if (listed === undefined || listed.efforts.length === 0) return EFFORT_LEVELS;
+  return EFFORT_LEVELS.filter((level) => listed.efforts.includes(level));
+}
+
+// What to say about a level; nothing while the list of Codex models is unknown.
+function effortNotes(
+  agent: Agent,
+  model: string,
+  catalog: readonly CodexModel[] | undefined,
+  level: string,
+): string[] {
+  if (catalog === undefined) return [];
+  const notes: string[] = [];
+  if (!effortLevels(agent, model, catalog).includes(level)) {
+    notes.push('not supported by the model');
+  }
+  // Codex keeps `max` only for a model that lists it
+  const kept = catalog.some(
+    (entry) => entry.slug === model.trim() && entry.efforts.includes('max'),
+  );
+  if (agent === 'codex' && level === 'max' && !kept) notes.push('runs as xhigh');
+  return notes;
+}
+
+function noted(text: string, notes: readonly string[]): string {
+  return notes.length === 0 ? text : `${text} (${notes.join(', ')})`;
+}
+
+// Default first, with the level a Codex run inherits; a stored level the model lacks stays listed.
+export function effortOptions(
+  agent: Agent,
+  model: string,
+  catalog: readonly CodexModel[] | undefined,
+  current: string,
+  inherited = '',
+): { value: string; label: string }[] {
+  const levels = effortLevels(agent, model, catalog);
+  const listed = current === '' || levels.includes(current) ? levels : [...levels, current];
+  const fallback =
+    agent === 'codex' && inherited !== ''
+      ? noted('Default', [inherited, ...effortNotes(agent, model, catalog, inherited)])
+      : 'Default';
+  return [
+    { value: '', label: fallback },
+    ...listed.map((level) => ({
+      value: level,
+      label: noted(level, effortNotes(agent, model, catalog, level)),
+    })),
+  ];
+}
+
+export const UNLISTED_MODEL = 'Not in the list of Codex models.';
+
+// A typed Codex model no list knows; without a list nothing can tell.
+export function unlistedModel(
+  agent: Agent,
+  model: string,
+  catalog: readonly CodexModel[] | undefined,
+): boolean {
+  const slug = model.trim();
+  if (agent !== 'codex' || slug === '' || slug === 'default') return false;
+  if (catalog === undefined || catalog.length === 0) return false;
+  return !catalog.some((entry) => entry.slug === slug);
 }
 
 // What a profile keeps of its model, effort and accounts when its agent changes.
@@ -18,7 +87,7 @@ export function withAgent(
   return {
     // the model names of one agent mean nothing to the other
     model: '',
-    effort: effortLevels(agent).includes(fields.effort) ? fields.effort : '',
+    effort: EFFORT_LEVELS.some((level) => level === fields.effort) ? fields.effort : '',
     accounts: onlyOf(fields.accounts, agent, kinds),
   };
 }

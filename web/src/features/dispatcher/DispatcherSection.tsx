@@ -4,13 +4,14 @@ import { ApiProblemError } from '../../shared/api/errors';
 import { problemMessage } from '../../shared/api/problemMessage';
 import { FormError } from '../../shared/ui/FormError';
 import { accountsQuery } from '../accounts/queries';
-import { useKnownChoices, useModelChoices } from '../knownValues/queries';
+import { useCodexModels, useKnownChoices, useModelChoices } from '../knownValues/queries';
 import {
-  EFFORT_LEVELS,
-  effortLevels,
+  UNLISTED_MODEL,
   checkForm,
+  effortOptions,
   toConfig,
   toForm,
+  unlistedModel,
   type DispatcherForm,
   type FieldErrors,
 } from './configForm';
@@ -423,6 +424,8 @@ function AccountSettings({ form, errors, edit }: FormProps) {
 function AutoRuns({ form, errors, edit }: FormProps) {
   const names = profileNames(form);
   const models = useModelChoices(form.estimatorAgent);
+  const catalog = useCodexModels();
+  const runsOn = form.estimatorModel.trim() === '' ? form.codexModel : form.estimatorModel;
   const set = <K extends keyof DispatcherForm>(key: K, value: DispatcherForm[K]) => {
     edit((current) => ({ ...current, [key]: value }));
   };
@@ -521,16 +524,22 @@ function AutoRuns({ form, errors, edit }: FormProps) {
             { value: 'codex', label: 'Codex' },
           ]}
           onChange={(value) => {
-            set('estimatorAgent', value === 'codex' ? 'codex' : 'claude');
-            // Codex has no max effort
-            if (value === 'codex' && form.estimatorEffort === 'max') set('estimatorEffort', '');
+            const agent = value === 'codex' ? 'codex' : 'claude';
+            if (agent === form.estimatorAgent) return;
+            // the model names of one agent mean nothing to the other, as in the profile dialog
+            edit((current) => ({ ...current, estimatorAgent: agent, estimatorModel: '' }));
           }}
         />
         <TextSetting
           label={LABEL.estimator.estimatorModel}
           choices={models}
           marksNew={false}
-          placeholder="CLI default"
+          placeholder={form.estimatorAgent === 'codex' ? 'Codex setting' : 'CLI default'}
+          hint={
+            unlistedModel(form.estimatorAgent, form.estimatorModel, catalog)
+              ? UNLISTED_MODEL
+              : undefined
+          }
           value={form.estimatorModel}
           error={errors['estimator.model']}
           onChange={(value) => {
@@ -541,12 +550,13 @@ function AutoRuns({ form, errors, edit }: FormProps) {
           label={LABEL.estimator.estimatorEffort}
           value={form.estimatorEffort}
           error={errors['estimator.effort']}
-          options={[
-            { value: '', label: 'Default' },
-            ...EFFORT_LEVELS.filter(
-              (level) => form.estimatorAgent !== 'codex' || level !== 'max',
-            ).map((level) => ({ value: level, label: level })),
-          ]}
+          options={effortOptions(
+            form.estimatorAgent,
+            runsOn,
+            catalog,
+            form.estimatorEffort,
+            form.codexEffort,
+          )}
           onChange={(value) => {
             set('estimatorEffort', value);
           }}
@@ -652,6 +662,9 @@ function ClaudeSettings({ form, errors, edit }: FormProps) {
 }
 
 function CodexSettings({ form, errors, edit }: FormProps) {
+  const models = useModelChoices('codex');
+  const catalog = useCodexModels();
+  const modelHint = 'default, or a model name. Profiles can name their own.';
   const set = <K extends keyof DispatcherForm>(key: K, value: DispatcherForm[K]) => {
     edit((current) => ({ ...current, [key]: value }));
   };
@@ -669,8 +682,14 @@ function CodexSettings({ form, errors, edit }: FormProps) {
       />
       <TextSetting
         label={LABEL.codex.codexModel}
-        hint="default, or a model name. Profiles can name their own."
+        hint={
+          unlistedModel('codex', form.codexModel, catalog)
+            ? `${modelHint} ${UNLISTED_MODEL}`
+            : modelHint
+        }
         mono
+        choices={models}
+        marksNew={false}
         value={form.codexModel}
         error={errors['codex.model']}
         onChange={(value) => {
@@ -681,10 +700,7 @@ function CodexSettings({ form, errors, edit }: FormProps) {
         label={LABEL.codex.codexEffort}
         value={form.codexEffort}
         error={errors['codex.effort']}
-        options={[
-          { value: '', label: 'Default' },
-          ...effortLevels('codex').map((level) => ({ value: level, label: level })),
-        ]}
+        options={effortOptions('codex', form.codexModel, catalog, form.codexEffort)}
         onChange={(value) => {
           set('codexEffort', value);
         }}

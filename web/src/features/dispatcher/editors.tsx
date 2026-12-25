@@ -1,7 +1,9 @@
 import { useId, useState, type ReactNode } from 'react';
 import {
+  UNLISTED_MODEL,
   dropForeignAccounts,
-  effortLevels,
+  effortOptions,
+  unlistedModel,
   onlyOf,
   withAgent,
   addCheckStep,
@@ -29,7 +31,7 @@ import { Button } from '../../shared/ui/Button';
 import { IconButton } from '../../shared/ui/IconButton';
 import { Combobox } from '../../shared/ui/Combobox';
 import { Select, type SelectOption } from '../../shared/ui/Select';
-import { useKnownChoices, useModelChoices } from '../knownValues/queries';
+import { useCodexModels, useKnownChoices, useModelChoices } from '../knownValues/queries';
 import { FormDialog } from '../settings/FormDialog';
 import { PRIORITIES } from '../tickets/labels';
 import { LABEL } from './labels';
@@ -161,13 +163,6 @@ const AGENTS: SelectOption[] = [
 
 const AGENT_LABEL: Record<Agent, string> = { claude: 'Claude', codex: 'Codex' };
 
-// The levels of the agent; a stored level it lacks stays visible until changed.
-function effortOptions(agent: Agent, current: string): SelectOption[] {
-  const levels = effortLevels(agent);
-  const shown = current === '' || levels.includes(current) ? levels : [...levels, current];
-  return shown.map((level) => ({ value: level, label: level }));
-}
-
 function accountsText(
   value: readonly string[],
   accounts: readonly AccountChoice[],
@@ -185,12 +180,17 @@ function ProfileDialog({
   initial,
   accounts,
   others,
+  codexModel,
+  codexEffort,
   onApply,
   onClose,
 }: {
   title: string;
   initial: ProfileFields;
   accounts: readonly AccountChoice[];
+  // the model and effort of the Codex settings, for a Codex profile without its own
+  codexModel: string;
+  codexEffort: string;
   // the other profiles, which a fallback can point to
   others: readonly { name: string; fallback: string }[];
   onApply: (fields: ProfileFields) => void;
@@ -198,7 +198,11 @@ function ProfileDialog({
 }) {
   const [draft, setDraft] = useState(initial);
   const modelId = useId();
+  const unlistedId = useId();
   const models = useModelChoices(draft.agent);
+  const catalog = useCodexModels();
+  const unlisted = unlistedModel(draft.agent, draft.model, catalog);
+  const runsOn = draft.model.trim() === '' ? codexModel : draft.model;
   const set = (patch: Partial<ProfileFields>) => {
     setDraft((current) => ({ ...current, ...patch }));
   };
@@ -272,19 +276,26 @@ function ProfileDialog({
             aria-label={PROFILE_FIELD.model}
             value={draft.model}
             options={models.options}
+            hints={models.hints}
             problem={models.problem}
             marksNew={false}
+            aria-describedby={unlisted ? unlistedId : undefined}
             placeholder={draft.agent === 'codex' ? 'Codex setting' : 'sonnet, opus ...'}
             onChange={(model) => {
               set({ model });
             }}
           />
+          {unlisted && (
+            <small id={unlistedId} className="field-hint muted">
+              {UNLISTED_MODEL}
+            </small>
+          )}
         </div>
         <label className="field">
           <span>{PROFILE_FIELD.effort}</span>
           <Select
             value={draft.effort}
-            options={[{ value: '', label: 'Default' }, ...effortOptions(draft.agent, draft.effort)]}
+            options={effortOptions(draft.agent, runsOn, catalog, draft.effort, codexEffort)}
             onChange={(effort) => {
               set({ effort });
             }}
@@ -458,6 +469,8 @@ export function ProfilesEditor({
           title={open.key === null ? 'New profile' : `Edit profile ${shown.name || ''}`.trim()}
           initial={profileFields(shown)}
           accounts={accounts}
+          codexModel={form.codexModel}
+          codexEffort={form.codexEffort}
           others={form.profiles
             .filter((profile) => profile.key !== open.key && profile.name.trim() !== '')
             .map((profile) => ({ name: profile.name.trim(), fallback: profile.fallback }))}

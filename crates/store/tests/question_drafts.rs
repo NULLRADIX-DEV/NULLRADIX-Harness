@@ -372,7 +372,7 @@ struct Fixture {
     dir: nullradix_testkit::TestDir,
 }
 
-/// Codex homes whose one model lists `max`.
+/// Only the home of the account `Codex` has a model, which lists `max`.
 struct MaxModels;
 
 #[async_trait]
@@ -393,7 +393,10 @@ impl CodexAccounts for MaxModels {
         Ok(())
     }
 
-    async fn models(&self, _dir: Option<&ConfigDir>) -> Option<CodexCatalogRead> {
+    async fn models(&self, dir: Option<&ConfigDir>) -> Option<CodexCatalogRead> {
+        if dir.map(ConfigDir::as_str) != Some("/accounts/codex") {
+            return None;
+        }
         Some(CodexCatalogRead {
             models: vec![CodexModel {
                 slug: String::from("gpt-deep"),

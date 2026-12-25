@@ -96,6 +96,7 @@ export function InlineField({
           aria-labelledby={labelId}
           value={draft}
           options={choices.options}
+          groups={choices.groups}
           problem={choices.problem}
           {...(separator === undefined ? {} : { separator })}
           placeholder={placeholder}
