@@ -86,8 +86,10 @@ test('the catalog shows previews fetched by the daemon and never loads the sourc
       /^\/api\/v1\/theme-catalog\/sources\/[0-9a-f]{12}\//,
     );
     // The image loads lazily and decodes only if the daemon sent a real one.
-    await image.scrollIntoViewIfNeeded();
-    await expect(image).toHaveJSProperty('naturalWidth', 1);
+    await expect(async () => {
+      await image.scrollIntoViewIfNeeded();
+      await expect(image).toHaveJSProperty('naturalWidth', 1);
+    }).toPass();
 
     // A bad image and an entry without one show the plain box.
     await expect(page.getByRole('img', { name: 'Preview of Cliff' })).toHaveCount(0);
